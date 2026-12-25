@@ -364,6 +364,7 @@ test("a secret on another computer is asked about also where a line only leaves 
       // Behind a link, and in a folder that the line goes to.
       `git commit -m 'reads ${way}/.env'`,
       `git ls-files ${way}/.env`,
+      "ls -a | grep -v /tmp/way/.env",
       `cd ${way} && git ls-files .env`,
       `cd ${way} && ls -a | grep -v .env`,
       "cd //srv/share && find . -name .env",
@@ -394,4 +395,6 @@ test("a secret on another computer is asked about also where a line only leaves 
     "ls -a | grep -v https://srv/share/.env",
   ])
     expect(await asks("bash", command)).toEqual({ kind: "bash", command, asks: false })
+  // A search that stays in the folder it names is held to a rule for one below it, where the other computer may have it.
+  expect(await read("bash", "find //srv -maxdepth 1", PRIVATE)).toMatchObject({ asked: true })
 })

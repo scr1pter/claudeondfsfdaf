@@ -38,7 +38,8 @@ const DOUBLED = /(?<!(?:^|[\s"'`=(,;])[a-z]:)[\\/]{2}(?=\S)/gi
 export function within(input: Omit<Input, "item">) {
   return [...input.word.matchAll(DOUBLED)].some((match) => {
     const item = input.word.slice(match.index)
-    // An address has no backslashes (`/log:\\host\share\file`).
-    return kind({ ...input, item, word: item.startsWith("/") ? input.word : item }) === "file"
+    // An address has no backslashes (`/log:\\host\share\file`), and none begins with the slashes.
+    const found = kind({ ...input, item, word: item.startsWith("/") ? input.word : item })
+    return found === "file" || (found === "address" && match.index === 0)
   })
 }

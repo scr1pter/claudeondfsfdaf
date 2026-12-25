@@ -4027,15 +4027,13 @@ const scanner = Effect.gen(function* () {
       places.untold = true
     }
     // Whether a word names a file on another computer, by its text or behind a link. Such a name is asked about where a
-    // line only leaves it out or tells it too. Git Bash is not started for one that lies in a folder of its own.
+    // line only leaves it out or tells it too.
     const foreign = Effect.fnUntraced(function* (text: string, node: Node) {
       if (process.platform !== "win32") return false
       const word = shellWord(text, cwd, ps, shell)
       const at = { word, posix: Shell.posix(shell), folders: [instance.directory, instance.worktree] }
       if (NetworkWord.within(at)) return true
-      const names = spellings(word).filter(
-        (item) => !NetworkWord.kind({ ...at, item }) && (!/^\//.test(item) || FSUtil.windowsPath(item) !== item),
-      )
+      const names = spellings(word).filter((item) => !NetworkWord.kind({ ...at, item }))
       const files = yield* Effect.forEach(names, (name) => placed(name, wordPath, node))
       return files.flat().some(away)
     })
