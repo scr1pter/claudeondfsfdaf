@@ -1,10 +1,44 @@
-import { expect, test, type Page } from "../utils/test"
+import { expect, test, type Locator, type Page } from "../utils/test"
 import { base64Encode } from "@vectordevai/core/util/encode"
 import { mockVectorServer } from "../utils/mock-server"
 import { expectSessionTitle } from "../utils/waits"
 
 const directory = "C:/Vector/AgentLauncherRegression"
 const sessionID = "ses_agent_launcher_regression"
+
+// Settings with so many MCP servers on, one switched off, and a plugin when there are any.
+async function settings(page: Page, servers: number) {
+  const names = Array.from({ length: servers }, (_, index) => `server-number-${index + 1}`)
+  await page.route(
+    (url) => url.pathname === "/global/config",
+    (route) =>
+      route.request().method() === "GET"
+        ? route.fulfill({
+            json: {
+              mcp: Object.fromEntries([
+                ...names.map((name) => [name, { type: "remote", url: "https://tools.example" }]),
+                ["switched-off", { type: "remote", url: "https://tools.example", enabled: false }],
+              ]),
+              plugin: servers > 0 ? ["guard"] : [],
+            },
+            headers: { "access-control-allow-origin": "*", "access-control-allow-headers": "*" },
+          })
+        : route.fallback(),
+  )
+  return names
+}
+
+// What an agent in a new workspace goes without, in the launcher's words.
+async function goesWithout(page: Page, launcher: Locator, names: string[]) {
+  await expect(launcher).toBeVisible()
+  await expect(launcher).not.toContainText("switched-off")
+  if (names.length === 0) return expect(launcher).not.toContainText("in a new workspace")
+  await expect(launcher).toContainText(
+    `Agents in a new workspace can’t use your MCP servers yet: ${names.join(", ")}. Plugins made for normal sessions don’t run in a new workspace, so what they check or refuse does not apply there.`,
+  )
+  expect(await launcher.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true)
+  await expect(launcher.getByRole("button", { name: "Launch agent" })).toBeInViewport({ ratio: 1 })
+}
 
 test.describe("the old design", () => {
   test.use({ design: "old" })
@@ -47,6 +81,13 @@ test.describe("the old design", () => {
     await expect(launcher).not.toBeVisible()
     await expect(create).toBeFocused()
   })
+
+  for (const servers of [0, 1, 30])
+    test(`the launcher names what an agent goes without, with ${servers} MCP servers on`, async ({ page }) => {
+      const names = await openRepository(page, servers)
+      await page.getByRole("button", { name: "New workspace", exact: true }).click()
+      await goesWithout(page, page.getByRole("dialog", { name: "New isolated agent" }), names)
+    })
 })
 
 test.describe("the new design", () => {
@@ -107,9 +148,16 @@ test.describe("the new design", () => {
     await expect(launcher).not.toBeVisible()
     await expect(add).toBeFocused()
   })
+
+  for (const servers of [0, 1, 30])
+    test(`the launcher names what an agent goes without, with ${servers} MCP servers on`, async ({ page }) => {
+      const names = await openRepository(page, servers)
+      await page.keyboard.press("ControlOrMeta+Shift+W")
+      await goesWithout(page, page.getByRole("dialog", { name: "New isolated agent" }), names)
+    })
 })
 
-async function openRepository(page: Page) {
+async function openRepository(page: Page, servers = 0) {
   await mockVectorServer(page, {
     directory,
     project: { id: "project-agent-launcher", worktree: directory, vcs: "git", name: "Agent Launcher" },
@@ -141,6 +189,7 @@ async function openRepository(page: Page) {
     ],
     pageMessages: () => ({ items: [] }),
   })
+  const names = await settings(page, servers)
   await page.addInitScript((projectDirectory) => {
     localStorage.setItem("vector.onboarding.v1", JSON.stringify({ tour: true, dismissed: true }))
     localStorage.setItem(
@@ -155,4 +204,5 @@ async function openRepository(page: Page) {
   await page.goto(`/${base64Encode(directory)}/session/${sessionID}`)
   await expectSessionTitle(page, "Agent launcher regression")
   await expect(page.locator('[data-slot="titlebar-tabs"]')).toHaveCount(0)
+  return names
 }

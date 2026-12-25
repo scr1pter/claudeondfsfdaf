@@ -53,3 +53,9 @@ describe("the models an agent in its own workspace can run", () => {
     ])
   })
 })
+
+test("a provider listed without settings can run", () => {
+  const provider = { id: "acme", name: "Acme", source: "api", models: { large: {} } }
+  expect(agentProviders([provider])).toEqual([provider])
+  expect(withheldProviders([provider])).toEqual([])
+})
