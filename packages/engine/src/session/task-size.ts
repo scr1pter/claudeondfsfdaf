@@ -1,5 +1,6 @@
 export * as SessionTaskSize from "./task-size"
 
+import { MessageOrder } from "@vectordevai/core/session/message-order"
 import { Plan } from "@vectordevai/core/session/plan"
 import { TaskSize } from "@vectordevai/core/task-size"
 import { SessionV1 } from "@vectordevai/core/v1/session"
@@ -277,8 +278,12 @@ export function carry(request: Request, hidden: (message: SessionV1.WithParts) =
  * Undefined when nothing qualifies or no file changed since the last verdict.
  */
 export function judgeable(requests: readonly Request[], since: string) {
+  const order = MessageOrder.to(
+    requests.flatMap((request) => request.messages),
+    since,
+  )
   const touched = requests.findIndex((request) =>
-    request.messages.some((message) => message.info.role === "assistant" && message.info.id > since),
+    request.messages.some((message) => message.info.role === "assistant" && order(message) > 0),
   )
   const last = requests.at(-1)
   if (touched === -1 || !last || !last.result.judge) return
@@ -300,7 +305,7 @@ export function judgeable(requests: readonly Request[], since: string) {
     ...new Set([
       // A verdict the summary kept in view is newer than anything the summary replaced.
       ...(verdict ? [] : unit.flatMap((request) => request.carried?.files ?? [])),
-      ...unit.flatMap((request) => changedFiles(request, verdict)),
+      ...changedFiles({ messages: unit.flatMap((request) => request.messages) }, verdict),
     ]),
   ]
   if (files.length === 0) return
@@ -443,7 +448,7 @@ function noteEntries(
     )
 }
 
-type Reported = { taskID: string; messageID: string; kind: "result" | "message" | "shell" }
+type Reported = { taskID: string; info: SessionV1.Info; kind: "result" | "message" | "shell" }
 
 // Notes in these messages that start a turn (4.6): a child's result that was not cancelled or recorded quiet, a
 // child's `task_manage report` delivered with a turn, and a background command's exit that was not a stop. A note
@@ -454,26 +459,26 @@ function reported(messages: readonly SessionV1.WithParts[]) {
       ? []
       : message.parts.flatMap((part): Reported[] => {
           if (part.type !== "text" || part.metadata?.[QUIET] === true) return []
-          const messageID = message.info.id
+          const info = message.info
           const note = part.metadata?.taskNotification
           if (isRecord(note))
             return typeof note.taskID !== "string" || note.state === "cancelled" || note.quiet === true
               ? []
-              : [{ taskID: note.taskID, messageID, kind: "result" }]
+              : [{ taskID: note.taskID, info, kind: "result" }]
           const report = part.metadata?.taskMessage
           if (isRecord(report))
-            return typeof report.taskID === "string" ? [{ taskID: report.taskID, messageID, kind: "message" }] : []
+            return typeof report.taskID === "string" ? [{ taskID: report.taskID, info, kind: "message" }] : []
           const shell = part.metadata?.shellNotification
           if (isRecord(shell))
             return typeof shell.shellID !== "string" || shell.state === "stopped" || shell.state === "interrupted"
               ? []
-              : [{ taskID: shell.shellID, messageID, kind: "shell" }]
+              : [{ taskID: shell.shellID, info, kind: "shell" }]
           return []
         }),
   )
 }
 
-type Launch = { messageID: string; request: number }
+type Launch = { info: SessionV1.Info; request: number }
 
 // Every task call's children, by child, and every background command, by its `shl_` ID: the request whose message
 // launched or resumed it, oldest first.
@@ -489,24 +494,20 @@ function launchesOf(list: readonly Group[]) {
         if (!isRecord(metadata)) continue
         // The shell tool's part names a command it started in the background (5.H).
         if (metadata.background === true && typeof metadata.shellID === "string" && metadata.shellID.startsWith("shl_"))
-          add(metadata.shellID, { messageID: message.info.id, request })
+          add(metadata.shellID, { info: message.info, request })
         if (part.tool !== "task") continue
         const entries: unknown[] = Array.isArray(metadata.tasks) ? metadata.tasks : [metadata]
         for (const entry of entries)
           if (isRecord(entry) && typeof entry.sessionId === "string")
-            add(entry.sessionId, { messageID: message.info.id, request })
+            add(entry.sessionId, { info: message.info, request })
       }
     }
   return launches
 }
 
 // The request that last launched or resumed a child before its note; undefined when that launch is out of view.
-function launcher(
-  launches: ReadonlyMap<string, readonly Launch[]>,
-  note: { taskID: string; messageID: string },
-  at: number,
-) {
-  const launch = launches.get(note.taskID)?.findLast((item) => item.messageID < note.messageID)
+function launcher(launches: ReadonlyMap<string, readonly Launch[]>, note: Reported, at: number) {
+  const launch = launches.get(note.taskID)?.findLast((item) => MessageOrder.compare(item.info, note.info) < 0)
   return launch && launch.request <= at ? launch.request : undefined
 }
 
@@ -555,10 +556,11 @@ function origin(requests: readonly Request[], index: number): number {
 
 /** Files the request changed after the given message: its recorded patches, and its completed edits and writes. */
 export function changedFiles(request: Pick<Request, "messages">, after?: string) {
+  const order = after === undefined ? undefined : MessageOrder.to(request.messages, after)
   return [
     ...new Set(
       request.messages
-        .filter((message) => message.info.role === "assistant" && (after === undefined || message.info.id > after))
+        .filter((message) => message.info.role === "assistant" && (!order || order(message) > 0))
         .flatMap((message) => message.parts.flatMap(changed)),
     ),
   ]
@@ -638,8 +640,8 @@ function quiet(message: SessionV1.WithParts) {
 type Group = { users: SessionV1.WithParts[]; messages: SessionV1.WithParts[]; closed: boolean; carried?: Carried }
 
 function groups(messages: readonly SessionV1.WithParts[]) {
-  // The projected history can be reordered around a compaction; message IDs are monotonic.
-  const sorted = messages.toSorted((a, b) => (a.info.id < b.info.id ? -1 : a.info.id > b.info.id ? 1 : 0))
+  // The projected history can be reordered around a compaction.
+  const sorted = messages.toSorted((a, b) => MessageOrder.compare(a.info, b.info))
   const visible = new Set<string>(sorted.map((message) => message.info.id))
   return sorted.reduce<Group[]>((list, message) => {
     const carried = carriedOf(message)

@@ -5,9 +5,11 @@ import type { SessionID } from "@/session/schema"
 import { PrivateAccess } from "@/tool/private-access"
 import { Database } from "@vectordevai/core/database/database"
 import { FSUtil } from "@vectordevai/core/fs-util"
+import { Identifier } from "@vectordevai/core/id/id"
 import { NonNegativeInt } from "@vectordevai/core/schema"
 import { SessionArtifacts } from "@vectordevai/core/session/artifacts"
 import { SessionAudience } from "@vectordevai/core/session/audience"
+import { MessageOrder } from "@vectordevai/core/session/message-order"
 import { SessionTable } from "@vectordevai/core/session/sql"
 import { ForbiddenError } from "@vectordevai/protocol/errors"
 import { RequestPrincipal } from "@vectordevai/protocol/middleware/authorization"
@@ -88,12 +90,14 @@ export const artifactHandlers = HttpApiBuilder.group(InstanceHttpApi, "artifact"
           )
           SELECT session.id AS id, family.root AS root, session.parent_id AS parent,
             launch.message AS launch, launch.call AS callID,
-            (SELECT message.id FROM message
+            (SELECT message.time_created FROM message
               WHERE message.id = launch.message AND message.session_id = session.parent_id) AS started,
             (SELECT part.id FROM part WHERE part.message_id = launch.message
               AND launch.call IN (part.id, CASE WHEN json_valid(part.data) THEN json_extract(part.data, '$.callID') END)
               LIMIT 1) AS call,
             CASE WHEN json_valid(session.revert) THEN json_extract(session.revert, '$.messageID') END AS messageID,
+            (SELECT message.time_created FROM message WHERE message.id =
+              CASE WHEN json_valid(session.revert) THEN json_extract(session.revert, '$.messageID') END) AS undoneAt,
             CASE WHEN json_valid(session.revert) THEN json_extract(session.revert, '$.partID') END AS partID
           FROM family JOIN session ON session.id = family.id LEFT JOIN launch ON launch.id = session.id
           WHERE session.project_id = ${instance.project.id}`,
@@ -176,6 +180,7 @@ export const artifactHandlers = HttpApiBuilder.group(InstanceHttpApi, "artifact"
 // paths answers one JSON array, so booleans stay booleans.
 function partsQuery(sessionID: string) {
   return sql`SELECT part.id AS id, part.message_id AS messageID, part.session_id AS sessionID,
+      (SELECT message.time_created FROM message WHERE message.id = part.message_id) AS created,
       json_extract(part.data, '$.tool', '$.state.title', '$.state.time.end', '$.state.input.action',
         '$.state.metadata.filepath', '$.state.metadata.exists', '$.state.metadata.filediff.file',
         '$.state.metadata.url', '$.state.metadata.runID', '$.state.metadata.version',
@@ -201,6 +206,7 @@ const decodeRow = Schema.decodeUnknownOption(
     id: Schema.String,
     messageID: Schema.String,
     sessionID: Schema.String,
+    created: Schema.NullOr(Schema.Number),
     fields: Schema.fromJsonString(
       Schema.Tuple([
         Schema.String,
@@ -221,7 +227,7 @@ const decodeRow = Schema.decodeUnknownOption(
   }),
 )
 
-function toPartRow(value: unknown): SessionArtifacts.PartRow[] {
+function toPartRow(value: unknown): (SessionArtifacts.PartRow & Place)[] {
   const row = Option.getOrUndefined(decodeRow(value))
   if (!row) return []
   const [tool, title, at, action, filepath, exists, file, url, runID, version, refused] = row.fields
@@ -230,6 +236,7 @@ function toPartRow(value: unknown): SessionArtifacts.PartRow[] {
       id: row.id,
       messageID: row.messageID,
       sessionID: row.sessionID,
+      created: row.created,
       tool,
       input: { action },
       metadata: { filepath, exists, filediff: { file }, url, runID, version, refused, files: row.files },
@@ -246,20 +253,31 @@ type Member = {
   parent: string | null
   launch: string | null
   callID: string | null
-  started: string | null
+  started: number | null
   call: string | null
   messageID: string | null
+  undoneAt: number | null
   partID: string | null
 }
+
+/** A part, its message, and when that was stored: null once the message is gone. */
+type Place = { readonly id: string; readonly messageID: string; readonly created: number | null }
 
 // An undo hides its messages at once and deletes them at the next prompt (SessionRevert.cleanup). The same rule here:
 // everything after the named message, and that message itself, from the named part on when there is one. What a helper
 // did since its last start goes with the call that started it.
-function undone(row: { id: string; messageID: string }, member: Member, members: ReadonlyMap<string, Member>): boolean {
-  if (member.messageID && row.messageID >= member.messageID)
-    if (row.messageID > member.messageID || !member.partID || row.id >= member.partID) return true
+function undone(row: Place, member: Member, members: ReadonlyMap<string, Member>): boolean {
+  const place = member.messageID ? to(row, member.messageID, member.undoneAt) : -1
+  if (place > 0) return true
+  if (place === 0 && (!member.partID || Identifier.compare(row.id, member.partID) >= 0)) return true
   const parent = member.parent && members.get(member.parent)
-  if (!parent || !member.launch || row.messageID < member.launch) return false
-  if (!member.started || (member.callID && !member.call)) return true
-  return undone({ id: member.call ?? "", messageID: member.launch }, parent, members)
+  if (!parent || !member.launch || to(row, member.launch, member.started) < 0) return false
+  if (member.started === null || (member.callID && !member.call)) return true
+  return undone({ id: member.call ?? "", messageID: member.launch, created: member.started }, parent, members)
+}
+
+/** Where a part's message stands to another one (MessageOrder.compare), by their ids alone once one of them is gone. */
+function to(row: Place, id: string, created: number | null) {
+  if (row.created === null || created === null) return Identifier.compare(row.messageID, id)
+  return MessageOrder.compare({ id: row.messageID, time: { created: row.created } }, { id, time: { created } })
 }

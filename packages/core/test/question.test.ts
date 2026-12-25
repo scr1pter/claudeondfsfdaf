@@ -5,9 +5,20 @@ import { AppNodeBuilder } from "@vectordevai/core/effect/app-node-builder"
 import { EventV2 } from "@vectordevai/core/event"
 import { QuestionV2 } from "@vectordevai/core/question"
 import { SessionV2 } from "@vectordevai/core/session"
+import { Location } from "@vectordevai/core/location"
+import { AbsolutePath } from "@vectordevai/core/schema"
+import { location } from "./fixture/location"
 import { testEffect } from "./lib/effect"
 
-const questions = AppNodeBuilder.build(LayerNode.group([EventV2.node, QuestionV2.node]))
+const questions = AppNodeBuilder.build(LayerNode.group([EventV2.node, QuestionV2.node]), [
+  [
+    Location.node,
+    Layer.succeed(
+      Location.Service,
+      Location.Service.of(location({ directory: AbsolutePath.make("/tmp/vector-question") })),
+    ),
+  ],
+])
 const it = testEffect(questions)
 
 const sessionID = SessionV2.ID.make("ses_question_test")

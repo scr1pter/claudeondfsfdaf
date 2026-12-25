@@ -286,6 +286,8 @@ export async function bootstrapDirectory(input: {
   providers?: () => boolean
   /** Whether anything shows this project's references. */
   references?: () => boolean
+  /** The engine said that it was reloaded: what is still being read was asked before that. */
+  reloaded?: boolean
   sdk: VectorClient
   store: Store<State>
   setStore: SetStoreFunction<State>
@@ -305,8 +307,9 @@ export async function bootstrapDirectory(input: {
 }) {
   const loading = input.store.status !== "complete"
   // A directory that has loaded before is reloading because the engine changed, for example the dispose after a
-  // config save, so its queries must not take the result of a fetch that started before that.
-  const restart = !loading
+  // config save, so its queries must not take the result of a fetch that started before that. On a slow computer that
+  // can also happen while the directory is still loading.
+  const restart = !loading || !!input.reloaded
   // The key the store reads its queries by: on Windows a path can come with backslashes, and the lists would be
   // loaded twice, once where nothing reads them.
   const key = directoryKey(input.directory)

@@ -4,6 +4,7 @@
 // back by whichever way it ends.
 import { useDialog } from "@vectordevai/ui/context/dialog"
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
+import { menuButton } from "@vectordevai/ui/signature/recipes/menu-button"
 import { batch, createEffect, createSignal, createUniqueId, For, on, onCleanup, onMount, Show } from "solid-js"
 import { useCommand } from "@/context/command"
 import { rectsDiffer } from "@/features/onboarding/spotlight-geometry"
@@ -53,8 +54,9 @@ function Walkthrough(props: WalkthroughProps) {
   const [place, setPlace] = createSignal<Placement | undefined>(undefined, { equals: samePlace })
   let card: HTMLDivElement | undefined
   let primary: HTMLButtonElement | undefined
-  /** Where the focus goes back to. */
-  let back: HTMLElement | undefined
+  const from = menuButton(document.activeElement)
+  /** Where the focus goes back to: the button of the menu the tour was chosen in, or what had the focus. */
+  let back = from === document.body ? undefined : from
   let settled: ReturnType<typeof setTimeout> | undefined
   /** A question ended the tour. */
   let asked = false
@@ -121,10 +123,12 @@ function Walkthrough(props: WalkthroughProps) {
   )
 
   onMount(() => {
-    // The closing Help menu gives its button the focus and hands it on in the same turn: that button is the place to go
-    // back to.
+    // Focus that goes elsewhere while the tour comes, as from a dialog that closes: that is the place to go back to. A
+    // place that stands stays it: New session gives its message box the focus late on a slow computer.
+    const stands = () =>
+      back?.checkVisibility() && !back.closest('[role="dialog"], [role="alertdialog"], [role="menu"]')
     const noteFocus = (event: FocusEvent) => {
-      if (event.target instanceof HTMLElement && !card?.contains(event.target)) back = event.target
+      if (event.target instanceof HTMLElement && !card?.contains(event.target) && !stands()) back = event.target
     }
     document.addEventListener("focusin", noteFocus)
     // Once per frame: the lit place is followed as the window changes, and focus that lands outside is taken in again.

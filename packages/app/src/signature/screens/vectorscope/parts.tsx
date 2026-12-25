@@ -15,12 +15,21 @@ export function createClock() {
 }
 
 /**
+ * What was pressed is gone, or off, and nothing else took the keyboard. The page takes it by itself after a moment
+ * (screen.tsx), on a slow computer before a better place was found for it, so the page counts as nowhere too.
+ */
+export function adrift() {
+  const at = document.activeElement
+  return !at || at === document.body || at.matches('[data-vxs-part="vs-pane"]')
+}
+
+/**
  * A button can be gone, or off, once what it did is over. If that left the keyboard nowhere, it goes on from the first
  * match of `selector` on the screen.
  */
 export function refocus(selector: string) {
   requestAnimationFrame(() => {
-    if (document.activeElement && document.activeElement !== document.body) return
+    if (!adrift()) return
     document.querySelector<HTMLElement>(`[data-vxs-vectorscope] ${selector}`)?.focus({ preventScroll: true })
   })
 }

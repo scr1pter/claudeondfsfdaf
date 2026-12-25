@@ -51,6 +51,8 @@ const on = (local: Parameters<typeof LocalPolicy.resolve>[0]["global"] = {}) =>
 const viaWeb = { proxy: web.origin }
 
 const state: { handle?: EgressGuard.Handle } = {}
+// Other test files share this process and its log, so it starts empty here.
+beforeAll(() => Egress.erase())
 beforeAll(() => {
   state.handle = Egress.backstop()
   // The backstop reads this machine's own config and company policy; these tests start from Vector Local off.

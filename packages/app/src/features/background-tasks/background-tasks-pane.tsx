@@ -45,6 +45,7 @@ import { useDialog } from "@vectordevai/ui/context/dialog"
 import { useNavigate, useParams } from "@solidjs/router"
 import { usePermission } from "@/context/permission"
 import { useSDK } from "@/context/sdk"
+import { createTwice } from "@/utils/confirm-twice"
 import { oneClick, oneKey } from "@/utils/one-press"
 import { useSettings } from "@/context/settings"
 import { useSync } from "@/context/sync"
@@ -60,39 +61,8 @@ import { useLanguage } from "@/context/language"
 import { ConnectTaskRows } from "@/features/connect/task-rows-section"
 
 const MAX_ROWS = 12
-/** How long a first click on Merge or Discard stays armed, as the workspace controls' confirmTwice. */
+/** How long a first click on Merge or Discard stays armed, about as the workspace controls' confirmTwice. */
 const CONFIRM_MS = 4_000
-
-/** Two quick presses are one: the second answers only once the person could read what the button asks now. */
-const READ_MS = 400
-
-/** Destructive controls confirm inline: the first click arms the button, a second within 4 s runs it. */
-function createConfirm() {
-  const [armed, setArmed] = createSignal<string>()
-  const timers: { off?: ReturnType<typeof setTimeout>; read?: ReturnType<typeof setTimeout> } = {}
-  const stop = () => {
-    clearTimeout(timers.off)
-    clearTimeout(timers.read)
-    timers.read = undefined
-  }
-  onCleanup(stop)
-  return {
-    armed,
-    run(key: string, action: () => void) {
-      if (armed() === key) {
-        if (timers.read) return
-        stop()
-        setArmed(undefined)
-        action()
-        return
-      }
-      stop()
-      setArmed(key)
-      timers.read = setTimeout(() => (timers.read = undefined), READ_MS)
-      timers.off = setTimeout(() => setArmed(undefined), CONFIRM_MS)
-    },
-  }
-}
 
 export const failureText = (error: unknown) =>
   error instanceof Error ? error.message : "The action could not be completed. Partial work has been kept."
@@ -1315,7 +1285,7 @@ function WorktreeRow(props: {
   tasks: BackgroundTasks
   t: TaskTranslate
 }) {
-  const confirm = createConfirm()
+  const confirm = createTwice(CONFIRM_MS)
   const [state, setState] = createStore<{
     reviewing: boolean
     loading: boolean

@@ -100,6 +100,32 @@ beforeEach(clean)
 afterEach(clean)
 
 describe("the settings both engines answer from", () => {
+  it.live("say of one of Vector's own models what a chat says of it", () =>
+    Effect.gen(function* () {
+      const project = path.join(yield* tmpdirScoped(), "project")
+      yield* Effect.promise(() => mkdir(project, { recursive: true }))
+      const said = yield* second(
+        project,
+        Effect.gen(function* () {
+          const config = yield* ConfigV2.Service
+          return yield* Effect.forEach(["vector", "vector-plan", "house"], (providerID) =>
+            config.model!({
+              providerID,
+              id: "qwen/qwen3-coder",
+              api: { id: "qwen/qwen3-coder", package: "@ai-sdk/openai-compatible" },
+              output: 8_192,
+            }),
+          )
+        }),
+      ).pipe(Effect.provide(build()))
+      const defaults = { temperature: 0.55, topP: 1, topK: undefined, options: {} }
+      // One that no settings and no catalog know is not said to take a temperature.
+      expect(said).toEqual(
+        [true, true, false].map((temperature) => ({ temperature, reasoning: false, levels: {}, defaults })),
+      )
+    }).pipe(Effect.scoped),
+  )
+
   it.live("are the same ones, whichever place they are in", () =>
     Effect.gen(function* () {
       const root = yield* tmpdirScoped()
@@ -457,9 +483,156 @@ describe("the settings both engines answer from", () => {
         ["edit", "README.md", "ask"],
       ],
     },
+    ...[false, true].flatMap((trusted) => {
+      const where = trusted ? "a trusted repository" : "a repository nobody trusted"
+      return [
+        {
+          name: `rules in the variable beside the person's file and ${where}`,
+          own: { permission: { "*": "deny", bash: "allow" } },
+          variable: { bash: { "git *": "allow" } },
+          repository: { permission: { bash: { "rm *": "deny" } } },
+          trusted,
+          asked: [
+            ["bash", "git status", "allow"],
+            ["bash", "bun test", "deny"],
+            ["bash", "rm -rf build", "deny"],
+          ],
+        },
+        {
+          name: `rules in the variable beside one word of ${where}`,
+          own: { permission: { bash: { "rm *": "deny" } } },
+          variable: { bash: { "ls *": "allow" } },
+          repository: { permission: { bash: "deny" } },
+          trusted,
+          asked: [["bash", "rm -rf build", "deny"]],
+        },
+        {
+          name: `rules in the variable that replace the person's own word, beside patterns of ${where}`,
+          own: { permission: { bash: "deny" } },
+          variable: { bash: { "rm *": "ask" } },
+          repository: { permission: { bash: { "zzz*": "deny" } } },
+          trusted,
+          asked: [
+            ["bash", "bun test", "allow"],
+            ["bash", "rm -rf build", "ask"],
+            ["bash", "zzz now", "deny"],
+          ],
+        },
+      ] as const
+    }),
+    ...[null, "allow", ["allow"]].map((variable) => ({
+      name: `the person's file beside a variable that holds no rules (${JSON.stringify(variable)})`,
+      own: { permission: { bash: { "rm *": "deny" } } },
+      variable,
+      asked: [
+        ["bash", "rm -rf build", "deny"],
+        ["bash", "bun test", "allow"],
+      ] as const,
+    })),
+    {
+      name: "a company's exception for one agent beside the person's word for that agent",
+      own: { agent: { build: { permission: { edit: "allow" } } } },
+      company: {
+        permission: { edit: "deny" },
+        agent: { build: { permission: { edit: { "docs/*": "allow" } } } },
+      },
+      asked: [
+        ["edit", "src/a.ts", "deny"],
+        ["edit", "docs/a.md", "allow"],
+      ],
+    },
+    {
+      name: "a tool the company switches off beside its patterns for everything and the person's one word",
+      own: { permission: "allow" },
+      company: { permission: { "*": { "curl *": "deny" } }, tools: { bash: false } },
+      asked: [
+        ["bash", "bun test", "deny"],
+        ["bash", "curl example.com", "deny"],
+        ["edit", "README.md", "allow"],
+      ],
+    },
+    {
+      name: "a company's deny for a whole tool that it names after an allow, beside the person's word",
+      own: { permission: { bash: "ask" } },
+      company: { permission: { bash: { "git *": "allow", "*": "deny" } } },
+      asked: [["bash", "git push now", "deny"]],
+    },
+    {
+      name: "a tool the company alone switches off and names an allow for before its deny",
+      own: {},
+      company: { tools: { bash: false }, permission: { bash: { "git *": "allow", "*": "deny" } } },
+      asked: [["bash", "git log", "deny"]],
+    },
+    {
+      name: "a company's one word beside the person's word for one agent",
+      own: { agent: { build: { permission: { bash: "allow" } } } },
+      company: { permission: { bash: "deny" } },
+      asked: [["bash", "ls", "deny"]],
+    },
+    {
+      name: "folders the person writes with backslashes in what a company allows",
+      own: {
+        agent: {
+          build: {
+            permission: {
+              edit: { "src\\secret\\*": "deny", "src\\draft\\*": "ask" },
+              external_directory: { "D:\\projects\\secret\\*": "deny" },
+            },
+          },
+        },
+      },
+      company: {
+        permission: {
+          bash: { "curl *": "deny" },
+          edit: { "src/*": "allow" },
+          external_directory: { "*": "deny", "D:/projects/*": "allow" },
+        },
+      },
+      asked: [
+        ["edit", "src/secret/a", "deny"],
+        ["edit", "src/draft/a", "ask"],
+        ["edit", "src/a", "allow"],
+        ["external_directory", "D:/projects/secret/a", "deny"],
+        ["external_directory", "D:/elsewhere/a", "deny"],
+      ],
+    },
+    ...(["permission", "agent", "mode"] as const).map((key) => {
+      const rules = (bash: Record<string, string>) =>
+        key === "permission" ? { permission: { bash } } : { [key]: { build: { permission: { bash } } } }
+      return {
+        name: `a company's list of commands beside the person's own (${key})`,
+        own: rules({ "git *": "allow", "rm *": "ask", "ls *": "allow" }),
+        company: rules({ "*": "deny", "git *": "allow" }),
+        asked: [
+          ["bash", "git status", "allow"],
+          ["bash", "rm -rf build", "deny"],
+          ["bash", "ls", "deny"],
+        ] as const,
+      }
+    }),
+    {
+      name: "a company's list of commands beside a question of the person's for some of them",
+      own: { permission: { bash: { "git *": "allow", "git push *": "ask" } } },
+      company: { permission: { bash: { "git *": "allow" } } },
+      asked: [
+        ["bash", "git status", "allow"],
+        ["bash", "git push now", "ask"],
+      ],
+    },
+    {
+      name: "a company's rules for a tool beside the person's later deny for everything",
+      own: { permission: { bash: { "ls *": "allow" }, "*": "deny" } },
+      company: { permission: { bash: { "curl *": "deny" } } },
+      asked: [
+        ["bash", "ls", "deny"],
+        ["bash", "curl example.com", "deny"],
+      ],
+    },
   ] satisfies {
     name: string
     own: Settings
+    /** What VECTOR_PERMISSION holds. */
+    variable?: unknown
     company?: Settings
     named?: Settings
     repository?: Settings
@@ -473,6 +646,7 @@ describe("the settings both engines answer from", () => {
         const project = path.join(root, "project")
         yield* save(path.join(Global.Path.config, "vector.json"), shape.own)
         yield* save(path.join(project, "README.md"), "Nothing here.\n")
+        if ("variable" in shape) process.env.VECTOR_PERMISSION = JSON.stringify(shape.variable)
         if ("named" in shape && shape.named) {
           process.env.VECTOR_AGENT_CONFIG_DIR = path.join(root, "named")
           yield* save(path.join(root, "named", "vector.json"), shape.named)

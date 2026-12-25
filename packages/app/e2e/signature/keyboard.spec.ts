@@ -49,6 +49,21 @@ for (const collapsed of ["hidden", "rail"] as const)
     await expect(page.getByRole("button", { name: "Hide sidebar" })).toBeFocused()
   })
 
+test("the way out of Settings has the boards' focus ring once the keyboard is there", async ({ page }) => {
+  await open(page, settings())
+  await page.locator("[data-vxs-sidebar]").getByRole("button", { name: "Settings", exact: true }).click()
+  const back = page.getByRole("button", { name: "Back to Vector" })
+  await expect(back).toBeVisible()
+  await expect(back).not.toHaveCSS("outline-style", "solid")
+  // Reached with Tab, as a person does.
+  await expect(async () => {
+    await page.keyboard.press("Shift+Tab")
+    expect(await back.evaluate((el) => el === document.activeElement)).toBe(true)
+  }).toPass({ intervals: [0] })
+  await expect(back).toHaveCSS("outline", "rgb(182, 159, 247) solid 2px")
+  await expect(back).toHaveCSS("outline-offset", "2px")
+})
+
 test("closing panel tabs moves the keyboard to the picked tab, and at the end to the Panels button", async ({
   page,
 }) => {
@@ -277,16 +292,16 @@ async function openSettings(page: Page, name: string) {
 test("the check boxes of the custom provider form never push the form out of its dialog", async ({ page }) => {
   await openSettings(page, "providers")
   await page.getByRole("button", { name: "Connect", exact: true }).last().click()
-  const box = page.getByRole("dialog").locator('[data-component="checkbox"]').first()
-  const input = box.locator("input")
-  await box.scrollIntoViewIfNeeded()
+  const form = page.getByRole("dialog")
+  const input = form.getByRole("checkbox", { name: "Calls tools" }).first()
+  await input.scrollIntoViewIfNeeded()
   await expect(input).toBeChecked()
   for (const checked of [false, true, false]) {
-    await box.getByText("Calls tools").click()
+    await form.getByText("Calls tools").first().click()
     await expect(input).toBeChecked({ checked })
     expect(await input.evaluate(pushed)).toBe(0)
   }
-  await page.getByRole("dialog").getByRole("textbox", { name: "Provider ID" }).focus()
+  await form.getByRole("textbox", { name: "Provider ID" }).focus()
   for (let step = 0; step < 20 && !(await input.evaluate((item) => item === document.activeElement)); step++)
     await page.keyboard.press("Tab")
   await expect(input).toBeFocused()

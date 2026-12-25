@@ -11,6 +11,11 @@ html[data-shell="signature"] [data-vxs-github] [data-part="warning"] {
   gap: 6px;
 }
 
+/* The code face sits lower than the words around it; its line must not make theirs taller. */
+html[data-shell="signature"] [data-vxs-github] code[data-part="repository"] {
+  line-height: 1;
+}
+
 html[data-shell="signature"] [data-vxs-github] [data-part="diamond"],
 html[data-shell="signature"] .vxs-github-run [data-part="diamond"] {
   flex: none;
@@ -73,6 +78,11 @@ html[data-shell="signature"] [data-vxs-github] [data-part="line"] {
   color: var(--vxs-text-2);
 }
 
+/* "Open on GitHub", right under the buttons. */
+html[data-shell="signature"] [data-vxs-github] [data-part="line"]:has(> [data-part="accent"]) {
+  padding: 4px 0 16px;
+}
+
 html[data-shell="signature"] [data-vxs-github] [data-part="none"] {
   margin: 0;
   padding: 12px 0;
@@ -131,6 +141,15 @@ html[data-shell="signature"] .vxs-github-run [data-part="field"] {
   color: var(--vxs-text);
   outline: none;
   transition: border-color 120ms;
+}
+
+/* The field's border shows its focus, as in the text field recipe; index.css outlines every input with !important. */
+@layer base {
+  html[data-shell="signature"]:not([data-vector-high-contrast="true"])
+    [data-vxs-github]
+    input[data-part="field"]:focus-visible {
+    outline: none !important;
+  }
 }
 
 html[data-shell="signature"] [data-vxs-github] input[data-part="field"] {
@@ -632,7 +651,7 @@ html[data-shell="signature"] [data-vxs-github] [data-part="runs"] [data-part="mo
 }
 
 html[data-shell="signature"] [data-vxs-github] [data-part="runs"] li:hover [data-part="more"],
-html[data-shell="signature"] [data-vxs-github] [data-part="runs"] li:focus-within [data-part="more"] {
+html[data-shell="signature"] [data-vxs-github] [data-part="runs"] li:has(:focus-visible) [data-part="more"] {
   opacity: 1;
 }
 

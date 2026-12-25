@@ -7,10 +7,11 @@ import path from "node:path"
 import { Effect, Schedule } from "effect"
 import { cliIt } from "../../lib/cli-process"
 
-const ASKS = "Your settings ask before this. An agent that works on its own cannot ask you, so it was not done."
+const asks = (what: string, who = "Your settings ask") =>
+  `${who} before ${what}. An agent that works on its own cannot ask you, so it was not done.`
 const UNREAD =
   "Vector could not tell for certain what this command does, and your settings have rules about commands, files or folders. It was not run. Try simpler commands, one at a time."
-const refused = (what: string) => `Not run, because the rules for this agent do not allow ${what}`
+const refused = (what: string) => `A permission rule denies ${what}. Do not retry it.`
 
 // The lines are a POSIX shell's. How cmd's and PowerShell's are read is held in test/tool/command-scan.test.ts.
 describe.skipIf(process.platform === "win32")("vector serve started by the desktop app", () => {
@@ -52,11 +53,15 @@ describe.skipIf(process.platform === "win32")("vector serve started by the deskt
           name: string,
           settings: object,
           commands: readonly string[],
-          agent?: string,
+          own: { agent?: string; files?: readonly string[] } = {},
         ) {
           const workspace = path.join(profile, "parallel-workspace-runs", name, "workspace")
           yield* Effect.promise(async () => {
-            await Bun.write(path.join(workspace, "notes.txt"), "Nothing to note.\n")
+            await Promise.all(
+              ["notes.txt", ...(own.files ?? [])].map((file) =>
+                Bun.write(path.join(workspace, file), "Nothing to note.\n"),
+              ),
+            )
             await Bun.write(
               path.join(env.XDG_CONFIG_HOME, "vector", "vector.jsonc"),
               JSON.stringify({
@@ -84,7 +89,7 @@ describe.skipIf(process.platform === "win32")("vector serve started by the deskt
             title: "Agent",
             location: { directory: workspace },
             model: { providerID: "hosted", id: "hosted-model" },
-            agent,
+            agent: own.agent,
           })
           yield* Effect.forEach(commands, (command) => llm.tool("bash", { command }))
           yield* llm.text("Finished.")
@@ -109,12 +114,16 @@ describe.skipIf(process.platform === "win32")("vector serve started by the deskt
             "cd . && rm notes.txt",
             unread,
             "cd . && echo hello && git status --short || true",
+            `sh -c "rm 'notes.txt'"`,
+            "bash -c 'cat notes.txt | head -1'",
           ]),
         ).toEqual({
           told: [
-            refused("this command: git push origin main"),
-            refused("this command: rm notes.txt"),
+            refused('bash "git push origin main"'),
+            refused('bash "rm notes.txt"'),
             UNREAD,
+            "completed",
+            refused(`bash "rm 'notes.txt'"`),
             "completed",
           ],
           files: ["notes.txt"],
@@ -122,8 +131,8 @@ describe.skipIf(process.platform === "win32")("vector serve started by the deskt
 
         // Folders outside the workspace and files a line writes. Where no rule of the person's names a folder, it is
         // read as before.
-        const folder = refused(`this folder: ${path.join(home, "private", "*")}`)
-        const lock = refused("changing this file: bun.lock")
+        const folder = refused(`external_directory "${path.join(home, "private", "*")}"`)
+        const lock = refused('edit "bun.lock"')
         expect(
           yield* work(
             "files",
@@ -138,6 +147,133 @@ describe.skipIf(process.platform === "win32")("vector serve started by the deskt
             ],
           ),
         ).toEqual({ told: [folder, folder, lock, lock, UNREAD, "completed"], files: ["kept.txt", "notes.txt"] })
+
+        // A folder is the same one from wherever the line names it, and so is a file.
+        expect(
+          yield* work(
+            "moved",
+            {
+              permission: {
+                external_directory: { "~/private/*": "deny" },
+                edit: { "bun.lock": "deny" },
+                read: { "packages/api/.env": "deny" },
+              },
+            },
+            [
+              "cd ~ && cat private/a.txt",
+              "cd ~/shared && cat ../private/a.txt",
+              "cd packages && cp api/x.txt ../bun.lock",
+              "cd packages && echo x > ../bun.lock",
+              "cd packages/api && cat .env",
+              'cat "$PWD/packages/api/.env"',
+              "cat ~/priv*/a.txt",
+              "grep -c x $HOME/private/a.txt",
+              "cd packages && ls && cd ..",
+              "cd packages && git commit -m \"$(cat <<'EOF'\nfix: nothing\nEOF\n)\" || true",
+              "cat ~/shared/b.txt",
+            ],
+            { files: ["packages/api/.env", "packages/api/x.txt"] },
+          ),
+        ).toEqual({
+          told: [
+            folder,
+            folder,
+            lock,
+            lock,
+            refused('read "packages/api/.env"'),
+            refused('read "packages/api/.env"'),
+            folder,
+            folder,
+            "completed",
+            "completed",
+            "completed",
+          ],
+          files: ["notes.txt", "packages"],
+        })
+        // A rule for the folder itself, or for a file in it, speaks for what a command opens there. One that allows a
+        // folder says nothing of the others.
+        for (const [index, rules] of [{ "~/private": "deny" }, { "*": "allow", "~/private": "deny" }].entries())
+          expect(
+            yield* work(`folder-${index}`, { permission: { external_directory: rules } }, [
+              "cat ~/private/a.txt",
+              "cat ~/shared/b.txt",
+            ]),
+          ).toEqual({
+            told: [refused(`external_directory "${path.join(home, "private")}"`), "completed"],
+            files: ["notes.txt"],
+          })
+        // So does one that a wildcard leads to, however wide the rule that allows the rest.
+        expect(
+          yield* work("wildcard", { permission: { external_directory: { "*": "allow", "~/private/*": "deny" } } }, [
+            "cat ~/priv*/a.txt",
+            "cp ~/p?iv*/a.txt a.txt",
+            "cat ~/sh*/b.txt",
+            "cd ~/priv* && cat a.txt",
+            "cat < ~/priv*/a.txt",
+          ]),
+        ).toEqual({
+          told: [folder, folder, "completed", folder, folder],
+          files: ["notes.txt"],
+        })
+        expect(
+          yield* work("file", { permission: { external_directory: { "~/private/a.txt": "deny" } } }, [
+            "cat ~/private/a.txt",
+          ]),
+        ).toEqual({
+          told: [refused(`external_directory "${path.join(home, "private", "a.txt")}"`)],
+          files: ["notes.txt"],
+        })
+        expect(
+          yield* work("allowed", { permission: { external_directory: { "~/shared/*": "allow" } } }, [
+            "cat ~/private/a.txt",
+          ]),
+        ).toEqual({ told: ["completed"], files: ["notes.txt"] })
+
+        // What acts on a cloud account is asked about every time, whatever the rules say.
+        const cloud = (action: string) => asks(action, "Vector asks")
+        expect(yield* work("cloud", { permission: { bash: "allow" } }, ["vercel --prod", "supabase db push"])).toEqual({
+          told: [
+            cloud('vector_cloud_publish "vercel/workspace/production/shell deploy"'),
+            cloud('vector_cloud_database "supabase/workspace/linked Supabase project/shell db push"'),
+          ],
+          files: ["notes.txt"],
+        })
+        expect(
+          yield* work("cloud-denied", { permission: { vector_cloud_publish: "deny" } }, ["vercel --prod"]),
+        ).toEqual({
+          told: [refused('vector_cloud_publish "vercel/workspace/production/shell deploy"')],
+          files: ["notes.txt"],
+        })
+
+        // So is what drops the mark an agent's commands carry.
+        expect(yield* work("marker", { permission: { "*": "allow" } }, ["env -i ls > made.txt"])).toEqual({
+          told: [asks('agent_marker "env -i ls > made.txt"', "Vector asks")],
+          files: ["notes.txt"],
+        })
+
+        // A rule for a file means its name in any case, and no line that only speaks of such a file.
+        expect(
+          yield* work("speaks", { permission: { read: { "*.env": "deny" } } }, [
+            "cat .ENV",
+            "grep -rn process.env . | head",
+            "echo $((1+2))",
+            "git commit -m \"$(cat <<'EOF'\nfix(core): one (or two), {a, b}\nEOF\n)\" || true",
+            "grep KEY .env",
+            `sh -c "cat '.env'"`,
+            "sh -c 'grep -rn process.env . | head'",
+          ]),
+        ).toEqual({
+          told: [
+            refused('read ".ENV"'),
+            "completed",
+            "completed",
+            "completed",
+            refused('read ".env"'),
+            refused('read ".env"'),
+            "completed",
+          ],
+          files: ["notes.txt"],
+        })
 
         // Without rules of the person's own nothing is refused, whatever the line.
         expect(yield* work("none", {}, [`${unread}; cat ~/private/a.txt > listed.txt`])).toEqual({
@@ -156,8 +292,8 @@ describe.skipIf(process.platform === "win32")("vector serve started by the deskt
           'for f in *.txt; do [ -f "$f" ] && head -1 "$f"; done',
           "cat ~/shared/b.txt 2>/dev/null",
         ]
-        expect(yield* work("plan", {}, [...reading, "echo x > made.txt"], "plan")).toEqual({
-          told: [...reading.map(() => "completed"), refused("changing this file: made.txt")],
+        expect(yield* work("plan", {}, [...reading, "echo x > made.txt"], { agent: "plan" })).toEqual({
+          told: [...reading.map(() => "completed"), refused('edit "made.txt"')],
           files: ["notes.txt"],
         })
 
@@ -168,7 +304,7 @@ describe.skipIf(process.platform === "win32")("vector serve started by the deskt
             'test -n "$BASH_VERSION" && touch "$(basename ran)"',
             "echo x > y",
           ]),
-        ).toEqual({ told: ["completed", ASKS], files: ["notes.txt", "ran"] })
+        ).toEqual({ told: ["completed", asks('edit "y"')], files: ["notes.txt", "ran"] })
 
         // One that is not installed is passed over for the computer's own.
         expect(

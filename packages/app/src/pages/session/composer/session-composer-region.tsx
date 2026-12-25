@@ -44,7 +44,12 @@ import {
   SignatureTodoDock,
   SignatureToolAsk,
 } from "@/signature/composer/docks-session"
-import { SignatureAgentNotice, useChatAgent } from "@/signature/composer/agent-notice"
+import {
+  SignatureAgentClosed,
+  SignatureAgentNotice,
+  useChatAgent,
+  writtenByAgent,
+} from "@/signature/composer/agent-notice"
 import { askedSite } from "@/signature/composer/asked-site"
 import { useSignature } from "@/signature/flag"
 import { useShellBridge } from "@/signature/frame/shell-bridge"
@@ -73,6 +78,9 @@ export function SessionComposerRegion(props: {
   // A chat in one of Vector's own workspaces is an agent's, and its line comes with the desktop's records. The box must
   // not stand there first: what is typed in it would go with it.
   const unread = () => signature() && !bridge.recordsRead() && isManagedAgentWorkspacePath(sdk().directory)
+  // An agent that has run again works in another chat. This one takes no message any more.
+  const closed = () =>
+    signature() && bridge.recordsRead() && !agent() && writtenByAgent(sync().session.get(controller.sessionID() ?? ""))
   // A research_plan question is the plan card: the plan as Vector would run it is on its running part.
   const plan = (request: QuestionRequest) => {
     const part = planPart(sync().data.part?.[request.tool?.messageID ?? ""], request.tool)
@@ -106,19 +114,33 @@ export function SessionComposerRegion(props: {
   // The turn went to Deep research. Its researchers have rows of their own in the chat, so the line does not count them.
   const researching = () =>
     signature() && stickyMode(sync().data.message[controller.sessionID() ?? ""] ?? []) === "research"
+  const running = () => {
+    const last = sync().data.message[controller.sessionID() ?? ""]?.findLast((message) => message.role === "assistant")
+    if (!last || last.role !== "assistant" || typeof last.time.completed === "number") return
+    const parts = sync().data.part[last.id] ?? []
+    return { parts, call: runningTool(parts) }
+  }
+  // The page Vector is on was made private: what it does there stands still.
+  const onPrivate = () => {
+    const call = signature() && browserControl(session.sessionKey()).held && running()?.call
+    return !!call && isBrowserTool(call)
+  }
   // The tool the turn runs now, in the words of its own row ("Editing ai-review.ts"). The template reads "$" in a value
   // as a replacement pattern, so a command's own is doubled.
   const tool = () => {
-    const messages = sync().data.message[controller.sessionID() ?? ""] ?? []
-    const last = messages.findLast((message) => message.role === "assistant")
-    if (!last || last.role !== "assistant" || typeof last.time.completed === "number") return
-    const running = runningTool(sync().data.part[last.id] ?? [])
+    if (onPrivate()) return language.t("vxs.browser.card.private")
+    const now = running()
+    if (!now) return
     const call =
-      running?.state.status === "running" && isBrowserTool(running)
-        ? rowCall(messages, (message) => sync().data.part[message] ?? [], running.state.input)
+      now.call?.state.status === "running" && isBrowserTool(now.call)
+        ? rowCall(
+            sync().data.message[controller.sessionID() ?? ""] ?? [],
+            (message) => sync().data.part[message] ?? [],
+            now.call.state.input,
+          )
         : undefined
     if (call?.verb) return [language.t(call.verb), plain(call.target)].filter(Boolean).join(" ")
-    const words = runningToolWords(sync().data.part[last.id] ?? [])
+    const words = runningToolWords(now.parts)
     return words && language.t(words.key, { target: words.target.replaceAll("$", "$$$$") })
   }
   // The person has the browser's page: the run was stopped for them and goes on with "Give back".
@@ -143,8 +165,11 @@ export function SessionComposerRegion(props: {
         : (planLine() ?? step() ?? running ?? language.t("ui.sessionTurn.status.thinking"))
       : undefined)
   const tasks = () => (researching() ? 0 : runningTasks())
+  // Signature keeps the box under a permission ask and under a question, a research plan's too, as the boards draw them.
+  const boxed = () => signature() && (!!controller.state.permissionRequest() || !!controller.state.questionRequest())
+  // An open ask goes first: the offer to watch stands back until it is answered.
   const watch = () => {
-    const offer = watchOffer()
+    const offer = boxed() ? undefined : watchOffer()
     return offer?.page === controller.sessionID() ? offer : undefined
   }
   const status = () => (
@@ -193,8 +218,6 @@ export function SessionComposerRegion(props: {
     [language.t("vxs.composer.question.title"), controller.state.questionRequest()?.questions[0]?.question]
       .filter(Boolean)
       .join(": ")
-  // Signature keeps the box under a permission ask and under a question, a research plan's too, as the boards draw them.
-  const boxed = () => signature() && (!!controller.state.permissionRequest() || !!controller.state.questionRequest())
   const planned = () => {
     const request = controller.state.questionRequest()
     return !!request && !!plan(request)
@@ -256,7 +279,7 @@ export function SessionComposerRegion(props: {
             when={paused()}
             fallback={
               <Show when={controller.working() && !planned() && !browserAsk()}>
-                <SignatureWorkLine>
+                <SignatureWorkLine paused={onPrivate()}>
                   {status()}
                   <Show when={watch()} keyed>
                     {(offer) => <SignatureWatch offer={offer} onOver={() => setWatchOffer(undefined)} />}
@@ -490,7 +513,16 @@ export function SessionComposerRegion(props: {
                   <Show
                     when={signature() && agent()}
                     fallback={
-                      <Show when={(controller.state.promptAllowed() || boxed()) && !unread()}>{props.promptInput}</Show>
+                      <Show
+                        when={closed()}
+                        fallback={
+                          <Show when={(controller.state.promptAllowed() || boxed()) && !unread()}>
+                            {props.promptInput}
+                          </Show>
+                        }
+                      >
+                        <SignatureAgentClosed ref={controller.setPromptRef} />
+                      </Show>
                     }
                   >
                     {(agent) => <SignatureAgentNotice ref={controller.setPromptRef} agent={agent()} />}

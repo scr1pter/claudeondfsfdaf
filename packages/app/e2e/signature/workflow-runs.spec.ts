@@ -397,10 +397,31 @@ test("Review & merge shows on hover and on focus and opens that workspace's revi
   await expect(review).toHaveCSS("opacity", "1")
   await page.mouse.move(1200, 850)
   await expect(review).toHaveCSS("opacity", "0")
-  await review.focus()
+  // As a person gets there: from the row before it.
+  await drawer.locator('[data-part="workspace-open"]').first().focus()
+  await page.keyboard.press("Tab")
+  await expect(review).toBeFocused()
   await expect(review).toHaveCSS("opacity", "1")
   await page.keyboard.press("Enter")
   await expect(drawer).toHaveCount(0)
+})
+
+// A review that closes gives the focus back by script. After the mouse that is no `:focus-visible`, and Enter still
+// presses the button.
+test("Review & merge shows also when it gets the focus back after the mouse was used", async ({ page }) => {
+  const drawer = await openRuns(page, { own: true })
+  const review = drawer.getByRole("button", { name: "Review and merge Swarm worker 2" })
+  await drawer.evaluate((element) => {
+    // The press only takes the focus, as any press with the mouse does.
+    element
+      .querySelector("button")!
+      .addEventListener("click", (event) => event.stopImmediatePropagation(), { capture: true, once: true })
+  })
+  await drawer.locator("button").first().click()
+  await page.mouse.move(1200, 850)
+  await review.focus()
+  expect(await review.evaluate((element) => element.matches(":focus-visible"))).toBe(false)
+  await expect(review).toHaveCSS("opacity", "1")
 })
 
 test("a run's worker has no review of its own", async ({ page }) => {
@@ -602,9 +623,18 @@ test("the launcher names what an agent in a new workspace goes without", async (
   await page.reload()
   await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
   await page.keyboard.press("ControlOrMeta+Shift+W")
-  await expect(page.getByRole("dialog", { name: "New isolated agent" })).toContainText(
-    "Agents in a new workspace can’t use your MCP servers yet: house. Plugins made for normal sessions don’t run in a new workspace, so what they check or refuse does not apply there.",
-  )
+  const launcher = page.getByRole("dialog", { name: "New isolated agent" })
+  const without =
+    "Plugins made for normal sessions don’t run in a new workspace, so what they check or refuse does not apply there. Agents in a new workspace can’t use your MCP servers yet: house."
+  await expect(launcher).toContainText(without)
+  // A comparison starts a Vector agent too. An installed runtime alone has its own plugins.
+  await launcher.getByRole("button", { name: "Change the installed runtime" }).click()
+  await launcher.getByRole("switch", { name: "Compare ready runtimes" }).click()
+  await expect(launcher.getByRole("button", { name: "Launch 2 comparisons" })).toBeVisible()
+  await expect(launcher).toContainText(without)
+  await launcher.getByRole("radio", { name: `${READY_AGENT.name}, Ready · your installed command line` }).click()
+  await expect(launcher.getByRole("button", { name: "Launch agent" })).toBeVisible()
+  await expect(launcher).not.toContainText("in a new workspace")
 })
 
 test("one agent alone launches with its name and instructions", async ({ page }) => {

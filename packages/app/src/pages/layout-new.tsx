@@ -60,7 +60,7 @@ import { toaster } from "@kobalte/core/toast"
 import { setV2Toast, showToast, ToastRegion } from "@/utils/toast"
 import { connectedProviders, useProviders } from "@/hooks/use-providers"
 import { agentProviders, withheldProviders } from "@/features/agents/agent-models"
-import { unusedByAgents } from "@/features/agents/agent-settings"
+import { NAMED, unusedByAgents } from "@/features/agents/agent-settings"
 import { hostedServer, lacksSize, modelReady } from "@/features/local/local-model"
 import { listedModels, useModels } from "@/context/models"
 import { ModelSelectorPopoverV2, type ModelSelectorModelState } from "@/components/dialog-select-model"
@@ -70,6 +70,7 @@ import { useDialog } from "@vectordevai/ui/context/dialog"
 import { installActivityEventBridge } from "@/services/activity-service"
 import { SDKProvider } from "@/context/sdk"
 import { useServerSync } from "@/context/server-sync"
+import { useProjectTrustBeforeLaunch, useProjectTrustMissing } from "@/components/project-trust-prompt"
 import { useServerSDK } from "@/context/server-sdk"
 import { DialogReportBug } from "@/components/dialog-report-bug"
 import { isSettingsTab } from "@/components/settings-v2/settings-registry"
@@ -289,6 +290,8 @@ export type ParallelWorkspaceRecord = {
   name: string
   /** How the last run ended when it did not finish and left changes, which make the status "needs review". */
   cutShort?: "failed" | "stopped"
+  /** Its merge was refused, which makes the status "failed" too. The agent's own work is done. */
+  mergeFailure?: "conflict" | "error"
   taskPrompt: string
   runtime: ParallelAgentRuntime
   provider: string
@@ -679,6 +682,7 @@ export default function NewLayout(props: ParentProps) {
   const planMode = usePlanMode()
   const command = useCommand()
   const dialog = useDialog()
+  const askTrust = useProjectTrustBeforeLaunch()
   const serverSync = useServerSync()
   const serverSDK = useServerSDK()
   // What this layout draws over the app today and a place or overlay file can take over (signature/frame/doors.ts).
@@ -2050,8 +2054,8 @@ export default function NewLayout(props: ParentProps) {
   ) => {
     const recordScope = scopeForParallelRecord(record)
     const folders = [recordScope.projectPath, record.openedPath, record.repositoryPath].filter(
-      (folder) => !!folder,
-    ) as string[]
+      (folder) => folder !== undefined,
+    )
     if (dashboardAlone()) {
       const repository = taskRepository()
       return !repository || folders.some((folder) => sameFolder(folder, repository))
@@ -2247,8 +2251,17 @@ export default function NewLayout(props: ParentProps) {
   const launcherUnused = () => {
     const folder = activeWorkspaceScope().sourcePath
     const sync = agentEngine().sync
-    return unusedByAgents(sync.data.config, folder ? sync.child(folder, { bootstrap: false })[0].config : undefined)
+    return {
+      ...unusedByAgents(sync.data.config, folder ? sync.child(folder, { bootstrap: false })[0].config : undefined),
+      settings: untrusted(),
+    }
   }
+  const launchFolder = () => {
+    const folder = activeWorkspaceScope().sourcePath
+    const sdk = agentEngine().sdk
+    return folder ? { client: sdk.createClient({ directory: folder }), scope: sdk.scope } : undefined
+  }
+  const untrusted = useProjectTrustMissing(() => (surfaces.launcher.open() && launchFolder()) || undefined)
 
   const parallelRuntimeReady = () =>
     parallelRuntime() === "vector" ? parallelModelOptions().length > 0 : externalReady(parallelRuntime())
@@ -3300,6 +3313,11 @@ export default function NewLayout(props: ParentProps) {
       setParallelError(elsewhere)
       return
     }
+    const vector =
+      parallelLaunchMode() === "swarm" ||
+      (parallelCompareRuntimes() ? readyComparisonRuntimes().includes("vector") : parallelRuntime() === "vector")
+    const target = vector && launchReady() ? launchFolder() : undefined
+    if (target) await askTrust(target)
     await (parallelLaunchMode() === "swarm" ? createSwarm() : createParallelWorkspace())
   }
 
@@ -6499,28 +6517,6 @@ export default function NewLayout(props: ParentProps) {
               </Show>
               <Show
                 when={
-                  (parallelLaunchMode() === "swarm" ||
-                    (!parallelCompareRuntimes() && parallelRuntime() === "vector")) &&
-                  (launcherUnused().servers.length > 0 || launcherUnused().plugins)
-                }
-              >
-                <p class="px-1 text-[11px] leading-5 text-white/48">
-                  {[
-                    ...(launcherUnused().servers.length > 0
-                      ? [
-                          `Agents in a new workspace can’t use your MCP servers yet: ${launcherUnused().servers.join(", ")}.`,
-                        ]
-                      : []),
-                    ...(launcherUnused().plugins
-                      ? [
-                          "Plugins made for normal sessions don’t run in a new workspace, so what they check or refuse does not apply there.",
-                        ]
-                      : []),
-                  ].join(" ")}
-                </p>
-              </Show>
-              <Show
-                when={
                   parallelLaunchMode() === "agent" &&
                   !parallelCompareRuntimes() &&
                   parallelRuntime() !== "vector" &&
@@ -6605,6 +6601,40 @@ export default function NewLayout(props: ParentProps) {
                   {why()}
                 </p>
               )}
+            </Show>
+            {/* Outside the part that scrolls, beside the button it is about. */}
+            <Show
+              when={
+                (parallelLaunchMode() === "swarm" ||
+                  (parallelCompareRuntimes()
+                    ? readyComparisonRuntimes().includes("vector")
+                    : parallelRuntime() === "vector")) &&
+                (launcherUnused().servers.length > 0 || launcherUnused().plugins || launcherUnused().settings)
+              }
+            >
+              <p
+                data-vector-launcher-unused
+                class="px-6 py-2.5 text-[11px] leading-4 text-[color:var(--vx-text-muted)]"
+                title={launcherUnused().servers.join(", ")}
+              >
+                {[
+                  ...(launcherUnused().settings
+                    ? [
+                        "This repository’s own Vector settings are not trusted as they are now, so Vector agents in a new workspace work without its rules. You can trust it in Settings, under Repository trust.",
+                      ]
+                    : []),
+                  ...(launcherUnused().plugins
+                    ? [
+                        "Plugins made for normal sessions don’t run in a new workspace, so what they check or refuse does not apply there.",
+                      ]
+                    : []),
+                  ...(launcherUnused().servers.length > 0
+                    ? [
+                        `Agents in a new workspace can’t use your MCP servers yet: ${launcherUnused().servers.slice(0, NAMED).join(", ")}${launcherUnused().servers.length > NAMED ? ` and ${launcherUnused().servers.length - NAMED} more` : ""}.`,
+                      ]
+                    : []),
+                ].join(" ")}
+              </p>
             </Show>
             <footer class="vx-launcher__footer flex items-center justify-between px-6 py-4">
               <span class="text-[11px] text-white/38">

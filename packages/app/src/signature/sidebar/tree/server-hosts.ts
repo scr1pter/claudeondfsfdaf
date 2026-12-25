@@ -18,15 +18,13 @@ import { SESSION_RECENT_LIMIT } from "@/context/global-sync/types"
 import { useGlobal, type ServerCtx } from "@/context/global"
 import { useLanguage } from "@/context/language"
 import { useNotification } from "@/context/notification"
-import { PermissionPolicy } from "@vectordevai/schema/permission-policy"
-import { readable } from "@/context/permission-policy"
 import { isLoopbackServerUrl, ServerConnection, serverName, useServer } from "@/context/server"
 import { isInternalSession } from "@/utils/internal-sessions"
 import { pathKey } from "@/utils/path-key"
 import { isPassingError } from "@/utils/server-errors"
 import { sessionHref } from "@/utils/session-route"
-import { askedSite } from "../../composer/asked-site"
 import { serverFolders } from "../../data/live-items"
+import { askLine, failLine } from "./asks"
 import { hostCounts, orderProjects, rowState, type TreeSession, type ViewOptions } from "./model"
 import { shownTitle } from "../../data/session-title"
 import type { TreeGroup, TreeHost } from "./use-tree"
@@ -297,10 +295,8 @@ export function useServerHosts(input: {
       !!data.question[session.id]?.length
     const row = (session: Session, held: Held): TreeSession => {
       const ask = data.permission[session.id]?.[0]
-      const command = ask?.permission === "bash" && ask.patterns ? PermissionPolicy.asked(ask)[0] : undefined
       const unseen = marks.unseen(session.id)
       const failure = unseen.find((item) => item.type === "error")
-      const message = failure?.type === "error" ? failure.error?.data : undefined
       return {
         id: onServer(key, session.id),
         title: shownTitle(session.title, language.t("vxs.frame.newSession")),
@@ -313,20 +309,8 @@ export function useServerHosts(input: {
         deletions: session.summary?.deletions,
         files: session.summary?.files,
         working: data.session_working(session.id),
-        asks: command
-          ? language.t("vxs.tree.row.wants", { command: readable(command) })
-          : ask
-            ? askedSite(ask)
-              ? language.t("vxs.tree.row.wants.site", { host: askedSite(ask)! })
-              : language.t("vxs.tree.row.permission")
-            : data.question[session.id]?.length
-              ? language.t("vxs.tree.row.question")
-              : undefined,
-        failed: failure
-          ? message && "message" in message && typeof message.message === "string"
-            ? message.message
-            : language.t("vxs.tree.row.failed")
-          : undefined,
+        asks: askLine(language, ask, data.question[session.id]?.[0], data.part),
+        failed: failure?.type === "error" ? failLine(language, failure.error ?? {}) : undefined,
         unread: unseen.some((item) => item.type !== "error"),
         href: sessionHref(key, session.id),
       }

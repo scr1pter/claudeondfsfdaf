@@ -1165,12 +1165,13 @@ function agentName(input: Pick<CreateParallelWorkspaceInput, "nameFromTask" | "t
       .filter((record) => inProject(record, repository))
       .map((record) => record.name),
   )
-  const line = input.nameFromTask ? (input.taskPrompt.trim().split("\n")[0] ?? "") : ""
-  const words = line
-    .split(/\s+/)
-    .reduce((kept, word) => (kept && kept.length + 1 + word.length >= 40 ? kept : `${kept} ${word}`.trim()), "")
-    .slice(0, 60)
-    .replace(/[\s.,:;]+$/, "")
+  // The first line that says something: not the fence of a code block, nor a rule.
+  const line = input.nameFromTask
+    ? (input.taskPrompt.split("\n").find((item) => /[\p{L}\p{N}]/u.test(item) && !/^\s*(?:```|~~~)/.test(item)) ?? "")
+    : ""
+  const flat = line.trim().replace(/\s+/g, " ")
+  // Whole words up to 39 letters; a first word longer than that is cut.
+  const words = (flat.match(/^.{1,39}(?=\s|$)/u)?.[0] ?? [...flat].slice(0, 60).join("")).replace(/[\s.,:;]+$/, "")
   const free = (named: (count: number) => string, from: number): string =>
     taken.has(named(from)) ? free(named, from + 1) : named(from)
   if (!words) return free((count) => `Agent ${count}`, 1)
@@ -1899,7 +1900,9 @@ export async function refreshParallelWorkspace(id: string) {
     // A refresh during a live turn must not flip the record to "needs review"
     // under the running agent: the mission path already refreshed mid-run, and
     // a follow-up refreshes mid-turn too, which made the churn visible.
-    ...(current.status === "failed" || current.status === "stopped" ? { cutShort: current.status } : {}),
+    ...((current.status === "failed" && !current.mergeFailure) || current.status === "stopped"
+      ? { cutShort: current.status }
+      : {}),
     status:
       current.mergeState !== "none" || activeRuns.has(id) || queuedRuns.has(id)
         ? current.status

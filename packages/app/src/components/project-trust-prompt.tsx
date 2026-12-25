@@ -4,13 +4,24 @@ import { useDialog } from "@vectordevai/ui/context/dialog"
 import { ButtonV2 } from "@vectordevai/ui/v2/button-v2"
 import { DialogBody, DialogFooter, DialogHeader, DialogTitleGroup, DialogV2 } from "@vectordevai/ui/v2/dialog-v2"
 import { MenuV2 } from "@vectordevai/ui/v2/menu-v2"
-import { createEffect, createMemo, createResource, createSignal, onCleanup, Show, untrack } from "solid-js"
+import {
+  type Accessor,
+  createEffect,
+  createMemo,
+  createResource,
+  createSignal,
+  onCleanup,
+  Show,
+  untrack,
+} from "solid-js"
 import { useGlobal } from "@/context/global"
 import { useLanguage } from "@/context/language"
 import { useProjectTrust } from "@/context/project-trust"
+import { makeEventListener } from "@solid-primitives/event-listener"
 import {
   projectTrustHostDecides,
   projectTrustJobCheckout,
+  projectTrustMissing,
   projectTrustParent,
   projectTrustPrompt,
   projectTrustQuestion,
@@ -48,6 +59,8 @@ export function ProjectTrustPrompt() {
         .then((result) => projectTrustStatus(result.data))
         .catch(() => undefined),
   )
+  // Whoever changes the files does it in another window. A message sent asks too (pages/session.tsx).
+  makeEventListener(window, "focus", trust.recheck)
 
   createEffect(() => {
     // While a refresh runs the resource still holds the status from before an approval; deciding on it would ask
@@ -147,6 +160,50 @@ export function ProjectTrustMenuItem(props: { server: ServerConnection.Any; dire
 }
 
 /**
+ * Whether agents started now go without the repository's own settings, for the launcher: read as it opens, and again
+ * after an answer or a look at another window.
+ */
+export function useProjectTrustMissing(target: Accessor<{ client: VectorClient; scope: ServerScope } | undefined>) {
+  const trust = useProjectTrust()
+  const [status] = createResource(
+    () => {
+      const input = target()
+      return input && { client: input.client, version: trust.version() }
+    },
+    (input) =>
+      input.client.config.trust
+        .get()
+        .then((result) => projectTrustStatus(result.data))
+        .catch(() => undefined),
+  )
+  return () => projectTrustMissing(status.latest)
+}
+
+/**
+ * Before an agent starts in a copy of a repository: asks about settings of it that were not approved, or changed since,
+ * and waits for the answer, or the agent would work without them unsaid. Nothing is asked twice: after "Not now" it goes
+ * on at once.
+ */
+export function useProjectTrustBeforeLaunch() {
+  const trust = useProjectTrust()
+  const ask = useProjectTrustDialog()
+  return async (input: { client: VectorClient; scope: ServerScope }) => {
+    const status = await input.client.config.trust
+      .get()
+      .then((result) => projectTrustStatus(result.data))
+      .catch(() => undefined)
+    if (!status) return
+    const record = projectTrustRecord(status, trust.answer(input.scope, status.workspace))
+    const prompt = projectTrustPrompt(status, record)
+    if (!prompt) return
+    await new Promise<void>((resolve) => {
+      const opened = ask({ ...input, workspace: status.workspace, prompt, rememberDismissal: true, onEnd: resolve })
+      if (!opened) resolve()
+    })
+  }
+}
+
+/**
  * Opens the trust dialog for one repository, or for an agent or parallel workspace when `repository` names the
  * repository it belongs to. When `rememberDismissal` is set, closing it without trusting (Not now,
  * Escape or a click outside) is remembered so the repository never asks again; a dialog the user opened from a menu
@@ -166,8 +223,10 @@ export function useProjectTrustDialog() {
     repository?: string
     prompt: ProjectTrustPrompt
     rememberDismissal?: boolean
+    /** Once it is answered, or gone. */
+    onEnd?: () => void
   }) => {
-    if (!trust.claim(input.scope, input.workspace)) return
+    if (!trust.claim(input.scope, input.workspace)) return false
     const state = { trusted: false, released: false }
     // Runs on close and again when the dialog is disposed; only the first may release, or a later claim on the same
     // repository would be dropped.
@@ -175,6 +234,7 @@ export function useProjectTrustDialog() {
       if (state.released) return
       state.released = true
       trust.release(input.scope, input.workspace)
+      input.onEnd?.()
     }
     const approve = async () => {
       const status = await trust.approve(input.client, input.scope)
@@ -207,6 +267,7 @@ export function useProjectTrustDialog() {
         release()
       },
     )
+    return true
   }
 }
 

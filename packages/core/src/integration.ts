@@ -233,6 +233,13 @@ export interface Interface extends State.Transformable<Draft> {
   }
 }
 
+/**
+ * What a provider lists beside its key's variable: names that say where it is, or where the file of its sign-in is. The
+ * first connection is the one in use.
+ */
+export const PLACE =
+  /_(ACCOUNT|ACCOUNT_ID|BASE_URL|CREDENTIALS|ENDPOINT|GATEWAY_ID|HOST|LOCATION|PRODUCT_ID|PROJECT|PROJECT_ID|REGION|RESOURCE_NAME)$/
+
 export class Service extends Context.Service<Service, Interface>()("@vector/v2/Integration") {}
 
 const attemptLifetime = Duration.toMillis(Duration.minutes(10))
@@ -352,6 +359,7 @@ export const locationLayer = Layer.effect(
         .filter((method) => method.type === "env")
         .filter(() => providerEnvironmentAllowed(entry?.ref.id ?? ""))
         .flatMap((method) => method.names.filter((name) => process.env[name]))
+        .toSorted((a, b) => Number(PLACE.test(a)) - Number(PLACE.test(b)))
         .map((name) => ({ type: "env" as const, name }))
       return [...credentials, ...env]
     })

@@ -215,7 +215,7 @@ html[data-shell="signature"] [data-vxs-part="browser-tabs"] [data-slot="page"] >
 
 html[data-shell="signature"]
   [data-vxs-part="browser-tabs"]
-  [data-slot="page"]:is(:hover, :focus-within, [data-selected])
+  [data-slot="page"]:is(:hover, :focus-visible, :has(:focus-visible), [data-selected])
   > [data-slot="close"] {
   opacity: 1;
 }
@@ -395,6 +395,25 @@ html[data-shell="signature"] [data-vxs-part="browser-address"] [data-slot="field
   height: 29px;
 }
 
+/* Larger click targets: both rows and what stands in them grow with their 42 px controls. */
+html[data-shell="signature"][data-vector-larger-targets="true"] [data-vxs-part="browser-tabs"],
+html[data-shell="signature"][data-vector-larger-targets="true"] [data-vxs-part="browser-tabs"] [role="tablist"] {
+  height: 46px;
+}
+
+html[data-shell="signature"][data-vector-larger-targets="true"]
+  [data-vxs-part="browser-tabs"]
+  [data-slot="page"]
+  > [data-slot="close"] {
+  top: 0;
+}
+
+html[data-shell="signature"][data-vector-larger-targets="true"] [data-vxs-part="browser-tabs"] [data-slot="page"],
+html[data-shell="signature"][data-vector-larger-targets="true"] [data-vxs-part="browser-address"],
+html[data-shell="signature"][data-vector-larger-targets="true"] [data-vxs-part="browser-address"] [data-slot="field"] {
+  height: 42px;
+}
+
 /* The box draws its own ring; index.css adds a second one inside it while focus indicators are on. */
 @layer base {
   html[data-shell="signature"] [data-vxs-part="browser-address"] input:focus-visible {
@@ -463,6 +482,33 @@ html[data-shell="signature"] [data-vxs-part="browser-address"] [data-slot="share
   border: 0;
   border-radius: 5px;
   background: transparent;
+}
+
+/* "Open URL", while the field is written in (Browser-C board). */
+html[data-shell="signature"] [data-vxs-part="browser-address"] [data-slot="go"] {
+  display: none;
+  flex: none;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  color: var(--vxs-text-3);
+  background: transparent;
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-address"]:has(input:focus) [data-slot="go"] {
+  display: grid;
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-address"] [data-slot="go"] svg {
+  width: 12px;
+  height: 12px;
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-address"] [data-slot="go"]:hover {
+  background: var(--vxs-row-hover);
 }
 
 html[data-shell="signature"] [data-vxs-part="browser-address"] [data-slot="shared"]:hover:not(:disabled) {
@@ -916,11 +962,17 @@ html[data-shell="signature"] [data-vxs-part="browser-steps"] [data-slot="send"] 
   opacity: 0;
 }
 
-html[data-shell="signature"] [data-vxs-part="browser-steps"] [data-shot]:is(:hover, :focus-within) [data-slot="send"] {
+html[data-shell="signature"]
+  [data-vxs-part="browser-steps"]
+  [data-shot]:is(:hover, :focus-visible, :has(:focus-visible))
+  [data-slot="send"] {
   opacity: 1;
 }
 
-html[data-shell="signature"] [data-vxs-part="browser-steps"] [data-shot]:is(:hover, :focus-within) [data-slot="time"] {
+html[data-shell="signature"]
+  [data-vxs-part="browser-steps"]
+  [data-shot]:is(:hover, :focus-visible, :has(:focus-visible))
+  [data-slot="time"] {
   opacity: 0;
 }
 

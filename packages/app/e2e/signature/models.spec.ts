@@ -2,7 +2,7 @@
 // and by keyboard, where the focus goes, and that today's picker is what opens with the flag off. The pictures are the
 // gate's (signature-states/Models.ts); the list's rules are model-picker/sections.test.ts.
 // Run: bunx playwright test e2e/signature/models.spec.ts (CI only).
-import { expect, test, type Locator, type Page } from "@playwright/test"
+import { expect, test, type Locator, type Page, type Route } from "@playwright/test"
 import { ModelPlanStatus } from "@vectordevai/core/model-plan-status"
 import { installScenario, NOW } from "../tools/signature-scenarios/base"
 import models, { type ModelsOptions } from "../tools/signature-scenarios/model-picker"
@@ -20,6 +20,8 @@ type Seed = {
   agents?: unknown[]
   /** What is left of this month's Codium, from 0 to 1. */
   left?: number
+  /** Right before the page is opened, for routes that must win over the scenario's. */
+  before?: () => Promise<void>
 }
 
 async function open(page: Page, options: ModelsOptions = {}, seed: Seed = {}) {
@@ -43,6 +45,7 @@ async function open(page: Page, options: ModelsOptions = {}, seed: Seed = {}) {
         : { "vector.signature.fake.codium.v1": `${seed.left} ${Date.parse("2027-12-01T12:00:00.000Z")}` }),
     },
   })
+  await seed.before?.()
   await page.goto(scenario.paths[seed.route ?? "session"])
   await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
 }
@@ -368,6 +371,29 @@ for (const frames of [0, 1, 2])
     await expect(pickerOf(page)).toBeVisible()
     await expect(searchOf(pickerOf(page))).toBeFocused()
   })
+
+test("flag on: a second Enter on a model, while the picker fades out, still chooses it and opens nothing", async ({
+  page,
+}) => {
+  await open(page)
+  await page.emulateMedia({ reducedMotion: "no-preference", colorScheme: "dark" })
+  await openPicker(page)
+  // The picker stays drawn on its way out until it is let go, as on a slow computer.
+  await page.addStyleTag({ content: "[data-vxs-picker][data-closed] { animation-play-state: paused !important }" })
+  await page.keyboard.type("haiku")
+  await page.keyboard.press("Enter")
+  const leaving = page.locator("[data-vxs-picker][data-closed]")
+  await expect(leaving).toBeAttached()
+  await page.keyboard.press("Enter")
+  await page.waitForTimeout(300)
+  await expect(page.locator("[data-vxs-picker]:not([data-closed])")).toHaveCount(0)
+  await leaving.evaluate((element) => element.getAnimations().forEach((animation) => animation.finish()))
+  await expect(chipOf(page)).toContainText("Haiku")
+  await expect(pickerOf(page)).toHaveCount(0)
+  await expect(editorOf(page)).toBeFocused()
+  // Once it has gone, the chip opens it again.
+  await openPicker(page)
+})
 
 test("flag on: a double click on a section never chooses the model that comes under the pointer", async ({ page }) => {
   await open(page)
@@ -1001,7 +1027,7 @@ for (const { repository, speed } of [
   test(`flag on: beside a pane in a small window no chip lies over another (${repository ?? "vector"}, ${speed})`, async ({
     page,
   }) => {
-    await open(page, {}, { width: 1100 })
+    await open(page, {}, { width: 1100, sidebar: 383 })
     if (repository) {
       const directory = models().mock.directory
       await page.route(/\/project(?:\/current)?(?:\?|$)/, (route) => {
@@ -1081,7 +1107,7 @@ for (const { repository, speed } of [
   })
 
 test("flag on: a short model name is 72 px wide, and the chips fit their row at every width", async ({ page }) => {
-  await open(page, { account: "free" })
+  await open(page, { account: "free" }, { sidebar: 383 })
   const row = page.locator('[data-component="vxs-chip-row"]')
   const label = chipOf(page).locator('[data-slot="label"]')
   await expect.poll(() => label.evaluate((el) => el.getBoundingClientRect().width)).toBe(72)
@@ -1233,6 +1259,53 @@ test("flag on: an agent added while the picker is open leaves the picker and the
   await page.keyboard.press("Escape")
   await expect(modelButton(page)).toContainText("Claude Haiku 5.5")
   await page.locator('[data-action="prompt-agent"]').filter({ visible: true }).click()
+  await expect(page.getByRole("option", { name: "third", exact: true })).toBeVisible()
+})
+
+// On a slow computer the engine can reload while the folder is still being loaded: what was asked before that is old.
+test("flag on: an agent added while the agents were still being read is in the menu", async ({ page }) => {
+  const directory = models().mock.directory
+  const event = { directory, payload: { type: "server.instance.disposed", properties: { directory } } }
+  const asked = Promise.withResolvers<void>()
+  const told = Promise.withResolvers<void>()
+  const headers = { "access-control-allow-origin": "*" }
+  // What was read when the engine told of its reload gets the old list, a moment after that.
+  const read = async (route: Route) => {
+    asked.resolve()
+    if (reloaded.value) return route.fulfill({ headers, json: [...agents, third] })
+    await told.promise
+    await page.waitForTimeout(1000)
+    return route.fulfill({ headers, json: agents })
+  }
+  const reloaded = { value: false }
+  const third = { name: "third", mode: "primary", permission: [], options: {} }
+  await open(
+    page,
+    {},
+    {
+      agents,
+      before: async () => {
+        await page.route(/\/agent(?:\?|$)/, read)
+        await page.route(
+          /\/global\/event/,
+          async (route) => {
+            await asked.promise
+            await page.waitForTimeout(500)
+            reloaded.value = true
+            await route.fulfill({
+              contentType: "text/event-stream",
+              headers,
+              body: `retry: 200\n\ndata: ${JSON.stringify(event)}\n\n`,
+            })
+            told.resolve()
+          },
+          { times: 1 },
+        )
+      },
+    },
+  )
+  await page.locator('[data-action="prompt-agent"]').filter({ visible: true }).click()
+  await expect(page.getByRole("option", { name: "specialist", exact: true })).toBeVisible()
   await expect(page.getByRole("option", { name: "third", exact: true })).toBeVisible()
 })
 

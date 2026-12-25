@@ -37,3 +37,8 @@ export const RemoteAuthError = NamedError.create("ConfigRemoteAuthError", {
   url: Schema.String,
   remote: Schema.String,
 })
+
+/** An organization's settings could not be had from its server. The message says why, for the person. */
+export const RemoteError = NamedError.create("ConfigRemoteError", {
+  message: Schema.String,
+})

@@ -651,8 +651,16 @@ test("an agent that was stopped keeps its changes, and Run again goes on from th
   await writeFile(join(created.isolatedPath, "news.md"), "# News\n", "utf8")
   await stopParallelWorkspace(created.id)
   await until(() => read().status === "stopped")
-  // As the chat does after Stop: the record counts the files only when it is read again.
-  const first = await refreshParallelWorkspace(created.id)
+  // As the chat does after Stop: the record counts the files only when it is read again, and it is up for review once
+  // the run it stopped has ended.
+  const reads = async (): Promise<Awaited<ReturnType<typeof refreshParallelWorkspace>>> => {
+    const record = await refreshParallelWorkspace(created.id)
+    if (record.status === "needs review") return record
+    expect(record).toMatchObject({ status: "stopped", cutShort: "stopped", changedFiles: ["news.md"] })
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    return reads()
+  }
+  const first = await reads()
   expect(first).toMatchObject({ status: "needs review", cutShort: "stopped" })
   expect(first.changedFiles).toEqual(["news.md"])
 

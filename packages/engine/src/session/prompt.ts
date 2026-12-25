@@ -232,15 +232,24 @@ export class ReviewContextUnavailable extends Error {
 export type Refusal = InstanceType<typeof NamedError.Unknown>
 // A client's message ID at most this far ahead of the server's clock waits for it; one further ahead is refused.
 const MESSAGE_CLOCK_SKEW_MS = 5_000
+// The same in the units of an ID's time field.
+const MESSAGE_ID_AHEAD = BigInt(MESSAGE_CLOCK_SKEW_MS) * 0x1000n
 
 /**
  * A run takes its user message as answered once a reply sorts after it (MessageV2.latest), and every reply gets the
  * server's own ascending ID. A message stored under an ID that sorts after the server's would be answered again on
  * every step until the clock caught up, or forever. A client's ID a moment ahead waits for the clock before anything is
- * saved; any other ID that sorts after the server's is refused, with what the sender can do about it.
+ * saved; any other ID that sorts after the server's is refused, with what the sender can do about it. In a conversation
+ * from before the time field last wrapped, the server's IDs go on from its newest one (MessageID.after).
  */
-const awaitMessageClock = Effect.fn("SessionPrompt.awaitMessageClock")(function* (messageID: MessageID | undefined) {
+const awaitMessageClock = Effect.fn("SessionPrompt.awaitMessageClock")(function* (
+  sessions: Session.Interface,
+  sessionID: SessionID,
+  messageID: MessageID | undefined,
+) {
   if (!messageID || messageID <= MessageID.ascending()) return
+  const newest = yield* sessions.newestMessageID(sessionID)
+  if (newest && newest > MessageID.ascending() && timeField(messageID) <= timeField(newest) + MESSAGE_ID_AHEAD) return
   if (!/^msg_[0-9a-f]{12}/.test(messageID))
     return yield* Effect.fail(
       new NamedError.Unknown({
@@ -263,6 +272,53 @@ const awaitMessageClock = Effect.fn("SessionPrompt.awaitMessageClock")(function*
     )
   yield* Effect.sleep(ahead + 1)
 })
+const timeField = (messageID: MessageID) =>
+  /^msg_[0-9a-f]{12}/.test(messageID) ? BigInt(`0x${messageID.slice(4, 16)}`) : 0n
+
+/**
+ * Refuses a client's message whose ID sorts before a finished reply. A run would take it for answered, or Undo and Fork,
+ * which follow the IDs, would take that reply for a later one. The clock of the device is behind, or the conversation
+ * went on meanwhile, which the distance between the two tells: in a conversation from before the time field last wrapped
+ * no ID says when it was made. An ID that is stored already is a retry, which goes on as ever. A reply still being
+ * written refuses nothing: a message can be on its way as it begins, and is answered after it (MessageV2.latest).
+ */
+export const requireNewest = Effect.fn("SessionPrompt.requireNewest")(function* (
+  sessions: Session.Interface,
+  sessionID: SessionID,
+  messageID: MessageID | undefined,
+) {
+  if (!messageID) return
+  const newest = yield* sessions.newestMessageID(sessionID)
+  if (!newest || messageID > newest) return
+  const messages = yield* sessions.messages({ sessionID }).pipe(Effect.orDie)
+  if (messages.some((message) => message.info.id === messageID)) return
+  const reply = messages
+    .flatMap((message) => (message.info.role === "assistant" && message.info.time.completed ? [message.info.id] : []))
+    .toSorted()
+    .at(-1)
+  if (!reply || messageID > reply) return
+  if (Identifier.timestamp(reply) < Identifier.timestamp(messageID))
+    return yield* Effect.fail(
+      new NamedError.Unknown({
+        message:
+          "This conversation is from before August 14, 2026, and the app that sent this message is too old to go on with it, so the message was not sent. Update the app, then send again.",
+      }),
+    )
+  // One right before the reply came from an app that knew what stood before it. A clock that is behind is further off.
+  if (timeField(reply) - timeField(messageID) > MESSAGE_ID_AHEAD)
+    return yield* Effect.fail(
+      new NamedError.Unknown({
+        message:
+          "This device's clock is behind the server's, so the message would stand before the last answer and was not sent. Check the date and time on this device and on the server, then send again.",
+      }),
+    )
+  return yield* Effect.fail(
+    new NamedError.Unknown({
+      message: "The conversation went on while this message was on its way, so it was not sent. Send it again.",
+    }),
+  )
+})
+
 // The kinds of the owner's own entries that say how they work (section 6.4a): their rules, preferences, decisions,
 // lessons and terms.
 const HOW_YOU_WORK = new Set<string>([...Brain.HABIT_KINDS, "rule", "term"])
@@ -559,8 +615,9 @@ const layer = Layer.effect(
     // How often each conversation was stopped. A message still being taken in has no run yet that a Stop could end, so it
     // notes the count as it arrives and compares it once its run would begin.
     const stops = new Map<SessionID, number>()
-    // The person's messages whose prompt has not returned yet, by conversation: a Stop ends those no run has read.
-    const waiting = new Map<SessionID, Map<MessageID, SessionV1.User>>()
+    // The person's messages whose prompt has not returned yet, by conversation, with the count of stops they came at: a
+    // Stop ends those no run has read.
+    const waiting = new Map<SessionID, Map<MessageID, { info: SessionV1.User; stopsBefore: number | undefined }>>()
     const ending = KeyedMutex.makeUnsafe<SessionID>()
     const screenedJobs = new Map<
       SessionID,
@@ -697,6 +754,9 @@ const layer = Layer.effect(
               ),
         ),
       )
+    const nextMessageID = (sessionID: SessionID) =>
+      sessions.newestMessageID(sessionID).pipe(Effect.map((newest) => MessageID.after(newest)))
+
     const admit: Interface["admit"] = (sessionID) =>
       within(
         sessionID,
@@ -998,7 +1058,7 @@ const layer = Layer.effect(
             : task.model
       const taskModel = named ? yield* getModel(named.providerID, named.modelID, sessionID) : model
       const assistantMessage: SessionV1.Assistant = yield* sessions.updateMessage({
-        id: MessageID.ascending(),
+        id: yield* nextMessageID(sessionID),
         role: "assistant",
         parentID: lastUser.id,
         sessionID,
@@ -1184,7 +1244,7 @@ const layer = Layer.effect(
       if (!task.command) return
 
       const summaryUserMsg: SessionV1.User = {
-        id: MessageID.ascending(),
+        id: yield* nextMessageID(sessionID),
         sessionID,
         role: "user",
         time: { created: Date.now() },
@@ -1212,7 +1272,7 @@ const layer = Layer.effect(
     }) {
       const ctx = yield* InstanceState.context
       const message: SessionV1.Assistant = yield* sessions.updateMessage({
-        id: MessageID.ascending(),
+        id: yield* nextMessageID(input.lastUser.sessionID),
         role: "assistant",
         parentID: input.lastUser.id,
         sessionID: input.lastUser.sessionID,
@@ -1454,7 +1514,7 @@ const layer = Layer.effect(
       yield* sessions.updateMessage(message)
       if (!repair) return "done" as const
       const followup: SessionV1.User = {
-        id: MessageID.ascending(),
+        id: yield* nextMessageID(sessionID),
         sessionID,
         role: "user",
         time: { created: Date.now() },
@@ -1696,7 +1756,7 @@ const layer = Layer.effect(
       yield* sessions.updateMessage(message)
       if (!repair) return "done" as const
       const followup: SessionV1.User = {
-        id: MessageID.ascending(),
+        id: yield* nextMessageID(sessionID),
         sessionID,
         role: "user",
         time: { created: Date.now() },
@@ -1753,7 +1813,7 @@ const layer = Layer.effect(
               : undefined
             const model = picked ?? chosen
             const userMsg: SessionV1.User = {
-              id: input.messageID ?? MessageID.ascending(),
+              id: input.messageID ?? (yield* nextMessageID(input.sessionID)),
               sessionID: input.sessionID,
               time: { created: Date.now() },
               role: "user",
@@ -1773,7 +1833,7 @@ const layer = Layer.effect(
             yield* sessions.updatePart(userPart)
 
             const msg: SessionV1.Assistant = {
-              id: MessageID.ascending(),
+              id: yield* nextMessageID(input.sessionID),
               sessionID: input.sessionID,
               parentID: userMsg.id,
               mode: input.agent,
@@ -2078,7 +2138,7 @@ const layer = Layer.effect(
       const variant = input.variant ?? (ag.variant && full?.variants?.[ag.variant] ? ag.variant : undefined)
 
       const info: SessionV1.User = {
-        id: input.messageID ?? MessageID.ascending(),
+        id: input.messageID ?? (yield* nextMessageID(input.sessionID)),
         role: "user",
         sessionID: input.sessionID,
         time: { created: Date.now() },
@@ -2855,7 +2915,7 @@ const layer = Layer.effect(
       const arm = (budget: RunBudget.Info) =>
         options?.tightenBudget ? guard.tighten(input.sessionID, budget) : guard.arm(input.sessionID, budget)
       if (input.budget) yield* arm(input.budget)
-      const messageID = input.messageID ?? MessageID.ascending()
+      const messageID = input.messageID ?? (yield* nextMessageID(input.sessionID))
       const human = input.parts.some((part) => part.type !== "text" || !part.synthetic)
       // The user writing again lifts "stop including helpers": their notes may start turns again.
       if (human) yield* taskNotes.unfence(input.sessionID)
@@ -2922,7 +2982,7 @@ const layer = Layer.effect(
       sent: PromptInput,
       options?: PromptOptions,
     ) {
-      yield* awaitMessageClock(sent.messageID)
+      yield* awaitMessageClock(sessions, sent.sessionID, sent.messageID)
       const store = storeMessage(sent, options)
       // One that does something to the plan is stored before the next reads the conversation: of two windows that
       // approve one plan, one is refused. A request is held against no version of it, and what it brings along can take
@@ -2952,6 +3012,7 @@ const layer = Layer.effect(
       if (input.noReply === true) return message
       const stopped = () => human && stops.get(input.sessionID) !== stopsBefore
       let quieted = false
+      let began = false
       const answer = () =>
         executing(
           input.sessionID,
@@ -2959,6 +3020,7 @@ const layer = Layer.effect(
             input.sessionID,
             lastAssistant(input.sessionID),
             Effect.gen(function* () {
+              began = true
               // Stop while the message was still being taken in: it stays, stopped as any other, and nothing is sent.
               if (stopped()) {
                 quieted = true
@@ -2991,9 +3053,13 @@ const layer = Layer.effect(
             }),
           ),
         )
-      const replyLoop = () =>
+      const replyLoop = (): ReturnType<typeof answer> =>
         Effect.suspend(() => {
-          if (human) waiting.set(session.id, (waiting.get(session.id) ?? new Map()).set(message.info.id, message.info))
+          if (human)
+            waiting.set(
+              session.id,
+              (waiting.get(session.id) ?? new Map()).set(message.info.id, { info: message.info, stopsBefore }),
+            )
           return answer()
         }).pipe(
           // One that joined the run while the Stop was already under way came too late for the Stop to end it.
@@ -3003,6 +3069,18 @@ const layer = Layer.effect(
               const held = waiting.get(input.sessionID)
               if (held?.delete(message.info.id) && held.size === 0) waiting.delete(input.sessionID)
             }),
+          ),
+          // One sent after the Stop can meet a run that still ends what was stopped, and that run answers nothing. It
+          // then starts its own.
+          Effect.flatMap((result) =>
+            began ||
+            !human ||
+            stopped() ||
+            result.info.role !== "assistant" ||
+            !SessionV1.AbortedError.isInstance(result.info.error) ||
+            result.info.parentID >= message.info.id
+              ? Effect.succeed(result)
+              : (input.budget ? arm(input.budget) : Effect.void).pipe(Effect.andThen(replyLoop())),
           ),
         )
       const result = yield* replyLoop().pipe(
@@ -3037,7 +3115,9 @@ const layer = Layer.effect(
       )
       const answered = ownerHandoff
         ? result.info.role === "assistant" && result.info.parentID === message.info.id
-        : !joined || result.info.id > message.info.id
+        : !joined ||
+          (result.info.id > message.info.id &&
+            !(result.info.role === "assistant" && result.info.parentID < message.info.id))
       if (answered) return result
       if (
         result.info.role === "assistant" &&
@@ -3188,7 +3268,7 @@ const layer = Layer.effect(
     ): Effect.fn.Return<SessionV1.WithParts> {
       const ctx = yield* InstanceState.context
       const info = yield* sessions.updateMessage({
-        id: MessageID.ascending(),
+        id: yield* nextMessageID(user.sessionID),
         parentID: user.id,
         role: "assistant" as const,
         mode: user.agent,
@@ -3208,20 +3288,38 @@ const layer = Layer.effect(
 
     /**
      * After a Stop, ends each message that no run has read. It stays in the conversation, and without this nothing would
-     * say that it gets no answer. Every step writes its reply after what it has read, so a later reply means it was read.
+     * say that it gets no answer. A reply names the latest message its step has read, so one to this message or a later
+     * one means it was read; a compaction's summary is no reply. One that came after the Stop is left alone: it starts a
+     * run of its own, which can begin while the stopped one still closes.
      */
     const endUnread = (sessionID: SessionID) =>
       ending.withLock(sessionID)(
         Effect.gen(function* () {
-          const users = [...(waiting.get(sessionID)?.values() ?? [])]
-          waiting.delete(sessionID)
+          const held = waiting.get(sessionID)
+          const users = [...(held?.values() ?? [])].flatMap((item) =>
+            item.stopsBefore === stops.get(sessionID) ? [] : [item.info],
+          )
+          users.forEach((user) => held?.delete(user.id))
+          if (held?.size === 0) waiting.delete(sessionID)
           if (users.length === 0 || Option.isNone(yield* sessions.get(sessionID).pipe(Effect.option))) return
-          const reply = yield* sessions
-            .findMessage(sessionID, (message) => message.info.role === "assistant")
-            .pipe(Effect.orDie)
           yield* Effect.forEach(
-            users.filter((user) => Option.isNone(reply) || user.id > reply.value.info.id),
-            (user) => endUnanswered(user, new SessionV1.AbortedError({ message: "Aborted" }).toObject()),
+            users,
+            (user) =>
+              sessions
+                .findMessage(
+                  sessionID,
+                  (message) =>
+                    message.info.id === user.id ||
+                    (message.info.role === "assistant" && !message.info.summary && message.info.parentID >= user.id),
+                )
+                .pipe(
+                  Effect.orDie,
+                  Effect.flatMap((found) =>
+                    Option.isSome(found) && found.value.info.role === "assistant"
+                      ? Effect.void
+                      : endUnanswered(user, new SessionV1.AbortedError({ message: "Aborted" }).toObject()),
+                  ),
+                ),
             { discard: true },
           )
         }),
@@ -3247,7 +3345,9 @@ const layer = Layer.effect(
       // The latest user message whose agent was checked against what the person is doing.
       let followed: MessageID | undefined
       // Every message this run writes sorts after this ID, which is how the judge finds the requests the run answered.
-      const since = MessageID.ascending()
+      const newest = yield* sessions.newestMessageID(sessionID)
+      const now = MessageID.ascending()
+      const since = newest && newest > now ? newest : now
       // The user messages this run answered and the size of the request each was in, for the learner once it is over.
       const taught = new Map<MessageID, { readonly message: SessionV1.WithParts; readonly tier: TaskSize.Tier }>()
       // The judge's rounds in this run; a compaction may summarise earlier verdicts out of view.
@@ -3288,7 +3388,13 @@ const layer = Layer.effect(
         inherit = undefined
         let msgs = yield* history()
 
-        const { user: lastUser, assistant: lastAssistant, finished: lastFinished, tasks } = MessageV2.latest(msgs)
+        const {
+          user: lastUser,
+          assistant: lastAssistant,
+          finished: lastFinished,
+          answered,
+          tasks,
+        } = MessageV2.latest(msgs)
 
         if (!lastUser) throw new Error("No user message found in stream. This should never happen.")
         // A message Vector saved itself (a judge's findings, a summary's follow-up) names the agent whose work it is
@@ -3362,7 +3468,8 @@ const layer = Layer.effect(
           lastAssistant?.finish &&
           !["tool-calls"].includes(lastAssistant.finish) &&
           !hasToolCalls &&
-          lastUser.id < lastAssistant.id
+          lastUser.id < lastAssistant.id &&
+          (!answered || lastUser.id <= answered)
         ) {
           const orphan = lastAssistantMsg?.parts.find(
             (part): part is SessionV1.ToolPart => part.type === "tool" && isOrphanedInterruptedTool(part),
@@ -3804,7 +3911,7 @@ const layer = Layer.effect(
         }
 
         const msg: SessionV1.Assistant = {
-          id: MessageID.ascending(),
+          id: yield* nextMessageID(sessionID),
           parentID: lastUser.id,
           role: "assistant",
           mode: stepAgent.name,
@@ -5359,7 +5466,7 @@ const layer = Layer.effect(
     const shell: Interface["shell"] = (input) => executing(input.sessionID, shellHere(input))
     const shellHere = Effect.fn("SessionPrompt.shell")(function* (input: ShellInput) {
       // Before the command runs, which a refused message ID must not.
-      yield* awaitMessageClock(input.messageID)
+      yield* awaitMessageClock(sessions, input.sessionID, input.messageID)
       const ready = yield* Latch.make()
       return yield* state.startShell(input.sessionID, lastAssistant(input.sessionID), shellImpl(input, ready), ready)
     })
@@ -5371,7 +5478,7 @@ const layer = Layer.effect(
       input: CommandInput,
     ) {
       // Before the template's shell snippets run, which a refused message ID must not.
-      yield* awaitMessageClock(input.messageID)
+      yield* awaitMessageClock(sessions, input.sessionID, input.messageID)
       yield* Effect.logInfo("command", {
         "session.id": input.sessionID,
         command: input.command,
@@ -5406,7 +5513,7 @@ const layer = Layer.effect(
         yield* events.publish(Session.Event.Error, { sessionID: input.sessionID, error: error.toObject() })
         return yield* Effect.fail(error)
       }
-      const messageID = input.messageID ?? MessageID.ascending()
+      const messageID = input.messageID ?? (yield* nextMessageID(input.sessionID))
       const isSubtask = (agent.mode === "subagent" && cmd.subtask !== false) || cmd.subtask === true
       const userAgent = isSubtask ? (sender ?? (yield* agents.defaultInfo()).name) : agent.name
       if (!root && input.plan === true) return yield* refusePlan(input.sessionID, PLAN_IN_HELPER)

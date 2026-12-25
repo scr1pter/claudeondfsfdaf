@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process"
 import { existsSync, readFileSync, rmSync } from "node:fs"
-import { appendFile, chmod, mkdir, writeFile } from "node:fs/promises"
+import { appendFile, chmod, mkdir, utimes, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { GitState } from "@vectordevai/core/git-state"
 import { WorkspaceTrust } from "@vectordevai/core/workspace-trust/workspace-trust"
@@ -35,6 +35,12 @@ const attributes = (root: string, text: string) => writeFile(path.join(root, ".g
 const STATUS = ["status", "--porcelain"]
 // An address on this computer where nothing listens.
 const remote = (root: string, url: string) => git(root, "remote", "add", "origin", url)
+// git writes its index, and runs the hook for that, each time it looks while a file is newer than the index. It compares
+// whole seconds, so a file written just now is newer only until the next one begins.
+const stale = (root: string) => {
+  const later = new Date(Date.now() + 3_600_000)
+  return utimes(path.join(root, "g"), later, later)
+}
 const partial = (root: string) => {
   // A clone that lacks a file's content, which git fetches once it reads it.
   const from = `${root}-from`
@@ -86,8 +92,7 @@ export const KINDS: Readonly<Record<string, Kind>> = {
       await mkdir(path.dirname(hook), { recursive: true })
       await writeFile(hook, `#!/bin/sh\n${run}\n`)
       await chmod(hook, 0o755)
-      // Newer than the index says, so git writes the index again.
-      await writeFile(path.join(root, "g"), "0000\n")
+      await stale(root)
     },
     ask: STATUS,
     answers: " M f\n",
@@ -98,7 +103,7 @@ export const KINDS: Readonly<Record<string, Kind>> = {
       await writeFile(path.join(root, ".checks", "post-index-change"), `#!/bin/sh\n${run}\n`)
       await chmod(path.join(root, ".checks", "post-index-change"), 0o755)
       git(root, "config", "core.hooksPath", ".checks")
-      await writeFile(path.join(root, "g"), "0000\n")
+      await stale(root)
     },
     ask: ["status", "--porcelain", "--untracked-files=no"],
     answers: " M f\n",
@@ -197,7 +202,10 @@ export const KINDS: Readonly<Record<string, Kind>> = {
       const from = `${root}-from`
       git(path.dirname(root), "clone", "-q", "--bare", root, from)
       await writeFile(path.join(root, ".git", "objects", "info", "alternates"), `${path.join(from, "objects")}\n`)
-      git(from, "update-ref", "refs/heads/next", git(from, "commit-tree", "-m", "next", "HEAD^{tree}").trim())
+      // A clone does not take over who the person is, and a computer need not say it.
+      const author = ["-c", "user.name=Test", "-c", "user.email=test@example.com"]
+      const next = git(from, ...author, "commit-tree", "-m", "next", "HEAD^{tree}").trim()
+      git(from, "update-ref", "refs/heads/next", next)
       git(root, "config", "core.alternateRefsCommand", `${run}; true`)
       remote(root, `file://${from}`)
     },

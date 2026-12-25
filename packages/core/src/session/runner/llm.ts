@@ -289,7 +289,7 @@ const layer = Layer.effect(
         // answered with the new settings. An agent in the middle of its work stops and says so.
         Effect.catchIf(
           (error) => error._tag === "SessionRunnerModel.SettingsChangedError" && currentStep === 1 && !reopened,
-          () => Effect.fail(new OutdatedError()),
+          () => Effect.fail(new OutdatedError({ began: true })),
         ),
         // Nobody awaits a woken drain, so the session itself says why its prompt got no answer. Without this step a
         // caller that reads the session once it is idle takes the turn for a finished one.
@@ -373,7 +373,7 @@ const layer = Layer.effect(
       const publish = (event: LLMEvent, outputPaths: ReadonlyArray<string> = []) =>
         withPublication(publisher.publish(event, outputPaths))
       let overflowFailure: ProviderErrorEvent | undefined
-      const providerStream = llm.stream(request).pipe(
+      const providerStream = llm.stream(SessionRunnerModel.sent(request)).pipe(
         Stream.runForEach((event) =>
           Effect.gen(function* () {
             if (overflowFailure || publisher.hasProviderError()) return
@@ -571,7 +571,7 @@ const layer = Layer.effect(
     const run = Effect.fn("SessionRunner.run")(function* (input: {
       readonly sessionID: SessionSchema.ID
       readonly force: boolean
-      readonly reopened?: boolean
+      readonly reopened?: Pick<OutdatedError, "began">
     }) {
       const hasSteer = yield* SessionInput.hasPending(db, input.sessionID, "steer")
       const hasQueue = hasSteer ? false : yield* SessionInput.hasPending(db, input.sessionID, "queue")
@@ -585,19 +585,26 @@ const layer = Layer.effect(
       // the stopped run unless a new budget was armed. That drain often starts at once: a prompt admitted during the
       // stopped turn wakes a successor drain, and a budget armed then landed on the stopped run. A cap the owner armed
       // stays the owner's in the successor, so research's default caps do not replace it. A run that goes on in the
-      // folder opened anew for it keeps its cap the same way. Any other run starts under the user's budget.run as it is
-      // now, none included.
+      // folder opened anew for it keeps its cap the same way, and what it has used of it. Any other run starts under the
+      // user's budget.run as it is now, none included.
       const previous = owner ? yield* guard.snapshot(input.sessionID) : undefined
       if (owner)
         yield* guard.begin(
           input.sessionID,
           (yield* ownBudget()) ?? {},
-          previous?.stopped || input.reopened ? previous : undefined,
+          previous?.stopped ? previous : previous && input.reopened ? { ...previous, used: previous } : undefined,
         )
       yield* Effect.gen(function* () {
-        let promotion: SessionInput.Delivery | undefined = hasSteer ? "steer" : hasQueue ? "queue" : undefined
+        // A turn that had begun in the folder before goes on with its own message. Whatever waits is for the next one.
+        let promotion: SessionInput.Delivery | undefined = input.reopened?.began
+          ? undefined
+          : hasSteer
+            ? "steer"
+            : hasQueue
+              ? "queue"
+              : undefined
         let shouldRun = input.force || hasSteer || hasQueue
-        let reopened = input.reopened === true
+        let reopened = input.reopened !== undefined
         while (shouldRun) {
           let needsContinuation = true
           let step = 1
@@ -611,7 +618,7 @@ const layer = Layer.effect(
             // approval is gone by then. The work on the one before it went on as it began.
             const taken = step === 1 || (yield* SessionInput.hasPending(db, input.sessionID, "steer"))
             if (taken && !reopened && (yield* config.outdated?.() ?? Effect.succeed(false)))
-              return yield* new OutdatedError()
+              return yield* new OutdatedError({ began: false })
             const result = yield* runTurn(input.sessionID, promotion, step, reopened)
             reopened = false
             needsContinuation = result.needsContinuation

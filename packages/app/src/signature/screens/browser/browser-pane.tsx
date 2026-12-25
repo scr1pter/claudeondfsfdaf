@@ -19,7 +19,7 @@ import { useCommand } from "@/context/command"
 import { formatServerError } from "@/utils/server-errors"
 import { showToast } from "@/utils/toast"
 import { openDoor } from "../../frame/doors"
-import { AFTER_CLOSE, handFocus, SIDEBAR_TOGGLE } from "../../frame/hand-focus"
+import { AFTER_CLOSE, handFocus, handUsed, SIDEBAR_TOGGLE } from "../../frame/hand-focus"
 import { openSignatureOverlays } from "../../frame/overlays"
 import type { PanelContext } from "../../registry/context"
 import { useBrowserCheck } from "../../settings/pages/browser-check"
@@ -149,6 +149,7 @@ function Pane(props: { ctx: PanelContext; sessionKey: string; contextId: string;
   // The "+" a user picks Browser from is in the strip this pane hides, so its focus would fall to nothing. The menu it
   // was picked in gives the focus to its button once it is gone, in a timer of its own, so this comes after that.
   onMount(() => {
+    if (!handUsed()) return
     const timer = setInterval(() => {
       if (document.querySelector('[role="menu"]')) return
       clearInterval(timer)
@@ -1019,7 +1020,9 @@ function Address(props: { browser: BrowserController; inspect: Inspect }) {
   }
   createEffect(
     on(props.browser.blank, (blank) => {
-      if (!blank) return
+      // A browser that was open at the last start comes back by itself, before anybody pressed a thing: it is blank until
+      // the saved page is there, and must not take the keyboard from the message box.
+      if (!blank || !handUsed()) return
       const frame = requestAnimationFrame(ready)
       onCleanup(() => cancelAnimationFrame(frame))
     }),
@@ -1096,10 +1099,24 @@ function Address(props: { browser: BrowserController; inspect: Inspect }) {
           aria-pressed={!props.browser.private()}
           title={t(props.browser.private() ? "vxs.browser.private.title" : "vxs.browser.shared.title")}
           disabled={!props.browser.desktop}
+          // The focus stays in the field: leaving it takes "Open URL" away, and this button would move from under the press.
+          onMouseDown={(event) => focused() && event.preventDefault()}
           onClick={() => props.browser.share(props.browser.private())}
         >
           <span aria-hidden="true" />
           <span>{t(props.browser.private() ? "vxs.browser.private" : "vxs.browser.shared")}</span>
+        </button>
+      </Show>
+      <Show when={props.inspect.framed()}>
+        {/* Pressing it must not take the focus from the field: the typed address goes with it. */}
+        <button
+          type="submit"
+          data-slot="go"
+          aria-label={t("vxs.browser.address.open")}
+          title={`${t("vxs.browser.address.open")}  ↵`}
+          onMouseDown={(event) => event.preventDefault()}
+        >
+          <GoGlyph />
         </button>
       </Show>
     </form>

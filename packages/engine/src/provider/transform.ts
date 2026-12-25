@@ -1,4 +1,4 @@
-import type { ModelMessage, ToolResultPart } from "ai"
+import type { ModelMessage, ProviderMetadata, ToolResultPart } from "ai"
 import { mergeDeep, unique } from "remeda"
 import type { JSONSchema7 } from "@ai-sdk/provider"
 import type * as Provider from "./provider"
@@ -195,6 +195,13 @@ function sdkKey(npm: string): string | undefined {
   return undefined
 }
 
+// Where the SDKs of Anthropic's models read a thought's signature.
+const SIGNED_THOUGHTS: Readonly<Record<string, string>> = {
+  "@ai-sdk/anthropic": "anthropic",
+  "@ai-sdk/google-vertex/anthropic": "anthropic",
+  "@ai-sdk/amazon-bedrock": "bedrock",
+}
+
 // TODO: fix this stupid inefficient dogshit function
 function normalizeMessages(
   msgs: ModelMessage[],
@@ -263,9 +270,12 @@ function normalizeMessages(
     }
   })
 
-  // Anthropic rejects messages with empty content - filter out empty string messages
-  // and remove empty text/reasoning parts from array content
-  if (model.api.npm === "@ai-sdk/anthropic") {
+  // These APIs refuse a message with nothing in it, so empty texts and thoughts go, and with them a message left empty.
+  // The SDK sends no thought back that has no signature, so a message of such thoughts alone would be empty too.
+  const namespace = SIGNED_THOUGHTS[model.api.npm]
+  if (namespace) {
+    const signed = (part: { providerOptions?: ProviderMetadata }) =>
+      part.providerOptions?.[namespace]?.signature != null || part.providerOptions?.[namespace]?.redactedData != null
     msgs = msgs
       .map((msg) => {
         if (typeof msg.content === "string") {
@@ -278,43 +288,11 @@ function normalizeMessages(
             return part.text !== ""
           }
           if (part.type === "reasoning") {
-            return (
-              part.text.trim().length > 0 ||
-              part.providerOptions?.anthropic?.signature != null ||
-              part.providerOptions?.anthropic?.redactedData != null
-            )
+            return part.text.trim().length > 0 || signed(part)
           }
           return true
         })
-        if (filtered.length === 0) return undefined
-        return { ...msg, content: filtered }
-      })
-      .filter((msg): msg is ModelMessage => msg !== undefined && msg.content !== "")
-  }
-
-  // Bedrock specific transforms
-  if (model.api.npm === "@ai-sdk/amazon-bedrock") {
-    msgs = msgs
-      .map((msg) => {
-        if (typeof msg.content === "string") {
-          if (msg.content === "") return undefined
-          return msg
-        }
-        if (!Array.isArray(msg.content)) return msg
-        const filtered = msg.content.filter((part) => {
-          if (part.type === "text") {
-            return part.text !== ""
-          }
-          if (part.type === "reasoning") {
-            return (
-              part.text.trim().length > 0 ||
-              part.providerOptions?.bedrock?.signature != null ||
-              part.providerOptions?.bedrock?.redactedData != null
-            )
-          }
-          return true
-        })
-        if (filtered.length === 0) return undefined
+        if (filtered.every((part) => part.type === "reasoning" && !signed(part))) return undefined
         return { ...msg, content: filtered }
       })
       .filter((msg): msg is ModelMessage => msg !== undefined && msg.content !== "")
@@ -684,7 +662,7 @@ export function message(
   return msgs
 }
 
-export function temperature(model: Provider.Model) {
+export function temperature(model: Pick<Traits, "id">) {
   const id = model.id.toLowerCase()
   if (id.includes("north-mini-code")) return 1.0
   if (id.includes("qwen")) return 0.55
@@ -703,7 +681,7 @@ export function temperature(model: Provider.Model) {
   return undefined
 }
 
-export function topP(model: Provider.Model) {
+export function topP(model: Pick<Traits, "id">) {
   const id = model.id.toLowerCase()
   if (id.includes("qwen")) return 1
   if (["minimax-m2", "gemini", "kimi-k2.5", "kimi-k2p5", "kimi-k2-5"].some((s) => id.includes(s))) {
@@ -712,7 +690,7 @@ export function topP(model: Provider.Model) {
   return undefined
 }
 
-export function topK(model: Provider.Model) {
+export function topK(model: Pick<Traits, "id">) {
   const id = model.id.toLowerCase()
   if (id.includes("minimax-m2")) {
     if (["m2.", "m25", "m21"].some((s) => id.includes(s))) return 40
@@ -867,7 +845,7 @@ function wrapInSapModelParams(variants: Record<string, Record<string, any>>): Re
   return Object.fromEntries(Object.entries(variants).map(([k, v]) => [k, { modelParams: v }]))
 }
 
-function googleThinkingVariants(model: Pick<Leveled, "api">): Record<string, Record<string, any>> {
+function googleThinkingVariants(model: Pick<Traits, "api">): Record<string, Record<string, any>> {
   const id = model.api.id.toLowerCase()
   if (id.includes("2.5")) {
     return {
@@ -885,8 +863,8 @@ function googleThinkingVariants(model: Pick<Leveled, "api">): Record<string, Rec
   )
 }
 
-/** What decides a model's effort levels. */
-type Leveled = {
+/** What decides a model's effort levels and what a request to it says by default. */
+type Traits = {
   readonly id: string
   readonly providerID: string
   readonly api: Pick<Provider.Model["api"], "id" | "npm">
@@ -895,7 +873,7 @@ type Leveled = {
   readonly limit: Pick<Provider.Model["limit"], "output">
 }
 
-export function variants(model: Leveled): Record<string, Record<string, any>> {
+export function variants(model: Traits): Record<string, Record<string, any>> {
   if (!model.capabilities.reasoning) return {}
 
   const id = model.id.toLowerCase()
@@ -1304,7 +1282,7 @@ export function variants(model: Leveled): Record<string, Record<string, any>> {
 }
 
 export function options(input: {
-  model: Provider.Model
+  model: Traits
   sessionID: string
   providerOptions?: Record<string, any>
 }): Record<string, any> {

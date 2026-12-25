@@ -141,13 +141,46 @@ const launched = (page: Page) =>
       .filter((call) => call.method === "workspace.create")
       .map((call) => (call.input as { parentSessionId?: string }).parentSessionId),
   )
-const launch = async (page: Page, on: boolean) => {
+const launching = async (page: Page, on: boolean) => {
   // In the new design by its keys, which stay with the session or draft on screen: a host's "+" starts on that host.
   if (on) await page.keyboard.press("ControlOrMeta+Shift+W")
   const launcher = on ? page.getByRole("dialog", { name: "New isolated agent" }) : await openLauncher(page)
   await instructAgent(launcher, "Fix the footer links")
+  return launcher
+}
+const launch = async (page: Page, on: boolean) => {
+  const launcher = await launching(page, on)
   await launcher.getByRole("button", { name: /^Launch/ }).click()
   return launcher
+}
+/** The person comes back to the window. */
+const look = (page: Page) => page.evaluate(() => window.dispatchEvent(new Event("focus")))
+/** The repository's settings are trusted, until `change` puts others there. */
+const trusted = async (page: Page) => {
+  const state = { reads: 0, approvals: 0, trusted: true, change: () => void (state.trusted = false) }
+  await page.route(
+    (url) => url.pathname === "/config/trust",
+    (route) => {
+      if (route.request().method() === "POST") {
+        state.approvals++
+        state.trusted = true
+      }
+      state.reads++
+      return route.fulfill({
+        json: {
+          workspace: directory,
+          settings: true,
+          ignored: !state.trusted,
+          trusted: state.trusted,
+          changed: !state.trusted,
+        },
+        headers: { "access-control-allow-origin": "*" },
+      })
+    },
+  )
+  await look(page)
+  await expect.poll(() => state.reads).toBeGreaterThan(0)
+  return state
 }
 
 for (const on of [true, false]) {
@@ -314,6 +347,58 @@ for (const on of [true, false]) {
     expect(made).toEqual([])
     // Its session is on this computer, where the stand-in made it.
     await expect(page).toHaveURL(new RegExp(`/server/${base64Encode(servers.here)}/session/ses_swarm2`))
+  })
+
+  test(`${design}, settings of the repository that changed since they were trusted are asked about before an agent starts`, async ({
+    page,
+  }) => {
+    await open(page, { selected: "here", at: "here", on, session: true })
+    const repository = await trusted(page)
+    const question = page.getByRole("dialog", { name: "Trust this repository's new settings?" })
+    const line = "work without its rules"
+
+    // Changed while the launcher stands open: Launch asks first, and the agent starts with what was answered.
+    const launcher = await launching(page, on)
+    await expect(launcher.getByLabel("Agent instructions")).toHaveValue("Fix the footer links")
+    await expect(launcher).not.toContainText(line)
+    repository.change()
+    await launcher.getByRole("button", { name: /^Launch/ }).click()
+    await expect(question).toBeVisible()
+    expect(await launched(page)).toEqual([])
+    await question.getByRole("button", { name: "Trust this repository" }).click()
+    await expect.poll(() => launched(page)).toEqual(["ses_open"])
+    expect(repository.approvals).toBe(1)
+  })
+
+  test(`${design}, the launcher says that agents go without a repository's settings nobody trusted, and starts them`, async ({
+    page,
+  }) => {
+    await open(page, { selected: "here", at: "here", on, session: true })
+    const repository = await trusted(page)
+    repository.change()
+    // Back from the window where they were changed, the open session asks.
+    await look(page)
+    const question = page.getByRole("dialog", { name: "Trust this repository's new settings?" })
+    await question.getByRole("button", { name: "Not now" }).click()
+    await expect(question).toHaveCount(0)
+
+    const launcher = await launching(page, on)
+    await expect(launcher).toContainText("work without its rules")
+    await launcher.getByRole("button", { name: /^Launch/ }).click()
+    await expect.poll(() => launched(page)).toEqual(["ses_open"])
+    expect(repository.approvals).toBe(0)
+  })
+
+  test(`${design}, a message sent asks about settings of the repository that changed since they were trusted`, async ({
+    page,
+  }) => {
+    await open(page, { selected: "here", at: "here", on, session: true })
+    const repository = await trusted(page)
+    repository.change()
+    await box(page).click()
+    await page.keyboard.type(words)
+    await page.keyboard.press("Enter")
+    await expect(page.getByRole("dialog", { name: "Trust this repository's new settings?" })).toBeVisible()
   })
 }
 

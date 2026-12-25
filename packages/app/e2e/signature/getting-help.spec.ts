@@ -350,6 +350,32 @@ test.describe("Getting started", () => {
     expect(await flags(page)).not.toHaveProperty("tour-signature")
   })
 
+  test("Help has the focus again whatever was opened from its menu, and however it is left", async ({ page }) => {
+    await open(page)
+    const click = (surface: Locator, name: string) => surface.getByRole("button", { name, exact: true }).first().click()
+    const escape = () => page.keyboard.press("Escape")
+    const done = async () => {
+      for (const name of ["Start", "Next", "Next", "Next", "Done"])
+        await click(page.getByRole("dialog", { name: /tour/i }), name)
+    }
+    for (const [row, surface, leave] of [
+      ["Take the tour", tour(page), escape],
+      ["Take the tour", tour(page), () => click(tour(page), "Skip")],
+      ["Take the tour", tour(page), done],
+      ["Send feedback", feedback(page), escape],
+      ["Send feedback", feedback(page), () => click(feedback(page), "Cancel")],
+      ["Docs", help(page), escape],
+      ["Docs", help(page), () => click(help(page), "Close help")],
+    ] as const) {
+      await fromHelp(page, row)
+      await expect.poll(() => inside(surface), row).toBe(true)
+      await leave()
+      await expect(page.locator('[role="dialog"], [role="alertdialog"]'), row).toHaveCount(0)
+      await expect(help(page), row).toHaveCount(0)
+      await expect(helpButton(page), row).toBeFocused()
+    }
+  })
+
   test("a step that finishes hands its focus to the next one, and the last to the dialog", async ({ page }) => {
     await open(page, {
       flags: { tour: true },
@@ -569,7 +595,7 @@ test.describe("a question that comes by itself", () => {
     })
     await starting(page).getByRole("button", { name: "Set up" }).click()
     await expect(starting(page)).toHaveCount(0)
-    const next = page.getByRole("dialog")
+    const next = page.getByRole("dialog", { name: "Set up Vector Local" })
     await expect(next).toBeVisible()
     await wait(page)
     await expect(next).toBeVisible()

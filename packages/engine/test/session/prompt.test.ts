@@ -1,5 +1,6 @@
 import { ConfigV1 } from "@vectordevai/core/v1/config/config"
 import { SessionV1 } from "@vectordevai/core/v1/session"
+import { Identifier } from "@/id/id"
 import { Database } from "@vectordevai/core/database/database"
 import { EventTable } from "@vectordevai/core/event/sql"
 import { SessionEvent } from "@vectordevai/schema/session-event"
@@ -3025,6 +3026,86 @@ finishingSnapshots.instance(
   30_000,
 )
 
+finishingSnapshots.instance(
+  "a message sent right after a stop is answered by its own run, not ended with the one that still closes",
+  () =>
+    Effect.gen(function* () {
+      Object.assign(closingSnapshot, { entered: defer<void>(), release: defer<void>(), tracks: 0 })
+      const { llm } = yield* useServerConfig(providerCfg)
+      const prompt = yield* SessionPrompt.Service
+      const sessions = yield* Session.Service
+      const chat = yield* sessions.create({ title: "Pinned" })
+      yield* llm.text("done")
+      yield* llm.text("answered")
+      const run = yield* prompt
+        .prompt({ sessionID: chat.id, agent: "build", model: ref, parts: [{ type: "text", text: "hello" }] })
+        .pipe(Effect.forkChild)
+      yield* Effect.promise(() => closingSnapshot.entered.promise)
+      const stopping = yield* prompt.cancel(chat.id).pipe(Effect.forkChild)
+      yield* Effect.sleep("20 millis")
+      const next = yield* joinRun(chat.id, "and now this")
+      expect(stopping.pollUnsafe()).toBeUndefined()
+      closingSnapshot.release.resolve()
+      yield* Fiber.join(stopping)
+      yield* Fiber.await(run)
+      yield* Fiber.join(next)
+      const stored = yield* sessions.messages({ sessionID: chat.id })
+      const asked = stored.filter((message) => message.info.role === "user").at(-1)
+      expect(asked?.parts).toMatchObject([{ type: "text", text: "and now this" }])
+      const replies = stored.filter(
+        (message) => message.info.role === "assistant" && message.info.parentID === asked?.info.id,
+      )
+      expect(replies).toHaveLength(1)
+      expect(replies[0]?.info).not.toHaveProperty("error")
+      expect(replies[0]?.parts).toContainEqual(expect.objectContaining({ type: "text", text: "answered" }))
+    }).pipe(Effect.ensuring(Effect.sync(() => closingSnapshot.release.resolve()))),
+  30_000,
+)
+
+// Over a slow connection its ID can be older than the reply that ends the stopped run.
+for (const slow of [false, true])
+  it.instance(
+    `a message sent after a stop is answered, also when it meets the run that ends what was stopped${slow ? ", which began while it was on its way" : ""}`,
+    () =>
+      Effect.gen(function* () {
+        const { llm } = yield* useServerConfig(providerCfg)
+        const prompt = yield* SessionPrompt.Service
+        const sessions = yield* Session.Service
+        const chat = yield* sessions.create({ title: "Pinned" })
+        const send = (text: string, messageID?: MessageID) =>
+          prompt
+            .prompt({ sessionID: chat.id, agent: "build", model: ref, parts: [{ type: "text", text }], messageID })
+            .pipe(Effect.forkChild)
+        yield* llm.hang
+        yield* llm.text("answered")
+        const running = yield* send("count")
+        yield* llm.wait(1)
+        const joined = yield* joinRun(chat.id, "and this")
+        const ids = slow ? [MessageID.ascending(), MessageID.ascending()] : []
+        const first = yield* prompt.cancel(chat.id).pipe(Effect.forkChild)
+        // The second stop comes while this one is still taken in.
+        const stopped = yield* send("no, that", ids[0])
+        const second = yield* prompt.cancel(chat.id).pipe(Effect.forkChild)
+        const last = yield* send("and now this", ids[1])
+        yield* Effect.all([first, second].map(Fiber.await))
+        yield* Effect.all([running, joined, stopped, last].map(Fiber.await))
+        const stored = yield* sessions.messages({ sessionID: chat.id })
+        const replies = (text: string) => {
+          const sent = stored.find((message) =>
+            message.parts.some((part) => part.type === "text" && part.text === text),
+          )
+          return stored.filter(
+            (message) => message.info.role === "assistant" && message.info.parentID === sent?.info.id,
+          )
+        }
+        expect(replies("no, that")).toMatchObject([{ info: { error: { name: "MessageAbortedError" } } }])
+        expect(replies("and now this")).toHaveLength(1)
+        expect(replies("and now this")[0]?.parts).toContainEqual(
+          expect.objectContaining({ type: "text", text: "answered" }),
+        )
+      }),
+  )
+
 it.instance("cancel interrupts loop and resolves with an assistant message", () =>
   Effect.gen(function* () {
     const { llm } = yield* useServerConfig(providerCfg)
@@ -3161,6 +3242,261 @@ it.instance("a stop ends each message its run had not read yet, so none is left 
   }),
 )
 
+it.instance("a stop during a compaction also ends a message that was sent just before it", () =>
+  Effect.gen(function* () {
+    const { llm } = yield* useServerConfig(providerCfg)
+    const prompt = yield* SessionPrompt.Service
+    const sessions = yield* Session.Service
+    const compaction = yield* SessionCompaction.Service
+    const chat = yield* sessions.create({ title: "Pinned" })
+    let go = () => {}
+    yield* llm.push(
+      raw({
+        head: [{ choices: [{ delta: { content: "one, two" } }] }],
+        wait: new Promise<void>((resolve) => (go = resolve)),
+        tail: [{ choices: [{ delta: {}, finish_reason: "stop" }] }],
+      }),
+    )
+    yield* llm.hang
+    const running = yield* prompt
+      .prompt({ sessionID: chat.id, agent: "build", model: ref, parts: [{ type: "text", text: "count" }] })
+      .pipe(Effect.forkChild)
+    yield* llm.wait(1)
+    const joined = yield* joinRun(chat.id, "and this")
+    yield* compaction.create({ sessionID: chat.id, agent: "build", model: ref, auto: false })
+    go()
+    // The summary is being written: it is stored behind the message, and answers nothing.
+    yield* llm.wait(2)
+    yield* prompt.cancel(chat.id)
+    yield* Effect.all([Fiber.await(running), Fiber.await(joined)])
+    const stored = yield* sessions.messages({ sessionID: chat.id })
+    const sent = stored.find((message) =>
+      message.parts.some((part) => part.type === "text" && part.text === "and this"),
+    )!.info.id
+    expect(stored.some((message) => message.info.role === "assistant" && message.info.summary)).toBe(true)
+    expect(
+      stored.filter((message) => message.info.role === "assistant" && message.info.parentID === sent),
+    ).toMatchObject([{ info: { error: { name: "MessageAbortedError" } } }])
+  }),
+)
+
+// Message IDs hold 36 bits of the time and started over on 2026-08-14, so every new one sorts before those of a
+// conversation from before that day.
+const julyConversation = Effect.fn("PromptTest.julyConversation")(function* (parts = Date.now()) {
+  const sessions = yield* Session.Service
+  const chat = yield* sessions.create({ title: "Pinned" })
+  const july = Date.UTC(2026, 6, 20)
+  const user = yield* sessions.updateMessage({
+    id: MessageID.make(Identifier.create("msg", "ascending", july)),
+    role: "user",
+    sessionID: chat.id,
+    agent: "build",
+    model: ref,
+    time: { created: july },
+  })
+  yield* sessions.updatePart({
+    id: PartID.make(Identifier.create("prt", "ascending", parts)),
+    messageID: user.id,
+    sessionID: chat.id,
+    type: "text",
+    text: "first",
+  })
+  const reply = yield* sessions.updateMessage({
+    id: MessageID.make(Identifier.create("msg", "ascending", july + 1)),
+    role: "assistant",
+    parentID: user.id,
+    sessionID: chat.id,
+    mode: "build",
+    agent: "build",
+    path: { cwd: "/", root: "/" },
+    cost: 0,
+    tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+    modelID: ref.modelID,
+    providerID: ref.providerID,
+    time: { created: july + 1, completed: july + 2 },
+    finish: "stop",
+  })
+  yield* sessions.updatePart({
+    id: PartID.make(Identifier.create("prt", "ascending", parts)),
+    messageID: reply.id,
+    sessionID: chat.id,
+    type: "text",
+    text: "one",
+  })
+  return { chat, user, reply }
+})
+
+it.instance("a conversation from before message IDs started over is answered, message after message", () =>
+  Effect.gen(function* () {
+    const { llm } = yield* useServerConfig(providerCfg)
+    const prompt = yield* SessionPrompt.Service
+    const sessions = yield* Session.Service
+    const { chat, user, reply } = yield* julyConversation()
+    expect(MessageID.ascending() < user.id).toBe(true)
+    const send = (text: string, messageID?: MessageID) =>
+      prompt
+        .prompt({ sessionID: chat.id, agent: "build", model: ref, parts: [{ type: "text", text }], messageID })
+        .pipe(Effect.map((result) => result.parts.flatMap((part) => (part.type === "text" ? [part.text] : []))))
+
+    yield* llm.text("two")
+    expect(yield* send("second")).toEqual(["two"])
+    // As a client names it: right after the newest one it knows.
+    yield* llm.text("three")
+    expect(yield* send("third", MessageID.after(yield* sessions.newestMessageID(chat.id)))).toEqual(["three"])
+
+    // An app that takes its IDs from the clock can never come after them. It is told so, and nothing is stored.
+    const refused = yield* SessionPrompt.requireNewest(sessions, chat.id, MessageID.ascending()).pipe(Effect.flip)
+    expect(refused.data.message).toContain("This conversation is from before August 14, 2026")
+    yield* SessionPrompt.requireNewest(sessions, chat.id, user.id)
+    // One that follows a message the conversation has gone past meanwhile was only overtaken.
+    const overtaken = yield* SessionPrompt.requireNewest(sessions, chat.id, MessageID.after(reply.id)).pipe(Effect.flip)
+    expect(overtaken.data.message).toContain("The conversation went on while this message was on its way")
+
+    const stored = yield* sessions.messages({ sessionID: chat.id })
+    expect(stored.map((message) => message.info.role)).toEqual([
+      "user",
+      "assistant",
+      "user",
+      "assistant",
+      "user",
+      "assistant",
+    ])
+    expect(stored.map((message) => message.info.id).toSorted()).toEqual(stored.map((message) => message.info.id))
+    expect(JSON.stringify((yield* llm.inputs).at(-1))).toMatch(/first.*one.*second.*two.*third/)
+  }),
+)
+
+it.instance("Undo and Fork in a conversation from before message IDs started over take what was said last", () =>
+  Effect.gen(function* () {
+    const { llm } = yield* useServerConfig(providerCfg)
+    const prompt = yield* SessionPrompt.Service
+    const sessions = yield* Session.Service
+    const revert = yield* SessionRevert.Service
+    const { chat } = yield* julyConversation()
+    const texts = (messages: SessionV1.WithParts[]) =>
+      messages.flatMap((message) => message.parts.flatMap((part) => (part.type === "text" ? [part.text] : [])))
+    const send = (text: string) =>
+      prompt.prompt({ sessionID: chat.id, agent: "build", model: ref, parts: [{ type: "text", text }] })
+    yield* llm.text("two")
+    yield* send("second")
+    yield* llm.text("three")
+    yield* send("third")
+    const stored = yield* sessions.messages({ sessionID: chat.id })
+    expect(texts(stored)).toEqual(["first", "one", "second", "two", "third", "three"])
+
+    const third = stored[4]!.info.id
+    const fork = yield* sessions.fork({ sessionID: chat.id, messageID: third })
+    expect(texts(yield* sessions.messages({ sessionID: fork.id }))).toEqual(["first", "one", "second", "two"])
+
+    // The next message completes the undo: what was undone goes for good, and only that.
+    yield* revert.revert({ sessionID: chat.id, messageID: third })
+    yield* llm.text("four")
+    yield* send("fourth")
+    expect(texts(yield* sessions.messages({ sessionID: chat.id }))).toEqual([
+      "first",
+      "one",
+      "second",
+      "two",
+      "fourth",
+      "four",
+    ])
+    expect(JSON.stringify((yield* llm.inputs).at(-1))).not.toContain("third")
+  }),
+)
+
+it.instance("what is added to a message from before IDs started over stands behind what it had", () =>
+  Effect.gen(function* () {
+    const sessions = yield* Session.Service
+    const { chat, reply } = yield* julyConversation(Date.UTC(2026, 6, 20))
+    yield* sessions.updatePart({
+      id: PartID.ascending(),
+      messageID: reply.id,
+      sessionID: chat.id,
+      type: "text",
+      text: "and more",
+    })
+    const texts = (parts: readonly SessionV1.Part[]) =>
+      parts.flatMap((part) => (part.type === "text" ? [part.text] : []))
+    expect(texts((yield* sessions.messages({ sessionID: chat.id }))[1]!.parts)).toEqual(["one", "and more"])
+    expect(texts(yield* MessageV2.parts(reply.id))).toEqual(["one", "and more"])
+  }),
+)
+
+// Messages sent between that day and the repair were stored under IDs that sort before July's, and never answered.
+it.instance("a conversation with messages that were lost after message IDs started over goes on", () =>
+  Effect.gen(function* () {
+    const { llm } = yield* useServerConfig(providerCfg)
+    const prompt = yield* SessionPrompt.Service
+    const sessions = yield* Session.Service
+    const revert = yield* SessionRevert.Service
+    const { chat } = yield* julyConversation()
+    const lost = Date.UTC(2026, 9, 1)
+    const unanswered = yield* sessions.updateMessage({
+      id: MessageID.make(Identifier.create("msg", "ascending", lost)),
+      role: "user",
+      sessionID: chat.id,
+      agent: "build",
+      model: ref,
+      time: { created: lost },
+    })
+    yield* sessions.updatePart({
+      id: PartID.ascending(),
+      messageID: unanswered.id,
+      sessionID: chat.id,
+      type: "text",
+      text: "lost",
+    })
+    const texts = Effect.map(sessions.messages({ sessionID: chat.id }), (messages) =>
+      messages.flatMap((message) => message.parts.flatMap((part) => (part.type === "text" ? [part.text] : []))),
+    )
+    const send = (text: string) =>
+      prompt.prompt({ sessionID: chat.id, agent: "build", model: ref, parts: [{ type: "text", text }] })
+    yield* llm.text("two")
+    const answer = yield* send("second")
+    expect(answer.parts.flatMap((part) => (part.type === "text" ? [part.text] : []))).toEqual(["two"])
+    expect(yield* llm.calls).toBe(1)
+
+    const second = (yield* sessions.messages({ sessionID: chat.id })).findLast(
+      (message) => message.info.role === "user",
+    )!
+    yield* revert.revert({ sessionID: chat.id, messageID: second.info.id })
+    yield* llm.text("three")
+    yield* send("third")
+    expect((yield* texts).toSorted()).toEqual(["first", "lost", "one", "third", "three"])
+  }),
+)
+
+// Over a slow connection a reply can begin while a message is on its way: its ID is older, but no reply has read it.
+it.instance("a message that was on its way as a reply began is answered after it", () =>
+  Effect.gen(function* () {
+    const { llm } = yield* useServerConfig(providerCfg)
+    const prompt = yield* SessionPrompt.Service
+    const sessions = yield* Session.Service
+    const chat = yield* sessions.create({ title: "Pinned" })
+    const text = (result: SessionV1.WithParts) =>
+      result.parts.flatMap((part) => (part.type === "text" ? [part.text] : []))
+    const send = (words: string, messageID?: MessageID) =>
+      prompt.prompt({
+        sessionID: chat.id,
+        agent: "build",
+        model: ref,
+        parts: [{ type: "text", text: words }],
+        messageID,
+      })
+    yield* llm.text("one")
+    // Asked a while ago, so that the next ID fits between the question and its answer.
+    const first = yield* send("first", MessageID.make(Identifier.create("msg", "ascending", Date.now() - 60_000)))
+    const behind = MessageID.make(Identifier.create("msg", "ascending", Date.now() - 30_000))
+    expect(behind < first.info.id).toBe(true)
+    yield* llm.text("two")
+    expect(text(yield* send("second", behind))).toEqual(["two"])
+    expect(yield* llm.calls).toBe(2)
+    // The same message again is a retry: it has its answer.
+    expect(text(yield* send("second", behind))).toEqual(["two"])
+    expect(yield* llm.calls).toBe(2)
+  }),
+)
+
 it.instance("a window that opens while an answer is written reads the words so far, and where the next ones go", () =>
   Effect.gen(function* () {
     const { llm } = yield* useServerConfig(providerCfg)
@@ -3196,6 +3532,7 @@ it.instance("a window that opens while an answer is written reads the words so f
         ),
       ),
     )
+    yield* llm.wait(1)
     yield* pollWithTimeout(
       read.pipe(Effect.map((texts) => (texts.join("") === "The answer so far" ? true : undefined))),
       "the words so far were never read",

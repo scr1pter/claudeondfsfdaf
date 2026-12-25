@@ -1,7 +1,6 @@
 // Settings › Hands (U39A), over the same hook as today's page (use-computer-settings.ts). The first-run question is
 // never drawn here: turning Hands on opens features/computer/onboarding.tsx, which decides what the person sees.
 import type { Computer } from "@vectordevai/schema/computer"
-import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { VxsTextField } from "@vectordevai/ui/signature/recipes/text-field"
 import { createUniqueId, For, onCleanup, Show } from "solid-js"
@@ -435,7 +434,7 @@ function Hands(props: { computer: Computer.ComputerPlatform }) {
                     <SettingsCard label={t("computer.settings.blocked.builtIn")}>
                       <For each={lists().never}>
                         {(group) => (
-                          <SettingsCardRow height={40} glyph={<Ban />} title={t(group.title)}>
+                          <SettingsCardRow height={40} glyph={<Mark />} title={t(group.title)}>
                             <Show when={"description" in group && group.description}>
                               {(description) => <span data-part="aside">{t(description())}</span>}
                             </Show>
@@ -452,11 +451,7 @@ function Hands(props: { computer: Computer.ComputerPlatform }) {
                           {(row) => {
                             const name = () => (row.title ? t(row.title) : (row.name ?? ""))
                             return (
-                              <SettingsCardRow
-                                height={44}
-                                glyph={row.allowed ? <VxsIcon name="circle-check" size={14} /> : <Ban />}
-                                title={name()}
-                              >
+                              <SettingsCardRow height={44} glyph={<Mark allowed={row.allowed} />} title={name()}>
                                 <Show when={row.allowed}>
                                   <span data-part="aside">{ctx.t("vxs.settings.hands.allowed")}</span>
                                 </Show>
@@ -674,12 +669,21 @@ function Hands(props: { computer: Computer.ComputerPlatform }) {
   )
 }
 
-/** The board's ban mark: its bar runs the other way than the icon set's. */
-function Ban() {
+/** The board's two marks: they are smaller than the icon set's, and the bar runs the other way. */
+function Mark(props: { allowed?: boolean }) {
   return (
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
+    <svg
+      width="14"
+      height="14"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="1.75"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+    >
       <circle cx="12" cy="12" r="8.5" />
-      <path d="M6 6l12 12" stroke-linecap="round" />
+      <path d={props.allowed ? "M8.5 12.2l2.4 2.4 4.8-4.9" : "M6 6l12 12"} />
     </svg>
   )
 }

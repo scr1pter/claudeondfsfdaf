@@ -80,6 +80,7 @@ describe("ConfigAgentPlugin.Plugin", () => {
         { action: "bash", resource: "*", effect: "ask" },
         { action: "read", resource: "*", effect: "allow" },
         { action: "bash", resource: "git *", effect: "allow" },
+        AgentV2.savedOutput,
       ])
       expect(PermissionV2.evaluate("bash", "git status", buildAgent.permissions).effect).toBe("allow")
       expect(PermissionV2.evaluate("bash", "bun test", buildAgent.permissions).effect).toBe("ask")
@@ -98,6 +99,7 @@ describe("ConfigAgentPlugin.Plugin", () => {
         { action: "read", resource: "*", effect: "allow" },
         { action: "edit", resource: "*", effect: "deny" },
         { action: "read", resource: "*", effect: "deny" },
+        AgentV2.savedOutput,
       ])
       expect(PermissionV2.evaluate("read", "README.md", reviewer.permissions).effect).toBe("deny")
       expect((yield* agents.get(AgentV2.ID.make("late")))?.permissions).toEqual([
@@ -105,6 +107,7 @@ describe("ConfigAgentPlugin.Plugin", () => {
         { action: "bash", resource: "*", effect: "ask" },
         { action: "read", resource: "*", effect: "allow" },
         { action: "edit", resource: "*", effect: "allow" },
+        AgentV2.savedOutput,
       ])
       expect(yield* agents.get(AgentV2.ID.make("removed"))).toBeUndefined()
     }),
@@ -140,8 +143,47 @@ describe("ConfigAgentPlugin.Plugin", () => {
         { action: "bash", resource: "*", effect: "deny" },
         { action: "bash", resource: "git *", effect: "allow" },
         { action: "bash", resource: "*", effect: "deny" },
+        AgentV2.savedOutput,
       ])
       expect(PermissionV2.evaluate("bash", "git status", agent.permissions).effect).toBe("deny")
+    }),
+  )
+
+  it.effect("lets an agent read its own saved output back, unless a rule denies exactly that folder", () =>
+    Effect.gen(function* () {
+      const agents = yield* AgentV2.Service
+      const build = AgentV2.ID.make("build")
+      const everywhere = { action: "external_directory", resource: "*", effect: "deny" } as const
+      const exactly = { ...AgentV2.savedOutput, effect: "deny" } as const
+      const [output, elsewhere] = [path.join(path.dirname(AgentV2.savedOutput.resource), "tool_1"), "/elsewhere/a.txt"]
+      yield* agents.transform((editor) => editor.update(build, () => {}))
+      // The settings, the rules that hold after them, and the company's own, one after the other.
+      for (const [rules, effect] of [
+        [everywhere, "allow"],
+        [exactly, "deny"],
+      ] as const)
+        for (const place of ["settings", "ceiling", "company"]) {
+          const at = (name: string) => (place === name ? [rules] : [])
+          const config = Config.Service.of({
+            entries: () =>
+              Effect.succeed([
+                new Config.Document({ type: "document", info: decode({ permissions: at("settings") }) }),
+              ]),
+            ceiling: () => at("ceiling"),
+            company: () => at("company"),
+          })
+          // The settings of the turn before are gone with its scope.
+          const all = yield* ConfigAgentPlugin.Plugin.effect(host({ agent: agentHost(agents) })).pipe(
+            Effect.provideService(Config.Service, config),
+            Effect.andThen(Effect.all([agents.held(build), agents.get(build)])),
+            Effect.map(([held, agent]) => [...held, agent?.permissions ?? []]),
+            Effect.scoped,
+          )
+          const effects = [output, elsewhere].map(
+            (file) => PermissionV2.evaluate("external_directory", file, ...all).effect,
+          )
+          expect([place, ...effects]).toEqual([place, effect, effect === "allow" ? "deny" : "ask"])
+        }
     }),
   )
 
@@ -332,13 +374,13 @@ Use native v2 fields.`,
             system: "Review carefully.",
             description: "Markdown description",
             request: { body: { temperature: 0.5 } },
-            permissions: [...AgentV2.defaults, { action: "edit", resource: "*", effect: "deny" }],
+            permissions: [...AgentV2.defaults, { action: "edit", resource: "*", effect: "deny" }, AgentV2.savedOutput],
           })
           expect(yield* agents.get(AgentV2.ID.make("team/helper"))).toMatchObject({ system: "Help the team." })
           expect(yield* agents.get(AgentV2.ID.make("native"))).toMatchObject({
             system: "Use native v2 fields.",
             request: { headers: { "x-agent": "native" }, body: { effort: "high" } },
-            permissions: [...AgentV2.defaults, { action: "edit", resource: "*", effect: "deny" }],
+            permissions: [...AgentV2.defaults, { action: "edit", resource: "*", effect: "deny" }, AgentV2.savedOutput],
           })
           expect(yield* agents.get(AgentV2.ID.make("disabled"))).toBeUndefined()
           expect(yield* agents.get(AgentV2.ID.make("plan"))).toMatchObject({ system: "Make a plan.", mode: "primary" })

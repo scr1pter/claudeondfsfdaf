@@ -38,6 +38,7 @@ import { Dialog } from "@vectordevai/ui/dialog"
 import { TextField } from "@vectordevai/ui/text-field"
 import { showToast } from "@/utils/toast"
 import { createObservedQuery } from "@/utils/observed-query"
+import { MessageOrder } from "@vectordevai/core/session/message-order"
 import { base64Encode, checksum } from "@vectordevai/core/util/encode"
 import { Navigate, useLocation, useNavigate, useParams, useSearchParams } from "@solidjs/router"
 import { NewSessionView, SessionHeader } from "@/components/session"
@@ -64,6 +65,7 @@ import { ErrorPage } from "@/pages/error"
 import { CommentsProvider, useComments } from "@/context/comments"
 import { DirectoryDataProvider } from "@/pages/directory-layout"
 import { useServerSync } from "@/context/server-sync"
+import { useProjectTrust } from "@/context/project-trust"
 import { useLanguage } from "@/context/language"
 import { DEFAULT_SESSION_WIDTH, useLayout } from "@/context/layout"
 import { ModelsProvider } from "@/context/models"
@@ -122,7 +124,7 @@ import {
 } from "@/pages/session/commit-check"
 import { readVcsChanges, vcsKey } from "@/pages/session/vcs-changes"
 import { MessageTimeline } from "@/pages/session/timeline/message-timeline"
-import { createTimelineModel } from "@/pages/session/timeline/model"
+import { createTimelineModel, messagePlace } from "@/pages/session/timeline/model"
 import { type DiffStyle, SessionReviewTab, type SessionReviewTabProps } from "@/pages/session/review-tab"
 import { useSessionLayout } from "@/pages/session/session-layout"
 import { syncSessionModel } from "@/pages/session/session-model-helpers"
@@ -139,6 +141,7 @@ import { SessionReviewEmptyNoGitV2 } from "@vectordevai/session-ui/v2/session-re
 import { ReviewPanelV2 } from "@/pages/session/v2/review-panel-v2"
 import { createReviewBlockActions } from "@/pages/session/v2/review-blocks"
 import { createReviewPanelV2State } from "@/pages/session/v2/review-panel-v2-state"
+import { fitsBesideChat, MIN_CHAT_WIDTH, MIN_REVIEW_PANEL_WIDTH } from "@/pages/session/chat-room"
 import { TerminalPanel } from "@/pages/session/terminal-panel"
 import { useTerminalRequests } from "@/features/agents/terminal-requests"
 import { messageAtCursor } from "@/pages/session/message-cursor"
@@ -160,8 +163,6 @@ import { composerTakes, handoffPrompt, onComposerPrompt } from "@/utils/composer
 type ChangeMode = "git" | "branch" | "turn"
 type VcsMode = "git" | "branch"
 
-const MIN_REVIEW_PANEL_WIDTH = 240
-const MIN_CHAT_WIDTH = 280
 // What a panel that opens at its board's width leaves the chat, while a panel this wide still fits beside it. A person
 // can drag the chat narrower.
 const MIN_OPENING_CHAT_WIDTH = 360
@@ -312,6 +313,7 @@ function SessionErrorFallback(props: { error: unknown; sessionID?: string; serve
 function ResolvedTargetSessionRoute() {
   const params = useParams<{ serverKey: string; id: string }>()
   const settings = useSettings()
+  const signature = useSignature()
   const tabs = useTabs()
   const sync = useServerSync()
   const serverKey = createMemo(() => requireServerKey(params.serverKey))
@@ -341,6 +343,17 @@ function ResolvedTargetSessionRoute() {
     <TargetServerScopedProviders directory={directory} sessionID={() => params.id}>
       <Show when={helper()}>
         {(session) => <Navigate href={session().parentID ? sessionHref(serverKey(), session().parentID!) : "/"} />}
+      </Show>
+      {/* The app's list does not have this session, so its server is asked first, and that can take a while. */}
+      <Show when={signature() && !current()}>
+        <SessionRouteFrame>
+          <SignatureHeader kind="place" />
+          <SessionPanelFrame newLayout>
+            <div data-vxs-session-lookup class="flex-1 min-h-0">
+              <ChatPlace failed={false} centered onRetry={() => {}} />
+            </div>
+          </SessionPanelFrame>
+        </SessionRouteFrame>
       </Show>
       {/* Non-keyed: closes only while the target's directory is unknown (uncached
           lineage mid-resolution), which tears down the workspace subtree including
@@ -548,6 +561,7 @@ export default function Page() {
   const platform = usePlatform()
   const prompt = usePrompt()
   const comments = useComments()
+  const trust = useProjectTrust()
   const terminal = useTerminal()
   const [searchParams, setSearchParams] = useSearchParams<{ prompt?: string }>()
   const location = useLocation()
@@ -666,8 +680,7 @@ export default function Page() {
   const crowded = createMemo(() => {
     const width = splitWidth()
     if (!width || !isDesktop() || !desktopReviewOpen() || browserRuns(sessionKey())) return false
-    const tasks = params.id ? backgroundTasksPane.dockedWidth(window.innerWidth) : 0
-    return width - tasks < MIN_CHAT_WIDTH + least()
+    return params.id ? !fitsBesideChat(width, least()) : width < MIN_CHAT_WIDTH + least()
   })
   // The editor has the stage in any window, and its own place for the conversation.
   const panelCovers = createMemo(() => (!isDesktop() || crowded()) && desktopSidePanelOpen() && !desktopCodespaceOpen())
@@ -2478,7 +2491,10 @@ export default function Page() {
   const restore = async (id: string) => {
     const sessionID = params.id
     if (!sessionID || reverting()) return
-    const next = userMessages().find((item) => item.id > id)?.id
+    const place = messagePlace(userMessages(), id)
+    const next = userMessages()
+      .toSorted(MessageOrder.compare)
+      .find((item) => place(item) > 0)?.id
     const from = origin(next, true)
     const files = await askUndoFiles({
       client: from.client,
@@ -2494,8 +2510,10 @@ export default function Page() {
   const rolled = createMemo(() => {
     const id = revertMessageID()
     if (!id) return []
+    const place = messagePlace(userMessages(), id)
     return userMessages()
-      .filter((item) => item.id >= id)
+      .filter((item) => place(item) >= 0)
+      .toSorted(MessageOrder.compare)
       .map((item) => ({ id: item.id, text: line(item.id) }))
   })
 
@@ -2652,6 +2670,7 @@ export default function Page() {
             onSubmit={() => {
               comments.clear()
               resumeScroll()
+              trust.recheck()
             }}
             shouldQueue={shouldQueueFollowup}
             queueWhileBlocked={() => !isChildSession() && composer.computerPending()}
@@ -2664,10 +2683,7 @@ export default function Page() {
               // Stop pauses the session's queue until Resume or a message sent from it (I7).
               void followups.pause(followupServer(), id, "aborted", sync().data.session_working(id))
             }}
-            unread={(id) => {
-              const server = followupServer()
-              return (drafts) => followups.putBack(server, id, drafts)
-            }}
+            unread={(id) => followups.unread(followupServer(), id)}
           />
         }
       />
@@ -2898,6 +2914,7 @@ export default function Page() {
             reviewSnap={ui.reviewSnap}
             size={size}
             chat={timeline.chat}
+            asking={composer.blocked}
           />
 
           <Show when={signature()} fallback={<BackgroundTasksPane />}>

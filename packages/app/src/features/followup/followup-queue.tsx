@@ -72,6 +72,7 @@ import {
   type FollowupLocks,
   type FollowupStore,
 } from "./followup-store"
+import type { UnreadQueue } from "./unread"
 
 /*
  * The follow-up queue's drainer (5.I.1). One drainer per server and window. With Web Locks, the window holding
@@ -104,7 +105,7 @@ export type DrainEnv = {
   notFound(error: unknown, sessionID: string): boolean
   failed(item: FollowupItem, error: unknown): void
   paused(sessionID: string, reason: PauseReason, lastRunID: string | undefined): void
-  messageID(): string
+  messageID(sessionID: string): Promise<string> | string
   now(): number
 }
 
@@ -196,7 +197,7 @@ export function createFollowupDrain(input: {
       }
       messageID = head.claim.messageID
     } else {
-      const fresh = env.messageID()
+      const fresh = await env.messageID(session)
       let claimed = false
       await update(session, (current) => {
         const item = current?.items.find((entry) => entry.id === head.id)
@@ -354,13 +355,16 @@ export async function sendQueued(input: {
     draft: input.item,
     messageID: input.messageID,
     optimisticBusy: !steering,
+    // Asked once more where it waited for the message before it.
+    leave: () => mayLeave(input.allowed, input.changing),
     stop: input.stop,
   })
 }
 
 /** The item a draft becomes when it is queued: always mid-session, so it is marked replied (no repository file map). */
 export function queuedItem(draft: FollowupDraft, id = Identifier.ascending("message")): FollowupItem {
-  return { ...draft, replied: true, id }
+  // A message that was sent from the queue still says which message it was: the next send is another one.
+  return { ...draft, replied: true, id, claim: undefined }
 }
 
 /** A refused enqueue's toast. */
@@ -503,19 +507,23 @@ function createFollowups() {
       refusalToast(result.refused, language.t)
       return result.refused
     },
-    /** Holds what a stopped run had not read in front of the queue. False when it does not fit or cannot be stored. */
-    async putBack(server: string, session: string, drafts: readonly FollowupDraft[]) {
-      const items = drafts.map((draft) => queuedItem(draft))
-      return store
-        .update(server, session, (current, context) => {
-          const result = putBack(current, items, context.total, Date.now())
-          return "refused" in result ? KEEP : result.queue
-        })
-        .then(
-          (queue) => !!queue?.items.some((item) => item.id === items[0]?.id),
-          () => false,
-        )
-    },
+    /** Holds what a stopped run had not read in front of the queue, unless it does not fit or cannot be stored. */
+    unread: (server: string, session: string): UnreadQueue => ({
+      keep(drafts) {
+        const items = drafts.map((draft) => queuedItem(draft))
+        return store
+          .update(server, session, (current, context) => {
+            const result = putBack(current, items, context.total, Date.now())
+            return "refused" in result ? KEEP : result.queue
+          })
+          .then(
+            (queue) =>
+              queue?.items.some((item) => item.id === items[0]?.id) ? items.map((item) => item.id) : undefined,
+            () => undefined,
+          )
+      },
+      drop: (id) => store.update(server, session, (current) => remove(current, id)).catch(() => undefined),
+    }),
     remove: (server: string, session: string, id: string) =>
       store.update(server, session, (current) => remove(current, id)).catch(() => undefined),
     /** `working`: a run is going on, which is what stops. */
@@ -610,6 +618,8 @@ function ServerDrain() {
       const sync = serverSync()
       const info = sync.session.get(item.sessionID)
       const plan = Option.getOrUndefined(SessionPlan.decodeSummary(info?.metadata?.plan))
+      const waits = plan && ["drafting", "ready"].includes(plan.state) ? plan.messageID : undefined
+      const messages = sync.session.data.message[item.sessionID]
       const sessions = directoryOf(info?.directory ?? item.sessionDirectory)?.data.session ?? []
       return {
         busy: env.working(item.sessionID),
@@ -619,8 +629,9 @@ function ServerDrain() {
         child: !!info?.parentID,
         lastRun: lastRunBefore(
           item,
-          lastRunEnded(sync.session.data.message[item.sessionID]),
-          plan && ["drafting", "ready"].includes(plan.state) ? plan.messageID : undefined,
+          lastRunEnded(messages),
+          waits,
+          messages?.find((message) => message.id === waits)?.time.created,
         ),
       }
     },
@@ -711,7 +722,11 @@ function ServerDrain() {
         ],
       })
     },
-    messageID: () => Identifier.ascending("message"),
+    messageID: async (sessionID) => {
+      const session = serverSync().session
+      await session.readLastID(sessionID)
+      return session.nextID(sessionID)
+    },
     now: () => Date.now(),
   }
 

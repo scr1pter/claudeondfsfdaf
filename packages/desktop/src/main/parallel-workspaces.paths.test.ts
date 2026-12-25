@@ -115,12 +115,28 @@ test("agents are named after their task, each once in the repository, also those
   const worktree = join(userDataPath, "tree")
   await runGit(["worktree", "add", "-q", "-b", "side", worktree], sourcePath)
   const task = "Add a news page, with the three newest posts first and a link to each.\nKeep the style."
-  const launch = (input: { sourcePath: string; parentSessionId: string; nameFromTask?: boolean; name?: string }) =>
+  const launch = (input: Partial<Parameters<typeof createParallelWorkspace>[0]> & { sourcePath: string }) =>
     createParallelWorkspace({ taskPrompt: task, ...input })
   const first = await launch({ sourcePath, parentSessionId: "ses-1", nameFromTask: true })
   const second = await launch({ sourcePath: worktree, parentSessionId: "ses-2", nameFromTask: true })
   expect(first.name).toBe("Add a news page, with the three newest")
   expect(second.name).toBe("Add a news page, with the three newest (2)")
+  // No word is left out in the middle: "to" would still fit after "handling", which does not.
+  const third = await launch({
+    sourcePath,
+    parentSessionId: "ses-1",
+    nameFromTask: true,
+    taskPrompt: "Rewrite the sign-in and the session handling to a new form",
+  })
+  expect(third.name).toBe("Rewrite the sign-in and the session")
+  // Neither a rule nor the fence of a code block is a name.
+  const fenced = await launch({
+    sourcePath,
+    parentSessionId: "ses-1",
+    nameFromTask: true,
+    taskPrompt: "---\n```ts\nconst a = 1\n```\nExplain this",
+  })
+  expect(fenced.name).toBe("const a = 1")
   // Without the redesign's flag the names stay numbers, and are no longer given twice.
   expect((await launch({ sourcePath, parentSessionId: "ses-1" })).name).toBe("Agent 1")
   expect((await launch({ sourcePath, parentSessionId: "ses-2" })).name).toBe("Agent 2")

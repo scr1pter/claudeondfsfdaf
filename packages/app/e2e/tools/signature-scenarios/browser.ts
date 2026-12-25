@@ -33,6 +33,8 @@ export type BrowserOptions = ScenarioOptions & {
   desktopParts?: boolean
   /** The Browser C board's session: the Codium page at phone width, its logs, and the desktop's element picker. */
   inspect?: boolean
+  /** With `inspect`: no connected model takes pictures. By default they all do. */
+  textOnly?: boolean
   /** The dev server does not run until it is started. Default: only in the empty state. */
   stopped?: boolean
   /** The site's package has a second dev server, on :4331. */
@@ -783,7 +785,7 @@ export default function scenario(options: BrowserOptions = {}): Scenario {
   // The dev server answers once something is open on it, or once a test starts it.
   const server = { up: state !== "empty" && !options.stopped }
   const encoded = base64Encode(SITE.directory)
-  // A pick is sent with its picture, so Inspect's models take pictures.
+  // A pick is sent with its picture to a model that takes pictures, as Inspect's do.
   const provider = inner.mock.provider as { all: { models: Record<string, object> }[] }
   const seeing = {
     ...provider,
@@ -800,7 +802,7 @@ export default function scenario(options: BrowserOptions = {}): Scenario {
     sessionID: TABLET_ID,
     mock: {
       ...inner.mock,
-      ...(options.inspect ? { provider: seeing } : {}),
+      ...(options.inspect && !options.textOnly ? { provider: seeing } : {}),
       sessions,
       sessionStatus: {
         ...(inner.mock.sessionStatus as Record<string, unknown>),

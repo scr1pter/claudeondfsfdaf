@@ -69,6 +69,8 @@ export type StopHelpersResult = {
   excluded: number
   /** Requests that failed; the rest of the stop still went ahead. */
   failed: number
+  /** The main turn was not stopped: that request is one of those that failed. */
+  goesOn?: true
 }
 
 type StopClient = {
@@ -123,6 +125,7 @@ export async function stopSession(input: {
   }
 
   const abortFailed = await settled([client.session.abort({ sessionID }, { throwOnError: true })])
+  const turn = abortFailed ? { goesOn: true as const } : {}
   const abortSessions = (ids: readonly string[]) =>
     settled(ids.map((id) => client.session.abort({ sessionID: id }, { throwOnError: true })))
 
@@ -148,6 +151,7 @@ export async function stopSession(input: {
         stopped: stopped + targets.untracked.length - untrackedFailed,
         excluded: 0,
         failed: failed + untrackedFailed,
+        ...turn,
       }
     }
     // The older engine refuses the whole selection under a long history; each helper's own session still stops.
@@ -157,6 +161,7 @@ export async function stopSession(input: {
       stopped: targets.sessionIDs.length - sessionFailed,
       excluded: 0,
       failed: failed + sessionFailed,
+      ...turn,
     }
   }
 
@@ -166,5 +171,6 @@ export async function stopSession(input: {
     stopped: targets.sessionIDs.length - sessionFailed,
     excluded: 0,
     failed: abortFailed + sessionFailed,
+    ...turn,
   }
 }

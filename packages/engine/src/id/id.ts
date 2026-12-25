@@ -77,6 +77,21 @@ export function create(prefix: string, direction: "descending" | "ascending", ti
 const WRAP_MS = 2 ** 36
 
 /**
+ * An ascending ID that never sorts before `newest`. One made from the clock does once the time field has wrapped since
+ * `newest` was made, or where the clock was set back; its time field then goes on from that of `newest`.
+ */
+export function after(prefix: keyof typeof prefixes, newest: string | undefined): string {
+  const id = ascending(prefix)
+  const start = prefixes[prefix].length + 1
+  const field = newest?.slice(start, start + 12)
+  if (!field || !/^[0-9a-f]{12}$/.test(field) || field < id.slice(start, start + 12)) return id
+  const next = BigInt("0x" + field) + 1n
+  // Nothing comes after the last of all, so its other half has to sort after most.
+  if (next > 0xffffffffffffn) return `${prefixes[prefix]}_ffffffffffffz${id.slice(start + 13)}`
+  return `${prefixes[prefix]}_${next.toString(16).padStart(12, "0")}${id.slice(start + 12)}`
+}
+
+/**
  * Extract timestamp from an ascending ID. Does not work with descending IDs.
  *
  * Only the low 36 bits are stored, so the high bits are reconstructed by

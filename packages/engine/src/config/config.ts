@@ -21,13 +21,14 @@ import { isRecord } from "@/util/record"
 import { FSUtil } from "@vectordevai/core/fs-util"
 import { Redaction } from "@vectordevai/core/redaction"
 import { InstanceState } from "@/effect/instance-state"
-import { Context, Duration, Effect, Fiber, Layer, Option, Schema, Semaphore } from "effect"
+import { Context, Duration, Effect, Fiber, Layer, Option, RcMap, Schema, Semaphore } from "effect"
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/unstable/http"
 import { EffectFlock } from "@vectordevai/core/util/effect-flock"
+import { Wildcard } from "@vectordevai/core/util/wildcard"
 import type { InstanceContext } from "../project/instance-context"
 import { ConfigV1 } from "@vectordevai/core/v1/config/config"
 import { ConfigMCPV1 } from "@vectordevai/core/v1/config/mcp"
-import { RemoteAuthError } from "@vectordevai/core/v1/config/error"
+import { RemoteAuthError, RemoteError } from "@vectordevai/core/v1/config/error"
 import { ConfigPermissionV1 } from "@vectordevai/core/v1/config/permission"
 import { ConfigPluginV1 } from "@vectordevai/core/v1/config/plugin"
 import { ConfigAgent } from "./agent"
@@ -80,7 +81,8 @@ function mergeConfigConcatArrays(target: Info, source: Info): Info {
 // One word for a whole tool is that tool's pattern "*". Where a file names patterns for the tool, the word is written
 // out as that pattern if `kept` says so, and the merge puts the file's after it. A word where `outside`, the rules
 // without the repository's, has patterns is the repository's: it is written out for each of them, so none is lost. And
-// one of theirs written out beside the repository's patterns still goes where their own later patterns replace it.
+// one of theirs written out beside the repository's patterns still goes where their own later patterns replace it. A
+// file with a "*" of its own says itself where it stands.
 function writtenOut(
   rules: ConfigPermissionV1.Info,
   file: ConfigPermissionV1.Info,
@@ -92,7 +94,7 @@ function writtenOut(
     const own = outside[tool]
     if (typeof rule !== "string") return !kept(tool) && rule["*"] === own ? omit(rule, ["*"]) : rule
     if (isRecord(own)) return { ...mapValues(own, () => rule), "*": rule }
-    return kept(tool) ? { "*": rule } : rule
+    return kept(tool) && !Object.hasOwn(file[tool], "*") ? { "*": rule } : rule
   }) as ConfigPermissionV1.Info
 }
 
@@ -113,7 +115,7 @@ function mergeSource(target: Info, source: Info, owner: Source["owner"], outside
           }
         : agent,
     ) as Info["agent"]
-  return mergeConfigConcatArrays(
+  const merged = mergeConfigConcatArrays(
     {
       ...target,
       ...(target.permission && { permission: written(target.permission, source.permission, outside.permission) }),
@@ -122,6 +124,39 @@ function mergeSource(target: Info, source: Info, owner: Source["owner"], outside
     },
     source,
   )
+  if (owner !== "company") return merged
+  const placed = (key: "agent" | "mode") =>
+    mapValues(merged[key] ?? {}, (agent, name) => {
+      const company = source[key]?.[name]?.permission
+      return agent?.permission && company ? { ...agent, permission: companyLast(agent.permission, company) } : agent
+    }) as Info["agent"]
+  return {
+    ...merged,
+    ...(merged.permission && { permission: companyLast(merged.permission, source.permission ?? {}) }),
+    ...(merged.agent && { agent: placed("agent") }),
+    ...(merged.mode && { mode: placed("mode") }),
+  }
+}
+
+// A company's rules go after the person's, in the company's order. One stays where the person named it while a later rule
+// of theirs that asks or refuses may fit the same, which it would lift.
+function companyLast<T extends Record<string, unknown>>(rules: T, company: Record<string, unknown>): T {
+  const keys = Object.keys(rules)
+  const allows = (rule: unknown) =>
+    isRecord(rule) ? Object.values(rule).every((action) => action === "allow") : rule === "allow"
+  const moved = Object.keys(company).filter((key) =>
+    keys
+      .slice(keys.indexOf(key) + 1)
+      .every(
+        (later) => Object.hasOwn(company, later) || allows(rules[later]) || Wildcard.overlap(key, later)?.length === 0,
+      ),
+  )
+  return Object.fromEntries(
+    [...keys.filter((key) => !moved.includes(key)), ...moved].map((key) => {
+      const [rule, own] = [rules[key], company[key]]
+      return [key, isRecord(rule) && isRecord(own) ? companyLast(rule, own) : rule]
+    }),
+  ) as T
 }
 
 // The rules a config names, for every agent and for single ones. Only the keys it sets: merging an undefined key would
@@ -575,6 +610,14 @@ function projectProviderEndpointsAllowed(provider: unknown) {
   })
 }
 
+// For the person. The host alone names the server, since the rest of the address may hold a token.
+function remoteError(url: string, why: string, cause?: unknown) {
+  return new RemoteError(
+    { message: `Your organization's settings could not be loaded: ${URL.parse(url)?.host ?? "their server"} ${why}.` },
+    { cause },
+  )
+}
+
 async function substituteWellKnownRemoteConfig(input: {
   value: unknown
   dir: string
@@ -636,6 +679,7 @@ type State = {
   loaded: Loaded
   configDirectory: string | undefined
   deps: Fiber.Fiber<void>[]
+  /** The settings the folder last reported: those it loaded, until a status finds others in their place. */
   trust: WorkspaceTrust.Snapshot
   trustInputs: readonly string[]
   trustInputWorkspace: string
@@ -663,7 +707,16 @@ export type Source = {
 /** What loading a folder settles, as the second engine is handed it (SettledSettings). */
 export type Settled = Pick<
   State,
-  "config" | "directories" | "trust" | "trusted" | "ceiling" | "company" | "research" | "sources"
+  | "config"
+  | "directories"
+  | "trust"
+  | "trustInputs"
+  | "trustInputWorkspace"
+  | "trusted"
+  | "ceiling"
+  | "company"
+  | "research"
+  | "sources"
 >
 
 /**
@@ -801,6 +854,10 @@ export const use = serviceUse(Service)
 
 // Machine-local config layer inside .vector directories (ConfigUserFiles says why they stay gitignored).
 const LOCAL_CONFIG_FILES = ConfigUserFiles.LOCAL_CONFIG_FILES
+
+/** The folder the desktop copies a repository to for an agent in a workspace of its own. */
+const AGENT_COPY = /[\\/]parallel-workspace-runs[\\/][^\\/]+[\\/]workspace$/
+
 // How many repository files the ignored budget.run notice remembers having told the user about.
 const IGNORED_BUDGETS_KEPT = 200
 
@@ -2069,6 +2126,40 @@ const layer = Layer.effect(
 
     const readConfigFile = (filepath: string) => fs.readFileStringSafe(filepath).pipe(Effect.orDie)
 
+    // Folders that open together ask an organization's server once. The answer is not kept for one that opens later: it
+    // goes by what holds then. Every chat and agent waits here, so a server that hangs is given up on.
+    const remoteAnswers = yield* RcMap.make({
+      lookup: (request: { readonly url: string; readonly headers: Record<string, string> }) =>
+        withTransientReadRetry(http)
+          .execute(
+            HttpClientRequest.get(request.url).pipe(
+              HttpClientRequest.acceptJson,
+              HttpClientRequest.setHeaders(request.headers),
+            ),
+          )
+          .pipe(
+            EgressHttpClient.labelled("remote-config"),
+            Effect.flatMap((response) =>
+              response.text.pipe(
+                Effect.map((body) => ({
+                  status: response.status,
+                  contentType: response.headers["content-type"] ?? "",
+                  body,
+                })),
+              ),
+            ),
+            Effect.catch((error) =>
+              error.reason._tag === "TransportError" && error.reason.cause instanceof EgressGuard.EgressBlocked
+                ? Effect.succeed(undefined)
+                : Effect.die(remoteError(request.url, "did not answer", error)),
+            ),
+            Effect.timeoutOrElse({
+              duration: "10 seconds",
+              orElse: () => Effect.die(remoteError(request.url, "did not answer")),
+            }),
+          ),
+    })
+
     const fetchRemoteJson = Effect.fnUntraced(function* <S extends Schema.Top>(
       url: string,
       headers: Record<string, string> | undefined,
@@ -2088,18 +2179,7 @@ const layer = Layer.effect(
         )
         return
       }
-      const response = yield* withTransientReadRetry(http)
-        .execute(
-          HttpClientRequest.get(url).pipe(HttpClientRequest.acceptJson, HttpClientRequest.setHeaders(headers ?? {})),
-        )
-        .pipe(
-          EgressHttpClient.labelled("remote-config"),
-          Effect.catch((error) =>
-            error.reason._tag === "TransportError" && error.reason.cause instanceof EgressGuard.EgressBlocked
-              ? Effect.succeed(undefined)
-              : Effect.die(new Error(`failed to fetch remote config from ${url}: ${String(error)}`)),
-          ),
-        )
+      const response = yield* RcMap.get(remoteAnswers, { url, headers: headers ?? {} }).pipe(Effect.scoped)
       // A hop Vector Local refused as it was sent, such as a redirect to a host it does not allow.
       if (!response) {
         yield* Effect.logWarning(`Vector Local blocked a request for the organization config at ${url}.`)
@@ -2112,17 +2192,13 @@ const layer = Layer.effect(
         return
       }
       if (response.status < 200 || response.status >= 300)
-        return yield* Effect.die(new Error(`Remote config at ${url} returned HTTP ${response.status}`))
-      const body = yield* response.text.pipe(
-        Effect.catch((error) => Effect.die(new Error(`failed to read remote config from ${url}: ${String(error)}`))),
-      )
+        return yield* Effect.die(remoteError(url, `answered with an error (HTTP ${response.status})`))
       // An auth proxy can answer with an HTML login page at HTTP 200 (passes filterStatusOk); treat it as a re-auth error, not a decode failure.
-      const contentType = (response.headers["content-type"] ?? "").toLowerCase()
-      if (contentType.includes("html") || /^\s*<!doctype|^\s*<html/i.test(body)) {
+      if (response.contentType.toLowerCase().includes("html") || /^\s*<!doctype|^\s*<html/i.test(response.body)) {
         return yield* Effect.die(new RemoteAuthError({ url: loginOrigin, remote: url }))
       }
-      return yield* Schema.decodeEffect(Schema.fromJsonString(schema))(body).pipe(
-        Effect.catch((error) => Effect.die(new Error(`failed to decode remote config from ${url}: ${String(error)}`))),
+      return yield* Schema.decodeEffect(Schema.fromJsonString(schema))(response.body).pipe(
+        Effect.catch((error) => Effect.die(remoteError(url, "sent something other than settings", error))),
       )
     })
 
@@ -2377,6 +2453,9 @@ const layer = Layer.effect(
         const writeRoot = (dir: string) =>
           parentDirectories.includes(dir) ? path.dirname(dir) : projectContains(dir) ? trustWorkspace : dir
         const prepareProjectFile = Effect.fnUntraced(function* (filepath: string) {
+          // An agent's copy has the approval of its repository only while their settings are the same, and what is
+          // written there counts as a change of the agent.
+          if (AGENT_COPY.test(trustWorkspace)) return
           // This runs before any trust decision, and writing follows links: a project's vector.json linked, or
           // hard-linked, to ../../.codex/config.toml would turn that file into JSON. Only a plain file really inside
           // the workspace is rewritten.
@@ -2630,9 +2709,7 @@ const layer = Layer.effect(
                   if (data === undefined) return undefined
                   if (isRecord(data) && isRecord(data.config)) return data.config
                   if (isRecord(data)) return data
-                  return yield* Effect.die(
-                    new Error(`failed to decode remote config from ${remote.url}: expected object`),
-                  )
+                  return yield* Effect.die(remoteError(remote.url, "sent something other than settings"))
                 })
               : {}
             if (!fetchedConfig) continue
@@ -2819,9 +2896,12 @@ const layer = Layer.effect(
 
         if (Flag.VECTOR_PERMISSION && !locked.includes("permission")) {
           try {
-            const permission = JSON.parse(Flag.VECTOR_PERMISSION)
-            for (const rules of [result, userPermissions, personRules])
-              rules.permission = mergeDeep(rules.permission ?? {}, permission)
+            // The person's own, as a file of theirs is.
+            const permission: ConfigPermissionV1.Info | null = JSON.parse(Flag.VECTOR_PERMISSION)
+            if (isRecord(permission)) {
+              result = mergeSource(result, { permission }, "user", userPermissions)
+              addRules({ permission }, "user")
+            }
           } catch (err) {
             yield* Effect.logWarning("VECTOR_PERMISSION contains invalid JSON, skipping", { err })
           }
@@ -3017,50 +3097,74 @@ const layer = Layer.effect(
       )
     })
 
+    const reread = Effect.fnUntraced(function* (s: State) {
+      const directory = Flag.VECTOR_DISABLE_PROJECT_CONFIG ? undefined : yield* InstanceState.directory
+      return yield* Effect.promise(() =>
+        WorkspaceTrust.reread({ workspace: s.trustInputWorkspace, inputs: s.trustInputs, directory }),
+      )
+    })
+
     const trust = Effect.fn("Config.trust")(function* () {
       return yield* InstanceState.useEffect(state, (s) =>
-        Effect.promise(async () => {
-          const status = await WorkspaceTrust.status(Global.Path.state, s.trust)
-          const approval = await WorkspaceTrust.hasApproval(Global.Path.state, s.trust)
-          return {
-            ...status,
-            changed: !status.trusted && approval,
-            // An approval applies once the folder reloads, which waits for the work running there: until then the
-            // settings it loaded without trust stay ignored, though they are now trusted.
-            ignored:
-              (!status.trusted || !s.trusted) &&
-              !Flag.VECTOR_PURE &&
-              (WorkspaceTrust.hasInputs(s.trust) || startsInWorkspace(s.config)),
-            settings: WorkspaceTrust.hasInputs(s.trust),
-            // Not when the workspace's approval is of other files, as when another folder of it approved what it
-            // read later: nobody withdrew anything there, and the folder keeps what it loaded.
-            revoked: s.trusted && !approval,
+        Effect.gen(function* () {
+          // Settings changed since the folder opened, by a pull or an editor, are the ones a new agent's copy gets, so
+          // the approval has to cover those. The folder itself keeps what it loaded. Settings that were reported as not
+          // approved stay the ones reported, or an approval of what somebody was shown could cover what came after it.
+          const known = yield* Effect.promise(() => WorkspaceTrust.status(Global.Path.state, s.trust))
+          const now = WorkspaceTrust.unavailableReason(s.trust) === undefined ? yield* reread(s) : undefined
+          if (now && now.trust.fingerprint !== s.trust.fingerprint) {
+            const approved = yield* Effect.promise(() => WorkspaceTrust.status(Global.Path.state, now.trust))
+            if (known.trusted || approved.trusted || !WorkspaceTrust.hasInputs(s.trust)) {
+              s.trust = now.trust
+              s.trustInputs = now.inputs
+            }
           }
+          return yield* Effect.promise(() => trustStatus(s))
         }),
       )
     })
+
+    const trustStatus = async (s: State) => {
+      const status = await WorkspaceTrust.status(Global.Path.state, s.trust)
+      const approval = await WorkspaceTrust.hasApproval(Global.Path.state, s.trust)
+      return {
+        ...status,
+        changed: !status.trusted && approval,
+        // An approval applies once the folder reloads, which waits for the work running there: until then the
+        // approved ones stay ignored, for none or for the ones approved before them.
+        ignored:
+          (!status.trusted || s.trustedSnapshot?.fingerprint !== s.trust.fingerprint) &&
+          !Flag.VECTOR_PURE &&
+          (WorkspaceTrust.hasInputs(s.trust) || startsInWorkspace(s.config)),
+        settings: WorkspaceTrust.hasInputs(s.trust),
+        // Not when the workspace's approval is of other files, as when another folder of it approved what it
+        // read later: nobody withdrew anything there, and the folder keeps what it loaded.
+        revoked: s.trusted && !approval,
+      }
+    }
 
     const approve = Effect.fn("Config.approve")(function* () {
       // A defect, which POST /config/trust answers with its bodiless 400; `vector trust approve` refuses first.
       if (yield* jobCheckout()) return yield* Effect.die(new Error(JOB_CHECKOUT_REFUSAL))
       return yield* InstanceState.useEffect(state, (s) =>
-        Effect.promise(async () => {
+        Effect.gen(function* () {
           // What gets approved is what the folder last reported, and only while it is still what is on disk: the next
           // load reads the files as they are now, so approving older ones reported trust for settings that stayed
           // ignored. A refusal reports the files as they are now instead, and an approval after it covers those: the
           // folder keeps its loaded settings until it reloads, which waits for the work running there, and until then
           // every approval would be refused again.
           if (WorkspaceTrust.unavailableReason(s.trust) === undefined) {
-            const current = await WorkspaceTrust.snapshot(s.trustInputWorkspace, s.trustInputs).catch(() => undefined)
-            if (current?.fingerprint !== s.trust.fingerprint) {
+            const current = yield* reread(s)
+            if (current?.trust.fingerprint !== s.trust.fingerprint) {
               if (!current) return false
-              s.trust = current
+              s.trust = current.trust
+              s.trustInputs = current.inputs
               // Files approved before as they are now, such as a trusted branch checked out again, need no approval but
               // still the reload that loads them: the status now says trusted, so no client offers another approval.
-              return (await WorkspaceTrust.status(Global.Path.state, current)).trusted
+              return (yield* Effect.promise(() => WorkspaceTrust.status(Global.Path.state, current.trust))).trusted
             }
           }
-          await WorkspaceTrust.approve(Global.Path.state, s.trust)
+          yield* Effect.promise(() => WorkspaceTrust.approve(Global.Path.state, s.trust))
           return true
         }),
       )
@@ -3076,7 +3180,9 @@ const layer = Layer.effect(
       return yield* InstanceState.useEffect(state, (s) =>
         Effect.tryPromise({
           try: async () => {
-            if (!s.trusted || Flag.VECTOR_PURE) return false
+            // The ones it loaded with their approval, whatever stands in the folder by now.
+            const loaded = s.trustedSnapshot
+            if (Flag.VECTOR_PURE) return false
             // loaded() omits TUI settings and declined inputs; inheritance must compare the exact capture inputs.
             const inputs = s.trustInputs.map((input) => {
               if (FSUtil.contains(s.trustInputWorkspace, input)) {
@@ -3088,7 +3194,11 @@ const layer = Layer.effect(
               return input
             })
             const child = await WorkspaceTrust.snapshot(directory, inputs)
-            return WorkspaceTrust.inherit(Global.Path.state, s.trust, child)
+            // Or the ones approved since, which the folder loads once its own work ends. Either has to have the approval.
+            return (
+              (loaded !== undefined && (await WorkspaceTrust.inherit(Global.Path.state, loaded, child))) ||
+              (await WorkspaceTrust.inherit(Global.Path.state, s.trust, child))
+            )
           },
           catch: (cause) => cause,
         }).pipe(Effect.orElseSucceed(() => false)),
