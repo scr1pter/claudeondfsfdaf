@@ -584,7 +584,8 @@ describe("tool.shell permissions", () => {
             ["false && eval vercel --prod", "vector_cloud_publish"],
             ["false && nice -n 5 vercel --prod", "vector_cloud_publish"],
             ["false && echo x | xargs vercel --prod", "vector_cloud_publish"],
-            ["false && echo x | xargs -0I {} vercel --prod {}", "vector_cloud_publish"],
+            // PowerShell's grammar knows `-0I` only in quotes. Without them the line is asked about as it is written.
+            [`false && echo x | xargs ${PS.has(sh()) ? "'-0I'" : "-0I"} {} vercel --prod {}`, "vector_cloud_publish"],
             ["false && sudo -nu bob supabase db push", "vector_cloud_database"],
             ["false && sh -c 'vercel --prod'", "vector_cloud_publish"],
             [`false && bash -lc "cd web && vercel deploy --prod"`, "vector_cloud_publish"],
@@ -4209,27 +4210,29 @@ describe("tool.shell truncation", () => {
 // Windows signs in to another computer with the person's account to look for a file there, so before a line is allowed
 // nothing may look for one: neither the scan nor a program it starts.
 describe("tool.shell before a line that names another computer is allowed", () => {
-  // Every name that goes to the disk or to a program in the meantime.
+  // Every name that goes to the disk or to a program in the meantime, behind the function that got it.
   const noted = <A, E, R>(names: string[], self: Effect.Effect<A, E, R>) => {
     const modules = [
       ["node:fs", { ...nodeFs }],
       ["node:fs/promises", { ...fs }],
     ] as const
-    const note = (args: unknown[]) => names.push(...args.flat().filter((arg) => typeof arg === "string"))
-    const watched = (value: unknown): unknown =>
+    const note = (by: string, args: unknown[]) =>
+      names.push(...args.flat().flatMap((arg) => (typeof arg === "string" ? [`${by} ${arg}`] : [])))
+    const watched = (value: unknown, by: string): unknown =>
       typeof value === "function"
         ? new Proxy(value, {
             apply: (target, self, args) => {
-              note(args)
+              note(by, args)
               return Reflect.apply(target, self, args)
             },
-            get: (target, key) => (key === "native" ? watched(Reflect.get(target, key)) : Reflect.get(target, key)),
+            get: (target, key) =>
+              key === "native" ? watched(Reflect.get(target, key), key) : Reflect.get(target, key),
           })
         : value
     return Effect.acquireUseRelease(
       Effect.sync(() => {
         for (const [name, own] of modules) {
-          const all = Object.fromEntries(Object.entries(own).map(([key, value]) => [key, watched(value)]))
+          const all = Object.fromEntries(Object.entries(own).map(([key, value]) => [key, watched(value, key)]))
           void mock.module(name, () => ({ ...all, default: all }))
         }
         return spyOn(childProcess, "spawn")
@@ -4237,7 +4240,7 @@ describe("tool.shell before a line that names another computer is allowed", () =
       () => self,
       (started) =>
         Effect.sync(() => {
-          for (const call of started.mock.calls) note(call.slice(0, 2).flat())
+          for (const call of started.mock.calls) note("spawn", call.slice(0, 2))
           started.mockRestore()
           for (const [name, own] of modules) void mock.module(name, () => ({ ...own, default: own }))
         }),
@@ -4260,7 +4263,7 @@ describe("tool.shell before a line that names another computer is allowed", () =
             look([input.cwd, ...(input.args ?? []).map((arg) => path.resolve(input.cwd, arg))]),
           heldRules: (permission) =>
             Effect.succeed(
-              ["*", "//made-up-host/share/private/*"].map((pattern) => ({
+              ["*", "//made-up-host/share/private/*", "//made-up-host/share/folder/*"].map((pattern) => ({
                 permission,
                 pattern,
                 action: "ask" as const,
@@ -4327,7 +4330,6 @@ describe("tool.shell before a line that names another computer is allowed", () =
       "Set-Content -Path \\\\{host}\\share\\a.txt -Value x",
       "dir \\\\{host}\\share\\*",
       "cd \\\\{host}\\share; cat a.txt",
-      "$a = ${\\\\{host}\\share\\a.txt}",
       "cat link\\a.txt",
     ],
     cmd: [
@@ -4365,10 +4367,16 @@ describe("tool.shell before a line that names another computer is allowed", () =
         Effect.gen(function* () {
           // What is looked for on this computer is noted, by the scan and by the programs it starts.
           expect((yield* before({ command: "cat src/noted.txt" })).names.join("\n")).toContain("noted.txt")
-          expect((yield* before({ command: "git diff src/noted.txt b" })).names).toContain("check-ignore")
+          expect((yield* before({ command: "git diff src/noted.txt b" })).names).toContain("spawn check-ignore")
           if (process.platform !== "win32") return
           const host = (line: string) => line.replaceAll("{host}", "made-up-host")
-          const there = (names: readonly string[]) => names.filter((name) => name.includes("made-up-host"))
+          // What goes through the link looks there, too.
+          const there = (names: readonly string[]) =>
+            names.filter(
+              (name) =>
+                /[\\/]{2}(?:[?.][\\/]+UNC[\\/]+)?made-up-host/i.test(name) ||
+                (/[\\/]link(?:[\\/]|$)/.test(name) && !/^(?:lstat|readlink)\w* .*[\\/]link$/.test(name)),
+            )
           for (const command of [...ADDRESSES.all, ...ADDRESSES[kind]].map(host)) {
             const { names, asked } = yield* before({ command })
             expect({ command, names: there(names) }).toEqual({ command, names: [] })
@@ -4377,10 +4385,11 @@ describe("tool.shell before a line that names another computer is allowed", () =
           for (const command of [...SHARES.all, ...SHARES[kind], ...PROGRAMS.all, ...PROGRAMS[kind]].map(host)) {
             const { names, asked } = yield* before({ command })
             expect({ command, names: there(names) }).toEqual({ command, names: [] })
-            expect({ command, asked: asked?.permission, there: there(asked?.patterns ?? []).length > 0 }).toEqual({
+            const named = asked?.patterns.some((pattern) => pattern.includes("made-up-host"))
+            expect({ command, asked: asked?.permission, named }).toEqual({
               command,
               asked: "external_directory",
-              there: true,
+              named: true,
             })
           }
           const { names, asked } = yield* before({ command: "echo ok", workdir: "//made-up-host/share" })

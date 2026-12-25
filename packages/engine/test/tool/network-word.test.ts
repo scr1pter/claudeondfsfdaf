@@ -73,6 +73,14 @@ describe("a whole path that lies on another computer on Windows", () => {
     }
   })
 
+  test("a long form is read as the usual one", () => {
+    expect(NetworkWord.short("\\\\?\\C:\\work\\key", "win32")).toBe("C:\\work\\key")
+    expect(NetworkWord.short("//?/UNC/server/share/key", "win32")).toBe("//server/share/key")
+    for (const file of ["\\\\.\\NUL", "//server/share", "C:/work", "\\\\.\\pipe\\name"])
+      expect(NetworkWord.short(file, "win32")).toBe(file)
+    expect(NetworkWord.short("//?/C:/work", "linux")).toBe("//?/C:/work")
+  })
+
   test("elsewhere than on Windows no path is one", () => {
     expect(NetworkWord.elsewhere("//server/share/key", ["/work"], "linux")).toBe(false)
   })
