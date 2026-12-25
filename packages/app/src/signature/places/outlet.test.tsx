@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, expect, mock, test } from "bun:test"
+import { afterAll, afterEach, expect, mock, test } from "bun:test"
 import { createRequire } from "node:module"
 
 // The real outlet and the real router on happy-dom, compiled with the installed Solid preset (as memory-backup.test.tsx
@@ -32,47 +32,46 @@ const loaded: {
   history?: typeof import("../sidebar/top/history")
 } = {}
 
-beforeAll(async () => {
-  Bun.plugin({
-    name: "place outlet Solid DOM fixture",
-    setup(build) {
-      build.onLoad({ filter: /[\\/](?:places[\\/]outlet|recipes[\\/]route-header)\.tsx$/ }, async (args) => ({
-        contents:
-          babel.transformSync(await Bun.file(args.path).text(), {
-            filename: args.path,
-            babelrc: false,
-            configFile: false,
-            parserOpts: { plugins: ["typescript", "jsx"] },
-            presets: [[compiler.resolve("babel-preset-solid"), { generate: "dom", hydratable: false }]],
-          })?.code ?? "",
-        loader: "ts",
-      }))
-    },
-  })
-  mock.module("@/context/settings", () => ({ useSettings: () => ({ ready, shell: { signature: on } }) }))
-  mock.module("@/context/language", () => ({ useLanguage: () => ({ t: (key: string) => key }) }))
-  mock.module("@vectordevai/ui/signature/icon", () => ({ VxsIcon: () => null }))
-  mock.module("@/context/platform", () => ({ usePlatform: () => ({}) }))
-  mock.module("../frame/stores", () => ({ useShellSidebar: () => ({ mode: () => "expanded" }) }))
-  mock.module("./part-boundary", () => ({ PartBoundary: (props: { children: unknown }) => props.children }))
-  mock.module("../header/live-popover", () => ({ LivePill: () => null }))
-  mock.module("../frame/frame-context", () => ({ useFrameContext: () => frame }))
-  mock.module("../registry/load.glob", () => ({
-    places: new Map([
-      ["example", { id: "example", header: "none", component: (props: { rest: string }) => `example ${props.rest}` }],
-      ["closing", { id: "closing", header: "none", component: Closing }],
-      ["automated", { id: "automated", header: "none", component: Automated }],
-      ["connected", { id: "connected", header: "none", component: Connected }],
-    ]),
-  }))
-  loaded.router = await import("@solidjs/router")
-  loaded.PlaceOutlet = (await import("./outlet")).PlaceOutlet
-  loaded.VxsRouteHeader = (await import("@vectordevai/ui/signature/recipes/route-header")).VxsRouteHeader
-  loaded.createLeave = (await import("./leave")).createLeave
-  loaded.createPlaceClose = (await import("../screens/connections/close-place")).createPlaceClose
-  loaded.createClose = (await import("../screens/automations/close")).createClose
-  loaded.history = await import("../sidebar/top/history")
+// Compiled here and not in a hook, whose time limit is for getting a test ready.
+Bun.plugin({
+  name: "place outlet Solid DOM fixture",
+  setup(build) {
+    build.onLoad({ filter: /[\\/](?:places[\\/]outlet|recipes[\\/]route-header)\.tsx$/ }, async (args) => ({
+      contents:
+        babel.transformSync(await Bun.file(args.path).text(), {
+          filename: args.path,
+          babelrc: false,
+          configFile: false,
+          parserOpts: { plugins: ["typescript", "jsx"] },
+          presets: [[compiler.resolve("babel-preset-solid"), { generate: "dom", hydratable: false }]],
+        })?.code ?? "",
+      loader: "ts",
+    }))
+  },
 })
+mock.module("@/context/settings", () => ({ useSettings: () => ({ ready, shell: { signature: on } }) }))
+mock.module("@/context/language", () => ({ useLanguage: () => ({ t: (key: string) => key }) }))
+mock.module("@vectordevai/ui/signature/icon", () => ({ VxsIcon: () => null }))
+mock.module("@/context/platform", () => ({ usePlatform: () => ({}) }))
+mock.module("../frame/stores", () => ({ useShellSidebar: () => ({ mode: () => "expanded" }) }))
+mock.module("./part-boundary", () => ({ PartBoundary: (props: { children: unknown }) => props.children }))
+mock.module("../header/live-popover", () => ({ LivePill: () => null }))
+mock.module("../frame/frame-context", () => ({ useFrameContext: () => frame }))
+mock.module("../registry/load.glob", () => ({
+  places: new Map([
+    ["example", { id: "example", header: "none", component: (props: { rest: string }) => `example ${props.rest}` }],
+    ["closing", { id: "closing", header: "none", component: Closing }],
+    ["automated", { id: "automated", header: "none", component: Automated }],
+    ["connected", { id: "connected", header: "none", component: Connected }],
+  ]),
+}))
+loaded.router = await import("@solidjs/router")
+loaded.PlaceOutlet = (await import("./outlet")).PlaceOutlet
+loaded.VxsRouteHeader = (await import("@vectordevai/ui/signature/recipes/route-header")).VxsRouteHeader
+loaded.createLeave = (await import("./leave")).createLeave
+loaded.createPlaceClose = (await import("../screens/connections/close-place")).createPlaceClose
+loaded.createClose = (await import("../screens/automations/close")).createClose
+loaded.history = await import("../sidebar/top/history")
 
 afterEach(() => {
   for (const cleanup of cleanups.splice(0)) cleanup()

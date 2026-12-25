@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, beforeEach, expect, mock, test } from "bun:test"
+import { afterAll, afterEach, beforeEach, expect, mock, test } from "bun:test"
 import { createRequire } from "node:module"
 import type { Component } from "solid-js"
 
@@ -71,7 +71,6 @@ const toasts: { title?: string; description?: string }[] = []
 const commands: { id: string; onSelect?: () => unknown }[] = []
 const cleanups: (() => void)[] = []
 const params = { id: SESSION }
-let modules: Awaited<ReturnType<typeof load>>
 
 async function load() {
   return {
@@ -92,89 +91,88 @@ const unused = (known: object = {}): object =>
     get: (target, key) => (key in target ? target[key as keyof typeof target] : () => undefined),
   })
 
-beforeAll(async () => {
-  const user = {
-    id: "msg_1",
-    role: "user",
-    sessionID: SESSION,
-    time: { created: 1 },
-    model: { providerID: "acme", modelID: "coder" },
-  }
-  const data = {
-    message: { [SESSION]: [user] },
-    part: {},
-    session: [],
-    config: {},
-    agent: [],
-    command: [],
-    session_working: () => chat.working,
-  }
-  mock.module("@solidjs/router", () => ({
-    useNavigate: () => () => undefined,
-    useParams: () => params,
-    useLocation: () => ({}),
-    useSearchParams: () => [{}, () => undefined],
-  }))
-  mock.module("@/context/sdk", () => ({
-    useSDK: () => () => ({ client, directory: "/repo", event: { on: () => () => undefined } }),
-  }))
-  mock.module("@/context/server-sdk", () => ({
-    useServerSDK: () => () => ({ scope: "local", client }),
-    createServerSdkContext: () => undefined,
-  }))
-  mock.module("@/context/server-sync", () => ({ useServerSync: () => () => unused() }))
-  mock.module("@/context/sync", () => ({
-    useSync: () => () => ({ data, session: { get: () => chat, sync: async () => undefined } }),
-  }))
-  mock.module("@/context/local", () => ({
-    useLocal: () => ({
-      model: { current: () => ({ id: "coder", provider: { id: "acme" } }), set: () => undefined },
-      agent: unused(),
-      zdr: {
-        answer: () => "reading",
-        confirm: () => new Promise<boolean>((resolve) => waits.push(resolve)),
-      },
-    }),
-  }))
-  mock.module("@/context/platform", () => ({ usePlatform: () => ({ platform: "web" }) }))
-  mock.module("@/context/language", () => ({
-    useLanguage: () => ({ t: (key: string) => key, intl: () => "en-US" }),
-  }))
-  mock.module("@vectordevai/ui/context/dialog", () => ({ useDialog: () => unused(), useLayersAbove: () => undefined }))
-  mock.module("@/hooks/use-providers", () => ({ useProviders: () => ({ connected: () => [{ id: "openrouter" }] }) }))
-  mock.module("@/utils/toast", () => ({ showToast: (toast: (typeof toasts)[number]) => void toasts.push(toast) }))
-  mock.module("@/context/command", () => ({
-    useCommand: () => ({ register: (_: string, list: () => typeof commands) => void commands.push(...list()) }),
-  }))
-  // The engine takes the mode the message box shows, which is told before anything is asked of a model.
-  mock.module("@/context/permission", () => ({ usePermission: () => unused({ settle: async () => true }) }))
-  const box = unused({ shell: () => false, current: () => [], cursor: () => 0, context: unused({ items: () => [] }) })
-  mock.module("@/context/prompt", () => ({
-    usePrompt: () => unused({ capture: () => box }),
-    isPromptEqual: () => true,
-    DEFAULT_PROMPT: [],
-  }))
-  for (const [path, hook] of [
-    ["@/context/terminal", "useTerminal"],
-    ["@/context/tabs", "useTabs"],
-    ["@/features/followup/followup-queue", "useFollowups"],
-  ])
-    mock.module(path!, () => ({ [hook!]: () => unused() }))
-  mock.module("@/context/file", () => ({ useFile: () => unused(), selectionFromLines: () => undefined }))
-  const settings = { ready: () => true, shell: { signature: () => false }, visibility: unused(), general: unused() }
-  mock.module("@/context/settings", () => ({ useSettings: () => settings }))
-  mock.module("@/features/background-tasks/use-background-tasks", () => ({
-    useBackgroundTasks: () => unused({ rows: () => [], tasks: () => [] }),
-  }))
-  mock.module("@/context/layout", () => ({
-    useLayout: () => ({
-      tabs: () => unused({ all: () => [], active: () => undefined }),
-      view: () => unused({ terminal: unused(), reviewPanel: unused() }),
-      fileTree: unused(),
-    }),
-  }))
-  modules = await load()
-})
+// Compiled here and not in a hook, whose time limit is for getting a test ready.
+const user = {
+  id: "msg_1",
+  role: "user",
+  sessionID: SESSION,
+  time: { created: 1 },
+  model: { providerID: "acme", modelID: "coder" },
+}
+const data = {
+  message: { [SESSION]: [user] },
+  part: {},
+  session: [],
+  config: {},
+  agent: [],
+  command: [],
+  session_working: () => chat.working,
+}
+mock.module("@solidjs/router", () => ({
+  useNavigate: () => () => undefined,
+  useParams: () => params,
+  useLocation: () => ({}),
+  useSearchParams: () => [{}, () => undefined],
+}))
+mock.module("@/context/sdk", () => ({
+  useSDK: () => () => ({ client, directory: "/repo", event: { on: () => () => undefined } }),
+}))
+mock.module("@/context/server-sdk", () => ({
+  useServerSDK: () => () => ({ scope: "local", client }),
+  createServerSdkContext: () => undefined,
+}))
+mock.module("@/context/server-sync", () => ({ useServerSync: () => () => unused() }))
+mock.module("@/context/sync", () => ({
+  useSync: () => () => ({ data, session: { get: () => chat, sync: async () => undefined } }),
+}))
+mock.module("@/context/local", () => ({
+  useLocal: () => ({
+    model: { current: () => ({ id: "coder", provider: { id: "acme" } }), set: () => undefined },
+    agent: unused(),
+    zdr: {
+      answer: () => "reading",
+      confirm: () => new Promise<boolean>((resolve) => waits.push(resolve)),
+    },
+  }),
+}))
+mock.module("@/context/platform", () => ({ usePlatform: () => ({ platform: "web" }) }))
+mock.module("@/context/language", () => ({
+  useLanguage: () => ({ t: (key: string) => key, intl: () => "en-US" }),
+}))
+mock.module("@vectordevai/ui/context/dialog", () => ({ useDialog: () => unused(), useLayersAbove: () => undefined }))
+mock.module("@/hooks/use-providers", () => ({ useProviders: () => ({ connected: () => [{ id: "openrouter" }] }) }))
+mock.module("@/utils/toast", () => ({ showToast: (toast: (typeof toasts)[number]) => void toasts.push(toast) }))
+mock.module("@/context/command", () => ({
+  useCommand: () => ({ register: (_: string, list: () => typeof commands) => void commands.push(...list()) }),
+}))
+// The engine takes the mode the message box shows, which is told before anything is asked of a model.
+mock.module("@/context/permission", () => ({ usePermission: () => unused({ settle: async () => true }) }))
+const box = unused({ shell: () => false, current: () => [], cursor: () => 0, context: unused({ items: () => [] }) })
+mock.module("@/context/prompt", () => ({
+  usePrompt: () => unused({ capture: () => box }),
+  isPromptEqual: () => true,
+  DEFAULT_PROMPT: [],
+}))
+for (const [path, hook] of [
+  ["@/context/terminal", "useTerminal"],
+  ["@/context/tabs", "useTabs"],
+  ["@/features/followup/followup-queue", "useFollowups"],
+])
+  mock.module(path!, () => ({ [hook!]: () => unused() }))
+mock.module("@/context/file", () => ({ useFile: () => unused(), selectionFromLines: () => undefined }))
+const settings = { ready: () => true, shell: { signature: () => false }, visibility: unused(), general: unused() }
+mock.module("@/context/settings", () => ({ useSettings: () => settings }))
+mock.module("@/features/background-tasks/use-background-tasks", () => ({
+  useBackgroundTasks: () => unused({ rows: () => [], tasks: () => [] }),
+}))
+mock.module("@/context/layout", () => ({
+  useLayout: () => ({
+    tabs: () => unused({ all: () => [], active: () => undefined }),
+    view: () => unused({ terminal: unused(), reviewPanel: unused() }),
+    fileTree: unused(),
+  }),
+}))
+const modules = await load()
 beforeEach(() => {
   sent.length = 0
   waits.length = 0
