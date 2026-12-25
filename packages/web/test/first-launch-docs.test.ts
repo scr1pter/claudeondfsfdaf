@@ -42,12 +42,22 @@ const labels: [string, string[]][] = [
     "packages/web/src/components/marketing/download/download-target.ts",
     ['os: "macOS", note: "Apple silicon"', 'note: "Intel"', "AppImage"],
   ],
-  // The desktop shell: the keychain item, what a refusal says, the folder picker's New Folder button.
+  // The desktop shell: the keychain item, named after the published app, what a refusal says, the folder picker's New
+  // Folder button.
+  ["packages/desktop/src/shared/app-names.ts", ['prod: "Vector"']],
   [
     "packages/desktop/src/main/secure-runtime.ts",
-    ["Vector Safe Storage", "choose Always Allow", "Vector cannot open its credential vault", "libsecret, or KWallet"],
+    [
+      "“${app.getName()} Safe Storage”",
+      "choose Always Allow",
+      "Vector cannot open its credential vault",
+      "libsecret, or KWallet",
+    ],
   ],
-  ["packages/desktop/src/main/index.ts", ["Vector couldn't open its secure credential vault"]],
+  [
+    "packages/desktop/src/main/index.ts",
+    ["app.setName(APP_NAMES[CHANNEL])", "Vector couldn't open its secure credential vault"],
+  ],
   ["packages/desktop/src/main/ipc.ts", ['"openDirectory"', '"createDirectory"']],
   // Signing in: Getting started, the message box, Settings → Account, and the page the browser opens.
   [

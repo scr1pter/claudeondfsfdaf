@@ -216,7 +216,8 @@ test("memory: newer entries do not push out a row that is being edited", async (
   await elsewhere(page, "POST", "/memory", { kind: "lesson", text: "Learned meanwhile, second", scope: "repository" })
   await expect(entry(page, "Learned meanwhile, second")).toBeVisible()
   await expect(box).toHaveValue("Run the app typecheck before asking for a review, and")
-  await box.press("Escape")
+  // Escape leaves changed words alone; Cancel drops them.
+  await editing.getByRole("button", { name: "Cancel" }).click()
   await expect(editing).toHaveCount(0)
 })
 
