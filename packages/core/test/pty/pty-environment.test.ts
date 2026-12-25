@@ -2,6 +2,7 @@ import { expect, test } from "bun:test"
 import fs from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
+import { spawn } from "../../src/pty/pty.bun"
 
 const library = path.join(import.meta.dir, "../../src/pty/pty.bun.ts")
 
@@ -49,4 +50,12 @@ test.skipIf(process.platform === "win32")("a terminal gets the environment it is
   } finally {
     await fs.rm(folder, { recursive: true, force: true })
   }
+})
+
+test.skipIf(process.platform === "win32")("a program that is not there does not start", () => {
+  const start = (file: string, PATH: string) => () =>
+    spawn(file, [], { name: "xterm", cwd: os.tmpdir(), env: { PATH } })
+  expect(start("/nowhere/vector-program", "/usr/bin:/bin")).toThrow()
+  expect(start("vector-program", "/usr/bin:/bin")).toThrow()
+  expect(start("env", "/nowhere")).toThrow()
 })
