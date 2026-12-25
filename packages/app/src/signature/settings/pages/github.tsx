@@ -21,7 +21,7 @@ import {
   type JSX,
 } from "solid-js"
 import { createStore } from "solid-js/store"
-import { GithubDeviceSignIn, githubApi } from "@/components/github-connect"
+import { githubApi } from "@/components/github-connect"
 import { useLanguage } from "@/context/language"
 import {
   ACTIONS_COPY,
@@ -37,6 +37,7 @@ import { useAgentsRun } from "@/features/github-agents/use-run"
 import { useAgentsSetup } from "@/features/github-agents/use-setup"
 import { useFrameContext } from "../../frame/frame-context"
 import type { VxsKey } from "../../i18n"
+import { DeviceCode } from "../../screens/onboarding/dialog-clone"
 import { OrbitGlyph } from "../../sidebar/glyphs"
 import { SettingsPage, SettingsRow, SettingsSection, SettingsSelect } from "../parts"
 import { useSettingsRepository } from "../page-data"
@@ -155,15 +156,18 @@ export default function GithubPage() {
                 </SettingsRow>
               </Show>
               <Show when={page.signingIn}>
-                <div data-part="device">
-                  <GithubDeviceSignIn
-                    intro={ctx.t("vxs.settings.github.signin.intro")}
-                    workflow
+                {/* Drawn as the sign-in of "Clone from GitHub". */}
+                <div data-part="device" data-onboarding="clone">
+                  <DeviceCode
+                    page={{
+                      intro: ctx.t("vxs.settings.github.signin.intro"),
+                      note: ctx.t("vxs.settings.github.signin.workflow"),
+                    }}
                     onConnected={() => {
                       setPage("signingIn", false)
                       setup.status.reload()
                     }}
-                    onClose={() => setPage("signingIn", false)}
+                    onBack={() => setPage("signingIn", false)}
                   />
                 </div>
               </Show>

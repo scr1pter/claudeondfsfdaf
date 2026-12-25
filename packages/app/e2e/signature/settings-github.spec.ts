@@ -626,6 +626,12 @@ test("signed out, the page offers the sign-in", async ({ page }) => {
   await open(page, { step: "signin" })
   await button(page, "Sign in to GitHub").click()
   await expect(root(page).getByText("Approve GitHub access to set up this repository's workflow.")).toBeVisible()
+  // The code comes at once, as in "Clone from GitHub", and the keyboard waits on what goes to GitHub.
+  await expect(root(page).getByText("WDJB-MJHT")).toBeVisible()
+  await expect(root(page).getByText("GitHub also asks to let Vector change workflow files.")).toBeVisible()
+  await expect(button(page, "Open GitHub")).toBeFocused()
+  await button(page, "Cancel").click()
+  await expect(root(page).getByText("WDJB-MJHT")).toHaveCount(0)
 })
 
 test("turning workflows off during work asks first", async ({ page }) => {
