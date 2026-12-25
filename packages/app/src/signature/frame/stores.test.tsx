@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, expect, mock, test } from "bun:test"
+import { afterAll, afterEach, expect, mock, test } from "bun:test"
 import { createRequire } from "node:module"
 import type { ComponentProps } from "solid-js"
 import { LEGACY_WIDTH_KEY, SIDEBAR_STORAGE_KEY } from "./sidebar-store"
@@ -32,7 +32,8 @@ const loaded: {
 } = {}
 const cleanups: (() => void)[] = []
 
-beforeAll(async () => {
+// At the top of the file, not in a hook: a busy machine may need longer to load the app than a hook has.
+{
   Bun.plugin({
     name: "frame stores Solid DOM fixture",
     setup(build) {
@@ -52,7 +53,7 @@ beforeAll(async () => {
   loaded.platform = await import("@/context/platform")
   loaded.settings = await import("@/context/settings")
   loaded.stores = await import("./stores")
-})
+}
 const stop = () => {
   for (const cleanup of cleanups.splice(0)) cleanup()
 }

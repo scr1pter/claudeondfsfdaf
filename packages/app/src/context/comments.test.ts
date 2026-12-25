@@ -1,10 +1,11 @@
-import { beforeAll, describe, expect, mock, test } from "bun:test"
+import { describe, expect, mock, test } from "bun:test"
 import { createRoot } from "solid-js"
 import type { LineComment } from "./comments"
 
 let createCommentSessionForTest: typeof import("./comments").createCommentSessionForTest
 
-beforeAll(async () => {
+// At the top of the file, not in a hook: a busy machine may need longer to load the app than a hook has.
+{
   mock.module("@solidjs/router", () => ({
     useNavigate: () => () => undefined,
     useParams: () => ({}),
@@ -19,7 +20,7 @@ beforeAll(async () => {
   }))
   const mod = await import("./comments")
   createCommentSessionForTest = mod.createCommentSessionForTest
-})
+}
 
 function line(file: string, id: string, time: number): LineComment {
   return {

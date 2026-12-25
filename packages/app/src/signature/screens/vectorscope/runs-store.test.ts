@@ -1,4 +1,4 @@
-import { afterEach, beforeAll, beforeEach, expect, mock, test } from "bun:test"
+import { afterEach, beforeEach, expect, mock, test } from "bun:test"
 import { ServerScope } from "@/utils/server-scope"
 import type { VectorscopeRun } from "./runs"
 
@@ -15,10 +15,11 @@ const platform: { platform: string; storage?: (name?: string) => object } = { pl
 let createRunsStore: typeof import("./runs-store").createRunsStore
 const cleanups: (() => void)[] = []
 
-beforeAll(async () => {
+// At the top of the file, not in a hook: a busy machine may need longer to load the app than a hook has.
+{
   mock.module("@/context/platform", () => ({ usePlatform: () => platform }))
   createRunsStore = (await import("./runs-store")).createRunsStore
-})
+}
 beforeEach(() => {
   localStorage.clear()
   Object.assign(platform, { platform: "web", storage: undefined })

@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, mock, spyOn, test, vi } from "bun:test"
+import { afterAll, afterEach, beforeEach, describe, expect, mock, spyOn, test, vi } from "bun:test"
 import { createRequire } from "node:module"
 import { resolveTemplate } from "@solid-primitives/i18n"
 import type { Computer } from "@vectordevai/schema/computer"
@@ -50,7 +50,8 @@ let stateModule: typeof import("../computer/use-computer-state")
 let fake: typeof import("../computer/fake-platform")
 const cleanups: (() => void)[] = []
 
-beforeAll(async () => {
+// At the top of the file, not in a hook: a busy machine may need longer to load the app than a hook has.
+{
   Bun.plugin({
     name: "computer card Solid DOM fixture",
     setup(build) {
@@ -93,7 +94,7 @@ beforeAll(async () => {
   stateModule = await import("../computer/use-computer-state")
   fake = await import("../computer/fake-platform")
   ComputerCard = (await import("./computer-card")).ComputerCard
-})
+}
 
 // The browser paints when the test says so: at once, unless it holds the frame back.
 const frames = { held: false, waiting: [] as (() => void)[] }

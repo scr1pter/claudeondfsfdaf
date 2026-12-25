@@ -1,4 +1,4 @@
-import { afterEach, beforeAll, describe, expect, mock, test } from "bun:test"
+import { afterEach, describe, expect, mock, test } from "bun:test"
 import type { Computer } from "@vectordevai/schema/computer"
 import type { VectorClient } from "@vectordevai/sdk/v2/client"
 import { Hands } from "@vectordevai/schema/hands"
@@ -16,7 +16,8 @@ import { createFollowupStore, KEEP, memoryBackend, type FollowupLocks, type Foll
 let queue: typeof import("./followup-queue")
 let sendFollowupDraft: typeof import("@/components/prompt-input/submit").sendFollowupDraft
 
-beforeAll(async () => {
+// At the top of the file, not in a hook: a busy machine may need longer to load the app than a hook has.
+{
   // The router's client build is not what bun test loads; these drainers never navigate.
   mock.module("@solidjs/router", () => ({
     useBeforeLeave: () => undefined,
@@ -28,7 +29,7 @@ beforeAll(async () => {
   }))
   queue = await import("./followup-queue")
   sendFollowupDraft = (await import("@/components/prompt-input/submit")).sendFollowupDraft
-})
+}
 
 afterEach(() => {
   delete (window as { api?: unknown }).api

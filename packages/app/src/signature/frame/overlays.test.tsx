@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, expect, mock, test } from "bun:test"
+import { afterAll, afterEach, expect, mock, test } from "bun:test"
 import { createRequire } from "node:module"
 
 // The real component and the real Solid, compiled with the installed Solid preset (as route-stage.test.tsx does). Only
@@ -26,7 +26,8 @@ const question = (props: { name: string }) => {
   return element
 }
 
-beforeAll(async () => {
+// At the top of the file, not in a hook: a busy machine may need longer to load the app than a hook has.
+{
   Bun.plugin({
     name: "overlays Solid DOM fixture",
     setup(build) {
@@ -56,7 +57,7 @@ beforeAll(async () => {
     }),
   }))
   loaded.overlays = await import("./overlays")
-})
+}
 
 afterEach(() => {
   for (const leave of frames.splice(0)) leave()
