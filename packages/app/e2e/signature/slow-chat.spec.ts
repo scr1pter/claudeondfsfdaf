@@ -448,6 +448,54 @@ test("a chat opened from the list while its folder is not there comes with anoth
   await expect(missing).toHaveCount(0)
 })
 
+test("a repository whose drive comes back takes messages again after another try", async ({ page }) => {
+  const target = TARGETS[1]!
+  const { read, sent, setup } = await open(page, target.id)
+  read.answer.resolve()
+  const root = setup.mock.sessions.find((item) => item.id === target.id)!.directory
+  const folder = { away: true }
+  await page.route("**/*", (route) => {
+    const request = route.request()
+    const asked =
+      new URL(request.url()).searchParams.get("directory") ??
+      decodeURIComponent(request.headers()["x-vector-directory"] ?? "")
+    if (!folder.away || asked !== root) return route.fallback()
+    return route.fulfill({
+      status: 500,
+      headers: { "access-control-allow-origin": "*" },
+      json: { name: "DirectoryUnavailableError", data: { message: "The requested directory is unavailable." } },
+    })
+  })
+  await row(page, target.id).click()
+  const missing = page.locator("[data-vxs-session-missing]")
+  await expect(missing.getByRole("heading")).toHaveText("This chat’s folder can’t be found")
+  folder.away = false
+  await missing.getByRole("button", { name: "Try again" }).click()
+  await expect(question(page, LAST)).toBeVisible()
+  await box(page).click()
+  await page.keyboard.type("Go on with the release")
+  await page.keyboard.press("Enter")
+  await expect.poll(() => sent.map((item) => item.parts[0]?.text)).toEqual(["Go on with the release"])
+})
+
+test("a chat whose server does not answer for a moment comes with another try", async ({ page }) => {
+  const target = TARGETS[0]!
+  const { read } = await open(page, target.id)
+  read.answer.resolve()
+  const server = { away: true }
+  await page.route(new RegExp(`/session/${target.id}(?:\\?|$)`), (route) =>
+    server.away && route.request().resourceType() !== "document"
+      ? route.fulfill({ status: 502, headers: { "access-control-allow-origin": "*" }, json: {} })
+      : route.fallback(),
+  )
+  await page.goto(`/server/${base64Encode("http://127.0.0.1:4096")}/session/${target.id}`)
+  await expect(page.getByRole("heading", { name: "Something went wrong" })).toBeVisible()
+  await expect(page.getByRole("button", { name: "Restart" })).toBeVisible()
+  server.away = false
+  await page.getByRole("button", { name: "Try again" }).click()
+  await expect(question(page, LAST)).toBeVisible()
+})
+
 test("one message that comes by itself is not taken for the conversation", async ({ page }) => {
   const target = TARGETS[0]!
   const items = questions(target.id)

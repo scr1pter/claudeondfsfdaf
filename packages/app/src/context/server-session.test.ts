@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import type { retry } from "@vectordevai/core/util/retry"
 import type { Message, VectorClient, Part, Session } from "@vectordevai/sdk/v2/client"
+import { SIGNATURE_MIRROR_KEY } from "@/signature/flag"
 import { Identifier } from "@/utils/id"
 import { stopSignal } from "@/utils/stop-signal"
 import { createServerSession } from "./server-session"
@@ -197,14 +198,24 @@ describe("server session", () => {
         },
       },
     } as unknown as VectorClient)
-    answers.push(() => Promise.reject(new Error("The server is away", { cause: { status: 503 } })))
-    expect((await store.lineage.resolve("away")).session.id).toBe("away")
-    expect(asked).toEqual(["away", "away"])
+    localStorage.setItem(SIGNATURE_MIRROR_KEY, "1")
+    try {
+      answers.push(() => Promise.reject(new Error("The server is away", { cause: { status: 503 } })))
+      expect((await store.lineage.resolve("away")).session.id).toBe("away")
+      expect(asked).toEqual(["away", "away"])
 
-    const gone = { name: "DirectoryUnavailableError", data: { message: "The requested directory is unavailable." } }
-    answers.push(() => Promise.reject(gone))
-    expect(await store.lineage.resolve("gone").catch((error: unknown) => error)).toBe(gone)
-    expect(asked).toEqual(["away", "away", "gone"])
+      const gone = { name: "DirectoryUnavailableError", data: { message: "The requested directory is unavailable." } }
+      answers.push(() => Promise.reject(gone))
+      expect(await store.lineage.resolve("gone").catch((error: unknown) => error)).toBe(gone)
+      expect(asked).toEqual(["away", "away", "gone"])
+    } finally {
+      localStorage.removeItem(SIGNATURE_MIRROR_KEY)
+    }
+    // Today's design asks once and says it at once.
+    const away = new Error("The server is away", { cause: { status: 503 } })
+    answers.push(() => Promise.reject(away))
+    expect(await store.lineage.resolve("today").catch((error: unknown) => error)).toBe(away)
+    expect(asked).toEqual(["away", "away", "gone", "today"])
   })
 
   // The V2 engine runs the agents the desktop launches, and sends no message.updated for them.

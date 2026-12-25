@@ -157,6 +157,7 @@ import {
   formatServerError,
   isFolderGoneError,
   isLocalSessionNotFoundError,
+  isPassingError,
   isSessionNotFoundError,
 } from "@/utils/server-errors"
 import { legacySessionHref, requireServerKey, sessionHref } from "@/utils/session-route"
@@ -354,7 +355,9 @@ function SessionErrorFallback(props: {
       </div>
     )
   }
-  return <ErrorPage error={props.error} />
+  return (
+    <ErrorPage error={props.error} onRetry={signature() && isPassingError(props.error) ? props.onRetry : undefined} />
+  )
 }
 
 function ResolvedTargetSessionRoute() {
@@ -2800,7 +2803,11 @@ export default function Page() {
         error={error}
         sessionID={params.id}
         serverKey={params.serverKey ? requireServerKey(params.serverKey) : undefined}
-        onRetry={timeline.retry}
+        onRetry={() => {
+          // A folder that was away has not started, so its agents are read again too.
+          void serverSync().project.open(sdk().directory)
+          timeline.retry()
+        }}
       />
     )
   }

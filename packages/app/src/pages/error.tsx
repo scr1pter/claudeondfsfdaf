@@ -232,6 +232,8 @@ export function formatError(error: unknown, t: Translator): string {
 
 interface ErrorPageProps {
   error: unknown
+  /** Asks once more for what failed. The new design only. */
+  onRetry?: () => void
 }
 
 export const ErrorPage: Component<ErrorPageProps> = (props) => {
@@ -332,6 +334,7 @@ export const ErrorPage: Component<ErrorPageProps> = (props) => {
           details={formattedError()}
           version={platform.version}
           problem={store.actionError && withoutSecrets(store.actionError)}
+          onRetry={props.onRetry}
           onRestart={() => void platform.restart()}
           onExportLogs={platform.platform === "desktop" && platform.exportDebugLogs ? exportDebugLogs : undefined}
           onReport={
