@@ -326,6 +326,11 @@ describe("who may change a plan, and when", () => {
         yield* llm.text("The plan is ready.")
         const more = yield* say(chat.id, "Make it smaller", request).pipe(Effect.forkChild)
         yield* llm.wait(1)
+        // The reply stores its first part a moment after its request arrived; from then on it waits for the gate.
+        const begun = sessions
+          .messages({ sessionID: chat.id })
+          .pipe(Effect.map((messages) => messages.at(-1)?.parts.some((part) => part.type === "step-start")))
+        while (!(yield* begun)) yield* Effect.sleep(10)
         const early = refused(chat.id, { op: "approve", version: plan.version, mode: "manual" })
         expect(yield* early).toContain("Vector is changing this plan")
         // A word of thanks meanwhile does not end the writing.
