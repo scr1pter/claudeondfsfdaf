@@ -66,6 +66,7 @@ export function AutomationForm(props: {
   draft?: AutomationDraft
   /** The engine refuses every run: zero data retention is on, or could not be read. */
   refused?: "on" | "unread"
+  modelIn?: Parameters<typeof useAutomationForm>[0]["modelIn"]
   fill?: { suggestion: Suggestion }
   /** The person changed the task or the name: whether words of theirs stand there now. */
   onWritten: (written: boolean) => void
@@ -221,6 +222,7 @@ export function AutomationForm(props: {
     const missing = gap()
     if (missing) return gapWords(missing)
     if (form.submitting()) return props.ctx.t("vxs.automations.form.creating")
+    if (form.modelNote()?.stops) return form.modelNote()?.words
     if (!form.github.enabled) return undefined
     if (form.github.url) return props.ctx.t("vxs.automations.github.opened")
     return form.cron() && form.githubAvailable() ? undefined : props.ctx.t("vxs.automations.github.noSchedule")
@@ -339,7 +341,12 @@ export function AutomationForm(props: {
                 <span data-slot="value">{WEEKDAY_NAMES[form.weekday()]}</span>
                 <ChevronGlyph />
               </VxsMenuTrigger>
-              <VxsMenuContent data-vxs-auto="menu" width={180} label={props.ctx.t("vxs.automations.form.day")}>
+              <VxsMenuContent
+                data-vxs-auto="menu"
+                data-values=""
+                width={180}
+                label={props.ctx.t("vxs.automations.form.day")}
+              >
                 <VxsMenuRadioGroup value={String(form.weekday())} onChange={(day) => form.setWeekday(Number(day))}>
                   <For each={DAYS}>
                     {(day) => (
@@ -436,6 +443,10 @@ export function AutomationForm(props: {
         </Show>
       </div>
 
+      <div id="vxs-auto-model" role="status">
+        <Show when={form.modelNote()}>{(note) => <p data-vxs-auto="notice">{note().words}</p>}</Show>
+      </div>
+
       <div data-slot="foot">
         <span id="vxs-auto-summary" data-slot="summary" aria-live="polite">
           {summary()}
@@ -449,7 +460,7 @@ export function AutomationForm(props: {
           kind="primary"
           data-vxs-auto="create"
           aria-disabled={blocked() ? true : undefined}
-          aria-describedby={blocked() ? undefined : "vxs-auto-refused vxs-auto-summary"}
+          aria-describedby={blocked() ? undefined : "vxs-auto-refused vxs-auto-model vxs-auto-summary"}
           title={
             blocked() ??
             props.ctx.t(form.github.enabled ? "vxs.automations.github.about" : "vxs.automations.form.createTip")
@@ -553,6 +564,7 @@ function RepositoryRow(props: {
           </VxsMenuTrigger>
           <VxsMenuContent
             data-vxs-auto="menu"
+            data-values=""
             width={320}
             label={props.ctx.t("vxs.automations.form.eachRun", { name: props.repository.name })}
           >

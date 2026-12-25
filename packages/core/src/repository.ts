@@ -102,6 +102,11 @@ export function parseRemote(input: string): RemoteReference {
   return reference
 }
 
+/** Text to show, without the user part of any address in it, which may be a password or a token. */
+export function withoutUser(text: string) {
+  return text.replace(/(:\/\/)[^\s/?#]*@/g, "$1")
+}
+
 export function validateBranch(branch: string): void {
   if (/^[A-Za-z0-9/_.-]+$/.test(branch) && !branch.startsWith("-") && !branch.includes("..")) return
   throw new InvalidBranchError({

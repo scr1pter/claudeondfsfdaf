@@ -1,7 +1,7 @@
 // Settings › Accessibility (Settings-More page=a11y). The values and what they change are today's
 // (context/settings.tsx; today's page is the accessibility half of settings-v2/general.tsx).
 import { createSignal, Show } from "solid-js"
-import { createPinchZoom } from "@/components/settings-v2/general"
+import { createPinchZoom } from "@/components/settings-v2/use-pinch-zoom"
 import { useLanguage } from "@/context/language"
 import { usePlatform } from "@/context/platform"
 import { useSettings } from "@/context/settings"

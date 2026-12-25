@@ -690,8 +690,8 @@ html[data-shell="signature"] [data-vxs-transcript] [data-component="bash-output"
 html[data-shell="signature"] [data-vxs-transcript] [data-component="bash-output"] [data-slot="bash-pre"] {
   margin: 0;
   padding: 8px 40px 8px 12px;
-  font-size: 12px;
-  line-height: 18px;
+  /* The face of the code in it: another one makes each line half a pixel to a pixel taller. */
+  font: 400 12px/18px var(--vxs-font-mono);
 }
 
 html[data-shell="signature"] [data-vxs-transcript] [data-component="bash-output"] [data-slot="bash-pre"] code {
@@ -736,7 +736,8 @@ html[data-shell="signature"] [data-vxs-transcript] [data-kind="tool-error-card"]
   z-index: 1;
   left: -8px;
   top: 6px;
-  bottom: 6px;
+  /* Beside the row, not beside what opens under it. */
+  height: 16px;
   width: 2px;
   border-radius: 1px;
   background: var(--vxs-failed);
@@ -766,9 +767,41 @@ html[data-shell="signature"]
 
 html[data-shell="signature"] [data-vxs-transcript] [data-kind="tool-error-card"] [data-slot="tool-error-card-content"] {
   position: relative;
-  padding: 0 0 0 24px;
+  padding: 8px 40px 8px 12px;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 8px;
+  background: var(--vxs-code);
   font: 400 12px/18px var(--vxs-font-mono);
   color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"]
+  [data-vxs-transcript]
+  [data-kind="tool-error-card"]
+  [data-slot="tool-error-card-content"]
+  [data-slot="card-description"] {
+  font: inherit;
+  color: inherit;
+  overflow-wrap: anywhere;
+}
+
+html[data-shell="signature"] [data-vxs-transcript] [data-kind="tool-error-card"] [data-slot="tool-error-card-copy"] {
+  top: 4px;
+  right: 4px;
+}
+
+html[data-shell="signature"]
+  [data-vxs-transcript]
+  [data-kind="tool-error-card"]
+  [data-slot="tool-error-card-copy"]
+  button {
+  width: 24px;
+  height: 24px;
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0;
+  border-radius: 6px;
+  color: var(--vxs-icon);
 }
 
 /* ---------- Thinking row and running orbit (FRAME 6.7) ---------- */
@@ -966,6 +999,44 @@ html[data-shell="signature"] [data-vxs-transcript] [data-slot="vxs-edited-more"]
 @container (max-width: 420px) {
   html[data-shell="signature"] [data-vxs-transcript] [data-slot="vxs-edited-head"] {
     gap: 4px;
+  }
+}
+
+/* A small window with Changes open. Every file's row has its own counts. */
+@container (max-width: 340px) {
+  html[data-shell="signature"] [data-vxs-transcript] [data-slot="vxs-edited-head"] [data-slot="vxs-edited-counts"] {
+    display: none;
+  }
+
+  html[data-shell="signature"] [data-vxs-transcript] [data-slot="vxs-edited-title"] {
+    white-space: nowrap;
+  }
+}
+
+/* Rewind and Review go under the title, and there the counts are the turn's: a file's name needs the room of its own. */
+@container (max-width: 260px) {
+  html[data-shell="signature"] [data-vxs-transcript] [data-slot="vxs-edited-head"] {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    height: auto;
+    padding-block: 10px 6px;
+  }
+
+  html[data-shell="signature"] [data-vxs-transcript] [data-slot="vxs-edited-title"] {
+    flex: 1;
+  }
+
+  html[data-shell="signature"] [data-vxs-transcript] [data-slot="vxs-edited-head"] [data-slot="vxs-edited-counts"] {
+    display: inline-flex;
+    padding-right: 8px;
+  }
+
+  html[data-shell="signature"] [data-vxs-transcript] [data-slot="vxs-edited-head"] [data-slot="vxs-spacer"] {
+    flex-basis: 100%;
+  }
+
+  html[data-shell="signature"] [data-vxs-transcript] [data-slot="vxs-edited-row"] [data-slot="vxs-edited-counts"] {
+    display: none;
   }
 }
 

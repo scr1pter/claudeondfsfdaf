@@ -39,12 +39,19 @@ export const CACHES = [
 
 /** The folders a command in Vector's sandbox may write whatever it works in, by real path: temporary ones and `CACHES`. */
 export function all(home = process.env.VECTOR_TEST_HOME ?? os.homedir()) {
+  // Every program Vector starts by name asks, and most of the caches are never there: one look at the home folder tells,
+  // and what is not there is its own real path. Windows and macOS take a name in either case.
+  const held = WorkTree.names(home)?.map((name) => name.toLowerCase())
+  const caches = CACHES.map((folder) => {
+    const place = path.join(home, folder)
+    return held && !held.includes(folder.split("/")[0]!.toLowerCase()) ? path.resolve(place) : WorkTree.real(place)
+  })
   return [
     os.tmpdir(),
     // The sandbox on macOS keeps this one open too, though programs are given another.
     ...(process.platform === "darwin" ? ["/tmp"] : []),
-    ...CACHES.map((folder) => path.join(home, folder)),
   ]
     .map(WorkTree.real)
+    .concat(caches)
     .filter((folder) => folder !== path.parse(folder).root)
 }

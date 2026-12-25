@@ -612,7 +612,7 @@ export function createBrowserController(input: {
     if (other) return true
     draft.set([...draft.current(), ...parts], draft.cursor())
     // Shell mode runs a line and carries no files.
-    command.trigger("prompt.mode.normal")
+    draft.setShell(false)
     return true
   }
   /** Brings the user to the message, in the copy of the app that shows the chat. */

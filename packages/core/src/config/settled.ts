@@ -19,6 +19,14 @@ export interface Rules {
   readonly agents: Readonly<Record<string, Permission.Ruleset>>
 }
 
+/** What is known of a model that its entry in the catalog here does not say. */
+export interface Model {
+  readonly temperature: boolean
+  readonly reasoning: boolean
+  /** The effort levels it can be set to, and the options each one stands for, as the settings write options. */
+  readonly levels: Readonly<Record<string, Readonly<Record<string, unknown>>>>
+}
+
 export interface Settings {
   /** The merged settings, with absolute paths. Its rules, plugins and policies are the ones below. */
   readonly info: typeof ConfigV1.Info.Type
@@ -28,6 +36,10 @@ export interface Settings {
    * deny on they hold again after the repository's.
    */
   readonly ceiling?: Rules
+  /** The company's own rules alone: what they deny holds over every other rule. */
+  readonly company?: Rules
+  /** The sites only a repository has research avoid. Those of the person and the company are in `info`. */
+  readonly avoid?: readonly string[]
   readonly policies: readonly Policy.Info[]
   /** What each plugin is loaded from, and whether a trusted repository names it. */
   readonly plugins: readonly {
@@ -45,6 +57,13 @@ export interface Settings {
     readonly integrationID: string
     readonly key: string
   }) => Effect.Effect<boolean, InvalidError>
+  readonly model: (input: {
+    readonly providerID: string
+    readonly id: string
+    readonly api: { readonly id: string; readonly package: string }
+    /** The most tokens it answers with. */
+    readonly output: number
+  }) => Effect.Effect<Model>
 }
 
 /** The settings cannot be used as they are. The message names the file and never quotes what is in it. */

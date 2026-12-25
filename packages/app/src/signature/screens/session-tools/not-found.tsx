@@ -1,10 +1,11 @@
 // SessionTools view=notfound: a tab or a link points to a session its server does not have. The header strip stays and is
 // empty, the session's stage holds the message.
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
-import { Show } from "solid-js"
+import { onMount, Show } from "solid-js"
 import { useLanguage } from "@/context/language"
 import type { ServerConnection } from "@/context/server"
 import { useHostName } from "@/signature/composer/where-chips"
+import { handFocus } from "@/signature/frame/hand-focus"
 
 export function SessionNotFound(props: {
   /** The server the session was looked for on; its key when it is no longer in the list. */
@@ -14,11 +15,13 @@ export function SessionNotFound(props: {
 }) {
   const language = useLanguage()
   const hostName = useHostName()
+  // The control that led here went with the page it was on.
+  onMount(() => handFocus(() => {}, ["[data-vxs-session-missing] h1"], true))
   return (
     <div data-vxs-session-missing>
       {/* It can take the place of a session that was open, so a screen reader is told. */}
       <div data-slot="words" role="alert">
-        <h1>{language.t("session.error.notFound")}</h1>
+        <h1 tabIndex={-1}>{language.t("session.error.notFound")}</h1>
         <p>{language.t("session.error.notFound.description")}</p>
       </div>
       <Show when={props.sessionID}>

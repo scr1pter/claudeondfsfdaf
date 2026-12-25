@@ -21,10 +21,10 @@ describe("trust wording", () => {
     expect(dict["project.trust.dialog.title"]).toBe("Trust this repository?")
   })
 
-  // A guest's approval is refused, so the guest is told who decides instead of being asked or told to try again.
-  test("an invited guest is told that the person who invited them decides", () => {
-    expect(dict["project.trust.host.title"]).toBe("Only the host can trust this repository")
-    expect(dict["project.trust.host.description"]).toContain("until the person who invited you trusts it")
+  // Anybody else's approval is refused, so they are told who decides instead of being asked or told to try again.
+  test("who is not the owner is told that the owner decides", () => {
+    expect(dict["project.trust.host.title"]).toBe("Only the owner can trust this repository")
+    expect(dict["project.trust.host.description"]).toContain("until the owner of this Vector trusts it")
   })
 
   // "Not now" leaves the repository untrusted, and the engine keeps the user's own language servers and formatters
@@ -171,7 +171,7 @@ describe("projectTrustPrompt", () => {
     expect(projectTrustPrompt(undefined, undefined)).toBeUndefined()
   })
 
-  test("never asks an invited guest, whose approval the server always refuses", () => {
+  test("never asks who is not the owner, whose approval the server always refuses", () => {
     expect(projectTrustPrompt({ ...ignored, approvable: false }, undefined)).toBeUndefined()
     expect(projectTrustPrompt({ ...ignored, approvable: false }, "trusted")).toBeUndefined()
     expect(projectTrustPrompt({ ...ignored, approvable: true }, undefined)).toBe("ask")
@@ -241,7 +241,7 @@ describe("projectTrustStatus", () => {
 })
 
 describe("projectTrustHostDecides", () => {
-  test("tells an invited guest that the host decides about a repository's ignored settings", () => {
+  test("tells who is not the owner that the owner decides about a repository's ignored settings", () => {
     expect(projectTrustHostDecides({ ...ignored, approvable: false })).toBe(true)
   })
 

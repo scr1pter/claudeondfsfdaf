@@ -21,6 +21,7 @@ import { WorkTree } from "./work-tree"
  */
 
 type Options = { readonly platform?: NodeJS.Platform; readonly installed?: boolean }
+type Inside = ReturnType<typeof WorkTree.among>
 
 /**
  * A program Vector runs itself outside any sandbox in `cwd` (git, rg): the first of `names` in an absolute PATH entry
@@ -58,8 +59,8 @@ export function outsidePath(
   names: readonly string[] | RegExp = [],
   options: Options = {},
 ) {
-  const agents = agentFolders(cwd)
-  const shared = SharedFolders.all()
+  const agents = WorkTree.among(agentFolders(cwd))
+  const shared = WorkTree.among(SharedFolders.all())
   const placed = outsidePlace(agents, shared, options)
   const kept = options.installed ? entries(process.env.PATH ?? process.env.Path ?? "").map(unquoted) : []
   return entries(search)
@@ -67,11 +68,7 @@ export function outsidePath(
       const folder = unquoted(entry)
       if (!path.isAbsolute(folder)) return false
       const way = WorkTree.route(folder)
-      return (
-        !way.some((place) => inside(place, agents)) &&
-        (kept.includes(folder) || !inside(way.at(-1)!, shared)) &&
-        links(folder, names).every(placed)
-      )
+      return !way.some(agents) && (kept.includes(folder) || !shared(way.at(-1)!)) && links(folder, names).every(placed)
     })
     .join(path.delimiter)
 }
@@ -104,12 +101,12 @@ function agentFolders(cwd: string | undefined): readonly string[] {
 
 /** Tells whether the program at a path is one no agent could have put there, for a program that runs in `cwd`. */
 export function outside(cwd: string | undefined, options: Options = {}) {
-  const placed = outsidePlace(agentFolders(cwd), SharedFolders.all(), options)
+  const placed = outsidePlace(WorkTree.among(agentFolders(cwd)), WorkTree.among(SharedFolders.all()), options)
   return (file: string) => executable(file, options.platform ?? process.platform) && placed(file)
 }
 
 // Tells whether an agent may write none of the folders that decide what a path to a program leads to.
-function outsidePlace(agents: readonly string[], shared: readonly string[], options: Options) {
+function outsidePlace(agents: Inside, shared: Inside, options: Options) {
   return (file: string) => {
     const folder = WorkTree.route(path.dirname(file))
     // What the program itself is a link through, or lies in, beyond its PATH folder.
@@ -117,8 +114,7 @@ function outsidePlace(agents: readonly string[], shared: readonly string[], opti
       (place) => !folder.includes(place),
     )
     return (
-      ![...folder, ...beyond].some((place) => inside(place, agents)) &&
-      !(options.installed ? beyond : [folder.at(-1)!, ...beyond]).some((place) => inside(place, shared))
+      ![...folder, ...beyond].some(agents) && !(options.installed ? beyond : [folder.at(-1)!, ...beyond]).some(shared)
     )
   }
 }
@@ -154,8 +150,6 @@ function listed(folder: string) {
 const entries = (search: string) => search.split(path.delimiter)
 
 const unquoted = (entry: string) => entry.trim().replace(/^"(.*)"$/, "$1")
-
-const inside = (place: string, folders: readonly string[]) => folders.some((folder) => WorkTree.within(place, folder))
 
 function executable(file: string, platform: NodeJS.Platform) {
   const info = WorkTree.stat(file)

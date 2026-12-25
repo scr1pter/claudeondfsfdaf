@@ -564,6 +564,57 @@ test("evaluate - merges multiple rulesets", () => {
 
 // disabled tests
 
+test("hold - keeps a company's deny last, and the agent's own rules for what the company leaves out of it", () => {
+  const own = Permission.fromConfig({
+    "*": "allow",
+    bash: { "git push *": "deny", "*--force": "ask", "git log": "deny" },
+    read: { "*.env": "ask", "Keys/*": "deny" },
+    browser: { "http*://*.example.com/*": "deny" },
+  })
+  const held = Permission.hold(
+    own,
+    Permission.fromConfig({
+      edit: "allow",
+      "*": "deny",
+      bash: { "git *": "allow", "git status --short": "deny" },
+      read: { "Public/*": "allow" },
+      browser: { "https://*": "allow" },
+    }),
+  )
+  for (const [permission, pattern, action] of [
+    ["edit", "README.md", "deny"],
+    ["bash", "bun test", "deny"],
+    ["bash", "git", "allow"],
+    ["bash", "git status", "allow"],
+    ["bash", "git status --short", "deny"],
+    ["bash", "git push", "deny"],
+    ["bash", "git push origin", "deny"],
+    ["bash", "git clean --force", "ask"],
+    ["bash", "rm --force", "deny"],
+    ["bash", "git log", "deny"],
+    ["bash", "git log --oneline", "allow"],
+    ["read", "Public/notes", "allow"],
+    ["read", "Public/a.env", "ask"],
+    ["read", "Public/A.ENV", "deny"],
+    ["read", "Keys/a", "deny"],
+    ["browser", "https://www.example.com/a", "deny"],
+    ["browser", "https://www.example.org/a", "allow"],
+    ["browser", "http://www.example.org/a", "deny"],
+  ])
+    expect([permission, pattern, Permission.evaluate(permission, pattern, held).action]).toEqual([
+      permission,
+      pattern,
+      action,
+    ])
+  expect(Permission.hold(own, Permission.fromConfig({ "*": "ask", bash: "allow" }))).toEqual(own)
+  // Too many wildcards to tell what both name: the company's deny stays.
+  const wild = Permission.hold(
+    Permission.fromConfig({ "*": "allow", bash: { "*a*b*c*d*": "ask" } }),
+    Permission.fromConfig({ bash: { "*": "deny", "*w*x*y*z*": "allow" } }),
+  )
+  expect(Permission.evaluate("bash", "w x y z", wild).action).toBe("deny")
+})
+
 test("disabled - returns empty set when all tools allowed", () => {
   const result = Permission.disabled(["bash", "edit", "read"], [{ permission: "*", pattern: "*", action: "allow" }])
   expect(result.size).toBe(0)

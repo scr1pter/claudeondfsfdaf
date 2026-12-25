@@ -1,7 +1,7 @@
 import { Dialog, useDialogContext } from "@kobalte/core/dialog"
 import { onCleanup, Show, splitProps, type ComponentProps, type JSX, type ParentProps } from "solid-js"
 import { useLayersAbove } from "../../context/dialog"
-import { dismissWhile } from "./dismiss-while"
+import { dismissWhile } from "./closing"
 import { menuButton } from "./menu-button"
 
 /**

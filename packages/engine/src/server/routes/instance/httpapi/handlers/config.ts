@@ -51,9 +51,8 @@ export const configHandlers = HttpApiBuilder.group(InstanceHttpApi, "config", (h
     const providerSvc = yield* Provider.Service
     const configSvc = yield* Config.Service
 
-    // Every client of the server reads config, including guests invited with
-    // `vector invite`, so stored keys go out as Redaction.MARKER. Config.update
-    // treats a MARKER sent back as "unchanged".
+    // Every client of the server reads config, so stored keys go out as
+    // Redaction.MARKER. Config.update treats a MARKER sent back as "unchanged".
     const get = Effect.fn("ConfigHttpApi.get")(function* () {
       const config = { ...Redaction.redactConfig(yield* configSvc.get()), locked: Config.lockedKeys() }
       if (!(yield* RequestOwner.owner)) return guestConfig(config)

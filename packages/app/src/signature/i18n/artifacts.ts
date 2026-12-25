@@ -69,7 +69,6 @@ export const artifacts = {
   "vxs.artifacts.report.forget.keep": "Keep it",
   "vxs.artifacts.report.forget.confirm": "Forget",
   "vxs.artifacts.report.forgotten": "Forgot this research",
-  "vxs.artifacts.report.exported": "Exported the research",
   "vxs.artifacts.report.markdown": "Export Markdown",
   "vxs.artifacts.report.json": "Export JSON",
   "vxs.artifacts.report.docx": "Export Word",

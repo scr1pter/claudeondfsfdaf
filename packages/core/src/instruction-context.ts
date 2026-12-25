@@ -84,12 +84,14 @@ const layer = Layer.effectDiscard(
         configured.filter((item) => !isRemote(item)),
         (item) => find(item, start, stop),
       )
+      // Approval goes to the name a file is found under, which may be a link. The file it leads to may wait for one too.
       const paths = Array.dedupe([
-        ...[FSUtil.resolve(join(global.config, "AGENTS.md"))].filter(allowed),
+        ...[join(global.config, "AGENTS.md")].filter(allowed).map(FSUtil.resolve).filter(allowed),
         ...discovered,
         // One found inside the project keeps the rule above. One named elsewhere is the person's own.
         ...named
           .flat()
+          .filter(allowed)
           .filter((file) => !FSUtil.contains(stop, file) || lands(FSUtil.resolve(file)))
           .map(FSUtil.resolve)
           .filter(allowed),
@@ -113,9 +115,15 @@ const layer = Layer.effectDiscard(
     const find = (item: string, start: string, stop: string) => {
       const file = item.startsWith("~/") ? join(global.home, item.slice(2)) : item
       if (isAbsolute(file))
-        return fs
-          .glob(basename(file), { cwd: dirname(file), absolute: true, include: "file" })
-          .pipe(Effect.catch(() => Effect.succeed([] as string[])))
+        return (
+          fs
+            .glob(basename(file), { cwd: dirname(file), absolute: true, include: "file" })
+            // By name: a folder lists its files in another order on every disk.
+            .pipe(
+              Effect.map((files) => files.toSorted()),
+              Effect.catch(() => Effect.succeed([] as string[])),
+            )
+        )
       if (Flag.VECTOR_DISABLE_PROJECT_CONFIG) return fs.globUp(file, global.config, global.config).pipe(Effect.orDie)
       return fs.globUp(file, start, stop).pipe(Effect.orDie)
     }

@@ -34,7 +34,7 @@ for (const scale of [0.85, 1, 1.25]) {
     near(gear.width, 28 * scale, 0.6)
     near(gear.height, 28 * scale, 0.6)
     const column = await box(sidebar(page))
-    near(column.width, 383 * scale)
+    near(column.width, 300 * scale)
     near(column.height, WINDOW.height, 3)
     const message = await box(editor(page))
     expect(message.x).toBeGreaterThanOrEqual(column.right)
@@ -142,7 +142,7 @@ for (const scale of [0.85, 1.25, 1.5]) {
     await expect(nav).toBeVisible()
     // The window as wide as the page sees it (search-index.tsx): the whole navigation, a narrower one, and the rail.
     for (const [seen, wide] of [
-      [1100, 383],
+      [1100, 300],
       [800, 240],
       [700, 52],
     ] as const) {

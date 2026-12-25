@@ -9,7 +9,7 @@ html[data-shell="signature"] [data-vxs-dialog] * {
 
 /* The board's layer is 30 to 70. These hold the keyboard, so they stand over today's Editor (140) and sheets (160) as
    well, under the quick tour (220) and the toasts (1000). */
-html[data-shell="signature"] [data-vxs-over-stage] {
+html[data-shell="signature"] [data-vxs][data-vxs-over-stage] {
   z-index: 200;
 }
 

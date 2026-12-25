@@ -203,7 +203,7 @@ function unless<T>(signal: AbortSignal | undefined, reply: Promise<T>) {
 function attempt<T>(decide: () => T, asked: NonNullable<typeof answering>) {
   answering = asked
   try {
-    return { value: decide() }
+    return { value: WorkTree.once(decide) }
   } catch (error) {
     if (error instanceof Needed) return error
     throw error
@@ -353,7 +353,8 @@ const settingsFiles = (place: Place, env: NodeJS.ProcessEnv) => [
 
 /** Why git may not start in the repository at `place`, whatever it is asked: it could wait for its settings for good. */
 export function unanswered(place: Place, env: NodeJS.ProcessEnv) {
-  return waiting(settingsFiles(place, env))
+  // Windows has no such file, so there is nothing to look for (`waits`).
+  return process.platform === "win32" ? undefined : waiting(settingsFiles(place, env))
 }
 
 /** The same of a git that asks which attributes files there have, as one does that reads, shows or stores them. */

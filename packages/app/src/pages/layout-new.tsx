@@ -56,6 +56,7 @@ import { parseReviewConfig, REVIEW_CONFIG_PATH } from "@vectordevai/core/review/
 import { setNavigate } from "@/utils/notification-click"
 import { useAskNotificationAlerts } from "./layout/ask-notifications"
 import { deepLinkSessions, takeDeepLinks } from "./layout/deep-links"
+import { toaster } from "@kobalte/core/toast"
 import { setV2Toast, showToast, ToastRegion } from "@/utils/toast"
 import { connectedProviders, useProviders } from "@/hooks/use-providers"
 import { agentProviders, withheldProviders } from "@/features/agents/agent-models"
@@ -155,6 +156,7 @@ import { ParallelDiffReview } from "@/components/parallel-diff-review"
 import { WorkspaceNavigation, type WorkspaceNavigationItem } from "@/components/workspace-navigation"
 import { readSignatureMirror, useSignature } from "@/signature/flag"
 import { FindBar } from "@/signature/screens/session-dialogs/find-bar"
+import { handToPage } from "@/signature/frame/hand-focus"
 import { createDoorSurface, doorOpen, hasDoor, openDoor, provideDoors, settingsTab } from "@/signature/frame/doors"
 import { SignatureFrame } from "@/signature/frame/frame-root"
 import { createPresentFolder } from "@/signature/frame/present-folder"
@@ -2220,6 +2222,13 @@ export default function NewLayout(props: ParentProps) {
   const externalReady = (runtime: ParallelAgentRuntime) =>
     !externalOffInLocal() && !externalOffInZdr() && externalRuntimeReady(externalRuntimeStatus(runtime))
 
+  // What a Vector agent in a new workspace of the open repository goes without.
+  const launcherUnused = () => {
+    const folder = activeWorkspaceScope().sourcePath
+    const sync = agentEngine().sync
+    return unusedByAgents(sync.data.config, folder ? sync.child(folder, { bootstrap: false })[0].config : undefined)
+  }
+
   const parallelRuntimeReady = () =>
     parallelRuntime() === "vector" ? parallelModelOptions().length > 0 : externalReady(parallelRuntime())
 
@@ -2243,9 +2252,8 @@ export default function NewLayout(props: ParentProps) {
   // chat agent becomes this launcher's runtime; a terminal agent starts at once in the open session's terminal.
   const hostLocallyRows = createMemo(() => hostRows(externalAgentStatuses(), externalAgentsChecking()))
   // Host locally's agents run on this computer under its owner's own accounts, so nothing starts, continues or sets
-  // up while this window is connected to a server elsewhere or as a guest. In the desktop app that means its own
-  // built-in engine, whose terminals no guest can open; any other server, even one on this computer such as an older
-  // CLI's `vector invite`, may let a guest in.
+  // up while this window is connected to a server elsewhere. In the desktop app that means its own built-in engine: any
+  // other server, even one on this computer that an older CLI started, may let somebody else in.
   const hostLocallyBlocked = () =>
     externalOffInLocal()
       ? "Off in Vector Local: coding agents from Host locally are unavailable."
@@ -3749,7 +3757,8 @@ export default function NewLayout(props: ParentProps) {
     const committing = Boolean(commit?.message?.trim())
     startAgentAction()
     setParallelBusy(true)
-    showToast({
+    const progress = showToast({
+      persistent: true,
       title: committing ? "Committing workspace" : "Merging workspace",
       description: "Vector is validating the isolated changes before updating main.",
     })
@@ -3766,6 +3775,7 @@ export default function NewLayout(props: ParentProps) {
       void refreshParallelWorkspace(record.id)
       return undefined
     })
+    toaster.dismiss(progress)
     setParallelBusy(false)
     if (!merged) return
     setParallelRecords((records) => records.map((item) => (item.id === merged.id ? merged : item)))
@@ -3775,10 +3785,10 @@ export default function NewLayout(props: ParentProps) {
         title: committing ? "Commit blocked" : "Merge blocked",
         description: merged.error || merged.finalSummary || "Vector could not merge this isolated workspace.",
       })
-    } else if (committing) {
+    } else {
       showToast({
         variant: merged.error ? "error" : "default",
-        title: merged.error ? "Merged, commit failed" : "Committed to main",
+        title: !committing ? "Workspace merged" : merged.error ? "Merged, commit failed" : "Committed to main",
         description: merged.error || merged.finalSummary || merged.lastAction,
       })
     }
@@ -4353,6 +4363,13 @@ export default function NewLayout(props: ParentProps) {
     parallelOpen() ||
     browserAgentOpen() ||
     sidePanelOpen()
+
+  // What the navigation covers at the left: it is fixed over the shell, so everything beside it starts behind this.
+  // Signature: the sidebar is on every route, Home included (300 / 52 / 0).
+  const navigationColumn = () => {
+    if (signature()) return `${shellSidebar.column()}px`
+    return navUnlocked() && navigationVisible() ? "var(--vector-navigation-effective-width)" : "0px"
+  }
 
   const requireSidePanelRoute = (feature: string) => {
     if (!requireTaskRoute(feature)) return false
@@ -5488,11 +5505,7 @@ export default function NewLayout(props: ParentProps) {
       checkHosts: async () => void (await detectExternalRuntimes({ refresh: true })),
       openHosts: openHostLocally,
       providerReady: () => parallelModelOptions().length > 0,
-      unused: () => {
-        const folder = activeWorkspaceScope().sourcePath
-        const sync = agentEngine().sync
-        return unusedByAgents(sync.data.config, folder ? sync.child(folder, { bootstrap: false })[0].config : undefined)
-      },
+      unused: launcherUnused,
       model: parallelModelState,
       hostModel: launchModelState,
       compare: { get: parallelCompareRuntimes, set: setParallelCompareRuntimes },
@@ -5573,7 +5586,7 @@ export default function NewLayout(props: ParentProps) {
         openAgentReviewByID(id)
         void readAgentSessions(parallelRecords().find((record) => record.id === id))
       },
-      workspace: openAgentByID,
+      workspace: (id) => handToPage(() => openAgentByID(id)),
       run: (id) => {
         const run = swarmRuns().find((item) => item.id === id)
         if (run) openSwarmRun(run)
@@ -5607,10 +5620,14 @@ export default function NewLayout(props: ParentProps) {
       }}
     >
       <div data-vector-pointer-glow aria-hidden="true" />
-      {/* Kept under the flag too: it renders a 0 px header, the title strip (0 tall for Signature) and the back,
+      {/* Kept under the flag too: it renders a 0 px header, the strip under the window's own buttons and the back,
           forward and tab commands. */}
       <Titlebar />
-      <PromptTrustBanner target={heldFilesTarget} />
+      {/* 96: Show sidebar, Back and Forward stand there while the new design's sidebar is hidden. */}
+      <PromptTrustBanner
+        target={heldFilesTarget}
+        left={signature() && shellSidebar.mode() === "hidden" ? "96px" : navigationColumn()}
+      />
       <main
         data-vector-main-stage
         data-vxs-stage={signature() ? "" : undefined}
@@ -5618,12 +5635,7 @@ export default function NewLayout(props: ParentProps) {
         class="flex-1 min-h-0 min-w-0 overflow-x-hidden flex flex-col items-start contain-strict"
         classList={{ "transition-[padding] duration-200": !navigationResizing() && !signature() }}
         style={{
-          // Signature: the sidebar is on every route, Home included (264 / 52 / 0).
-          "padding-left": signature()
-            ? `${shellSidebar.column()}px`
-            : navUnlocked() && navigationVisible()
-              ? "var(--vector-navigation-effective-width)"
-              : "0px",
+          "padding-left": navigationColumn(),
           background: signature() ? "var(--vxs-main)" : "var(--vector-workspace-bg, #1d1d1f)",
         }}
       >
@@ -6432,6 +6444,28 @@ export default function NewLayout(props: ParentProps) {
                   <span>Connect a model provider to launch agents</span>
                   <span>Open settings</span>
                 </button>
+              </Show>
+              <Show
+                when={
+                  (parallelLaunchMode() === "swarm" ||
+                    (!parallelCompareRuntimes() && parallelRuntime() === "vector")) &&
+                  (launcherUnused().servers.length > 0 || launcherUnused().plugins)
+                }
+              >
+                <p class="px-1 text-[11px] leading-5 text-white/48">
+                  {[
+                    ...(launcherUnused().servers.length > 0
+                      ? [
+                          `Agents in a new workspace can’t use your MCP servers yet: ${launcherUnused().servers.join(", ")}.`,
+                        ]
+                      : []),
+                    ...(launcherUnused().plugins
+                      ? [
+                          "Plugins made for normal sessions don’t run in a new workspace, so what they check or refuse does not apply there.",
+                        ]
+                      : []),
+                  ].join(" ")}
+                </p>
               </Show>
               <Show
                 when={

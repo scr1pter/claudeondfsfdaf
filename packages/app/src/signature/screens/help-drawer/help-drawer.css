@@ -11,7 +11,7 @@ html[data-shell="signature"] [data-vxs-help] * {
 html[data-shell="signature"] [data-vxs-help] {
   position: fixed;
   z-index: 35;
-  top: 0;
+  top: var(--vector-native-chrome-height, 0px);
   right: 0;
   bottom: 0;
   width: 400px;
@@ -52,8 +52,7 @@ html[data-shell="signature"] [data-vxs-help] [data-part="header"] {
   display: flex;
   align-items: flex-start;
   gap: 12px;
-  /* On Windows the system draws its three buttons over the top right: the header starts under them. */
-  padding: max(12px, env(titlebar-area-height, 0px)) 12px 10px 16px;
+  padding: 12px 12px 10px 16px;
 }
 
 html[data-shell="signature"] [data-vxs-help] [data-part="titles"] {

@@ -16,6 +16,7 @@ export const conversation = {
   "vxs.unsent.before": "The message before it is still being sent. Send this one after it.",
   "vxs.work.waiting": "Waiting for {{model}} on this computer: it answers another request first",
   "vxs.work.waiting.host": "Waiting for {{model}} on {{host}}: it answers another request first",
+  "vxs.work.first": "Reading your message",
   "vxs.work.editing": "Editing {{target}}",
   "vxs.work.writing": "Writing {{target}}",
   "vxs.work.reading": "Reading {{target}}",

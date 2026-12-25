@@ -147,6 +147,11 @@ html[data-shell="signature"] [data-vxs="menu-item"] [data-part="label"] {
   text-overflow: ellipsis;
 }
 
+/* A menu of values (Settings, Connections, Automations, Brain) writes the chosen one brighter. */
+html[data-shell="signature"] [data-values] [data-vxs="menu-item"][data-checked] {
+  color: var(--vxs-text);
+}
+
 /* Secondary text is --vxs-text-2: every row can be the hovered one (BLEND 2.5). */
 html[data-shell="signature"] [data-vxs="menu-item"] [data-part="meta"] {
   flex: none;

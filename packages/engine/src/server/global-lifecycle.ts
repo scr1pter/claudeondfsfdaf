@@ -225,19 +225,28 @@ export const reloadOutdatedLocations = Effect.fn("Server.reloadOutdatedLocations
       if (!(yield* running(ref)))
         return yield* close(ref).pipe(Effect.forkDetach({ startImmediately: true }), Effect.asVoid)
       const key = `${ref.workspaceID ?? ""}\0${ref.directory}`
-      if (closing.has(key)) return
-      closing.add(key)
+      const waits = closing.has(key)
+      closing.set(key, every || closing.get(key) === true)
+      if (waits) return
       yield* Effect.gen(function* () {
         while (yield* running(ref)) yield* Effect.sleep("1 second")
+        const always = closing.get(key) === true
+        // Before the check, so an approval changed during it starts a wait of its own.
+        closing.delete(key)
         // With the approval it loaded under back meanwhile, it keeps what it loaded.
-        if (yield* outdated(ref)) yield* close(ref)
-      }).pipe(Effect.ensuring(Effect.sync(() => closing.delete(key))), Effect.forkDetach, Effect.asVoid)
+        if (always || (yield* outdated(ref))) yield* close(ref)
+      }).pipe(
+        Effect.onError(() => Effect.sync(() => closing.delete(key))),
+        Effect.forkDetach,
+        Effect.asVoid,
+      )
     }),
     { discard: true },
   )
 })
 
-// V2 folders whose close waits on their running sessions, so a second change does not wait twice.
-const closing = new Set<string>()
+// V2 folders whose close waits on their running sessions, so a second change does not wait twice, and whether one of
+// the changes counts in every folder.
+const closing = new Map<string, boolean>()
 
 export * as GlobalLifecycle from "./global-lifecycle"

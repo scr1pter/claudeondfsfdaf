@@ -249,6 +249,18 @@ const ASSIGNMENTS = new Set(["variable_assignment", "variable_assignments"])
 // part of that statement's pattern.
 const OWNERS = new Set(["command", "declaration_command", "variable_assignments"])
 
+// What bash reads as a statement of its own and cmd as something else.
+const BASH_ONLY = [
+  "while_statement",
+  "for_statement",
+  "c_style_for_statement",
+  "if_statement",
+  "case_statement",
+  "compound_statement",
+  "negated_command",
+  "function_definition",
+]
+
 // The shell's own words that change what the rest of a line does: its keywords, and commands that change the folder, a
 // variable, a name or an option, or go on in another PowerShell. `...` and `-` are names people give to a folder change.
 const CHANGES = new Set(
@@ -588,6 +600,12 @@ function cmdWord(text: string) {
     /"([^"]*)"?|\^([\s\S]?)/g,
     (_, quoted: string | undefined, escaped: string | undefined) => quoted ?? escaped ?? "",
   )
+}
+
+// The words a Unix program on Windows, such as the `sh` and `cat` that come with Git, makes of what cmd passes it. It
+// gets one line, not words, and splits that nearly as bash does: a single quote quotes, and an open quote runs to the end.
+function unixWords(text: string) {
+  return (text.match(/(?:'[^']*'?|"(?:[^"\\]|\\[\s\S])*"?|[^\s'"])+/g) ?? []).map(bashWord)
 }
 
 // The word a program gets from bash once bash removes quotes and escapes: `.e""nv`, `.e\nv`, `$'.env'` and
@@ -1661,7 +1679,7 @@ const scanner = Effect.gen(function* () {
     }
     const shellKind = ShellID.toKind(Shell.name(shell))
     const win = ps || shellKind === "cmd"
-    const list = commands(root).map((node) => {
+    const read = commands(root).map((node) => {
       const words = parts(node)
       const tokens = words.map((item) => item.text)
       const joined = tokens[0] === undefined ? undefined : glued(tokens[0], shellKind)
@@ -1686,6 +1704,22 @@ const scanner = Effect.gen(function* () {
                 ? cmdWord(unquote(name)).toLowerCase()
                 : bashWord(name)),
       }
+    })
+    // Which program a name starts is not known, so a command of cmd with a single quote is read a second time, as Git's
+    // own Unix programs read it. cmd's own commands never do.
+    const list = read.flatMap((item) => {
+      if (shellKind !== "cmd" || !item.cmd || CWD.has(item.cmd) || CMD_FILES.has(item.cmd)) return [item]
+      const rest = item.tokens.slice(1).join(" ")
+      if (!rest.includes("'")) return [item]
+      const words = unixWords(rest)
+      return [
+        item,
+        {
+          ...item,
+          command: [...item.command.slice(0, 1), ...words.map((text) => ({ type: "word", text }))],
+          tokens: [...item.tokens.slice(0, 1), ...words],
+        },
+      ]
     })
     // `cat .env`, `ssh -i server.pem` or `source .env` name the same files the read tool asks for, so they ask under
     // read too, whatever the command does with them. A name the scan cannot resolve (`"$HOME/.env"`,
@@ -1740,9 +1774,9 @@ const scanner = Effect.gen(function* () {
       // only an expansion (`$file`) may be anything, as `cat $file` may be in bash.
       // bash's brace expansion (`.e{n,}v`) and zsh's glob syntax (`.e(n|x)v`, `.env(N)`) open names a plain wildcard
       // would, so each group counts as one.
-      const grouped = win
-        ? file.name
-        : file.name.replace(/\{[^{}]*(?:,|\.\.)[^{}]*\}/g, "*").replace(/\([^()]*\)/g, "*")
+      // Git's own Unix programs open bash's braces themselves where cmd starts them.
+      const braces = ps ? file.name : file.name.replace(/\{[^{}]*(?:,|\.\.)[^{}]*\}/g, "*")
+      const grouped = win ? braces : braces.replace(/\([^()]*\)/g, "*")
       const glob = grouped.replace(expansion, "*")
       if (!file.name.replace(expansion, "") || !/[*?[]/.test(glob)) return yield* openedRead(words)
       const folder = /[*?[]/.test(file.dir) ? undefined : yield* wordPath(file.dir || ".", cwd, ps, shell)
@@ -2142,7 +2176,8 @@ const scanner = Effect.gen(function* () {
       for (const node of root.descendantsOfType(["word", "string", "raw_string", "concatenation"])) {
         if (node) yield* askedRead(node.text)
       }
-      if (root.hasError) unread(scan, root.text)
+      // Nor does cmd know bash's loops and groups: it takes `while`, `case`, `{` or `!` for the name of a program.
+      if (root.hasError || root.descendantsOfType(BASH_ONLY).length > 0) unread(scan, root.text)
     }
 
     // What a command does with input that is not part of its text is known only for those that print whatever they get.

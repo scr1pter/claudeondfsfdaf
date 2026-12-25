@@ -857,6 +857,10 @@ const layer = Layer.effect(
           const first = rules.findIndex((rule) => rule.action === "deny")
           return first === -1 ? [] : rules.slice(first)
         }
+        const company = yield* config.companyPermission()
+        const companyRules = Permission.fromConfig(company.permission)
+        const holdCompany = (name: string, rules: PermissionV1.Ruleset) =>
+          Permission.hold(rules, [...companyRules, ...Permission.fromConfig(company.agent[name] ?? {})])
         for (const [name, item] of Object.entries(agents)) {
           if (!(name in readonlySpecialists) && !(name in RESEARCH_AGENTS))
             item.permission = Permission.merge(item.permission, userCeiling(name))
@@ -978,6 +982,9 @@ const layer = Layer.effect(
           )
         }
 
+        // What the company denies holds over all of the above. Only the allowance for Vector's own saved output follows.
+        for (const [name, item] of Object.entries(agents)) item.permission = holdCompany(name, item.permission)
+
         // Ensure Truncate.GLOB is allowed unless explicitly configured
         for (const name in agents) {
           const agent = agents[name]
@@ -1025,11 +1032,14 @@ const layer = Layer.effect(
               name: VECTORSCOPE_AGENT,
               description: "VectorScope's service-only code review helper.",
               prompt: PROMPT_VECTORSCOPE,
-              permission: readonlySpecialist(VECTORSCOPE_AGENT, [
-                ...user,
-                ...Permission.fromConfig(cfg.agent?.[VECTORSCOPE_AGENT]?.permission ?? {}),
-                ...userCeiling(VECTORSCOPE_AGENT),
-              ]),
+              permission: holdCompany(
+                VECTORSCOPE_AGENT,
+                readonlySpecialist(VECTORSCOPE_AGENT, [
+                  ...user,
+                  ...Permission.fromConfig(cfg.agent?.[VECTORSCOPE_AGENT]?.permission ?? {}),
+                  ...userCeiling(VECTORSCOPE_AGENT),
+                ]),
+              ),
               options: {},
               mode: "primary" as const,
               native: true,
