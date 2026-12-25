@@ -821,3 +821,4 @@ One section for each version of the joined redesign that all of GitHub's tests r
 - chore(web): the model catalog is written as a release prepares it
 - test(app): the dev server is asked for its packages by plain http, as Playwright looks for it
 - test(app): 69 test files load the app at their top, not in a hook of five seconds
+- fix(app): a server's line that never ends is read once, not again with every piece
