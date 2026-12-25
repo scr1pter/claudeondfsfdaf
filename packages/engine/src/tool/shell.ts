@@ -523,13 +523,16 @@ const BASH_EXPANSION = /\$\([^)]*\)?|\$\{[^}]*\}?|\$(?:[A-Za-z_]\w*|[0-9?!#@*$-]
 // A wildcard as a regular expression over names, lower-case ones for PowerShell and cmd. There `?` may also match
 // nothing, as cmd lets a trailing one do. A `[...]` set stands for any one character, so the test can only match more.
 // bash matches a leading dot only when the name spells it (`.en?`, not `*` or `?env`), which `hidden` says.
+// A run of stars is one: each more would multiply the ways to try.
 function wildcard(glob: string, win: boolean, hidden = win || !/^[*?[]/.test(glob)) {
-  const source = (win ? glob.toLowerCase() : glob).replace(/\[[^\]]*\]|[*?]|[^*?[]+|\[/g, (part) => {
-    if (part === "*") return ".*"
-    if (part === "?") return win ? ".?" : "."
-    if (part.length > 1 && part.startsWith("[")) return "."
-    return part.replace(/[.+^${}()|[\]\\]/g, "\\$&")
-  })
+  const source = (win ? glob.toLowerCase() : glob)
+    .replace(/\*+/g, "*")
+    .replace(/\[[^\]]*\]|[*?]|[^*?[]+|\[/g, (part) => {
+      if (part === "*") return ".*"
+      if (part === "?") return win ? ".?" : "."
+      if (part.length > 1 && part.startsWith("[")) return "."
+      return part.replace(/[.+^${}()|[\]\\]/g, "\\$&")
+    })
   return new RegExp(`^${hidden ? "" : "(?!\\.)"}${source}$`, "s")
 }
 
@@ -1718,6 +1721,12 @@ const scanner = Effect.gen(function* () {
         places.lost ||= !next[1]
       }
     }
+    for (const visited of places.all) if (!containsPath(visited, instance)) scan.dirs.add(visited)
+    // The files a word names, one for each folder the line may be in by then. None where the scan cannot place the word.
+    const placed = Effect.fnUntraced(function* (text: string, at: typeof wordPath) {
+      const files = yield* Effect.forEach(places.all, (visited) => at(text, visited, ps, shell))
+      return [...new Set(files.filter((file) => file !== undefined))]
+    })
     const askedRead = Effect.fnUntraced(function* (text: string) {
       const file = fileName(shellWord(text, cwd, ps, shell), win, expansion)
       // PowerShell reads an unquoted `$_.Key` as a property, and `${C:\x}` is read as the variable it is, further down.
@@ -1760,25 +1769,27 @@ const scanner = Effect.gen(function* () {
       // written.
       if (!win && (new RegExp(BASH_EXPANSION.source).test(word) || /^~[^/]/.test(word))) unread(scan, `< ${text}`)
       const file = fileName(word, win, expansion)
-      // Inside or outside is decided on the file's real path, as the read tool decides it, so a link in the
-      // repository to a file outside it asks for that folder.
-      const folder = yield* real(yield* wordPath(file.dir || ".", cwd, ps, shell))
-      if (folder && !containsPath(folder, instance)) scan.dirs.add(folder)
-      const resolved = yield* real(
-        /[*?[]/.test(file.name) ? undefined : yield* wordPath(file.dir + file.name, cwd, ps, shell),
-      )
-      if (resolved && !containsPath(resolved, instance)) scan.dirs.add(path.dirname(resolved))
       const match = wildcard(file.name, win)
-      const opened = resolved
-        ? [resolved]
-        : folder
-          ? (yield* entries(folder))
-              .filter((entry) => match.test(fold(entry.name)))
-              .map((entry) => path.join(folder, entry.name))
-          : []
+      const opened = yield* Effect.forEach(places.all, (visited) =>
+        Effect.gen(function* () {
+          // Inside or outside is decided on the file's real path, as the read tool decides it, so a link in the
+          // repository to a file outside it asks for that folder.
+          const folder = yield* real(yield* wordPath(file.dir || ".", visited, ps, shell))
+          if (folder && !containsPath(folder, instance)) scan.dirs.add(folder)
+          const resolved = yield* real(
+            /[*?[]/.test(file.name) ? undefined : yield* wordPath(file.dir + file.name, visited, ps, shell),
+          )
+          if (resolved && !containsPath(resolved, instance)) scan.dirs.add(path.dirname(resolved))
+          if (resolved) return [resolved]
+          if (!folder) return []
+          return (yield* entries(folder))
+            .filter((entry) => match.test(fold(entry.name)))
+            .map((entry) => path.join(folder, entry.name))
+        }),
+      )
       // A name the scan cannot resolve (`< "$IN"`), or a wildcard that matches nothing, is asked for as written.
-      if (opened.length === 0) scan.reads.add(file.dir + file.name)
-      for (const item of opened) scan.reads.add(path.relative(instance.worktree, item))
+      if (opened.flat().length === 0) scan.reads.add(file.dir + file.name)
+      for (const item of opened.flat()) scan.reads.add(path.relative(instance.worktree, item))
     })
     const real = (item: string | undefined) =>
       Effect.try({ try: () => (item ? FSUtil.realpath(item) : undefined), catch: (cause) => cause }).pipe(
@@ -1809,8 +1820,10 @@ const scanner = Effect.gen(function* () {
     })
     // A name with a wildcard (`*.env`) is asked for as written, not as the folder it starts in.
     const readTarget = Effect.fnUntraced(function* (word: string) {
-      const resolved = /[*?[]/.test(word) ? undefined : yield* wordPath(word, cwd, ps, shell)
-      scan.reads.add(resolved ? path.relative(instance.worktree, resolved) : word)
+      const files = /[*?[]/.test(word) ? [] : yield* placed(word, wordPath)
+      if (files.length === 0) scan.reads.add(word)
+      for (const [index, file] of files.entries())
+        if (index === 0 || (yield* fs.isFile(file))) scan.reads.add(path.relative(instance.worktree, file))
     })
     const input = inputs(root, ps)
     // A directory change anywhere in the command leaves unknown where git diff starts looking for its work tree.
@@ -1863,9 +1876,10 @@ const scanner = Effect.gen(function* () {
           const resolved = yield* argPath(arg, cwd, ps, shell)
           yield* Effect.logInfo("resolved path", { arg, resolved })
           paths.push(resolved)
-          if (!resolved || containsPath(resolved, instance)) continue
-          const dir = (yield* fs.isDir(resolved)) ? resolved : path.dirname(resolved)
-          scan.dirs.add(dir)
+          for (const file of CWD.has(cmd) ? [resolved] : yield* placed(arg, argPath)) {
+            if (!file || containsPath(file, instance)) continue
+            scan.dirs.add((yield* fs.isDir(file)) ? file : path.dirname(file))
+          }
         }
       }
 
@@ -1901,20 +1915,21 @@ const scanner = Effect.gen(function* () {
             ? cmdWrites(cmd, args)
             : writes(cmd, tokens.slice(1))
         for (const write of found) {
-          const resolved = yield* targetPath(write.target, cwd, ps, shell)
-          const into =
-            resolved !== undefined &&
-            write.sources.length > 0 &&
-            (write.folder ||
-              (win ? /[\\/]$/ : /\/$/).test(targetWord(write.target, cwd, ps, shell)) ||
-              (yield* fs.isDir(resolved)))
-          const name = (source: string) =>
-            win ? path.win32.basename(shellWord(source, cwd, ps, shell)) : path.basename(bashWord(source))
-          const files = resolved && into ? write.sources.map((source) => path.join(resolved, name(source))) : [resolved]
-          for (const file of files) {
-            if (file) scan.written.add(file)
-            scan.writes.add(file ? path.relative(instance.worktree, file) : write.target)
-            if (file && !containsPath(file, instance)) scan.dirs.add(path.dirname(file))
+          const targets = yield* placed(write.target, targetPath)
+          if (targets.length === 0) scan.writes.add(write.target)
+          for (const target of targets) {
+            const into =
+              write.sources.length > 0 &&
+              (write.folder ||
+                (win ? /[\\/]$/ : /\/$/).test(targetWord(write.target, cwd, ps, shell)) ||
+                (yield* fs.isDir(target)))
+            const name = (source: string) =>
+              win ? path.win32.basename(shellWord(source, cwd, ps, shell)) : path.basename(bashWord(source))
+            for (const file of into ? write.sources.map((source) => path.join(target, name(source))) : [target]) {
+              scan.written.add(file)
+              scan.writes.add(path.relative(instance.worktree, file))
+              if (!containsPath(file, instance)) scan.dirs.add(path.dirname(file))
+            }
           }
         }
       }
@@ -2080,11 +2095,13 @@ const scanner = Effect.gen(function* () {
 
     // A target that cannot be resolved (`> "$OUT"`) is asked for as written, so a rule that denies edits denies it.
     for (const target of redirects(root, ps, Shell.name(shell) === "zsh")) {
-      const resolved = yield* targetPath(target, cwd, ps, shell)
-      if (resolved) scan.written.add(resolved)
-      scan.writes.add(resolved ? path.relative(instance.worktree, resolved) : target)
-      if (!resolved || containsPath(resolved, instance)) continue
-      scan.dirs.add(path.dirname(resolved))
+      const files = yield* placed(target, targetPath)
+      if (files.length === 0) scan.writes.add(target)
+      for (const file of files) {
+        scan.written.add(file)
+        scan.writes.add(path.relative(instance.worktree, file))
+        if (!containsPath(file, instance)) scan.dirs.add(path.dirname(file))
+      }
     }
 
     // PowerShell's grammar has none of these node types. "Always" approves
