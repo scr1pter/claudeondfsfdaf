@@ -43,10 +43,16 @@ const session = (id: string, directory: string, rest: Partial<Session["time"]> =
 
 function engine(sessions: Session[]) {
   const asked: URL[] = []
-  const state = { broken: [] as string[] }
+  const state = { broken: [] as string[], gone: [] as string[] }
   const listeners = new Set<(event: { name: string; details: Event }) => void>()
   const answer = (url: URL) => {
     const directory = url.searchParams.get("directory") ?? ""
+    // As the engine answers for a folder that was deleted.
+    if (state.gone.includes(directory))
+      return Response.json(
+        { name: "DirectoryUnavailableError", data: { message: "The requested directory is unavailable." } },
+        { status: 500 },
+      )
     if (url.pathname === "/session") {
       if (state.broken.includes(directory)) return Response.json({ name: "UnknownError" }, { status: 400 })
       return Response.json(
@@ -194,4 +200,40 @@ test("a folder whose list never came is offered again, and read again only when 
   expect(from.lists()).toHaveLength(before + 1)
   expect(sync.project.uncounted("/repo")).toBe(false)
   expect(count(sync, "/repo")).toBe(1)
+})
+
+test("a deleted agent folder is asked for once, holds nothing up and says nothing", async () => {
+  localStorage.setItem("vector.signature.v1", "1")
+  const from = engine([session("ses_repo", "/repo"), session("ses_agent", "/agent")])
+  const sync = await mount(from)
+  hold(sync, ["/repo", "/agent"])
+  await sync.project.watch("/repo")
+  await sync.project.watch("/agent")
+  // Something shows the folder's models, as its open chat does.
+  solid.createRoot((dispose) => {
+    cleanups.unshift(dispose)
+    solid.createMemo(() => ["/repo", "/agent"].map((directory) => sync.child(directory)[0].provider_loaded))
+  })
+  await Bun.sleep(100)
+
+  from.state.gone.push("/agent")
+  const asks = () => from.asked.filter((url) => url.searchParams.get("directory") === "/agent").length
+  const reload = async () => {
+    from.asked.length = 0
+    from.emit("/repo", { type: "server.instance.disposed", properties: { directory: "/repo" } })
+    from.emit("/agent", { type: "server.instance.disposed", properties: { directory: "/agent" } })
+    await sync.updateConfig({})
+    await Bun.sleep(300)
+  }
+  await reload()
+  expect(asks()).toBeGreaterThan(0)
+  await reload()
+  await sync.project.loadSessions("/agent", { refresh: true })
+  // The query client would ask a failed one again after a second.
+  await Bun.sleep(1_200)
+  expect(asks()).toBe(0)
+  expect(from.asked.some((url) => url.pathname === "/provider" && url.searchParams.get("directory") === "/repo")).toBe(
+    true,
+  )
+  expect(toasts).toEqual([])
 })

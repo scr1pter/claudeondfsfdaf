@@ -96,6 +96,7 @@ const layer = Layer.effect(
           trustInputs: settled.trustInputs,
           trustInputWorkspace: settled.trustInputWorkspace,
           trusted: settled.trusted,
+          approval: settled.approval,
           current: Effect.fn("SettledSettings.current")(function* (input) {
             const key = sha256(input.key)
             if (known.get(input.integrationID) === key) return true

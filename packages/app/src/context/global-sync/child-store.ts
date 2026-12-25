@@ -18,6 +18,7 @@ import { useQuery } from "@tanstack/solid-query"
 import { QueryOptionsApi } from "../server-sync"
 import { directoryKey, type DirectoryKey } from "./utils"
 import { NormalizedProviderListResponse } from "@vectordevai/session-ui/context"
+import { isFolderGoneError } from "@/utils/server-errors"
 import type { ServerScope } from "@/utils/server-scope"
 
 export function createChildStoreManager(input: {
@@ -31,6 +32,8 @@ export function createChildStoreManager(input: {
   onDispose: (directory: string) => void
   translate: (key: string, vars?: Record<string, string | number>) => string
   queryOptions: QueryOptionsApi
+  /** The folder was deleted, as a merged agent's: nothing asks for it again. */
+  isGone?: (directory: string) => boolean
   global: {
     provider: NormalizedProviderListResponse
   }
@@ -186,16 +189,35 @@ export function createChildStoreManager(input: {
           const initialIcon = icon[0].value
           const [mcpEnabled, setMcpEnabled] = createSignal(false)
 
-          const pathQuery = useQuery(() => input.queryOptions.path(key))
-          const mcpQuery = useQuery(() => ({ ...input.queryOptions.mcp(key), enabled: mcpEnabled() }))
-          const mcpResourceQuery = useQuery(() => ({ ...input.queryOptions.mcpResources(key), enabled: mcpEnabled() }))
+          const gone = () => input.isGone?.(key) ?? false
+          // Three more tries with growing pauses are for a server that is away, not for a folder that is.
+          const again = (count: number, error: Error) => count < 3 && !isFolderGoneError(error)
+          const pathQuery = useQuery(() => ({ ...input.queryOptions.path(key), enabled: !gone(), retry: again }))
+          const mcpQuery = useQuery(() => ({
+            ...input.queryOptions.mcp(key),
+            enabled: mcpEnabled() && !gone(),
+            retry: again,
+          }))
+          const mcpResourceQuery = useQuery(() => ({
+            ...input.queryOptions.mcpResources(key),
+            enabled: mcpEnabled() && !gone(),
+            retry: again,
+          }))
           // Each of these makes the engine start the project or send it the whole model catalog, so a project that is
           // only a row in the sidebar never asks: reading the store's fields is what turns the query on.
           const [lspRead, setLspRead] = createSignal(false)
           const [providersRead, setProvidersRead] = createSignal(false)
           const [referencesRead, setReferencesRead] = createSignal(false)
-          const lspQuery = useQuery(() => ({ ...input.queryOptions.lsp(key), enabled: lspRead() }))
-          const providerQuery = useQuery(() => ({ ...input.queryOptions.providers(key), enabled: providersRead() }))
+          const lspQuery = useQuery(() => ({
+            ...input.queryOptions.lsp(key),
+            enabled: lspRead() && !gone(),
+            retry: again,
+          }))
+          const providerQuery = useQuery(() => ({
+            ...input.queryOptions.providers(key),
+            enabled: providersRead() && !gone(),
+            retry: again,
+          }))
           const showProviders = () => {
             if (shown.providers.has(key)) return
             shown.providers.add(key)
@@ -208,7 +230,8 @@ export function createChildStoreManager(input: {
           }
           const referenceQuery = useQuery(() => ({
             ...input.queryOptions.references(key),
-            enabled: referencesRead(),
+            enabled: referencesRead() && !gone(),
+            retry: again,
           }))
 
           const child = createStore<State>({
@@ -218,6 +241,7 @@ export function createChildStoreManager(input: {
             get provider_ready() {
               showProviders()
               if (!providersRead()) return false
+              if (gone()) return true
               // Pending but not yet fetching: just turned on. Paused: offline, where waiting would never end.
               return !providerQuery.isLoading && !(providerQuery.isPending && providerQuery.fetchStatus === "idle")
             },

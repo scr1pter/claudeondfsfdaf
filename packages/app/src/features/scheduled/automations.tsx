@@ -40,6 +40,7 @@ export function Automations(props: {
   // make the user find it again.
   focusedRepository?: string
   modelIn?: Parameters<typeof useAutomationForm>[0]["modelIn"]
+  heldIn?: Parameters<typeof useAutomationForm>[0]["heldIn"]
   onClose: () => void
   onCreate: (input: AutomationInput) => Promise<boolean>
   onTogglePause: (id: string, paused: boolean) => void
@@ -193,6 +194,7 @@ export function Automations(props: {
                     sessions={props.sessions}
                     focusedRepository={props.focusedRepository}
                     modelIn={props.modelIn}
+                    heldIn={props.heldIn}
                     onCancel={() => setComposing(false)}
                     onCreate={async (input) => {
                       const created = await props.onCreate(input)
@@ -372,6 +374,7 @@ function AutomationForm(props: {
   sessions: AutomationSession[]
   focusedRepository?: string
   modelIn?: Parameters<typeof useAutomationForm>[0]["modelIn"]
+  heldIn?: Parameters<typeof useAutomationForm>[0]["heldIn"]
   onCancel: () => void
   onCreate: (input: AutomationInput) => Promise<boolean>
 }) {

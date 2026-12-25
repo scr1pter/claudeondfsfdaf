@@ -186,6 +186,7 @@ import {
   shouldPersistCollaborationGraph,
   type TeamCollaborationGraph,
 } from "./layout-collaboration"
+import { noteAgentFolders } from "@/signature/data/agent-folders"
 import { LAUNCH_ONLY } from "@/signature/data/session-title"
 import {
   editorWorkspacePreparation,
@@ -1260,7 +1261,8 @@ export default function NewLayout(props: ParentProps) {
   // was learned from a record must not be forgotten by the reload it starts, or the two would go on for ever.
   type WorkspacePlace = Pick<ParallelWorkspaceRecord, "id" | "isolatedPath" | "sourcePath" | "parentSessionId">
   const [workspacePlaces, setWorkspacePlaces] = createSignal<Record<string, WorkspacePlace>>({})
-  const rememberPlaces = (records: ParallelWorkspaceRecord[]) =>
+  const rememberPlaces = (records: ParallelWorkspaceRecord[]) => {
+    noteAgentFolders(records)
     setWorkspacePlaces((places) => ({
       ...places,
       ...Object.fromEntries(
@@ -1275,6 +1277,7 @@ export default function NewLayout(props: ParentProps) {
         ]),
       ),
     }))
+  }
   const withRecord = (last: CoveredWorkspace): CoveredWorkspace => {
     const record = parallelRecords().find((record) => record.id === last.id) ?? workspacePlaces()[last.id]
     if (!record) return last
@@ -2752,6 +2755,14 @@ export default function NewLayout(props: ParentProps) {
     void loadBackgroundTasks({ projectPath: scope.sourcePath, taskId: scope.parentSessionId })
   }
 
+  // The page lists one task's agents. Whose folder a copy is has to be known for every one, also after a restart.
+  onMount(() => {
+    if (signature())
+      void parallelApi()
+        ?.list?.()
+        .then(noteAgentFolders, () => undefined)
+  })
+
   let loadedEngineeringScope = ""
   createEffect(() => {
     const scope = activeWorkspaceScope()
@@ -3111,6 +3122,7 @@ export default function NewLayout(props: ParentProps) {
     const first = records[0]!
     // The engine learns of a workspace when it is first opened, and the sidebar lists the folders the engine knows. An
     // agent whose chat nobody opened yet would stand nowhere.
+    noteAgentFolders(records)
     if (signature())
       records
         .filter((record) => record.runtime === "vector")

@@ -3,7 +3,7 @@ import { Effect, Schema } from "effect"
 import { InstanceState } from "@/effect/instance-state"
 import { FSUtil } from "@vectordevai/core/fs-util"
 import { Ripgrep } from "@vectordevai/core/ripgrep"
-import { assertExternalDirectoryEffect, filterReadListing } from "./external-directory"
+import { assertExternalDirectoryEffect, filterReadListing, withoutDenied } from "./external-directory"
 import { ProcessIsolation } from "@vectordevai/core/process-isolation"
 import { holdbackLines } from "@vectordevai/core/review/holdback"
 import DESCRIPTION from "./glob.txt"
@@ -59,7 +59,15 @@ export const GlobTool = Tool.define(
           const files = yield* ripgrep.glob({ cwd: search, pattern: params.pattern, limit: limit + 1, hidden: true })
           // Preserve the existing glob ask; filtering reports hard read denials
           // without granting an ask or changing ordinary non-review listings.
-          const admitted = yield* filterReadListing(ctx, ins.worktree, files, (file) => path.resolve(search, file.path))
+          const admitted = yield* filterReadListing(
+            ctx,
+            ins.worktree,
+            yield* withoutDenied(ctx, search, files, (file) => [
+              path.resolve(search, file.path),
+              path.resolve(FSUtil.realpath(search), file.path),
+            ]),
+            (file) => path.resolve(search, file.path),
+          )
           const truncated = files.length > limit
           const shown = admitted.slice(0, limit)
 

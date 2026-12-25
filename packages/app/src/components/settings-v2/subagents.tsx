@@ -19,7 +19,7 @@ import { useAgentSwitches, type StopWorkQuestion } from "./use-agent-switches"
 import { useSubagentLimits } from "./use-subagent-limits"
 import { CEILING_FIELDS } from "./workflow-settings-model"
 import { useRunningWork } from "./use-running-work"
-import { MODE_OPTIONS, useWorkflowForm } from "./use-workflow-form"
+import { FIXED_TEXT, MODE_OPTIONS, useWorkflowForm } from "./use-workflow-form"
 import { SettingsVectorScopeV2 } from "./vectorscope"
 import { useVectorScopeAccess } from "./use-vectorscope"
 
@@ -324,7 +324,7 @@ export function SettingsSubagentsV2(props: { directory?: string }) {
 }
 
 type CardProps = {
-  config: Config
+  config: Config & { locked?: readonly string[] }
   /** Asks first when running work would stop, then applies. */
   confirm: (title: string, apply: () => void) => void
   save: (patch: Config) => Promise<void>
@@ -382,7 +382,7 @@ function SubagentLimitsCard(props: CardProps) {
 
 // Settings → Agents → Workflows (5.I.4): on or off, ask or allow, and the ceilings of one run (`budget.workflow`).
 function WorkflowsCard(props: CardProps) {
-  const { settings, draft, setDraft, error, saving, toggle, pickMode, save, reset } = useWorkflowForm(props)
+  const { settings, fixed, draft, setDraft, error, saving, toggle, pickMode, save, reset } = useWorkflowForm(props)
   return (
     <div class="settings-v2-card settings-v2-card--wide" data-component="workflow-settings">
       <div class="settings-v2-card-head" style={{ "grid-template-columns": "1fr" }}>
@@ -401,10 +401,11 @@ function WorkflowsCard(props: CardProps) {
             <div class="settings-v2-row-title">Workflows</div>
             <div class="settings-v2-row-description">
               Let the agent run workflows, and let you start saved ones with /workflow. Off removes the workflow tool.
+              <Show when={fixed()}>{(by) => <> {FIXED_TEXT[by()]}</>}</Show>
             </div>
           </div>
           <div class="settings-v2-row-control settings-v2-row-control--compact">
-            <Switch checked={settings().enabled} disabled={saving()} onChange={toggle} hideLabel>
+            <Switch checked={settings().enabled} disabled={saving() || !!fixed()} onChange={toggle} hideLabel>
               Workflows
             </Switch>
           </div>
@@ -422,6 +423,7 @@ function WorkflowsCard(props: CardProps) {
                 current={MODE_OPTIONS.find((option) => option.value === settings().mode) ?? MODE_OPTIONS[0]}
                 value={(option) => option.value}
                 label={(option) => option.label}
+                disabled={!!fixed()}
                 onSelect={(option) => option && pickMode(option.value)}
               />
             </div>

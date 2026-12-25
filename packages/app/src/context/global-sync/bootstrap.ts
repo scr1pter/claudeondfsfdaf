@@ -17,7 +17,7 @@ import { produce, reconcile, unwrap, type SetStoreFunction, type Store } from "s
 import type { State, VcsCache } from "./types"
 import type { ServerSession } from "../server-session"
 import { cmp, directoryKey, normalizeAgentList, normalizeProviderList } from "./utils"
-import { formatServerError } from "@/utils/server-errors"
+import { formatServerError, isFolderGoneError } from "@/utils/server-errors"
 import { CancelledError, QueryClient, queryOptions, type FetchQueryOptions, type QueryKey } from "@tanstack/solid-query"
 import { loadMcpQuery, loadMcpResourcesQuery } from "../server-sync"
 import { NormalizedProviderListResponse } from "@vectordevai/session-ui/context"
@@ -302,6 +302,8 @@ export async function bootstrapDirectory(input: {
   }
   queryClient: QueryClient
   session?: ServerSession
+  /** The folder is not there any more. True when that is no failure to show. */
+  onGone?: () => boolean
 }) {
   const loading = input.store.status !== "complete"
   // A directory that has loaded before is reloading because the engine changed, for example the dispose after a
@@ -460,7 +462,7 @@ export async function bootstrapDirectory(input: {
       async () => {
         if (input.providers?.() === false) return
         await fetchLatest(input.queryClient, loadProvidersQuery(input.scope, key, input.sdk), restart).catch((err) => {
-          if (err instanceof CancelledError) throw err
+          if (err instanceof CancelledError || isFolderGoneError(err)) throw err
           const project = getFilename(input.directory)
           showToast({
             variant: "error",
@@ -478,6 +480,7 @@ export async function bootstrapDirectory(input: {
     // that cancelled the query on purpose. That is no failure to show, but what it cancelled never loaded, so the
     // directory stays partial (below) and its next reload loads it again.
     const slowErrs = rejected.filter((reason) => !(reason instanceof CancelledError))
+    if (slowErrs.some(isFolderGoneError) && input.onGone?.()) return
     if (slowErrs.length > 0) {
       console.error("Failed to finish bootstrap instance", slowErrs[0])
       const project = getFilename(input.directory)
