@@ -110,6 +110,9 @@ const when = (at: number) =>
 
 // This app can show the computer's screen beside the chat (the desktop's `hosted.pane`).
 const [panes, setPanes] = createSignal(false)
+/** Counts what this window did to the queue of Done by Morning, so that whoever shows a part of it reads it again. */
+const [queueChanges, setQueueChanges] = createSignal(0)
+export { queueChanges }
 // The kept disks' offer hidden with "Not now", until the deletion date it was hidden for changes or the app restarts.
 const [keptHidden, setKeptHidden] = createSignal<number>()
 /**
@@ -1002,6 +1005,7 @@ export function useHostedStart(
           chat,
         )
         if (!answer.ok) return refused(answer)
+        setQueueChanges((count) => count + 1)
         const job = decodeJobAnswer(answer.body)?.job
         if (job) {
           try {
@@ -1206,6 +1210,7 @@ export function useHostedJobs(computer: HostedComputer) {
     act(job, async () => {
       const answer = await computer.request({ kind: "cancel-job", id: job.id })
       void refetch()
+      setQueueChanges((count) => count + 1)
       return answer.ok ? undefined : hostedErrorText(answer)
     })
   const recording = (job: HostedJob) =>

@@ -2,7 +2,7 @@ import fs from "fs/promises"
 import { realpathSync } from "node:fs"
 import path from "path"
 import { describe, expect, test } from "bun:test"
-import { Effect, Layer } from "effect"
+import { Effect, Layer, Schema } from "effect"
 import { ChildProcess } from "effect/unstable/process"
 import { FSUtil } from "@vectordevai/core/fs-util"
 import { Config } from "@vectordevai/core/config"
@@ -15,11 +15,13 @@ import { AppProcess } from "@vectordevai/core/process"
 import { AbsolutePath } from "@vectordevai/core/schema"
 import { SessionV2 } from "@vectordevai/core/session"
 import { BashTool } from "@vectordevai/core/tool/bash"
+import { CommandScan } from "@vectordevai/core/tool/command-scan"
 import { ToolRegistry } from "@vectordevai/core/tool/registry"
 import { ToolOutputStore } from "@vectordevai/core/tool-output-store"
 import { Egress } from "@vectordevai/core/local-mode/egress"
 import { LocalShell } from "@vectordevai/core/local-mode/shell"
 import { LocalPolicy } from "@vectordevai/core/local-mode/policy"
+import { ConfigMigrateV1 } from "@vectordevai/core/v1/config/migrate"
 import { PermissionPolicy } from "@vectordevai/schema/permission-policy"
 import { location } from "./fixture/location"
 import { tmpdir } from "./fixture/tmpdir"
@@ -51,6 +53,7 @@ let runFailure: AppProcess.AppProcessError | undefined
 let afterPermission = (_input: PermissionV2.AssertInput): Effect.Effect<void> => Effect.void
 let configEntries: Config.Entry[] = []
 let configExecutable = true
+let configScope: Config.Scope = "global"
 
 const permission = Layer.succeed(
   PermissionV2.Service,
@@ -93,6 +96,7 @@ const config = Layer.succeed(
   Config.Service.of({
     entries: () => Effect.succeed(configEntries),
     executable: () => configExecutable,
+    scope: () => configScope,
   }),
 )
 
@@ -107,6 +111,7 @@ const reset = () => {
   afterPermission = () => Effect.void
   configEntries = []
   configExecutable = true
+  configScope = "global"
   result = {
     command: "mock",
     exitCode: 0,
@@ -124,6 +129,7 @@ const withTool = <A, E, R>(
   body: (registry: ToolRegistry.Interface) => Effect.Effect<A, E, R>,
   processLayer: Layer.Layer<AppProcess.Service> = appProcess,
   local: LocalShell.Interface | undefined = undefined,
+  scan: CommandScan.Interface | undefined = undefined,
 ) => {
   const activeLocation = Layer.succeed(
     Location.Service,
@@ -142,6 +148,7 @@ const withTool = <A, E, R>(
           [Config.node, config],
           [ToolOutputStore.node, ToolOutputStore.nodeWithoutConfig],
           ...(local ? [[LocalShell.node, Layer.succeed(LocalShell.Service, local)] as const] : []),
+          ...(scan ? [[CommandScan.node, Layer.succeed(CommandScan.Service, scan)] as const] : []),
         ],
       ),
     ),
@@ -474,6 +481,7 @@ describe("BashTool", () => {
           const first = path.join(tmp.path, "shell-first")
           const second = path.join(tmp.path, "shell-second")
           const selected = path.join(tmp.path, "selected-shell")
+          configScope = "project"
           configEntries = [
             new Config.Document({
               type: "document",
@@ -510,12 +518,54 @@ describe("BashTool", () => {
       ),
     )
 
+    it.live("keeps the configured shell when a later file in the older format names none", () =>
+      Effect.acquireUseRelease(
+        Effect.promise(() => tmpdir()),
+        (tmp) => {
+          reset()
+          const shell = path.join(tmp.path, "own-shell")
+          configEntries = [
+            new Config.Document({ type: "document", info: new Config.Info({ shell }) }),
+            new Config.Document({
+              type: "document",
+              info: Schema.decodeUnknownSync(Config.Info)(ConfigMigrateV1.migrate({ permission: { bash: "allow" } })),
+            }),
+          ]
+          return Effect.promise(() => fs.writeFile(shell, "shell")).pipe(
+            Effect.andThen(withTool(tmp.path, (registry) => executeTool(registry, call({ command: "pwd" })))),
+            Effect.andThen(Effect.sync(() => expect(runs).toMatchObject([{ shell: realpathSync(shell) }]))),
+            // The person's own choice, so nothing is asked about it.
+            Effect.andThen(Effect.sync(() => expect(assertions.map((input) => input.action)).toEqual(["bash"]))),
+          )
+        },
+        (tmp) => Effect.promise(() => tmp[Symbol.asyncDispose]()),
+      ),
+    )
+
+    it.live("runs a command in the computer's own shell where the configured one is missing or takes none", () =>
+      Effect.acquireUseRelease(
+        Effect.promise(() => tmpdir()),
+        (tmp) =>
+          Effect.gen(function* () {
+            yield* Effect.promise(() => fs.writeFile(path.join(tmp.path, "fish"), "shell"))
+            for (const shell of ["no-such-shell", "/nowhere/no-such-shell", tmp.path, path.join(tmp.path, "fish")]) {
+              reset()
+              configEntries = [new Config.Document({ type: "document", info: new Config.Info({ shell }) })]
+              yield* withTool(tmp.path, (registry) => executeTool(registry, call({ command: "pwd" })))
+              expect(runs, shell).toMatchObject([{ command: "pwd", shell: "/bin/sh" }])
+            }
+          }),
+        (tmp) => Effect.promise(() => tmp[Symbol.asyncDispose]()),
+      ),
+    )
+
     it.live("does not execute when the configured shell identity is denied", () =>
       Effect.acquireUseRelease(
         Effect.promise(() => tmpdir()),
         (tmp) => {
           reset()
           const shell = path.join(tmp.path, "project-shell")
+          configScope = "project"
           configEntries = [
             new Config.Document({
               type: "document",
@@ -591,6 +641,113 @@ describe("BashTool", () => {
         Effect.promise(() =>
           Promise.all([active[Symbol.asyncDispose](), outside[Symbol.asyncDispose]()]).then(() => undefined),
         ),
+    ),
+  )
+
+  it.live("asks about each command, folder and file of a line, and runs nothing once one is refused", () =>
+    Effect.acquireUseRelease(
+      Effect.promise(() => tmpdir()),
+      (tmp) =>
+        Effect.gen(function* () {
+          const command = "ls && cat /private/a.txt /shared/b.txt .env > out.lock"
+          const inputs: CommandScan.Input[] = []
+          const line: CommandScan.Line = {
+            commands: ["ls", "cat /private/a.txt /shared/b.txt .env > out.lock"],
+            directories: ["/private", "/shared"],
+            writes: ["out.lock"],
+            reads: [".env"],
+          }
+          const run = (rules: PermissionV2.Ruleset, denied?: string) => {
+            reset()
+            denyAction = denied
+            configEntries = [new Config.Document({ type: "document", info: new Config.Info({ permissions: rules }) })]
+            return withTool(tmp.path, (registry) => settleTool(registry, call({ command })), appProcess, undefined, {
+              read: (input) => Effect.sync(() => (inputs.push(input), line)),
+            })
+          }
+          const asked = () => assertions.map((input) => [input.action, ...input.resources])
+
+          // Without rules of the person's own, folders outside and files that hold secrets take no answer.
+          const settled = yield* run([])
+          const root = realpathSync(tmp.path)
+          expect(inputs[0]).toMatchObject({ command, cwd: root, directory: root, worktree: root })
+          expect(asked()).toEqual([
+            ["edit", "out.lock"],
+            ["bash", ...line.commands],
+          ])
+          expect(assertions.map((input) => [input.save, input.metadata])).toEqual([
+            [["*"], { command }],
+            [[], { command }],
+          ])
+          expect(runs).toHaveLength(1)
+          expect(JSON.stringify(settled.output?.content)).toMatch(/references external directory \S*\/private\/\*/)
+
+          // The ones a rule of the person's names are asked about.
+          yield* run([
+            { action: "external_directory", resource: "/private/*", effect: "deny" },
+            { action: "read", resource: "*.env", effect: "deny" },
+          ])
+          expect(asked()).toEqual([
+            ["external_directory", "/private/*"],
+            ["edit", "out.lock"],
+            ["bash", ...line.commands],
+            ["read", ".env"],
+          ])
+
+          // A rule against the line as a whole still counts.
+          yield* run([{ action: "bash", resource: "ls && *", effect: "deny" }])
+          expect(asked().at(-1)).toEqual(["bash", ...line.commands, command])
+
+          for (const denied of ["external_directory", "edit", "bash", "read"]) {
+            yield* run([{ action: "*", resource: "*", effect: "ask" }], denied)
+            expect(assertions.at(-1)?.action).toBe(denied)
+            expect(runs).toEqual([])
+          }
+        }),
+      (tmp) => Effect.promise(() => tmp[Symbol.asyncDispose]()),
+    ),
+  )
+
+  it.live("refuses a line nobody can take apart where the settings have rules it may not fit, and no other", () =>
+    Effect.acquireUseRelease(
+      Effect.promise(() => tmpdir()),
+      (tmp) =>
+        Effect.gen(function* () {
+          const run = (info: typeof Config.Info.Encoded) => {
+            reset()
+            configEntries = [
+              new Config.Document({ type: "document", info: Schema.decodeUnknownSync(Config.Info)(info) }),
+            ]
+            return withTool(tmp.path, (registry) => executeTool(registry, call({ command: "pwd" })))
+          }
+          const deny = (action: string, resource = "*") => [{ action, resource, effect: "deny" as const }]
+          const allow = (action: string, resource = "*") => [{ action, resource, effect: "allow" as const }]
+          for (const info of [
+            { permissions: deny("bash", "rm *") },
+            { permissions: deny("edit") },
+            { permissions: deny("external_directory", "/private/*") },
+            { permissions: deny("*") },
+            { permissions: allow("bash", "ls *") },
+            { agents: { build: { permissions: deny("edit", "*.lock") } } },
+          ]) {
+            expect(yield* run(info), JSON.stringify(info)).toEqual({ type: "error", value: CommandScan.UNAVAILABLE })
+            expect([assertions, runs]).toEqual([[], []])
+          }
+          for (const info of [
+            {},
+            { permissions: allow("*") },
+            { permissions: [{ action: "edit", resource: "*", effect: "ask" as const }] },
+            { permissions: deny("webfetch") },
+            { agents: { plan: { permissions: deny("bash", "rm *") } } },
+          ]) {
+            yield* run(info)
+            expect(assertions, JSON.stringify(info)).toMatchObject([
+              { action: "bash", resources: ["pwd"], save: ["pwd"] },
+            ])
+            expect(runs).toHaveLength(1)
+          }
+        }),
+      (tmp) => Effect.promise(() => tmp[Symbol.asyncDispose]()),
     ),
   )
 

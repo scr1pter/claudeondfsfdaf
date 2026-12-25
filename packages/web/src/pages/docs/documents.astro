@@ -19,7 +19,7 @@ export const prerender = true
           <dl class="doc-rows">
             <div><dt>Settings → Memory → Documents</dt><dd>Drop files there, or add them from your computer: PDF, Word, PowerPoint, Excel, Markdown, HTML, OpenAPI, JSON, YAML, CSV and text, up to 64 MB each (CSV up to 32 MB and text up to 10 MB), and the first 1,000 pages of a PDF. A repository keeps up to 200 documents.</dd></div>
             <div><dt>In the composer</dt><dd>On a document you attach, <strong>Remember</strong> keeps it and still sends it, and <strong>Remember instead</strong> keeps it in place of sending it, so the model gets its outline and the cards for each request instead of every page. Vector suggests Remember instead for a file over 1 MB or a PDF over 20 pages. Word, PowerPoint and Excel files, which models cannot read as they are, are always remembered instead, with Undo. Pasted prose of 4,000 characters or more gets a <strong>Remember this text</strong> chip.</dd></div>
-            <div><dt>From the agent</dt><dd>The agent can keep a file it read. The session shows it as Kept, with Undo; after outside content it waits for your review, and a session a guest is in keeps none.</dd></div>
+            <div><dt>From the agent</dt><dd>The agent can keep a file it read. The session shows it as Kept, with Undo; after outside content it waits for your review.</dd></div>
             <div><dt>A new version</dt><dd><strong>Replace</strong> reads a file with the name of a document Vector keeps as that document's next version. Vector says what changed, and keeps your edits and pins.</dd></div>
           </dl>
           <p>
@@ -57,15 +57,15 @@ export const prerender = true
 
           <h2 id="privacy">Who a document reaches</h2>
           <p>
-            Documents you add are private: kept from invited guests and from free models labelled <strong>May train
-            on your prompts</strong>, and so is anything Vector learns from them. A document kept in a session that took in outside content, such as
-            web pages or MCP tools, waits for your review before Vector uses it.
+            Documents you add are private: kept from free models labelled <strong>May train on your prompts</strong>,
+            and so is anything Vector learns from them. A document kept in a session that took in outside content, such
+            as web pages or MCP tools, waits for your review before Vector uses it.
           </p>
           <p>
             In repositories you trust, Vector also reads the repository's own READMEs, docs folder, decision records and
-            API specs. Those are part of the repository, so they are shared like its other files, also with guests. Turn
-            them off with <strong>Read this repository's docs</strong> in Settings → Memory → Documents, which forgets
-            what Vector read of them.
+            API specs. Those are part of the repository, so they are shared like its other files. Turn them off with
+            <strong>Read this repository's docs</strong> in Settings → Memory → Documents, which forgets what Vector
+            read of them.
           </p>
 
           <h2 id="code-links">Code links</h2>

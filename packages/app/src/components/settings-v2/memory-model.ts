@@ -391,7 +391,7 @@ export const ABOUT = {
   storage:
     "Your brain is a file on this computer (brain.db). You can see, change, export or erase everything in it. With Vector Local on, its contents go only to the model servers you list, and the network log shows which requests carried them.",
   agents:
-    "Every agent uses what Vector has learned about you: coding, subagents, the Vectorscope reviews you run in Vector and Deep research. Sessions with invited guests, and free models that may train on your prompts, get none of it. Reviews and research see how you work, not facts about you.",
+    "Every agent uses what Vector has learned about you: coding, subagents, the Vectorscope reviews you run in Vector and Deep research. Free models that may train on your prompts get none of it. Reviews and research see how you work, not facts about you.",
   erase:
     "Erase removes it from the brain and stops Vector using it. The sessions it came from keep their messages until you delete them. A model server you host may keep its own logs.",
   guest: "What Vector learned about you is the repository owner's, so it shows only to them.",

@@ -64,7 +64,7 @@ Size is for one agent: S a quarter day, M half a day, L a full day, XL two days 
 | **U53B** | Move the old browser tests to the new design | no board | now for step 2; every feature unit for the rest | M |
 | **U59** | Import sign-ins from Chrome into Vector's browser, on a Mac ([details](build/features/import-signins.md)). Built; **merge only after the two must-fix points in the [security review](build/status/u59-review.md)** | no board: unit tests with a made-up cookie file | now for steps 1 to 3; U37B and U20 for the rest | L |
 
-`main` is in (M2A, merged Dec 23, [notes](build/status/m2a.md)). The sidebar is done: 383 px wide, and each running session shows once, in the app and on every board.
+`main` is in (M2A, merged Dec 23, [notes](build/status/m2a.md)). The sidebar is done (300 px wide since December 25; the boards draw 383), and each running session shows once, in the app and on every board.
 
 ### Builder A: every board, plus the Plan and Artifacts features
 
@@ -206,7 +206,9 @@ We talk only through GitHub. Commands are in [HOW-TO.md](HOW-TO.md).
 
 **By the owner**
 - Match the boards exactly. Fewer controls, never clutter.
-- The sidebar starts at 383 px. Every screen must work from 228 to 460. People can make it smaller by dragging its edge, down to a slim row of icons or away completely (U58).
+- The sidebar starts at 300 px (the owner, December 25; this wins over the 383 px the boards draw). Every screen must work from 228 to 460. People can make it smaller by dragging its edge, down to a slim row of icons or away completely (U58).
+- **On the Mac and on Windows a strip of 40 px runs along the top of the window** (the owner, December 25; the boards do not draw it): the same strip as in today's Vector, in a deep purple of its own with a line under it, with the Mac's three dots at its left or the Windows buttons at its right. Everything starts under it, so no header keeps room for the window's buttons any more. A browser and Linux have none.
+- **The app's own surfaces carry the purple of the boards** (the owner, December 25). The boards are drawn on a purple wallpaper that shows through their sidebar; the app stands on any wallpaper or none. So the sidebar, the strip, the stage and what lies on them are a little more purple than the values written on the boards. The values are in `packages/ui/src/signature/tokens.css`; the tool that compares boards puts the boards' own values back for its pictures.
 - A running session shows once in the sidebar: in Live while it runs, otherwise in its repository.
 - **Vector says "repository", never "project",** also where a board writes "project" (Dec 23). It is the one wanted difference in words. The boards are not redrawn: `board-shot.ts` reads them that way, so pictures and words are still compared exactly. Another product's own project (Vercel, Supabase, GitLab) keeps its word; names in code and translation keys stay as they are.
 - The Vector Cloud deploy console goes away. The cloud computer, cloud workspaces and cloud agents stay.
@@ -217,7 +219,7 @@ We talk only through GitHub. Commands are in [HOW-TO.md](HOW-TO.md).
 - If two boards disagree about a shared part, the Chat board wins. A unit's own board wins for its own content.
 - The New session headline is "What should we build?".
 - More has: Agent Dashboard, Coordinated runs, MCP, Plugins, Connected tools, Getting started. Ignore older lists on some boards.
-- **Settings opens as its own full screen, without the sidebar** (the owner, December 24; this wins over every text that says otherwise). It is the look the Settings boards draw with `shell=takeover`: the Settings navigation 383 px wide with "Back", the person and "Settings", the search and the groups on the left; the page on the right; no header bar. The pages of Settings-More use the same frame.
+- **Settings opens as its own full screen, without the sidebar** (the owner, December 24; this wins over every text that says otherwise). It is the look the Settings boards draw with `shell=takeover`: the Settings navigation, as wide as the sidebar starts (300 px), with "Back", the person and "Settings", the search and the groups on the left; the page on the right; no header bar. The pages of Settings-More use the same frame.
 - The boards' other alternate looks (`pickers=inside`, `attach=right`, `active=neutral`) are not built.
 - After launch, the old design stays one release as a hidden fallback.
 - The side panel opens as wide as the board of the first pane opened in it (656 px for Plan and most panes, 537 for Changes) and keeps that width while tabs change. The chat takes the rest. Once a person drags it, their width wins.

@@ -21,6 +21,7 @@ import { sessionHref } from "@/utils/session-route"
 import { showToast } from "@/utils/toast"
 import { openDoor } from "../../frame/doors"
 import { useFrameContext } from "../../frame/frame-context"
+import { headerPaddingLeft } from "../../frame/sidebar-store"
 import type { PlaceProps } from "../../registry/places"
 import { useSettingsRepository } from "../../settings/page-data"
 import { canBack, canForward, historyBack } from "../../sidebar/top/history"
@@ -376,8 +377,11 @@ function Screen(props: { rest: string; repository?: RepositoryTools }) {
       <header
         data-vxs-connections="header"
         data-scrolled={hairline.scrolled() ? "" : undefined}
-        data-windows={ctx.platform.desktop && ctx.platform.os === "windows" ? "" : undefined}
+        style={{ "padding-left": headerPaddingLeft(ctx.sidebar.mode()) }}
       >
+        <Show when={ctx.sidebar.mode() === "hidden"}>
+          <span data-vxs-part="header-sidebar-room" />
+        </Show>
         <span data-part="glyph" aria-hidden="true">
           <VxsIcon name="connected" size={14} />
         </span>

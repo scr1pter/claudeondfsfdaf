@@ -132,7 +132,7 @@ import { reviewHandlers } from "./handlers/review"
 import { reviewMemoryHandlers } from "./handlers/review-memory"
 import { teamsHandlers } from "./handlers/teams"
 import { Teams } from "@vectordevai/core/teams"
-import { VectorTeams } from "@/teams"
+import { EngineCommandScan } from "@/tool/shell/command-scan"
 import { EngineLocalShell } from "@/tool/shell/local-shell"
 import { fileHandlers } from "./handlers/file"
 import { globalHandlers } from "./handlers/global"
@@ -154,6 +154,7 @@ import { syncHandlers } from "./handlers/sync"
 import { tuiHandlers } from "./handlers/tui"
 import { handlers } from "@vectordevai/server/handlers"
 import { LocalShell } from "@vectordevai/core/local-mode/shell"
+import { CommandScan } from "@vectordevai/core/tool/command-scan"
 import { buildLocationServiceMap, LocationServiceMap } from "@vectordevai/core/location-services"
 import { layer as locationLayer } from "@vectordevai/server/location"
 import { sessionLocationLayer } from "@vectordevai/server/middleware/session-location"
@@ -386,8 +387,9 @@ export function createRoutes(
   attachEverywhereSession?: EverywhereSession.Attach,
 ): Layer.Layer<never, EffectConfig.ConfigError, RouteRequirements> {
   const locationServiceMapV2 = buildLocationServiceMap([
-    [Teams.node, VectorTeams.node],
+    ...AppNodeBuilderV1.accountReplacements,
     [LocalShell.node, EngineLocalShell.node],
+    [CommandScan.node, EngineCommandScan.node],
   ])
 
   return Layer.mergeAll(

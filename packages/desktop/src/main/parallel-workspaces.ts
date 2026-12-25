@@ -3684,6 +3684,7 @@ async function restoreBeforeMerge(sourcePath: string, checkpoint: string, files:
   return { restored: changed.map((item) => item.file).filter((file) => !stuck.has(file)), stuck: [...stuck] }
 }
 
+// Returns why what it merged may not be committed, where Vector Local is on and a filter's program was not found.
 async function mergeGitWorktree(
   record: ParallelWorkspaceRecord,
   force: boolean,
@@ -3693,7 +3694,8 @@ async function mergeGitWorktree(
   const base = record.baseCommit ?? "HEAD"
   // Neither may fail quietly: a patch or a list cut short would merge a part, and the cleanup then deletes the rest.
   const paths = await changedPaths(record.isolatedPath, base)
-  const patch = (await runGit([...patchOf(), base, ...WORK], record.isolatedPath, { bytes: true })).stdout
+  const read = await runGit([...patchOf(), base, ...WORK], record.isolatedPath, { bytes: true, env: GitStage.LANGUAGE })
+  const patch = read.stdout
   const untracked = newFiles(record, paths.untracked)
 
   // An untracked file in the worktree may collide with the user's own
@@ -3751,6 +3753,8 @@ async function mergeGitWorktree(
     await mkdir(dirname(to), { recursive: true })
     await cp(from, to, { recursive: true, force: true, verbatimSymlinks: true })
   }
+  // Applying the patch stages it too, so staging again asks the filter only where git cannot tell the file is the same.
+  return Egress.policy().enabled ? GitStage.unfiltered(read.stderr) : undefined
 }
 
 // The new files the review named. The checks before a merge run the repository's programs in the agent's folder, and
@@ -4245,11 +4249,13 @@ async function mergeWork(id: string, force = false, commit?: { message: string }
   const state = await workState(record)
   const checkpointPath = await createCheckpoint(record)
   let kept = { note: "", cleared: true }
+  let unfiltered = ""
   try {
     await landOrUndo(record, state, expected, async () => {
-      await (record.isolation === "git-worktree"
-        ? mergeGitWorktree(record, force, checkpointPath, Boolean(refreshed.mergeStartedAt))
-        : mergeCopy(record, force, checkpointPath))
+      unfiltered =
+        (await (record.isolation === "git-worktree"
+          ? mergeGitWorktree(record, force, checkpointPath, Boolean(refreshed.mergeStartedAt))
+          : mergeCopy(record, force, checkpointPath))) || ""
       // Copying these can take seconds, so it comes before the last look at the work.
       kept = await keepLeftBehind(record, checkpointPath)
       // The folder goes next, so work that arrived during the merge would go with it.
@@ -4307,6 +4313,7 @@ async function mergeWork(id: string, force = false, commit?: { message: string }
           (await checkPost({ cwd: record.sourcePath, parts: [commit.message.trim()], typed: true })) ?? []
         if (!message) commitError = "Changes were merged, but nothing was committed."
         if (message) {
+          if (unfiltered) throw new Error(unfiltered)
           const added = await withTimeout(
             stageAll({ cwd: record.sourcePath, maxBuffer: GIT_MAX_OUTPUT }),
             "Git command timed out: git add -A",

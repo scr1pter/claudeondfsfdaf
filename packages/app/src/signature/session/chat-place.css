@@ -33,3 +33,17 @@ html[data-shell="signature"] [data-component="vxs-chat-place"] [data-part="faile
   font: 500 13px/18px var(--vxs-font-ui);
   color: var(--vxs-text);
 }
+
+/*
+ * An empty session's greeting (message-timeline.tsx). A session that was just made by its first message is empty for a
+ * moment, until the message arrives: it does not greet then.
+ */
+html[data-shell="signature"] [data-vector-session-empty] {
+  animation: vxs-session-greets 160ms var(--vxs-ease) 1s backwards;
+}
+
+@keyframes vxs-session-greets {
+  from {
+    opacity: 0;
+  }
+}

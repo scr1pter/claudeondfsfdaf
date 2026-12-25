@@ -15,7 +15,7 @@ export const prerender = true
             an owner-started GitHub run, or an encrypted backup when those features are available. Beyond your rules, the start of <code>MEMORY.md</code> and the entries
             you pinned, which go with every request but a greeting, Vector sends your model only the few lines that bear
             on each request. Private documents never go to a free model labelled <strong>May train on your
-            prompts</strong>, or to a session a guest is in.
+            prompts</strong>.
           </p>
           <p>
             Desktop 1.99.109 and earlier keep one <code>MEMORY.md</code> file, shown in Settings → General, and send it
@@ -67,9 +67,9 @@ export const prerender = true
             saves at most three a request message.
           </p>
           <p>
-            What it learns in a session that read web pages or other outside content, ran MCP tools, or had a guest or
-            a subagent in it waits for your review instead. Turn learning off with <strong>Let Vector learn as it
-            works</strong> in Settings → Memory, or <code>vector memory learning off</code>.
+            What it learns in a session that read web pages or other outside content, ran MCP tools, or had a subagent
+            in it waits for your review instead. Turn learning off with <strong>Let Vector learn as it works</strong> in
+            Settings → Memory, or <code>vector memory learning off</code>.
           </p>
 
           <h2 id="brain-helpers">Brain helpers and document suggestions</h2>
@@ -122,7 +122,7 @@ export const prerender = true
             failing to passing (or that the judge passed) gains weight. A record cited in a run you reverted loses it,
             and one given to the agent again and again without being used fades. The weight moves a candidate's value
             by at most 30% either way, and the counts behind it halve every 90 days, so it reorders what recall picks
-            but never decides it alone. A session a guest is in, or that took in outside content, credits nothing.
+            but never decides it alone. A session that took in outside content credits nothing.
           </p>
 
           <h2 id="learned-skills">Learned skills</h2>
@@ -152,9 +152,8 @@ export const prerender = true
             {release113.since} the agent sees each skill in use as one line and loads its steps when they bear on the
             request. The steps reach the model as data, with a note that your request and rules come first, and the
             session's transcript keeps only a placeholder. A learned skill's steps stay out of public session shares and
-            exports, and out of requests to models that may train on your prompts. Sessions with an invited guest teach
-            nothing, and guests never see learned skills. Sessions that read the web, used MCP tools, took a subagent's
-            report or read an outside document only draft skills held for your review.
+            exports, and out of requests to models that may train on your prompts. Sessions that read the web, used
+            MCP tools, took a subagent's report or read an outside document only draft skills held for your review.
           </p>
           <p>
             {release113.since} a skill earns credit only when its own check passes after it was loaded. A load whose
@@ -237,8 +236,8 @@ export const prerender = true
           <h2 id="every-agent">Memory of you in every agent</h2>
           <p>
             {release111.since} every agent uses what Vector has learned about you: coding, subagents, the Vectorscope
-            reviews you run in Vector and Deep research. Sessions with invited guests, and free models that may train on
-            your prompts, get none of it. Reviews and research see how you work, not facts about you.
+            reviews you run in Vector and Deep research. Free models that may train on your prompts get none of it.
+            Reviews and research see how you work, not facts about you.
           </p>
           <p>
             <strong>How you work</strong> is your preferences, decisions and lessons, the terms Vector learned and your

@@ -278,7 +278,10 @@ class FakeView {
     this.page = new FakeContents()
     views.push(this)
   }
-  setBackgroundColor() {}
+  background?: string
+  setBackgroundColor(color: string) {
+    this.background = color
+  }
   setBounds(bounds: unknown) {
     this.bounds = bounds
   }
@@ -407,6 +410,18 @@ describe("hosting the agent browser", () => {
     // The park window lives only while it holds a view.
     await run({ contextId: "ses_park", command: "closeBrowser" })
     expect(host.destroyed).toBe(true)
+  })
+
+  test("a page without a colour of its own is drawn on white, as in any browser, and an empty tab on Vector's own", async () => {
+    await run({ contextId: "ses_white", command: "attach", bounds: BOUNDS }, panel().event)
+    const view = latest()
+    const empty = view.background
+    expect(empty).not.toBe("#ffffff")
+    await run({ contextId: "ses_white", command: "openUrl", url: "http://localhost:3000/plain" })
+    expect(view.background).toBe("#ffffff")
+    view.webContents.emit("did-navigate", {}, "about:blank")
+    expect(view.background).toBe(empty)
+    await run({ contextId: "ses_white", command: "closeBrowser" })
   })
 
   test("a site that asks for a client certificate is told there is none", async () => {

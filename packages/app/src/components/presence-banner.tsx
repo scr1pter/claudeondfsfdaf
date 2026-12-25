@@ -168,11 +168,11 @@ export function PresenceBanner() {
           aria-label={
             signature()
               ? [others(), names()].filter(Boolean).join(": ")
-              : `You and ${count()} ${count() === 1 ? "teammate" : "teammates"}: ${names()}`
+              : `You and ${count()} ${count() === 1 ? "other" : "others"}: ${names()}`
           }
         >
           <span class="size-1.5 shrink-0 rounded-full bg-current opacity-70" aria-hidden="true" />
-          <Show when={signature()} fallback={`You + ${count()} ${count() === 1 ? "teammate" : "teammates"}`}>
+          <Show when={signature()} fallback={`You + ${count()} ${count() === 1 ? "other" : "others"}`}>
             {others()}
           </Show>
         </span>

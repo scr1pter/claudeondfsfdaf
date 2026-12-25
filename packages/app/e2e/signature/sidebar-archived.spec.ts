@@ -554,6 +554,45 @@ async function leaveWithoutFocus(page: Page, open: string) {
   await expect(box).not.toBeFocused()
 }
 
+test("a row's menu gives the focus back to its button, also when the list changes while it closes", async ({
+  page,
+}) => {
+  const server = archiveServer()
+  await open(page, server)
+  // The row shows its buttons while the focus is in it.
+  await row(page, WARN_ID).locator('[data-component="vxs-tree-row"]').focus()
+  const more = row(page, WARN_ID).locator("[aria-haspopup]")
+  await more.focus()
+  await page.keyboard.press("Enter")
+  // On a busy computer it is there a moment before it has the focus.
+  await expect(page.getByRole("menuitem", { name: "Open in new window" })).toBeFocused()
+  // The menu stays until its animation is ended below, and has given the focus up by then.
+  await page.addStyleTag({ content: "[data-vxs=menu][data-closed] { animation-duration: 60s !important }" })
+  await page.keyboard.press("Escape")
+  await expect(page.locator("body")).toBeFocused()
+  server.tell("session.status", { sessionID: RELEASE.id, status: { type: "busy" } })
+  await expect(strip(page, RELEASE.id)).toBeVisible()
+  const closing = page.getByRole("menu", { includeHidden: true })
+  await expect(closing).toHaveCount(1)
+  await closing.evaluate((el) => el.getAnimations().forEach((animation) => animation.finish()))
+  await expect(closing).toHaveCount(0)
+  await expect(more).toBeFocused()
+})
+
+test("Archive in the menu of a row that never had the focus leaves it on the row that has it", async ({ page }) => {
+  const server = archiveServer()
+  await open(page, server)
+  const main = row(page, WARN_ID).locator('[data-component="vxs-tree-row"]')
+  await main.focus()
+  // As in Safari, where a press gives a button no focus.
+  await page.evaluate(() => document.addEventListener("mousedown", (event) => event.preventDefault(), true))
+  await menu(page, "ses_installer")
+  await page.getByRole("menuitem", { name: "Archive", exact: true }).click()
+  await expect(row(page, "ses_installer")).toHaveCount(0)
+  await expect(page.getByRole("menu", { includeHidden: true })).toHaveCount(0)
+  await expect(main).toBeFocused()
+})
+
 test("Delete that is answered with no takes no focus later, when the session is left", async ({ page }) => {
   const server = archiveServer()
   await open(page, server)

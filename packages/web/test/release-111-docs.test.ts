@@ -181,7 +181,17 @@ test("the brain page's roles and budgets are the brain's", async () => {
   expect(agents).toBeDefined()
   expect(text(brain)).toContain(`{release111.since} every agent uses what Vector has learned about you`)
   expect(agents!).toStartWith("Every agent uses what Vector has learned about you")
-  expect(text(brain)).toContain(agents!.replace(/^Every agent/, "every agent"))
+  // The page has the app's first and last sentence word for word; the one between names what gets none of it.
+  const sentences = agents!.split(/(?<=\.) /)
+  expect(sentences).toHaveLength(3)
+  expect(sentences[1]).toMatch(/\bfree models that may train on your prompts,? get none of it\.$/i)
+  expect(text(brain)).toContain(
+    [
+      sentences[0]!.replace(/^Every agent/, "every agent"),
+      "Free models that may train on your prompts get none of it.",
+      sentences[2],
+    ].join(" "),
+  )
   for (const facet of ["Formats", "Workflow", "What you mean", "Tools", "Sources", "Style"])
     expect(model).toContain(`label: "${facet}"`)
   expect(text(brain)).toContain("Formats, Workflow, What you mean, Tools, Sources and Style")

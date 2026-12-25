@@ -97,7 +97,6 @@ const materials = createWindowMaterials({
   write: (design) => (design ? getStore().set(WINDOW_DESIGN_KEY, design) : getStore().delete(WINDOW_DESIGN_KEY)),
 })
 const titlebarHeight = 40
-const signatureTitlebarHeight = 44
 const maxZoomLevel = 10
 const minZoomLevel = 0.2
 
@@ -173,15 +172,10 @@ function defaultBackgroundColor() {
 
 function overlay(theme: Partial<TitlebarTheme> = {}, zoom = 1, signature = false) {
   const mode = theme.mode ?? tone()
-  if (signature)
-    return {
-      color: "#00000000",
-      symbolColor: mode === "dark" ? "#ECEBEF" : "#1C1B21",
-      height: Math.max(signatureTitlebarHeight, Math.round(signatureTitlebarHeight * zoom)),
-    }
+  const symbols = signature ? { dark: "#ECEBEF", light: "#1C1B21" } : { dark: "white", light: "black" }
   return {
     color: "#00000000",
-    symbolColor: mode === "dark" ? "white" : "black",
+    symbolColor: symbols[mode],
     height: Math.max(titlebarHeight, Math.round(titlebarHeight * zoom)),
   }
 }

@@ -30,7 +30,7 @@ import {
   type TaskStatus,
   type TaskWorkflowStage,
 } from "@/features/background-tasks/subagent-model"
-import { taskCost } from "@/features/background-tasks/task-board-model"
+import { readyForReview, taskCost } from "@/features/background-tasks/task-board-model"
 import { showToast } from "@/utils/toast"
 import { oneClick } from "@/utils/one-press"
 import { Dot, Marks, StatusGlyph } from "./glyphs"
@@ -64,6 +64,7 @@ export function TaskCardView(props: {
   const canStop = () =>
     props.card.agents.some((agent) => isLive(agent.status) && (agent.task?.controls.stop ?? !!agent.sessionID))
   const waiting = () => props.card.agents.find((agent) => agent.status === "waiting" && agent.sessionID)
+  const review = () => readyForReview(props.card)
   const failure = () =>
     props.card.status === "failed" ? props.card.agents.find((agent) => agent.status === "failed")?.error : undefined
   /** For its first minute, a helper that was resumed says so in place of its time. */
@@ -114,7 +115,7 @@ export function TaskCardView(props: {
           fallback={
             <span class="vxs-tasks-card-status">
               <StatusGlyph status={props.card.status} />
-              {statusWord(props.card.status)}
+              {props.card.status === "done" && review() ? t("vxs.tasks.ready") : statusWord(props.card.status)}
             </span>
           }
         >
@@ -146,6 +147,22 @@ export function TaskCardView(props: {
                 {t("vxs.tasks.needsYou")}
               </button>
             </>
+          )}
+        </Show>
+        <Show when={review()}>
+          {(agent) => (
+            <Show when={props.tasks.canOpenAgent(agent())}>
+              <Dot />
+              <button
+                type="button"
+                data-component="vxs-tasks-button"
+                data-part="attention"
+                aria-label={t("vxs.tasks.reviewTask", { title: agent().title })}
+                onClick={() => props.tasks.openAgent(agent())}
+              >
+                {t("vxs.tasks.review")}
+              </button>
+            </Show>
           )}
         </Show>
         <Dot />

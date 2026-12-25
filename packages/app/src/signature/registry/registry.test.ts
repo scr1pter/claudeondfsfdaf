@@ -4,7 +4,6 @@ import frameCommands from "../commands/frame.command"
 import { cycleTarget, type NavTarget } from "../frame/nav-order"
 import { movePin, parsePinKey, pinKey, withPin, withoutPin } from "../frame/pinned-store"
 import {
-  carriedWidth,
   clampSidebarWidth,
   headerPaddingLeft,
   migratedWidth,
@@ -401,17 +400,17 @@ describe("overlays", () => {
 })
 
 describe("frame helpers", () => {
-  test("columns: 383 / 52 / 0, header padding 20 / 26 / 78", () => {
-    expect(sidebarColumnWidth({ mode: "expanded", width: SIDEBAR_EXPANDED })).toBe(383)
+  test("columns: 300 / 52 / 0, header padding 20 / 20 / 12", () => {
+    expect(sidebarColumnWidth({ mode: "expanded", width: SIDEBAR_EXPANDED })).toBe(300)
     expect(sidebarColumnWidth({ mode: "rail", width: 400 })).toBe(52)
     expect(sidebarColumnWidth({ mode: "hidden", width: 400 })).toBe(0)
     expect(sidebarColumnWidth({ mode: "expanded", width: 9999 })).toBe(SIDEBAR_MAX)
     expect(clampSidebarWidth(10)).toBe(SIDEBAR_MIN)
-    expect(clampSidebarWidth(Number.NaN)).toBe(383)
+    expect(clampSidebarWidth(Number.NaN)).toBe(300)
     expect([headerPaddingLeft("expanded"), headerPaddingLeft("rail"), headerPaddingLeft("hidden")]).toEqual([
       "20px",
-      "max(20px, calc(78px / var(--vxs-lights-zoom, 1) - 52px))",
-      "calc(78px / var(--vxs-lights-zoom, 1))",
+      "20px",
+      "12px",
     ])
   })
 
@@ -427,16 +426,6 @@ describe("frame helpers", () => {
     expect(migratedWidth("abc")).toBeUndefined()
     expect(migratedWidth("300")).toBe(300)
     expect(migratedWidth("900")).toBe(SIDEBAR_MAX)
-  })
-
-  test("a chosen width is kept; the former start width, 264, was not a choice and becomes the new one", () => {
-    expect(carriedWidth(SIDEBAR_EXPANDED, null)).toBe(SIDEBAR_EXPANDED)
-    expect(carriedWidth(264, null)).toBe(SIDEBAR_EXPANDED)
-    expect(carriedWidth(264, "320")).toBe(SIDEBAR_EXPANDED)
-    expect(carriedWidth(300, null)).toBe(300)
-    expect(carriedWidth(264, "300")).toBe(300)
-    // Dragged to in the old frame, where nothing starts at 264.
-    expect(carriedWidth(SIDEBAR_EXPANDED, "264")).toBe(264)
   })
 
   test("pins: newest last, no doubles, move and parse", () => {

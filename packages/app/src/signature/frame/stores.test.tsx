@@ -118,6 +118,22 @@ test("the old sidebar's width is carried over when the redesign is switched on, 
   expect((await start()).sidebar.width()).toBe(300)
 })
 
+test("the width an earlier build started at is not taken for a chosen one", async () => {
+  const started = async (stored: object, legacy = "320") => {
+    localStorage.clear()
+    localStorage.setItem("settings.v3", JSON.stringify({ shell: { signatureChoice: true } }))
+    localStorage.setItem(LEGACY_WIDTH_KEY, legacy)
+    localStorage.setItem(SIDEBAR_STORAGE_KEY, JSON.stringify({ mode: "expanded", collapsed: "hidden", ...stored }))
+    return (await start()).sidebar.width()
+  }
+  expect(await started({ width: 383, carried: true })).toBe(300)
+  expect(await started({ width: 264 })).toBe(300)
+  expect(await started({ width: 340, carried: true })).toBe(340)
+  // The same width dragged in today's design, or chosen since, is the person's own.
+  expect(await started({ width: 383, carried: true }, "383")).toBe(383)
+  expect(await started({ width: 383, carried: true, start: 300 })).toBe(383)
+})
+
 test("a narrow window draws less than what is stored, and only a choice made in it is stored", async () => {
   const app = await start()
   app.settings.shell.setSignature(true)

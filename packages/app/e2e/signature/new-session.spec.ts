@@ -852,6 +852,15 @@ test("Enter sends the first message and the draft becomes the session", async ({
   const sent = await open(page)
   await page.keyboard.press("Enter")
   await page.keyboard.type("Warn when a finding has no evidence")
+  // What an empty session says is never on the screen on the way there.
+  await page.evaluate(() => {
+    const look = () => {
+      const greeting = document.querySelector("[data-vector-session-empty]")
+      if (greeting && getComputedStyle(greeting).opacity !== "0") document.documentElement.dataset.greeted = ""
+      requestAnimationFrame(look)
+    }
+    look()
+  })
   await page.keyboard.press("Enter")
   await expect.poll(() => sent.prompts.length).toBe(1)
   expect(sent.created).toEqual([`${HOME}/vector`])
@@ -859,6 +868,7 @@ test("Enter sends the first message and the draft becomes the session", async ({
   expect(sent.prompts[0]!.body).toContain('"variant":"medium"')
   await expect(page).toHaveURL(/ses_new/)
   await expect(page.locator("[data-vxs-new-session]")).toHaveCount(0)
+  await expect(page.locator("html")).not.toHaveAttribute("data-greeted")
 })
 
 test("a message written before there is a project waits in the picker and goes out once one is chosen", async ({

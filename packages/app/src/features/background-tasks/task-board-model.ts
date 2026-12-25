@@ -28,6 +28,19 @@ const statuses: Record<Task.Status, TaskStatus> = {
   stopped: "stopped",
 }
 
+/**
+ * The desktop says "waiting on you" of an agent whose work has ended and waits for a review. Nothing of it runs and
+ * nothing can be stopped, so it is finished here, and ready to review.
+ */
+function reviewable(task: Task.Info) {
+  return task.status === "waiting_on_user" && /^(workspace|swarm):/.test(task.id) && !task.controls.stop
+}
+
+/** The agent of a card that waits for a review. */
+export function readyForReview(card: Pick<TaskCard, "agents">) {
+  return card.agents.find((agent) => agent.review)
+}
+
 export type MergeOptions = {
   /** The catalogue's name for a model the board names, as the cards built from parts use. */
   modelName?(providerID: string, modelID: string): string | undefined
@@ -153,7 +166,10 @@ export function mergeTaskBoard(
       }
     })
     .sort(
-      (a, b) => Number(b.live) - Number(a.live) || (b.endedAt ?? b.startedAt ?? 0) - (a.endedAt ?? a.startedAt ?? 0),
+      (a, b) =>
+        Number(b.live) - Number(a.live) ||
+        Number(!!readyForReview(b)) - Number(!!readyForReview(a)) ||
+        (b.endedAt ?? b.startedAt ?? 0) - (a.endedAt ?? a.startedAt ?? 0),
     )
 }
 
@@ -216,7 +232,8 @@ function boardAgent(task: Task.Info, previous: TaskAgent | undefined, options: M
     task,
     title: task.title,
     sessionID: task.sessionID,
-    status: statuses[task.status],
+    status: reviewable(task) ? "done" : statuses[task.status],
+    review: reviewable(task) || undefined,
     // A board row says whether its job runs in the background; an engine that predates the field lists only
     // background work here, as before.
     background: task.background ?? true,
@@ -240,7 +257,7 @@ function boardAgent(task: Task.Info, previous: TaskAgent | undefined, options: M
     toolUses: task.usage?.toolUses ?? previous?.toolUses,
     currentStep:
       task.connection === "disconnected"
-        ? `Disconnected · last known: ${task.currentStep ?? task.status}`
+        ? `Disconnected · last known: ${task.currentStep ?? (reviewable(task) ? "ready to review" : task.status)}`
         : (task.currentStep ?? task.lastTool),
     ownedPaths: task.ownedPaths,
     dependsOn: task.dependsOn,

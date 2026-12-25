@@ -3,6 +3,7 @@
 // Run: bunx playwright test e2e/signature/session-tools.spec.ts (CI only).
 import { expect, test, type Page } from "@playwright/test"
 import scenario, { command } from "../tools/signature-scenarios/session-tools"
+import { AI_REVIEW } from "../tools/signature-scenarios/changes"
 import { installScenario, WARN_ID } from "../tools/signature-scenarios/base"
 import { seedSignature } from "./flag"
 import { typeBehind } from "./type-behind"
@@ -48,6 +49,7 @@ async function openEditor(page: Page, input: Setup = {}) {
   await expect(editor(page)).toBeVisible()
 }
 
+const event = (type: string, properties: object) => ({ directory: "/Users/you/vector", payload: { type, properties } })
 const editor = (page: Page) => page.locator("[data-vxs-code-editor]")
 const header = (page: Page) => page.locator('[data-vxs-header][data-kind="editor"]')
 const files = (page: Page) => editor(page).getByRole("tablist", { name: "Open files" })
@@ -108,13 +110,58 @@ for (const on of [true, false])
   test(`the offer to watch goes once the agent is done (redesign ${on ? "on" : "off"})`, async ({ page }) => {
     const events: unknown[] = []
     await open(page, { on, events })
-    await expect(page.getByText("is editing ai-review.ts")).toBeVisible()
-    events.push({
-      directory: "/Users/you/vector",
-      payload: { type: "session.status", properties: { sessionID: WARN_ID, status: { type: "idle" } } },
-    })
+    await expect(page.getByRole("button", { name: "Watch" })).toBeVisible()
+    events.push(event("session.status", { sessionID: WARN_ID, status: { type: "idle" } }))
     // By itself it stays for ten seconds.
-    await expect(page.getByText("is editing ai-review.ts")).toHaveCount(0, { timeout: 4_000 })
+    await expect(page.getByRole("button", { name: "Watch" })).toHaveCount(0, { timeout: 4_000 })
+  })
+
+for (const on of [true, false])
+  test(`an edit that waits for permission is not offered to watch until it is made (redesign ${on ? "on" : "off"})`, async ({
+    page,
+  }) => {
+    const tool = { messageID: "msg_1011_assistant", callID: "call_c_edit" }
+    const ask = { id: "per_edit", sessionID: WARN_ID, permission: "edit", patterns: [AI_REVIEW], tool }
+    const events: unknown[] = [event("permission.asked", { ...ask, metadata: {}, always: [] })]
+    await open(page, { on, events })
+    await expect(page.getByRole("button", { name: "Allow once" })).toBeVisible()
+    const watch = page.getByRole("button", { name: "Watch" })
+    // Longer than the moment a call has to say that it asks.
+    await page.waitForTimeout(1_000)
+    await expect(watch).toHaveCount(0)
+    // A connection that ends just then takes what it was given with it: it is said again.
+    await expect(async () => {
+      events.push(
+        event("permission.replied", { sessionID: WARN_ID, requestID: "per_edit", reply: "once" }),
+        event("file.edited", { file: `/Users/you/vector/${AI_REVIEW}`, sessionID: WARN_ID, ...tool, agent: "build" }),
+      )
+      await expect(watch).toBeVisible({ timeout: 2_000 })
+    }).toPass()
+    if (!on) return
+    // It stands on the line that says what goes on, and covers nothing of the chat.
+    await expect(page.locator('[data-vxs-composer="work"]').getByRole("button")).toHaveAccessibleName(
+      "Watch: Vector is editing ai-review.ts",
+    )
+    await expect(page.locator('[data-vxs="toast"]')).toHaveCount(0)
+    await watch.press("Enter")
+    await expect(files(page).getByRole("tab", { name: "ai-review.ts" })).toBeVisible()
+  })
+
+for (const on of [true, false])
+  test(`an edit that failed is not offered to watch (redesign ${on ? "on" : "off"})`, async ({ page }) => {
+    const part = {
+      id: "prt_c_edit",
+      sessionID: WARN_ID,
+      messageID: "msg_1011_assistant",
+      type: "tool",
+      callID: "call_c_edit",
+      tool: "edit",
+      state: { status: "error", input: {}, error: "Found multiple matches for oldString.", time: { start: 1, end: 2 } },
+    }
+    await open(page, { on, events: [event("message.part.updated", { sessionID: WARN_ID, part, time: Date.now() })] })
+    await expect(page.locator("[data-vector-session-conversation]").getByRole("textbox")).toBeVisible()
+    await page.waitForTimeout(1_000)
+    await expect(page.getByRole("button", { name: "Watch" })).toHaveCount(0)
   })
 
 test("beside the code a finished call is 36 px high, and its arrow comes for the pointer and the keyboard", async ({

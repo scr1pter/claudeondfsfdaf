@@ -29,6 +29,7 @@ import {
   spawnLocalServer,
   type SidecarListener,
 } from "./server"
+import { createOpenAgain } from "./open-again"
 import { askOn, atMost, createQuitQuestion, createShutdownNotice, leavingStops } from "./quit-question"
 import { setupAutoUpdater, showUpdaterDialog } from "./updater"
 import {
@@ -279,6 +280,13 @@ const main = Effect.gen(function* () {
     )
     return sidecarsStopping
   }
+  // An AppImage runs from a temporary mount that is removed when this process exits, so relaunch the AppImage file
+  // instead. APPIMAGE alone can be inherited from another AppImage (e.g. a dev run from its terminal), so only trust it
+  // when this executable is inside APPDIR.
+  const appImage = () => {
+    const appDir = process.env.APPDIR
+    return appDir && process.execPath.startsWith(`${appDir}/`) ? process.env.APPIMAGE : undefined
+  }
   const relaunch = () => {
     // A relaunch ends this process, so it counts as an explicit quit: without
     // the intent flag, the last window closing on the way out would ask
@@ -286,17 +294,17 @@ const main = Effect.gen(function* () {
     requestQuit()
     setAppQuitting()
     void stopSidecars().finally(() => {
-      // An AppImage runs from a temporary mount that is removed when this process exits, so relaunch the AppImage
-      // file instead. APPIMAGE alone can be inherited from another AppImage (e.g. a dev run from its terminal), so
-      // only trust it when this executable is inside APPDIR. The new instance gets only the vector:// links this
-      // launch was given that no page has handled yet: a handled one would open again, and one a page took but never
-      // opened (startup failed before the app's layout mounted) would be lost.
-      const appDir = process.env.APPDIR
-      const appImage = appDir && process.execPath.startsWith(`${appDir}/`) ? process.env.APPIMAGE : undefined
-      app.relaunch(relaunchOptions(process.argv, deepLinks.unhandled(), appImage))
+      // The new instance gets only the vector:// links this launch was given that no page has handled yet: a handled
+      // one would open again, and one a page took but never opened (startup failed before the app's layout mounted)
+      // would be lost.
+      app.relaunch(relaunchOptions(process.argv, deepLinks.unhandled(), appImage()))
       app.exit(0)
     })
   }
+  const openAgain = createOpenAgain((links) => {
+    const argv = [...process.argv, ...links]
+    app.relaunch(relaunchOptions(argv, links, appImage()) ?? { args: argv.slice(1) })
+  })
 
   logger.log("app starting", {
     version: app.getVersion(),
@@ -342,6 +350,7 @@ const main = Effect.gen(function* () {
 
   app.on("second-instance", (_event: Event, argv: string[]) => {
     const urls = argv.filter((arg: string) => arg.startsWith("vector://"))
+    if (openAgain.asked(urls)) return
     if (urls.length) void routeDeepLinks(urls)
     // A main window only: never a hidden helper window such as the research browsers' host.
     const win = getMainWindow()
@@ -427,6 +436,8 @@ const main = Effect.gen(function* () {
       event.preventDefault()
       if (!quitPending) {
         quitPending = true
+        // An update has already stopped the engine by now.
+        if (!sidecarsStopping) openAgain.quits()
         void stopSidecars().finally(() => {
           quitFinished = true
           app.quit()

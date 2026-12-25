@@ -12,7 +12,9 @@ version, the drawing by program and the pictures by eye. Done on branch `redesig
   the same size. Where the sample's server or desktop cannot go on, the screen is opened in the board's own state.
 - Each pair was then looked at by eye, board left and app right, on sheets that show the part a press changed.
 - What `HOW-TO.md` or a status file calls decided is not listed, nor what only the sample data makes different.
-- App: `redesign-batch-two` as of 8661474a5, a production build, Chrome, 1520 x 900, sidebar 383.
+- App: `redesign-batch-two` as of 8661474a5, a production build, Chrome, 1520 x 900, sidebar 383. Repaired screens were
+  looked at again. The window's top strip, the sidebar of 300 px and the purple surfaces came later and are not compared
+  here.
 
 ## Repaired here
 

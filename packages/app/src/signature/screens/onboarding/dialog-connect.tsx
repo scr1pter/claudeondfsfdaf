@@ -8,7 +8,6 @@ import { VxsDialogBody, VxsDialogHeader } from "@vectordevai/ui/signature/recipe
 import { createMemo, createSignal, For, Show, type Accessor, type JSX, type ParentProps } from "solid-js"
 import { useLanguage } from "@/context/language"
 import { useServerSDK } from "@/context/server-sdk"
-import { useLocalStatus } from "@/features/local/use-local"
 import { popularProviders, useProviders } from "@/hooks/use-providers"
 import { brandProviderName, isHiddenProvider } from "@/utils/provider-brand"
 import { useHostName } from "../../composer/where-chips"
@@ -20,6 +19,7 @@ import { useAsksToSignIn, VECTOR } from "./first-run"
 import { ChipGlyph, KeyGlyph, LinkGlyph, ScreenGlyph } from "./glyphs"
 import { providerLists } from "./onboarding-model"
 import { useSignIn } from "./sign-in"
+import { openSignatureOverlay } from "../../frame/overlays"
 import { useShellBridge } from "../../frame/shell-bridge"
 
 export function DialogConnectModel(props: { directory?: Accessor<string | undefined> }) {
@@ -63,13 +63,10 @@ export function DialogConnectModel(props: { directory?: Accessor<string | undefi
     if (row.kind === "signed-out" && row.pending) return useShellBridge().open.account()
     signIn.start()
   }
-  const local = async () => {
-    const { DialogLocalSetup } = await import("@/features/local/setup-wizard")
+  const local = () => {
+    dialog.close()
     // The server this dialog was opened for, which need not be the one selected in the app.
-    void dialog.show(() => {
-      const reader = useLocalStatus({ sdk: serverSDK })
-      return <DialogLocalSetup reader={reader} />
-    })
+    openSignatureOverlay("local-setup", { sdk: serverSDK })
   }
 
   const Providers = (list: { items: { id: string; name: string }[] }) => (
