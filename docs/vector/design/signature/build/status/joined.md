@@ -781,3 +781,5 @@ One section for each version of the joined redesign that all of GitHub's tests r
 - fix(app): in a narrow window the header's branch chip is its icon alone, and the title keeps its room
 - test(app): every page that is killed in the first message's tests ends without a dump to write
 - fix(engine): what a person or a repository refuses holds beside any allow
+- fix(engine): on Windows the colon of a drive parts no word, so bash is not asked where the rest of the path lies
+- test(engine): a cloud command behind PowerShell, and a rule in capitals, are expected as Windows reads them
