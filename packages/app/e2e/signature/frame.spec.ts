@@ -41,7 +41,8 @@ const geometry = (page: Page) =>
 for (const [mode, width, padding] of [
   ["expanded", 300, "20px"],
   ["rail", 52, "20px"],
-  ["hidden", 0, "12px"],
+  // Room for the button that brings the sidebar back and the two arrows.
+  ["hidden", 0, "108px"],
 ] as const) {
   for (const route of ["session", "new-session", "home"] as const) {
     test(`flag on, ${mode} on ${route}: column ${width}, header padding ${padding}`, async ({ page }) => {
