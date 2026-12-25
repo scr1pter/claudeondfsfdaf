@@ -1,5 +1,5 @@
 import { afterEach, beforeAll, beforeEach, expect, mock, test } from "bun:test"
-import type { Event, Session } from "@vectordevai/sdk/v2/client"
+import type { Event, Project, Session } from "@vectordevai/sdk/v2/client"
 
 // The server's own context over a small engine that answers the real client, so what is counted is what would be sent.
 // Bun resolves Solid's server build, whose stores and effects do not react, so the browser build is named.
@@ -43,7 +43,7 @@ const session = (id: string, directory: string, rest: Partial<Session["time"]> =
 
 function engine(sessions: Session[]) {
   const asked: URL[] = []
-  const state = { broken: [] as string[], gone: [] as string[] }
+  const state = { broken: [] as string[], gone: [] as string[], projects: [] as Project[] }
   const listeners = new Set<(event: { name: string; details: Event }) => void>()
   const answer = (url: URL) => {
     const directory = url.searchParams.get("directory") ?? ""
@@ -62,7 +62,8 @@ function engine(sessions: Session[]) {
           .slice(0, Number(url.searchParams.get("limit") ?? 100)),
       )
     }
-    if (["/permission", "/question", "/project", "/agent", "/command"].includes(url.pathname)) return Response.json([])
+    if (url.pathname === "/project") return Response.json(state.projects)
+    if (["/permission", "/question", "/agent", "/command"].includes(url.pathname)) return Response.json([])
     if (url.pathname === "/provider") return Response.json({ all: [], connected: [], default: {} })
     return Response.json({})
   }
@@ -264,4 +265,107 @@ test("a folder that is away for a moment is no deleted one, and its sessions com
   from.state.gone.length = 0
   await sync.project.loadSessions("/drive/notes", { refresh: true })
   expect(count(sync, "/drive/notes")).toBe(1)
+})
+
+const project = (worktree: string, sandboxes: string[]) =>
+  ({ id: "p", worktree, vcs: "git", sandboxes, time: { created: 1, updated: 1 } }) as Project
+
+/** The repository and its worktrees are rows of the sidebar, and each has started up as when a chat in it was opened. */
+async function worktrees(sandboxes: string[], gone: string[]) {
+  localStorage.setItem("vector.signature.v1", "1")
+  const from = engine(["/repo", ...sandboxes].map((directory) => session(`ses_${directory.slice(1)}`, directory)))
+  from.state.projects = [project("/repo", sandboxes)]
+  from.state.gone.push(...gone)
+  const sync = await mount(from)
+  await Bun.sleep(50)
+  hold(sync, ["/repo", ...sandboxes])
+  await Promise.all(["/repo", ...sandboxes].map((directory) => sync.project.watch(directory)))
+  const asks = (directory: string) =>
+    from.asked.filter((url) => url.searchParams.get("directory") === directory).map((url) => url.pathname)
+  const save = async () => {
+    from.asked.length = 0
+    from.emit("global", { type: "global.disposed", properties: {} })
+    await sync.updateConfig({})
+    await Bun.sleep(300)
+  }
+  return { from, sync, asks, save }
+}
+
+test("worktrees that were deleted outside the app say nothing and are not asked for again at every save", async () => {
+  const trees = ["/tree1", "/tree2", "/tree3"]
+  const { from, sync, asks, save } = await worktrees(trees, trees)
+  expect(toasts).toEqual([])
+  // What reads a repository's archived sessions hears that nothing is to be said, and may ask again.
+  expect(trees.map(sync.project.lose)).toEqual([true, true, true])
+  expect(trees.map(sync.project.gone)).toEqual([false, false, false])
+  await save()
+  expect(trees.flatMap(asks)).toEqual([])
+  expect(asks("/repo")).toContain("/agent")
+  // The engine leaves them out of its list once it looks, and their rows are still held.
+  from.state.projects = [project("/repo", [])]
+  await save()
+  await save()
+  expect(trees.flatMap(asks)).toEqual([])
+  expect(toasts).toEqual([])
+})
+
+test("a worktree that is deleted while its chat is open is asked for once and says nothing", async () => {
+  const { from, sync, asks, save } = await worktrees(["/tree1"], [])
+  sync.child("/tree1")
+  await Bun.sleep(100)
+  expect(sync.child("/tree1", { bootstrap: false })[0].status).toBe("complete")
+  from.state.gone.push("/tree1")
+  await save()
+  expect(asks("/tree1").length).toBeGreaterThan(0)
+  await save()
+  expect(asks("/tree1")).toEqual([])
+  expect(toasts).toEqual([])
+  // Its sessions stay, as the folder may come back.
+  expect(sync.child("/tree1", { bootstrap: false })[0].session.map((item) => item.id)).toEqual(["ses_tree1"])
+})
+
+test("a worktree that was away is whole again once its list can be read", async () => {
+  const { from, sync, asks, save } = await worktrees(["/tree1"], ["/tree1"])
+  // A chat in it is opened: that asks, and once the folder is back everything is read, though nothing opens it anew.
+  sync.child("/tree1")
+  await Bun.sleep(100)
+  expect(asks("/tree1")).toContain("/agent")
+  from.state.gone.length = 0
+  await save()
+  expect(asks("/tree1")).toEqual([])
+  await sync.project.watch("/tree1", { retry: true })
+  await Bun.sleep(300)
+  expect(count(sync, "/tree1")).toBe(1)
+  expect(asks("/tree1")).toContain("/agent")
+  expect(sync.child("/tree1", { bootstrap: false })[0].status).toBe("complete")
+  await save()
+  expect(asks("/tree1")).toContain("/agent")
+  expect(toasts).toEqual([])
+})
+
+test("a reconnect and a worktree made anew in its place ask for a missing worktree again", async () => {
+  const { from, asks, save } = await worktrees(["/tree1"], ["/tree1"])
+  await save()
+  expect(asks("/tree1")).toEqual([])
+  from.connected()
+  await Bun.sleep(300)
+  expect(asks("/tree1").length).toBeGreaterThan(0)
+  await save()
+  expect(asks("/tree1")).toEqual([])
+  from.state.gone.length = 0
+  from.emit("/tree1", { type: "worktree.ready", properties: { name: "tree1" } })
+  await save()
+  expect(asks("/tree1")).toContain("/agent")
+  expect(toasts).toEqual([])
+})
+
+test("a repository that is itself away still says so", async () => {
+  const { from, sync } = await worktrees([], ["/repo"])
+  expect(toasts.map((toast) => toast.title)).toEqual(["toast.session.listFailed.title"])
+  expect(sync.project.lose("/repo")).toBe(false)
+  // One project's worktree can be named as another's sandbox.
+  from.state.projects = [project("/other", ["/repo"]), project("/repo", [])]
+  from.emit("global", { type: "server.connected", properties: {} })
+  await Bun.sleep(100)
+  expect(sync.project.lose("/repo")).toBe(false)
 })
