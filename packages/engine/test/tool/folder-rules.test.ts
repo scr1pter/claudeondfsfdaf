@@ -59,6 +59,12 @@ const context = (rules: PermissionV1.Ruleset): Tool.Context => {
     messages: [],
     metadata: () => Effect.void,
     deniedResources: (request) => Effect.succeed(denied(request.permission, request.patterns)),
+    denyRules: (permission, pattern) =>
+      Effect.succeed(
+        rules.filter(
+          (rule) => rule.action === "deny" && Permission.evaluate(permission, pattern, [rule]).action === "deny",
+        ),
+      ),
     ask: (request) => {
       const [pattern] = denied(request.permission, request.patterns)
       if (pattern === undefined) return Effect.void
@@ -240,7 +246,7 @@ describe("a rule that denies the edits in a folder of the project", () => {
   )
 
   it.instance(
-    "leaves a folder outside open under the name its rule has",
+    "counts outside under the name a rule opens a folder by, and under each it refuses one by",
     () =>
       Effect.gen(function* () {
         const { directory } = yield* TestInstance
@@ -260,6 +266,15 @@ describe("a rule that denies the edits in a folder of the project", () => {
         expect(yield* refused(write.execute({ filePath: path.join(outside, "plans/c.md"), content: "New" }, ctx))).toBe(
           true,
         )
+        const held = path.relative(directory, path.join(outside, "plans/*")).replaceAll("\\", "/")
+        const refusal = context(Permission.fromConfig({ external_directory: "allow", edit: { [held]: "deny" } }))
+        for (const folder of ["plans", "link"])
+          expect({
+            folder,
+            refused: yield* refused(
+              write.execute({ filePath: path.join(outside, folder, "d.md"), content: "New" }, refusal),
+            ),
+          }).toEqual({ folder, refused: true })
       }),
     { git: true },
   )

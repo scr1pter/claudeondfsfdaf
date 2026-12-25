@@ -247,17 +247,23 @@ export function readsUnasked(rules: PermissionV1.Ruleset, ins: InstanceContext, 
 
 /**
  * The edit permission patterns for a file. A link counts as the file it leads to as well, and another name of the
- * project's folder as the project's own. Of two names that both lie outside only Manual, where the person's own rule may
- * let a change through unasked, takes the second: a rule for a folder there, such as Plan's own, has one of them.
+ * project's folder as the project's own. Where both names lie outside, a rule that opens a folder there, such as Plan's
+ * own, has one of them: the second counts where a rule refuses it by name, and in Manual, where the person's own rule may
+ * let a change through unasked.
  */
 export const editPatterns = Effect.fn("Tool.editPatterns")(function* (
-  ctx: Pick<Tool.Context, "manual">,
+  ctx: Pick<Tool.Context, "manual" | "deniedResources" | "denyRules">,
   ins: InstanceContext,
   target: string,
 ) {
   const patterns = readPatterns(ins.worktree, target)
   if (patterns.length === 1 || containsPath(target, ins) || contained(FSUtil.realpath(target), ins)) return patterns
-  return ctx.manual && (yield* ctx.manual()) ? patterns : patterns.slice(0, 1)
+  if (ctx.manual && (yield* ctx.manual())) return patterns
+  const [requested, real] = patterns
+  const named = ctx.denyRules ? (yield* ctx.denyRules("edit", real)).some((rule) => rule.pattern !== "*") : false
+  const denied =
+    named && ctx.deniedResources ? yield* ctx.deniedResources({ permission: "edit", patterns: [real] }) : []
+  return [requested, ...denied]
 })
 
 /**
