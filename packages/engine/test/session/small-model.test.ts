@@ -135,6 +135,8 @@ const provider = Effect.acquireRelease(
       strict: false,
       /** Requests for this model that it refuses as too long, whatever they hold. */
       refuses: (_: { model: string; summary: boolean; text: string }) => false,
+      /** What the model thinks before it writes, out of the reply it is asked for. */
+      thinks: 0,
       /** The models without credit. */
       broke: [] as string[],
       /** The tool calls to answer the next requests with, one each. */
@@ -171,7 +173,8 @@ const provider = Effect.acquireRelease(
             },
             { status: 400 },
           )
-        const call = summary ? undefined : state.calls.shift()
+        const spent = asked <= state.thinks
+        const call = summary || spent ? undefined : state.calls.shift()
         const chunk = (delta: Json, finish?: string) =>
           `data: ${JSON.stringify({
             id: "completion",
@@ -195,8 +198,8 @@ const provider = Effect.acquireRelease(
                     },
                   ],
                 })
-              : chunk({ content: summary ? "## Goal\nThe summary" : `Answer ${seen.length}` }),
-            chunk({}, call ? "tool_calls" : "stop"),
+              : chunk({ content: spent ? "" : summary ? "## Goal\nThe summary" : `Answer ${seen.length}` }),
+            chunk({}, call ? "tool_calls" : spent ? "length" : "stop"),
             "data: [DONE]\n\n",
           ].join(""),
           { headers: { "content-type": "text/event-stream" } },
@@ -904,6 +907,58 @@ describe("a cloud API that counts the reply it is asked for, on a model whose re
     { git: true },
     60_000,
   )
+})
+
+const pdf = (pages: number) => ({
+  type: "file" as const,
+  mime: "application/pdf",
+  filename: "report.pdf",
+  url: `data:application/pdf;base64,${Buffer.from(`%PDF-1.4\n${"<< /Type /Page >>\n".repeat(pages)}`).toString("base64")}`,
+})
+const said = (message: SessionV1.WithParts) =>
+  message.parts.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("")
+
+describe("a model that thinks out of the reply it is asked for", () => {
+  it.instance(
+    "has the room to think and to write the summary of a conversation full of text",
+    () =>
+      Effect.gen(function* () {
+        const test = yield* setup({ cloud: true })
+        test.state.strict = true
+        test.state.thinks = 5_000
+        for (const index of [1, 2, 3, 4, 5]) yield* test.send(work(index, 118_000), "usual")
+        const { reply, sent } = yield* test.send(work(6), "usual")
+        expect(failure(reply)).toBeUndefined()
+        expect(sent.map((item) => [item.summary, item.refused])).toEqual([
+          [true, false],
+          [false, false],
+        ])
+        expect(sent[0]!.asked).toBe(25_000)
+        expect(said(reply)).toContain("Answer")
+      }),
+    { git: true },
+    60_000,
+  )
+
+  for (const change of ["a change of agent", "a large file"])
+    it.instance(
+      `has it too in the first step behind ${change}`,
+      () =>
+        Effect.gen(function* () {
+          const test = yield* setup({ cloud: true })
+          test.state.strict = true
+          test.state.thinks = 5_000
+          test.state.file = 100_000
+          const agent = change === "a change of agent"
+          for (const index of agent ? [1, 2, 3, 4] : []) yield* test.send(work(index, 132_000), "usual", [], "plan")
+          const { reply, sent } = yield* test.send(work(5), "usual", agent ? [] : [pdf(45)])
+          expect(failure(reply)).toBeUndefined()
+          expect(sent.map((item) => [item.asked, item.refused])).toEqual([[25_000, false]])
+          expect(said(reply)).toContain("Answer")
+        }),
+      { git: true },
+      60_000,
+    )
 })
 
 describe("a smaller model chosen between two turns", () => {
