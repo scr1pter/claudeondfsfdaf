@@ -123,6 +123,8 @@ export function wslServerScript(input: {
           `beta="$HOME/${wslFolder()}"`,
           'export XDG_DATA_HOME="$beta/xdg-data" XDG_CACHE_HOME="$beta/xdg-cache" XDG_STATE_HOME="$beta/xdg-state"',
           'export XDG_CONFIG_HOME="$beta/xdg-config" VECTOR_AGENT_CONFIG_DIR="$beta/config/vector"',
+          // The engine makes the other folders itself, and answers no request while this one is missing.
+          'mkdir -p "$VECTOR_AGENT_CONFIG_DIR"',
         ]),
     `${shellEscape(input.binary)} --print-logs --log-level ${input.logLevel} serve --hostname 127.0.0.1 --port ${input.port} </dev/null &`,
     "vector_pid=$!",

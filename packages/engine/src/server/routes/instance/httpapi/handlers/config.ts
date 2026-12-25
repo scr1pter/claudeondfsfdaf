@@ -95,10 +95,10 @@ export const configHandlers = HttpApiBuilder.group(InstanceHttpApi, "config", (h
 
     // A folder whose approval was withdrawn, wherever that happened (`vector trust revoke` in a terminal, another
     // Vector), reloads without the settings once no work runs there, as a revoke here reloads it: the status it reports
-    // says it will.
+    // says it will. So does one whose files are the approved ones again, as on another branch: it loads them then.
     const trustStatus = Effect.fn("ConfigHttpApi.trustStatus")(function* () {
       const status = yield* trust()
-      if (status.revoked) {
+      if (status.revoked || (status.trusted && status.ignored)) {
         yield* markInstanceForDisposal(yield* InstanceState.context, { idle: true })
         yield* GlobalLifecycle.reloadOutdatedLocations()
       }

@@ -562,6 +562,17 @@ test("replay from Help on New session centres what it cannot point at, and gives
   expect(await saved(page)).toBe(false)
 })
 
+// New session gives its message box the focus once it is ready, on a slow computer only after the tour has come.
+test("a message box that is ready late does not take Help's place", async ({ page }) => {
+  await open(page, { route: "new-session" })
+  await replay(page)
+  await page.locator('[data-vxs-prompt] [data-component="prompt-input"]').focus()
+  await expect(button(page, "Start")).toBeFocused()
+  await page.keyboard.press("Escape")
+  await expect(card(page)).toHaveCount(0)
+  await expect(page.locator('[data-vector-nav-footer] button[aria-label="Help"]')).toBeFocused()
+})
+
 test("on a page without a message box, Escape gives the focus back to what had it", async ({ page }) => {
   await open(page)
   await page.goto("/place/connections")

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test"
 import { createHash } from "node:crypto"
-import { chmod, mkdtemp, mkdir, readdir, rm, symlink, unlink } from "node:fs/promises"
+import { chmod, lstat, mkdtemp, mkdir, readdir, rm, symlink, unlink } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import { shellEscape, wslInstallScript, wslToolsProbeScript, wslResolveScript, wslServerScript } from "./scripts"
@@ -266,6 +266,16 @@ describe("Vector Beta beside the published Vector in one distro", () => {
     if (channel === undefined) delete process.env.VECTOR_CHANNEL
     if (channel !== undefined) process.env.VECTOR_CHANNEL = channel
   })
+  /** What the engine's program says when it is started as the desktop starts it. Its open input keeps it running. */
+  const serve = (instance: { home: string; bin: string }, binary: string) =>
+    new Response(
+      Bun.spawn(["/bin/bash", "-c", wslServerScript({ binary, port: 1, logLevel: "WARN", env: {} })], {
+        env: { HOME: instance.home, PATH: instance.bin },
+        stdin: "pipe",
+        stdout: "pipe",
+        stderr: "ignore",
+      }).stdout,
+    ).text()
 
   shellTest("installs, finds and runs an engine of its own, with data of its own", async () => {
     await using instance = await fixture()
@@ -291,17 +301,8 @@ describe("Vector Beta beside the published Vector in one distro", () => {
     await Bun.write(binary, `#!/bin/sh\nexec ${Bun.which("env")}\n`)
     await chmod(binary, 0o755)
     const folders = async () => {
-      // Its open input is what keeps the server running.
-      const child = Bun.spawn(["/bin/bash", "-c", wslServerScript({ binary, port: 1, logLevel: "WARN", env: {} })], {
-        env: { HOME: home, PATH: instance.bin },
-        stdin: "pipe",
-        stdout: "pipe",
-        stderr: "ignore",
-      })
       const given = new Map(
-        (await new Response(child.stdout).text())
-          .split("\n")
-          .map((line) => [line.split("=")[0], line.split("=")[1]] as const),
+        (await serve(instance, binary)).split("\n").map((line) => [line.split("=")[0], line.split("=")[1]] as const),
       )
       return ["XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "XDG_CONFIG_HOME", "VECTOR_AGENT_CONFIG_DIR"].map(
         (key) => given.get(key),
@@ -314,9 +315,48 @@ describe("Vector Beta beside the published Vector in one distro", () => {
       `${home}/.vector-beta/xdg-config`,
       `${home}/.vector-beta/config/vector`,
     ])
+    // The engine answers nothing without its settings folder, and makes only the others itself.
+    expect((await lstat(path.join(home, ".vector-beta/config/vector"))).isDirectory()).toBe(true)
     process.env.VECTOR_CHANNEL = "prod"
     expect((await instance.run(wslResolveScript())).stdout.trim()).toBe(theirs)
     expect(await folders()).toEqual([undefined, undefined, `${home}/.local/state`, undefined, undefined])
+  })
+
+  shellTest("installing, updating, running and removing Vector Beta changes nothing in ~/.vector", async () => {
+    await using instance = await fixture()
+    const published = path.join(instance.home, ".vector")
+    const beta = path.join(instance.home, ".vector-beta")
+    process.env.VECTOR_CHANNEL = "prod"
+    expect((await instance.run(wslInstallScript("1.16.2"))).code).toBe(0)
+    await Bun.write(path.join(published, "AGENTS.md"), "My rules\n")
+    const files = async (root: string) =>
+      Promise.all(
+        ["", ...(await readdir(root, { recursive: true })).toSorted()].map(async (name) => {
+          const info = await lstat(path.join(root, name))
+          return [name, info.mode, info.mtimeMs, info.isFile() && (await Bun.file(path.join(root, name)).text())]
+        }),
+      )
+    const before = await files(published)
+    // The folder, "bin", the engine, its receipt's folder with four files, and the person's own file.
+    expect(before.length).toBeGreaterThan(7)
+
+    process.env.VECTOR_CHANNEL = "beta"
+    for (const _ of ["install", "update"]) expect((await instance.run(wslInstallScript("1.16.2"))).code).toBe(0)
+    expect((await serve(instance, path.join(beta, "bin/vector-native"))).trim()).toBe("1.16.2")
+    expect(await files(published)).toEqual(before)
+
+    // An update of the published engine leaves Beta's as it is, too.
+    const theirs = await files(beta)
+    process.env.VECTOR_CHANNEL = "prod"
+    expect((await instance.run(wslInstallScript("1.16.2"))).code).toBe(0)
+    expect(await files(beta)).toEqual(theirs)
+
+    const updated = await files(published)
+    await rm(beta, { recursive: true })
+    expect(await files(published)).toEqual(updated)
+    const native = path.join(published, "bin/vector-native")
+    expect((await instance.run(wslResolveScript())).stdout.trim()).toBe(native)
+    expect((await instance.run(`${shellEscape(native)} --version`)).stdout.trim()).toBe("1.16.2")
   })
 })
 
