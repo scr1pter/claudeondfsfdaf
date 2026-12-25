@@ -681,11 +681,11 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
       wasArchived,
       active: active.get(key),
       vcsCache: children.vcsCache.get(key),
+      // Invalidating reads again only where a view has the query on, and cancels a read that started before the change.
+      // The engine tells of both as it loads a folder: a workspace nothing shows, which may be deleted next, is not asked.
       loadLsp: unlessLeft(() => {
-        void queryClient.fetchQuery(queryOptionsApi.lsp(key))
+        void queryClient.invalidateQueries({ queryKey: queryOptionsApi.lsp(key).queryKey })
       }),
-      // Invalidating reads the status again only where a view has the MCP query on, and cancels a read that started
-      // before the server changed.
       loadMcp: unlessLeft(() => {
         void queryClient.invalidateQueries({ queryKey: queryOptionsApi.mcp(key).queryKey })
         void queryClient.invalidateQueries({ queryKey: queryOptionsApi.mcpResources(key).queryKey })
@@ -694,10 +694,8 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
       loadCommands: unlessLeft(() => {
         if (children.mcp(key)) loadCommands(directory, setStore)
       }),
-      // fetchLatest: a reload after the engine changed cancels a references fetch in flight, and this would otherwise
-      // join that fetch and reject with nothing to catch it.
       loadReferences: unlessLeft(() => {
-        void fetchLatest(queryClient, queryOptionsApi.references(key))
+        void queryClient.invalidateQueries({ queryKey: queryOptionsApi.references(key).queryKey })
       }),
     })
   })
