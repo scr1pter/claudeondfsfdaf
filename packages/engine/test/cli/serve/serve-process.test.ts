@@ -158,6 +158,35 @@ describe("vector serve (subprocess)", () => {
       }),
     60_000,
   )
+  cliIt.live(
+    "refuses a guest's password without the owner's, and names it once beside the owner's",
+    ({ vector }) =>
+      Effect.gen(function* () {
+        const guest = { VECTOR_SERVER_GUEST_PASSWORD: "private-fixture-value" }
+        // The last one is the terminal app, which listens too when it is given a port.
+        for (const command of [["serve"], ["web"], ["acp"], []]) {
+          const refused = yield* vector.actionsStep([...command, "--port", "0"], { env: guest })
+          expect([command, refused.exitCode]).toEqual([command, 1])
+          expect(refused.stdout).not.toContain("listening")
+          expect(refused.stderr.trim().split("\n")).toHaveLength(1)
+          expect(refused.stderr).toContain("VECTOR_SERVER_GUEST_PASSWORD")
+          expect(refused.stderr).not.toContain("private-fixture-value")
+        }
+
+        const server = yield* vector.serve({ env: { ...guest, VECTOR_SERVER_PASSWORD: "owner-secret" } })
+        const ask = (username: string, password: string) =>
+          HttpClientRequest.get(`${server.url}/config`).pipe(
+            HttpClientRequest.setHeader("authorization", `Basic ${btoa(`${username}:${password}`)}`),
+            HttpClient.execute,
+          )
+        expect((yield* ask("vector", "owner-secret")).status).toBe(200)
+        expect((yield* ask("guest", "private-fixture-value")).status).toBe(401)
+        expect(server.stderr().split("VECTOR_SERVER_GUEST_PASSWORD")).toHaveLength(2)
+        expect(server.stderr()).not.toContain("private-fixture-value")
+      }),
+    60_000,
+  )
+
   // Smoke test: server starts, binds a port, and /global/health responds.
   // If this fails, all other serve tests likely will too — debug here first.
   cliIt.live(

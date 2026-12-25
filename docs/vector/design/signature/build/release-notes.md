@@ -96,6 +96,7 @@ A working list, kept by the lead while units are joined. The wording is the owne
 - Such an agent does not use your MCP servers or the plugins made for normal sessions; the launcher says so where you have some. A model it cannot run is not offered for it, with the reason.
 - A mistake in a settings file stops such an agent before its next request, and the chat names the file and the place. (both)
 - In a narrow window, a panel beside the chat covers it until you close the panel.
+- `vector invite` is no longer part of Vector; to show someone a conversation, share it. (both)
 
 ## Faster or repaired
 

@@ -4675,8 +4675,8 @@ export function SessionSidePanel(props: {
         // The Codespace only opens at desktop widths, so there is nothing to watch below them.
         if (!target || !settings.editor.followAgent() || !isDesktop() || codespaceOpen()) return
         if (Date.now() - target.token > 5_000) return
-        // Only this chat's session and its subagents. Another tab's session,
-        // or a multiplayer guest's, in the same directory is not this chat's.
+        // Only this chat's session and its subagents. Another tab's or
+        // window's session in the same directory is not this chat's.
         const page = params.id
         if (!page) return
         const lineage = sessionLineage(target.sessionID ?? target.agentId, sessionParent)

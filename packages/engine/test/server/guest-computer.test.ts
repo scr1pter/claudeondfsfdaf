@@ -3,6 +3,7 @@ import { ConfigProvider, Context, Effect, Layer, Stream } from "effect"
 import { HttpRouter, HttpServerResponse } from "effect/unstable/http"
 import { LayerNode } from "@vectordevai/core/effect/layer-node"
 import { Flag } from "@vectordevai/core/flag/flag"
+import { GUEST_REQUEST_HEADER } from "@vectordevai/core/free-model-guests"
 import { ModelV2 } from "@vectordevai/core/model"
 import { ProviderV2 } from "@vectordevai/core/provider"
 import { ComputerPrivacy } from "@vectordevai/server/computer-privacy"
@@ -113,11 +114,6 @@ const fixture = Effect.fn("test.guestComputer.fixture")(function* () {
               ConfigProvider.fromUnknown({
                 VECTOR_SERVER_PASSWORD: "owner-fixture",
                 VECTOR_SERVER_USERNAME: "vector",
-                VECTOR_SERVER_GUEST_PASSWORD: "guest-fixture",
-                VECTOR_SERVER_GUEST_USERNAME: "guest",
-                VECTOR_SERVER_GUEST_SESSIONS: chat.id,
-                VECTOR_SERVER_GUEST_WORKSPACES: "wrk_fixture",
-                VECTOR_SERVER_GUEST_WORKSPACE_DIRECTORIES: JSON.stringify({ wrk_fixture: directory }),
               }),
             ),
           ),
@@ -132,14 +128,8 @@ const fixture = Effect.fn("test.guestComputer.fixture")(function* () {
       const headers = new Headers(init?.headers)
       headers.set("x-vector-directory", directory)
       headers.set("content-type", "application/json")
-      headers.set(
-        "authorization",
-        ServerAuth.header(
-          viewer === "owner"
-            ? { username: "vector", password: "owner-fixture" }
-            : { username: "guest", password: "guest-fixture" },
-        )!,
-      )
+      headers.set("authorization", ServerAuth.header({ username: "vector", password: "owner-fixture" })!)
+      if (viewer === "guest") headers.set(GUEST_REQUEST_HEADER, "1")
       return web.handler(
         new Request(new URL(path, "http://localhost"), {
           ...init,

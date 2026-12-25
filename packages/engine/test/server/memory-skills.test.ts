@@ -6,31 +6,25 @@ import type { Brain } from "@vectordevai/core/brain/brain"
 import { BrainSkill } from "@vectordevai/core/brain/skill"
 import { LayerNode } from "@vectordevai/core/effect/layer-node"
 import { Flag } from "@vectordevai/core/flag/flag"
+import { GUEST_REQUEST_HEADER } from "@vectordevai/core/free-model-guests"
 import { AppNodeBuilderV1 } from "../../src/effect/app-node-builder-v1"
 import { ServerAuth } from "../../src/server/auth"
 import { Server } from "../../src/server/server"
 import { disposeAllInstances, tmpdir } from "../fixture/fixture"
 
-// The learned-skill routes under /memory/skills, over a real listener with an owner and an invited guest, as Settings >
+// The learned-skill routes under /memory/skills, over a real listener with the owner and a request marked as a guest's, as Settings >
 // Memory > Skills reads them: the list, one skill with its versions, the owner's review, edits, versions and undo,
 // forget, and Share to the repository. No route drafts a skill, so drafts are written through BrainSkill as the engine's
 // learner writes them. The listener builds its own services, so both open the brain as a file in the test's data folder.
 
-const keys = [
-  "VECTOR_SERVER_USERNAME",
-  "VECTOR_SERVER_PASSWORD",
-  "VECTOR_SERVER_GUEST_USERNAME",
-  "VECTOR_SERVER_GUEST_PASSWORD",
-  "VECTOR_SERVER_GUEST_WORKSPACES",
-  "VECTOR_SERVER_GUEST_WORKSPACE_DIRECTORIES",
-  "VECTOR_DISABLE_DEFAULT_PLUGINS",
-] as const
+const keys = ["VECTOR_SERVER_USERNAME", "VECTOR_SERVER_PASSWORD", "VECTOR_DISABLE_DEFAULT_PLUGINS"] as const
 const previous = Object.fromEntries(keys.map((key) => [key, process.env[key]]))
 const previousWorkspaceID = Flag.VECTOR_WORKSPACE_ID
 const previousDatabase = Flag.VECTOR_AGENT_DB
 const basic = (username: string, password: string) => ServerAuth.header({ username, password }) ?? ""
 const owner = { authorization: basic("vector", "owner-secret") }
-const guest = { authorization: basic("guest", "guest-secret") }
+// Owner credentials with the mark of a guest, which only ever narrows what they may do.
+const guest = { ...owner, [GUEST_REQUEST_HEADER]: "1" }
 
 // The skills over the brain file the listener uses.
 const runtime = ManagedRuntime.make(AppNodeBuilderV1.build(LayerNode.group([BrainSkill.node])))
@@ -52,10 +46,6 @@ beforeAll(async () => {
   Object.assign(process.env, {
     VECTOR_SERVER_USERNAME: "vector",
     VECTOR_SERVER_PASSWORD: "owner-secret",
-    VECTOR_SERVER_GUEST_USERNAME: "guest",
-    VECTOR_SERVER_GUEST_PASSWORD: "guest-secret",
-    VECTOR_SERVER_GUEST_WORKSPACES: "wrk_allowed",
-    VECTOR_SERVER_GUEST_WORKSPACE_DIRECTORIES: JSON.stringify({ wrk_allowed: shared.path }),
     VECTOR_DISABLE_DEFAULT_PLUGINS: "1",
   })
   Flag.VECTOR_WORKSPACE_ID = "wrk_allowed"
@@ -139,7 +129,7 @@ const draft = async (where: Brain.Place, sessionID = "ses_a", area = "src") => {
 }
 
 describe("memory skill routes", () => {
-  test("every skill and workflow route is the owner's own: an invited guest gets 403 on each", async () => {
+  test("every skill and workflow route is the owner's own: a request with the mark of a guest gets 403 on each", async () => {
     for (const [method, route, body] of [
       ["GET", "/memory/skills"],
       ["GET", "/memory/skills/s0000000"],

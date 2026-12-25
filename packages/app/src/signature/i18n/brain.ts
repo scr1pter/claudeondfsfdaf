@@ -323,7 +323,7 @@ export const brain = {
   "vxs.brain.file.entries": "{{count}} entries",
   "vxs.brain.file.entries.one": "1 entry",
   "vxs.brain.file.sent":
-    "Vector sends up to about 800 tokens of it with each request to the model provider you selected, and the rest only when it bears on the request. Never to a guest’s session or a model that may train on prompts.",
+    "Vector sends up to about 800 tokens of it with each request to the model provider you selected, and the rest only when it bears on the request. Never to a model that may train on prompts.",
   "vxs.brain.file.updated": "Updated {{date}}.",
   "vxs.brain.file.show": "Show everything",
   "vxs.brain.file.hide": "Hide it",
