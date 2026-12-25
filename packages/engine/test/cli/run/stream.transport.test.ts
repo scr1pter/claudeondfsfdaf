@@ -334,7 +334,7 @@ function toolUpdated(part: SessionToolPart): SdkEvent {
   }
 }
 
-function textDelta(messageID: string, partID: string, delta: string, sessionID = "session-1"): SdkEvent {
+function textDelta(messageID: string, partID: string, delta: string, sessionID = "session-1", at?: number): SdkEvent {
   return {
     id: `evt-${partID}-delta`,
     type: "message.part.delta",
@@ -344,6 +344,7 @@ function textDelta(messageID: string, partID: string, delta: string, sessionID =
       partID,
       field: "text",
       delta,
+      ...(at === undefined ? {} : { at }),
     },
   }
 }
@@ -689,6 +690,64 @@ describe("run stream transport", () => {
     } finally {
       src.close()
       await transport?.close()
+    }
+  })
+
+  test("writes each word once where the words read already hold some of those that came meanwhile", async () => {
+    const src = eventFeed()
+    const ui = footer()
+    const gates = [defer<void>(), defer<void>()]
+    const written = ["One two three four", "One two three four five six"]
+    let calls = 0
+    const said = () => ui.commits.flatMap((commit) => (commit.kind === "assistant" ? [commit.text] : [])).join("")
+    const say = (delta: string, at: number) => src.push(textDelta("msg-1", "text-1", delta, "session-1", at))
+    const task = createSessionTransport({
+      sdk: sdk({
+        stream: src.stream,
+        messages: async ({ sessionID }) => {
+          if (sessionID !== "session-1") return ok([])
+          const call = calls++
+          await gates[call]!.promise
+          return ok([
+            assistantMessage({
+              sessionID: "session-1",
+              id: "msg-1",
+              parts: [textPart("text-1", "msg-1", written[call]!)],
+            }),
+          ])
+        },
+      }),
+      sessionID: "session-1",
+      thinking: true,
+      replay: true,
+      limits: () => ({}),
+      footer: ui.api,
+    })
+
+    await Promise.resolve()
+    say(" two", 3)
+    say(" three", 7)
+    say(" four", 13)
+    gates[0]!.resolve()
+    const transport = await task
+    try {
+      say(" five", 18)
+      await waitFor(() => (said().endsWith("five") ? true : undefined))
+      expect(said()).toBe("One two three four five")
+
+      // The terminal is resized: all is read and written again.
+      ui.commits.length = 0
+      const resized = transport.replayOnResize({ localRows: () => [], reset: () => Promise.resolve() })
+      await waitFor(() => (calls === 2 ? true : undefined))
+      say(" six", 23)
+      say(" seven", 27)
+      gates[1]!.resolve()
+      expect(await resized).toBe(true)
+      await waitFor(() => (said().endsWith("seven") ? true : undefined))
+      expect(said()).toBe("One two three four five six seven")
+    } finally {
+      src.close()
+      await transport.close()
     }
   })
 

@@ -26,6 +26,8 @@ type Sent = {
 type Options = PlanOptions & {
   width?: number
   flag?: boolean
+  /** Background tasks stands open beside the chat. */
+  tasks?: "docked" | "expanded"
   /** Changes what the server answers. */
   tune?: (mock: ReturnType<typeof scenario>["mock"]) => void
   /** Requests answered before the server sees them, in place when the app starts. */
@@ -44,7 +46,14 @@ async function open(page: Page, options: Options = {}) {
   await page.emulateMedia({ reducedMotion: "reduce", colorScheme: "dark" })
   await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
   await options.intercept?.(page)
-  await seedSignature(page, { on: options.flag ?? true, storage: setup.storage })
+  const tasks = options.tasks && {
+    "vector.backgroundTasks.pane.v2": JSON.stringify({
+      open: true,
+      floating: false,
+      expanded: options.tasks === "expanded",
+    }),
+  }
+  await seedSignature(page, { on: options.flag ?? true, storage: { ...setup.storage, ...tasks } })
   await page.goto(setup.paths.session)
   await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
   return sent
@@ -777,6 +786,27 @@ test("drafting: the pane does not open by itself on a narrow window", async ({ p
   await expect(mode(page)).toHaveAccessibleName("Mode: Plan")
   await expect(pane(page)).toHaveCount(0)
 })
+
+for (const { width, tasks, opens } of [
+  { width: 1120, tasks: "docked", opens: false },
+  { width: 1440, tasks: "expanded", opens: false },
+  { width: 1440, tasks: "docked", opens: true },
+] as const)
+  test(`drafting: beside Tasks (${tasks}) in a window ${width} wide the pane opens by itself only with room for the chat`, async ({
+    page,
+  }) => {
+    await open(page, { state: "drafting", width, tasks })
+    await expect(page.locator("#vector-bg-tasks")).toBeVisible()
+    await expect(mode(page)).toHaveAccessibleName("Mode: Plan")
+    if (opens) await expect(pane(page)).toBeVisible()
+    // The keyboard stays where the person writes.
+    const box = page.locator('[data-component="prompt-input"]')
+    await box.click()
+    await page.keyboard.type("Also say so in the panel")
+    await expect(box).toHaveText("Also say so in the panel")
+    await expect(pane(page)).toHaveCount(opens ? 1 : 0)
+    await expect(page.locator("[data-vector-session-conversation]")).toHaveJSProperty("inert", false)
+  })
 
 test("running: the dock counts the steps and nothing offers to approve", async ({ page }) => {
   await open(page, { state: "running" })

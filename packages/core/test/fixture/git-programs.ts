@@ -197,9 +197,10 @@ export const KINDS: Readonly<Record<string, Kind>> = {
       const from = `${root}-from`
       git(path.dirname(root), "clone", "-q", "--bare", root, from)
       await writeFile(path.join(root, ".git", "objects", "info", "alternates"), `${path.join(from, "objects")}\n`)
+      // A clone does not take over who the person is, and a computer need not say it.
       const author = ["-c", "user.name=Test", "-c", "user.email=test@example.com"]
-      const next = git(from, ...author, "commit-tree", "-m", "next", "HEAD^{tree}")
-      git(from, "update-ref", "refs/heads/next", next.trim())
+      const next = git(from, ...author, "commit-tree", "-m", "next", "HEAD^{tree}").trim()
+      git(from, "update-ref", "refs/heads/next", next)
       git(root, "config", "core.alternateRefsCommand", `${run}; true`)
       remote(root, `file://${from}`)
     },

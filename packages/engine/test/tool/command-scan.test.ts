@@ -93,6 +93,33 @@ const LINES: Record<"bash" | "sh" | "zsh" | "pwsh" | "cmd", Record<string, Expec
       commands: ["((n > 3))", "ls", "[[ a > b && -f c || d < e ]]"],
     },
     "ls &> a b": { commands: ["ls &> a b"], writes: ["a"] },
+    // A name means a file of each folder the line changes to.
+    "cd src && cp a.ts ../bun.lock": {
+      commands: ["cp a.ts ../bun.lock"],
+      directories: [".."],
+      writes: ["../bun.lock", "bun.lock"],
+    },
+    "cd src && echo x > ../bun.lock": {
+      commands: ["echo x > ../bun.lock"],
+      directories: [".."],
+      writes: ["../bun.lock", "bun.lock"],
+    },
+    "cd ~ && cat private/a.txt < b.txt": {
+      commands: ["cat private/a.txt < b.txt"],
+      directories: [home, path.join(home, "private")],
+      reads: ["b.txt", "~/b.txt"],
+    },
+    "cd src/api && cat .env": { commands: ["cat .env"], reads: [".env", "src/api/.env"] },
+    "cd src && ls && cd ..": { commands: ["ls"], directories: [".."] },
+    // What acts on a cloud account, also in a line another shell runs.
+    "vercel --prod && vercel build": {
+      commands: ["vercel --prod", "vercel build"],
+      asks: [{ action: "vector_cloud_publish", resource: "vercel/{folder}/production/shell deploy" }],
+    },
+    'sh -c "supabase db push"; supabase start; supabase db reset; supabase migration new a': {
+      commands: ['sh -c "supabase db push"', "supabase start", "supabase db reset", "supabase migration new a"],
+      asks: [{ action: "vector_cloud_database", resource: "supabase/{folder}/linked Supabase project/shell db push" }],
+    },
   },
   // Not every sh knows bash's own tests and redirects. macOS's does.
   sh: {
@@ -148,7 +175,9 @@ describe("the scan core's bash tool gets", () => {
         const folder = yield* tmpdirScoped({ git: true, trusted: true, config: { shell } })
         yield* Effect.promise(async () => {
           await Promise.all(
-            ["notes.txt", ".env", "src/a.ts"].map((file) => Bun.write(path.join(folder, file), "Nothing.\n")),
+            ["notes.txt", ".env", "src/a.ts", "src/api/.env"].map((file) =>
+              Bun.write(path.join(folder, file), "Nothing.\n"),
+            ),
           )
         })
         yield* Effect.gen(function* () {
@@ -172,6 +201,13 @@ describe("the scan core's bash tool gets", () => {
                 },
               )
               .pipe(Effect.exit)
+            // Where the folder is is known only here.
+            const here = (file: string) =>
+              file === ".."
+                ? path.dirname(folder)
+                : file.startsWith("~/")
+                  ? path.relative(folder, path.join(home, file.slice(2)))
+                  : file
             const asked = (permission: string) =>
               requests.flatMap((request) => (request.permission === permission ? request.patterns : []))
             const line = yield* scan.read({
@@ -189,6 +225,12 @@ describe("the scan core's bash tool gets", () => {
               reads: [],
               commands: expected.unread ? [command] : [],
               ...expected,
+              ...(expected.directories && { directories: expected.directories.map(here) }),
+              ...(expected.reads && { reads: expected.reads.map(here) }),
+              asks: (expected.asks ?? []).map((item) => ({
+                ...item,
+                resource: item.resource.replace("{folder}", path.basename(folder)),
+              })),
               unread: expected.unread && EngineCommandScan.UNREAD,
             })
             expect({ command, ...line, unread: line.unread !== undefined }).toEqual({
@@ -198,10 +240,33 @@ describe("the scan core's bash tool gets", () => {
               directories: asked("external_directory").map((pattern) => path.dirname(pattern)),
               writes: asked("edit"),
               reads: asked("read"),
+              asks: requests
+                .filter((request) => request.permission.startsWith("vector_cloud_"))
+                .flatMap((request) => request.patterns.map((resource) => ({ action: request.permission, resource }))),
             })
           }
         }).pipe(provideInstance(folder))
       }),
     )
   }
+
+  it.live("reads a line with rows of stars at once", () =>
+    Effect.gen(function* () {
+      const folder = yield* tmpdirScoped()
+      yield* Effect.promise(() => Bun.write(path.join(folder, "a-name-of-more-letters-than-stars.txt"), "Nothing.\n"))
+      const scan = yield* CommandScan.Service
+      const command = `echo "${"*".repeat(16)} Results ${"*".repeat(16)}"`
+      const start = performance.now()
+      const line = yield* scan.read({
+        command,
+        cwd: folder,
+        shell: "/bin/bash",
+        directory: folder,
+        worktree: folder,
+        git: false,
+      })
+      expect(line.commands).toEqual([command])
+      expect(performance.now() - start).toBeLessThan(5_000)
+    }),
+  )
 })
