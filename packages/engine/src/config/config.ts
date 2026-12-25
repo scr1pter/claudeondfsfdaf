@@ -707,7 +707,9 @@ type State = {
   trusted: boolean
   /** The files it was loaded from had an approval, also with --pure: the person's own tools may work in it. */
   approved: boolean
+  /** Which approval that was, and of which files: `trust` moves on with the files on disk. */
   approval: string | undefined
+  approvedFiles: Pick<WorkspaceTrust.Snapshot, "workspace" | "fingerprint">
   trustedSnapshot: WorkspaceTrust.TrustedSnapshot | undefined
   ceiling: PermissionCeiling | undefined
   company: PermissionCeiling
@@ -770,7 +772,7 @@ export type TrustStatus = WorkspaceTrust.Status & {
   /** The project has settings of its own (config, .vector or skills content) that trust decides on. */
   settings: boolean
   /**
-   * The folder still runs the settings it loaded trusted, though no approval for its workspace is left: a revoke here,
+   * The folder still runs the settings it loaded trusted, though their approval no longer stands: a revoke here,
    * in a terminal or in another Vector withdrew it. It ignores them once it reloads, which the revoke route and every
    * read of this status over HTTP schedule for when no work runs there. Absent means not.
    */
@@ -3167,6 +3169,7 @@ const layer = Layer.effect(
           trusted,
           approved,
           approval,
+          approvedFiles: { workspace: trustSnapshot.workspace, fingerprint: trustSnapshot.fingerprint },
           trustedSnapshot,
           ceiling:
             trusted && projectGrants
@@ -3281,10 +3284,13 @@ const layer = Layer.effect(
       )
     })
 
+    const approvalStands = (s: State) =>
+      WorkspaceTrust.approvalStands(Global.Path.state, { trust: s.approvedFiles, approval: s.approval })
+
     const running = Effect.fn("Config.running")(function* () {
       return yield* InstanceState.useEffect(state, (s) =>
         Effect.promise(async () => ({
-          trusted: s.approved && (await WorkspaceTrust.hasApproval(Global.Path.state, s.trust)),
+          trusted: s.approved && (await approvalStands(s)),
           settings: WorkspaceTrust.hasInputs(s.trust),
         })),
       )
@@ -3303,9 +3309,10 @@ const layer = Layer.effect(
           !Flag.VECTOR_PURE &&
           (WorkspaceTrust.hasInputs(s.trust) || startsInWorkspace(s.config)),
         settings: WorkspaceTrust.hasInputs(s.trust),
-        // Not when the workspace's approval is of other files, as when another folder of it approved what it
-        // read later: nobody withdrew anything there, and the folder keeps what it loaded.
-        revoked: s.trusted && !approval,
+        // Not when the approval is of other files now, as when another folder of the workspace approved what it read
+        // later: nobody withdrew anything there, and the folder keeps what it loaded. Nor when the files are approved
+        // again, which reloads the folder as it is.
+        revoked: s.trusted && !status.trusted && !(await approvalStands(s)),
       }
     }
 
