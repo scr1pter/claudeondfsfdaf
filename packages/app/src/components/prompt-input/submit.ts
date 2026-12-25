@@ -2386,6 +2386,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     // Its page opens now, while the engine is still asked whether the message may leave: the words stand in the chat
     // meanwhile, not nowhere. A computer mention and a command are looked at first.
     const synced = sync()
+    const conversation = serverSync().session
     const shownFirst =
       isNewSession && input.signature?.() && mode === "normal" && !marked && !text.startsWith("/")
         ? draftEcho({
@@ -2434,7 +2435,12 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     // Asked only once the message before it has its answers, or the one that is answered sooner would go out first.
     const answer = (lastAsked.get(session.id) ?? Promise.resolve())
       .catch(() => undefined)
-      .then(async () => (await reachable()) && leave())
+      .then(async () => {
+        if (!(await reachable())) return false
+        // Right after its page opened, the conversation is still being read, and this message goes after all of it.
+        if (mode === "normal") await Promise.race([conversation.readLastID(session.id), stopped(stop)])
+        return leave()
+      })
       .finally(() => {
         if (lastAsked.get(session.id) === answer) lastAsked.delete(session.id)
       })
@@ -2553,7 +2559,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     }
 
     const commentItems = context.filter((item) => item.type === "file" && !!item.comment?.trim())
-    const messageID = shownFirst?.message.id ?? Identifier.next(synced.data.message?.[session.id])
+    const messageID = shownFirst?.message.id ?? conversation.nextID(session.id)
 
     /** The words are back in the box, with their comments: nothing went out. False: the box had no place for them. */
     const restoreMessage = () => {
