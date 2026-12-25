@@ -58,6 +58,7 @@ import {
 } from "@/features/local/local-model"
 import { readErrorText, retryText, type ReadFailure, type RetryState } from "@/features/local/read-retry"
 import type { LocalStatusReader } from "@/features/local/use-local"
+import { oneClick, oneKey } from "@/utils/one-press"
 import { useFrameContext } from "../../frame/frame-context"
 import {
   SettingsCard,
@@ -72,7 +73,6 @@ import {
 import { curly } from "../curly"
 import { AllowDialog, LoosenDialog, NetworkLogDialog, useLoosening } from "./local-dialogs"
 import { CheckMark, LocalSetup, plainText, useServerWords } from "./local-setup"
-import { onePress } from "./one-press"
 import "./local.css"
 
 /** The three roles the board lists; the others are under More roles. */
@@ -259,7 +259,8 @@ export default function LocalPage() {
                                   size={24}
                                   aria-label={ctx.t("vxs.settings.local.servers.remove", { server: curly(row.name) })}
                                   disabled={page.pending()}
-                                  onClick={onePress(() =>
+                                  onKeyDown={oneKey}
+                                  onClick={oneClick(() =>
                                     act(
                                       "allowed",
                                       { allow: { remove: [row.source] } },
@@ -752,7 +753,8 @@ function ServerRow(props: {
           size={24}
           aria-label={ctx.t("vxs.settings.local.servers.remove", { server: name() })}
           disabled={props.servers.busy()}
-          onClick={onePress(() => void props.servers.remove(props.origin))}
+          onKeyDown={oneKey}
+          onClick={oneClick(() => void props.servers.remove(props.origin))}
         >
           {ctx.t("vxs.settings.local.remove")}
         </VxsButton>

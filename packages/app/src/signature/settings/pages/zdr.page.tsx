@@ -25,6 +25,7 @@ import {
 import { useOptionalServerSync, useServerSync } from "@/context/server-sync"
 import { useZdrStatus, zdrChange } from "@/features/zdr/use-zdr"
 import { brandProviderName } from "@/utils/provider-brand"
+import { oneClick, oneKey } from "@/utils/one-press"
 import { useFrameContext } from "../../frame/frame-context"
 import { askZdr, rememberFocus } from "../../overlays/zdr-confirm.overlay"
 import { defineSettingsPage } from "../../registry/settings-pages"
@@ -413,7 +414,8 @@ function Provider(props: {
                   aria-describedby={id}
                   data-action="settings-zdr-remove"
                   disabled={props.disabled}
-                  onClick={() => props.onRemove(entry().id)}
+                  onKeyDown={oneKey}
+                  onClick={oneClick(() => props.onRemove(entry().id))}
                 >
                   {ctx.t("vxs.settings.zdr.remove")}
                 </VxsButton>

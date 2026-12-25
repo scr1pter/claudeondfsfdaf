@@ -22,6 +22,7 @@ import {
   VERSION_NOTE,
 } from "@/components/settings-v2/everywhere-model"
 import { usePlatform } from "@/context/platform"
+import { oneClick, oneKey } from "@/utils/one-press"
 import { useFrameContext } from "../../frame/frame-context"
 import {
   SettingsCard,
@@ -341,11 +342,13 @@ function Folders(props: { jobs: Everywhere }) {
                       size={24}
                       aria-label={ctx.t("vxs.settings.everywhere.folders.remove.aria", { repository: item.repository })}
                       disabled={props.jobs.saving()}
-                      onClick={() =>
-                        void props.jobs.save({
-                          projects: props.jobs.view().projects.filter((entry) => entry.directory !== item.directory),
-                        })
-                      }
+                      onKeyDown={oneKey}
+                      onClick={oneClick(
+                        () =>
+                          void props.jobs.save({
+                            projects: props.jobs.view().projects.filter((entry) => entry.directory !== item.directory),
+                          }),
+                      )}
                     >
                       {ctx.t("vxs.settings.everywhere.folders.remove")}
                     </VxsButton>
