@@ -551,7 +551,7 @@ test.describe("a short last answer", () => {
     },
   ]
   /** The last turn first, 40 more behind it. `hold` keeps the older page back; `fail` refuses it. */
-  function paged(input: { older: boolean; hold?: Promise<void>; fail?: boolean }) {
+  function paged(input: { older: boolean; hold?: Promise<void>; fail?: boolean; answer?: string }) {
     const setup = conversation({ header: true })
     const base = setup.mock.pageMessages(WARN_ID, 100) as { items: Item[] }
     const agent = base.items.find((item) => item.info.role === "assistant")!.info
@@ -570,7 +570,10 @@ test.describe("a short last answer", () => {
           if (id !== WARN_ID) return { items: [] }
           if (before)
             return { items: fill(Array.from({ length: 40 }, (_, index) => turn(index, `Answer ${index}`)).flat()) }
-          return { items: fill(turn(99, "The last answer.")), ...(input.older ? { cursor: user(99) } : {}) }
+          return {
+            items: fill(turn(99, input.answer ?? "The last answer.")),
+            ...(input.older ? { cursor: user(99) } : {}),
+          }
         }) as Scenario["mock"]["pageMessages"],
       },
       setup: async (page: Page, baseURL: string) => {
@@ -630,6 +633,18 @@ test.describe("a short last answer", () => {
     await page.waitForTimeout(1500)
     expect(await seen(page)).toHaveLength(1)
     expect((await last(page).boundingBox())!.y).toBeGreaterThan(300)
+  })
+
+  test("one that fills the chat asks for no older messages by itself", async ({ page }) => {
+    const asked: string[] = []
+    page.on("request", (request) => {
+      if (/\/message\?.*before=/.test(request.url())) asked.push(request.url())
+    })
+    const long = Array.from({ length: 80 }, (_, index) => `Paragraph ${index} of a long answer.`).join("\n\n")
+    await open(page, paged({ older: true, answer: long }))
+    await expect(transcript(page).getByText("Paragraph 79 of a long answer.", { exact: true })).toBeInViewport()
+    await page.waitForTimeout(1000)
+    expect(asked).toEqual([])
   })
 
   test("starts at the top when there is nothing older", async ({ page }) => {
