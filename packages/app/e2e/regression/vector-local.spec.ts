@@ -393,7 +393,8 @@ test.describe("the old design", () => {
     await expect(card).toBeVisible({ timeout: 30_000 })
     await expect(card).toContainText("Models you host (Vector Local)")
     await card.getByRole("button", { name: "Set up" }).click()
-    await finishWizard(page, state, false)
+    await finishWizard(page, state)
+    await firstSession(page, state, false)
   })
 })
 
@@ -408,7 +409,7 @@ test.describe("the new design", () => {
     await openChecklist(page)
     const step = hostStep(page)
     await step.getByRole("button", { name: "Set up", exact: true }).click()
-    await finishWizard(page, state, true)
+    await finishSetup(page, state)
   })
 
   test("the setup wizard goes from Models I host on the first screen to a first Local session", async ({ page }) => {
@@ -419,7 +420,7 @@ test.describe("the new design", () => {
     // The card alone: no dialog comes over it by itself.
     await expect(page.getByRole("dialog")).toHaveCount(0)
     await card.getByRole("button", { name: "Models I host", exact: true }).click()
-    await finishWizard(page, state, true)
+    await finishSetup(page, state)
   })
 })
 
@@ -444,7 +445,78 @@ function hostStep(page: Page) {
     )
 }
 
-async function finishWizard(page: Page, state: Awaited<ReturnType<typeof setup>>, signature: boolean) {
+/** The new design's look of the same setup: the same steps, and the same sentences about what is sent where. */
+async function finishSetup(page: Page, state: Awaited<ReturnType<typeof setup>>) {
+  const wizard = page.getByRole("dialog", { name: "Set up Vector Local", exact: true })
+  const next = wizard.getByRole("button", { name: "Next", exact: true })
+  await expect(wizard).toContainText("Run Vector’s AI features on model servers you or your company host.")
+  await expect(page.locator(".vector-local-setup")).toHaveCount(0)
+  await expect(wizard).toContainText("It never scans your network")
+  await expect(wizard).toContainText(origin)
+  await expect(wizard).toContainText("3 models")
+  await expect(wizard).toContainText("Another user on this computer could run a server on this port.")
+  await page.screenshot({ path: test.info().outputPath("01-wizard-servers.png"), animations: "disabled" })
+  await next.click()
+
+  const row = wizard.getByRole("row").filter({ hasText: "qwen3:30b" })
+  await expect(row.getByRole("cell", { name: "40k", exact: true })).toHaveAttribute("title", "40,960-token context")
+  await expect(row).toContainText("Calls tools")
+  await expect(wizard.getByRole("row").filter({ hasText: "gpt-oss:120b-cloud" })).toContainText(
+    "Ollama cloud model: off in Vector Local",
+  )
+  expect(state.servers).toEqual([{ url: `${origin}/v1` }])
+  await next.click()
+
+  for (const role of ["Main agent", "Subagents", "Judge", "Vectorscope", "Titles and summaries", "Deep research"])
+    await expect(wizard.getByRole("button", { name: new RegExp(`^${role} qwen3:30b`) })).toBeVisible()
+  await page.screenshot({ path: test.info().outputPath("02-wizard-roles.png"), animations: "disabled" })
+  await next.click()
+
+  // Nothing runs until Check models is pressed.
+  expect(state.checks).toEqual([])
+  await wizard.getByRole("button", { name: "Check models" }).click()
+  await expect(wizard.getByRole("list", { name: "Check results" }).getByText("Pass")).toHaveCount(5)
+  expect(state.checks).toEqual(
+    ["agent", "subagent", "judge", "review", "research"].map((role) => ({ model: "ollama/qwen3:30b", role })),
+  )
+  await next.click()
+
+  await wizard.getByRole("radio", { name: /^Your network only/ }).check({ force: true })
+  await next.click()
+  await expect(wizard).toContainText("use only the model servers on your list")
+  await expect(wizard).toContainText("not a firewall")
+  await page.screenshot({ path: test.info().outputPath("03-wizard-turn-on.png"), animations: "disabled" })
+  await wizard.getByRole("button", { name: "Turn on Vector Local" }).click()
+
+  const done = page.getByRole("dialog", { name: "Vector Local is on", exact: true })
+  await expect(done).toContainText("Model calls go only to the 1 server on your list. Web access: Your network only.")
+  await expect(wizard).toHaveCount(0)
+  await expect(done.getByRole("button", { name: "Done", exact: true })).toBeFocused()
+  await page.screenshot({ path: test.info().outputPath("04-wizard-done.png"), animations: "disabled" })
+  expectTurnedOn(state)
+  await page.keyboard.press("Enter")
+  await expect(page.getByRole("dialog")).toHaveCount(0)
+  await firstSession(page, state, true)
+}
+
+/** Turning it on only tightens, so it applied with no confirmation; the roles went to the user's config. */
+function expectTurnedOn(state: Awaited<ReturnType<typeof setup>>) {
+  expect(state.updates).toEqual([{ enabled: true, web: "network", by: "app" }])
+  expect(state.configs).toEqual([
+    {
+      model: "ollama/qwen3:30b",
+      small_model: "ollama/qwen3:30b",
+      agent: {
+        general: { model: "ollama/qwen3:30b" },
+        judge: { model: "ollama/qwen3:30b" },
+        review: { model: "ollama/qwen3:30b" },
+        research: { model: "ollama/qwen3:30b" },
+      },
+    },
+  ])
+}
+
+async function finishWizard(page: Page, state: Awaited<ReturnType<typeof setup>>) {
   const wizard = page.locator(".vector-local-setup")
   // Find servers: this computer only, then the server it found, chosen.
   await expect(wizard).toContainText("It never scans your network")
@@ -491,23 +563,12 @@ async function finishWizard(page: Page, state: Awaited<ReturnType<typeof setup>>
   await wizard.getByRole("button", { name: "Turn on Vector Local" }).click()
   await expect(wizard).toContainText("Vector Local is on")
   await expect(wizard).toContainText("Model calls go only to the 1 server on your list. Web access: Your network only.")
-  // Turning it on only tightens, so it applied with no confirmation; the roles went to the user's config.
-  expect(state.updates).toEqual([{ enabled: true, web: "network", by: "app" }])
-  expect(state.configs).toEqual([
-    {
-      model: "ollama/qwen3:30b",
-      small_model: "ollama/qwen3:30b",
-      agent: {
-        general: { model: "ollama/qwen3:30b" },
-        judge: { model: "ollama/qwen3:30b" },
-        review: { model: "ollama/qwen3:30b" },
-        research: { model: "ollama/qwen3:30b" },
-      },
-    },
-  ])
+  expectTurnedOn(state)
   await page.screenshot({ path: test.info().outputPath("04-wizard-done.png"), animations: "disabled" })
   await wizard.getByRole("button", { name: "Done" }).click()
+}
 
+async function firstSession(page: Page, state: Awaited<ReturnType<typeof setup>>, signature: boolean) {
   // The first Local session: the pill, no Fast for a model on a server you host, and the prompt on that model.
   await openSession(page)
   // The new design says it on the place icon.
