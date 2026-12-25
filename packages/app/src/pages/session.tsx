@@ -153,7 +153,12 @@ import { diffs as list } from "@/utils/diffs"
 import { Persist, persisted } from "@/utils/persist"
 import { WORKSPACE_FILE_SAVED_EVENT, workspaceFileSavedMatchesDirectory } from "@/utils/workspace-file-saved"
 import { extractPromptFromParts, ranCommand, takenBack } from "@/utils/prompt"
-import { formatServerError, isLocalSessionNotFoundError, isSessionNotFoundError } from "@/utils/server-errors"
+import {
+  formatServerError,
+  isFolderGoneError,
+  isLocalSessionNotFoundError,
+  isSessionNotFoundError,
+} from "@/utils/server-errors"
 import { legacySessionHref, requireServerKey, sessionHref } from "@/utils/session-route"
 import { stopWaits } from "@/utils/stop-signal"
 import { isInternalSession } from "@/utils/internal-sessions"
@@ -279,6 +284,8 @@ function SessionErrorFallback(props: { error: unknown; sessionID?: string; serve
       return navigate("/")
     tabs.removeSessionTab({ server: key, sessionId: props.sessionID })
   }
+  if (signature() && isFolderGoneError(props.error))
+    return <SessionNotFound gone server={conn() ?? displayServer()} sessionID={props.sessionID} onClose={closeTab} />
   if (isCurrentSessionNotFoundError(props.error, props.sessionID)) {
     if (signature())
       return <SessionNotFound server={conn() ?? displayServer()} sessionID={props.sessionID} onClose={closeTab} />

@@ -11,6 +11,8 @@ export function SessionNotFound(props: {
   /** The server the session was looked for on; its key when it is no longer in the list. */
   server: ServerConnection.Any | string
   sessionID?: string
+  /** The session is there, but not the folder it worked in, as after an agent was merged. */
+  gone?: boolean
   onClose: () => void
 }) {
   const language = useLanguage()
@@ -21,8 +23,8 @@ export function SessionNotFound(props: {
     <div data-vxs-session-missing>
       {/* It can take the place of a session that was open, so a screen reader is told. */}
       <div data-slot="words" role="alert">
-        <h1 tabIndex={-1}>{language.t("session.error.notFound")}</h1>
-        <p>{language.t("session.error.notFound.description")}</p>
+        <h1 tabIndex={-1}>{language.t(props.gone ? "vxs.notFound.gone" : "session.error.notFound")}</h1>
+        <p>{language.t(props.gone ? "vxs.notFound.gone.description" : "session.error.notFound.description")}</p>
       </div>
       <Show when={props.sessionID}>
         {(id) => (
