@@ -50,7 +50,7 @@ import { useSettings } from "@/context/settings"
 import { useSync } from "@/context/sync"
 import { useComputerState } from "@/features/computer/use-computer-state"
 import { legacySessionHref, requireServerKey, sessionHref } from "@/utils/session-route"
-import { taskCost, taskSpend } from "./task-board-model"
+import { readyForReview, taskCost, taskSpend } from "./task-board-model"
 import { ComputerCard } from "./computer-card"
 import { cardModel, holderRun } from "./computer-card-model"
 import { ComputerWatch } from "./computer-watch"
@@ -152,7 +152,9 @@ function Pane(props: { tasks: BackgroundTasks }) {
   }
   const pane = backgroundTasksPane
   const language = useLanguage()
-  const [finishedOpen, setFinishedOpen] = createSignal(false)
+  // Folded until its title is pressed, or while something in it waits for a review.
+  const [finishedShown, setFinishedOpen] = createSignal<boolean>()
+  const finishedOpen = () => finishedShown() ?? tasks.finished().some(readyForReview)
   const [announcement, setAnnouncement] = createSignal("")
   const [cardOpen, setCardOpen] = createStore<Record<string, boolean>>({})
   const [phaseOpen, setPhaseOpen] = createStore<Record<string, boolean>>({})
@@ -374,7 +376,7 @@ function Pane(props: { tasks: BackgroundTasks }) {
   // with it; the pane's title takes focus instead of the page.
   const clearFinished = () => {
     tasks.clearFinished()
-    setFinishedOpen(false)
+    setFinishedOpen(undefined)
     requestAnimationFrame(() => {
       const current = document.activeElement
       if (!current || current === document.body)
@@ -560,15 +562,17 @@ function Pane(props: { tasks: BackgroundTasks }) {
                     <ChevronIcon />
                   </button>
                 </h3>
-                <button
-                  type="button"
-                  class="vector-bg-tasks-icon-btn"
-                  aria-label="Clear finished tasks"
-                  title="Clear finished tasks"
-                  onClick={clearFinished}
-                >
-                  <TrashIcon />
-                </button>
+                <Show when={!tasks.finished().every(readyForReview)}>
+                  <button
+                    type="button"
+                    class="vector-bg-tasks-icon-btn"
+                    aria-label="Clear finished tasks"
+                    title="Clear finished tasks"
+                    onClick={clearFinished}
+                  >
+                    <TrashIcon />
+                  </button>
+                </Show>
               </div>
               <Show when={finishedOpen()}>
                 <ul id="vector-bg-tasks-finished" class="vector-bg-tasks-cards" aria-label="Finished tasks">
@@ -620,6 +624,7 @@ function CardView(props: {
   const canStop = () =>
     props.card.agents.some((agent) => isLive(agent.status) && (agent.task?.controls.stop ?? !!agent.sessionID))
   const waiting = () => props.card.agents.find((agent) => agent.status === "waiting" && agent.sessionID)
+  const review = () => readyForReview(props.card)
   const mixed = () => new Set(props.card.agents.map((agent) => agent.status)).size > 1
   const agentCount = () => countAgents(props.card.agents)
 
@@ -667,7 +672,7 @@ function CardView(props: {
           when={props.card.live}
           fallback={
             <span class="vector-bg-tasks-card-status" data-status={props.card.status}>
-              {statusWord(props.card.status)}
+              {props.card.status === "done" && review() ? "Ready to review" : statusWord(props.card.status)}
             </span>
           }
         >
@@ -699,6 +704,20 @@ function CardView(props: {
             >
               Needs you
             </button>
+          )}
+        </Show>
+        <Show when={review()}>
+          {(agent) => (
+            <Show when={props.tasks.canOpenAgent(agent())}>
+              <button
+                type="button"
+                class="vector-bg-tasks-attention"
+                aria-label={`Review ${agent().title}`}
+                onClick={() => props.tasks.openAgent(agent())}
+              >
+                Review
+              </button>
+            </Show>
           )}
         </Show>
         <time class="vector-bg-tasks-time">{formatDuration(elapsedMs(props.card, props.tasks.now()))}</time>
