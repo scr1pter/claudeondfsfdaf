@@ -33,6 +33,7 @@ import { disposeAllInstancesAndEmitGlobalDisposed } from "../../src/server/globa
 import * as TerminalModule from "../../src/tool/terminal"
 import { TerminalTool } from "../../src/tool/terminal"
 import { Sandbox } from "../../src/tool/shell/sandbox"
+import { UNREAD } from "../../src/tool/shell/unread"
 import type { Tool } from "../../src/tool/tool"
 import { provideInstance, testInstanceStoreLayer, tmpdirScoped } from "../fixture/fixture"
 import { testEffect } from "../lib/effect"
@@ -2009,6 +2010,62 @@ describe("tool.terminal input safety", () => {
             calls,
             outcome: rejected,
           })
+      }),
+    ),
+  )
+
+  // The shell never comes to the lines here either.
+  ptyTest("a line is held to the folder the shell stays in, however many others the lines before it enter", () =>
+    project(({ directory }) =>
+      Effect.gen(function* () {
+        const outside = FSUtil.realpath(yield* tmpdirScoped())
+        for (const folder of [outside, directory]) {
+          mkdirSync(path.join(folder, "private"))
+          writeFileSync(path.join(folder, "private/a.txt"), "Nothing.\n")
+        }
+        const packages = Array.from({ length: 20 }, (_, index) => path.join(directory, `packages/p${index}`))
+        for (const folder of packages) mkdirSync(folder, { recursive: true })
+        const rules = [{ permission: "external_directory", pattern: `${outside}/private/*`, action: "deny" as const }]
+        const tool = yield* init()
+        // What becomes of the last line: refused, asked about as written, or typed.
+        const typed = Effect.fnUntraced(function* (calls: string[]) {
+          const asked: Ask[] = []
+          const ctx: Tool.Context = {
+            ...context(asked, {
+              reject: (ask) =>
+                ask.permission === "external_directory" &&
+                ask.patterns.some((item) => Permission.evaluate(ask.permission, item, rules).action === "deny"),
+            }),
+            heldRules: () => Effect.succeed(rules),
+          }
+          const id = (yield* tool.execute({ action: "open", ...shellLike(directory, IDLE) }, context())).metadata.id
+          const exits = yield* Effect.forEach(calls, (text) =>
+            tool.execute({ action: "type", id, text, enter: true }, ctx).pipe(Effect.exit),
+          )
+          yield* tool.execute({ action: "close", id }, context())
+          const failed = exits.find(Exit.isFailure)
+          if (failed) return failure(failed)
+          const last = calls.at(-1)?.split("\n").at(-1) ?? ""
+          return asked.some((ask) => ask.patterns.some((item) => item.startsWith(UNREAD) && item.endsWith(last)))
+            ? "asked as written"
+            : "typed"
+        })
+        const enter = (count: number, line: (folder: string) => string) => packages.slice(0, count).map(line)
+        const cat = "cat private/a.txt"
+        const rejected = "Error: rejected external_directory"
+        const inside = (folder: string) => `(cd ${folder} && ls)`
+        const maybe = (folder: string) => `[ -f nosuch ] && cd ${folder}`
+        for (const [lines, outcome] of [
+          [[`cd ${outside}`, ...enter(20, inside), cat], rejected],
+          [[`cd ${outside}`, ...enter(17, (folder) => `echo "$(cd ${folder} && pwd)"`), cat], rejected],
+          [[`cd ${outside}`, ...enter(3, maybe), cat], rejected],
+          // More than are kept: any folder may be the one.
+          [[`cd ${outside}`, ...enter(17, maybe), cat], "asked as written"],
+          [[...enter(20, inside), cat], "typed"],
+          [[`(cd ${outside} && ls)`, cat], "typed"],
+        ] as const)
+          for (const calls of [[lines.join("\n")], [...lines]])
+            expect({ calls, outcome: yield* typed(calls) }).toEqual({ calls, outcome })
       }),
     ),
   )

@@ -186,8 +186,14 @@ type Part = {
 type OutsideName = CommandScan.Line["names"][number]
 /**
  * The folders a shell may be in, `last` the likeliest. `lost`: a change of folder led where only a run of it tells.
+ * `cut`: there are more than are kept. Either way it may be in any folder.
  */
-export type Standing = { readonly folders: readonly string[]; readonly last: string; readonly lost: boolean }
+export type Standing = {
+  readonly folders: readonly string[]
+  readonly last: string
+  readonly lost: boolean
+  readonly cut?: boolean
+}
 /** Each line is read once for each of them, so no more are kept. */
 export const MOST_STANDING = 16
 /** `unknown`: a word may name any folder, as only a run of the line tells what it is. */
@@ -712,7 +718,7 @@ function redirected(node: Node) {
 
 // The changes of folder made by the time a command of a bash line runs, in order. Undefined where the line leaves it
 // open whether one of them was: only what stands before `&&` has surely succeeded, and a loop comes back to what is
-// written after a command. One in brackets of its own ends with them.
+// written after a command. One in brackets of its own ends with them, which `apart` tells.
 function madeBefore(root: Node, changes: readonly Node[]) {
   type Place = { id: number; type: string; and: boolean; first?: Place; last?: Place; parent?: Place }
   // Read once from the top: the grammar looks for a node's parent from there each time.
@@ -750,7 +756,8 @@ function madeBefore(root: Node, changes: readonly Node[]) {
     succeeded(place.first, done)
     succeeded(place.last, done)
   }
-  return (node: Node) => {
+  const apart = new Set(own.flatMap((item) => (item.brackets.length > 0 ? [item.node.id] : [])))
+  const before = (node: Node) => {
     if (changes.length === 0) return []
     const around = within(node.id)
     if (around.length === 0) return
@@ -759,9 +766,10 @@ function madeBefore(root: Node, changes: readonly Node[]) {
     for (const place of around)
       if (place.parent?.and && place.parent.first?.id !== place.id) succeeded(place.parent.first, done)
     const start = node.startIndex
-    const before = own.filter((item) => item.start < start && item.brackets.every((place) => around.includes(place)))
-    return before.every((item) => done.has(item.node.id)) ? before.map((item) => item.node) : undefined
+    const earlier = own.filter((item) => item.start < start && item.brackets.every((place) => around.includes(place)))
+    return earlier.every((item) => done.has(item.node.id)) ? earlier.map((item) => item.node) : undefined
   }
+  return { before, apart }
 }
 
 // Input redirects (`< .env`, and `<>`, which reads as well as writes).
@@ -2795,6 +2803,9 @@ const scanner = Effect.gen(function* () {
       untold: false,
       works: false,
       made: new Set<string>(),
+      // Where the line may leave the shell, and the last of them.
+      left: new Set([cwd]),
+      end: cwd,
     }
     // fish changes to a folder whose name stands alone, and so do zsh and bash where they are set to, unless a program
     // has that name.
@@ -2851,7 +2862,7 @@ const scanner = Effect.gen(function* () {
     const stands: (node: Node) => Effect.Effect<string | undefined> = Effect.fnUntraced(function* (node) {
       if (renamed || scan.enters || process.env.CDPATH) return undefined
       if (stood.has(node.id)) return stood.get(node.id)
-      const before = made(node)
+      const before = made.before(node)
       const last = changes.find((item) => item.node.id === before?.at(-1)?.id)
       const from = last ? yield* stands(last.node) : before && cwd
       const [to, ...others] =
@@ -2924,6 +2935,8 @@ const scanner = Effect.gen(function* () {
         scan.enters = true
         places.all.add(entered)
         places.last = entered
+        places.left.add(entered)
+        places.end = entered
         if (!containsPath(entered, instance)) scan.dirs.add(entered)
       }
       const moved = change(item)
@@ -2945,12 +2958,21 @@ const scanner = Effect.gen(function* () {
           // An empty variable leaves `cd` on its own.
           const to = arg || (written.startsWith('"') ? "." : "~")
           const stood = yield* stands(item.node)
-          const next = yield* Effect.forEach(stood ? [stood] : [cwd, places.last], (from) => towards(to, from))
+          // The brackets of bash, zsh and sh are a shell of their own. Other shells change their folder in them too.
+          const apart = ["bash", "sh", "zsh", "dash", "ksh"].includes(Shell.name(shell)) && made.apart.has(item.node.id)
+          const next = yield* Effect.forEach(stood ? [stood] : [cwd, apart ? places.last : places.end], (from) =>
+            towards(to, from),
+          )
           for (const folder of next) if (folder) places.all.add(led(folder))
           if (places.works) for (const folder of next) if (folder) places.made.add(led(folder))
           const spreads = yield* spread(to, item.node)
           for (const folder of spreads) places.all.add(folder)
           places.last = spreads[0] ?? next.at(-1) ?? places.last
+          if (!apart) {
+            for (const folder of [...next.flatMap((folder) => (folder ? [led(folder)] : [])), ...spreads])
+              places.left.add(folder)
+            places.end = places.last
+          }
           places.lost ||= !next.at(-1) || spreads.length > 1 || to.includes("**")
         }
       }
@@ -2971,6 +2993,7 @@ const scanner = Effect.gen(function* () {
       unread(scan, root.text)
       places.all = new Set([...places.all].slice(0, room))
       places.lost = true
+      places.untold = true
     }
     const askedWord = Effect.fnUntraced(function* (text: string, node?: Node) {
       const whole = shellWord(text, cwd, ps, shell)
@@ -3582,7 +3605,7 @@ const scanner = Effect.gen(function* () {
 
     // What a command does with input that is not part of its text is known only for those that print whatever they get.
     // With any other, nothing of the line is saved. bash's `coproc` takes its input from the rest of the line.
-    scan.leaves = { folders: [...places.all], last: places.last, lost: places.untold, made: places.made }
+    scan.leaves = { folders: [...places.left], last: places.end, lost: places.untold, made: places.made }
     scan.from = (node) => stands(node).pipe(Effect.map((folder) => (folder ? [folder] : [...places.all])))
     const open = (item: (typeof list)[number]) => item.cmd === "coproc" || input.fed(item.node)
     if (!list.some((item) => open(item) && !BashArity.always(item.tokens, ps))) return scan
@@ -3771,7 +3794,10 @@ export const ShellPermission = Effect.gen(function* () {
                     Effect.map((found) => ({ ...found, names: found.names.map((name) => ({ ...name, all: false })) })),
                   ),
             )
-            scan.names = names.reduce(both, Effect.succeed({ names: opened, unknown: standing.lost }))
+            scan.names = names.reduce(
+              both,
+              Effect.succeed({ names: opened, unknown: standing.lost || standing.cut === true }),
+            )
             const left = reads.flatMap((read) => read.leaves ?? [])
             const last = reads[standing.folders.indexOf(standing.last)]?.leaves?.last ?? standing.last
             // The likeliest first: where the line leads, then the folders that are there, the ones reached last before
@@ -3781,10 +3807,12 @@ export const ShellPermission = Effect.gen(function* () {
             const made = reached.filter(
               (folder) => standing.folders.includes(folder) || left.some((item) => item.made?.has(folder)),
             )
+            const folders = [...new Set([last, ...there, ...made])]
             scan.leaves = {
-              folders: [...new Set([last, ...there, ...made])].slice(0, MOST_STANDING),
+              folders: folders.slice(0, MOST_STANDING),
               last,
               lost: standing.lost || left.some((item) => item.lost),
+              cut: standing.cut || folders.length > MOST_STANDING,
             }
           }
           const line = PermissionPolicy.trimmed(input.command)
