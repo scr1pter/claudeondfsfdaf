@@ -2254,6 +2254,25 @@ describe("tool.terminal input safety", () => {
         [["git log -1 -- - ; echo - | cat -", cat], "typed"],
       ],
     ],
+    [
+      "to the folders that the lines before it set, link and open",
+      (outside: string, directory: string): (readonly [string[], string])[] => [
+        [[`HOME=${outside}`, "cat ~/private/a.txt"], "refused"],
+        [[`HOME=${outside}`, "cat $HOME/private/a.txt"], "refused"],
+        [[`export HOME=${outside}`, "ls", `cd\n${cat}`], "refused"],
+        [[`env HOME=${outside} ${nested}`, "cat ~/private/a.txt"], "refused"],
+        [[`HOME=${outside}`, "cat ~/open/a.txt", cat], "typed"],
+        [[`CDPATH=${outside}`, "cd open > /dev/null; cat ../private/a.txt"], "refused"],
+        [[`CDPATH=${outside}`, "cd open\ncat ../private/a.txt"], "refused"],
+        [[`CDPATH=${outside}`, cat], "typed"],
+        // The link is not there yet, as the shell is busy.
+        [["sleep 20", `ln -s ${outside} later`, "cat later/private/a.txt"], "refused"],
+        [[`ln -s ${outside} away\ncat away/private/a.txt`], "refused"],
+        [[`ln -s ${directory} here\ncat here/private/a.txt`], "typed"],
+        [[`exec 3<${outside}`, "cat /dev/fd/3/private/a.txt"], "asked as written"],
+        [["exec 3<private/a.txt", "cat /dev/fd/3"], "typed"],
+      ],
+    ],
   ] as const)
     ptyTest(`a line is held ${name}`, () =>
       project(({ directory }) =>
@@ -2262,6 +2281,7 @@ describe("tool.terminal input safety", () => {
           for (const folder of [outside, directory]) {
             mkdirSync(path.join(folder, "private"))
             writeFileSync(path.join(folder, "private/a.txt"), "Nothing.\n")
+            mkdirSync(path.join(folder, "open"))
           }
           const packages = Array.from({ length: 17 }, (_, index) => `packages/p${index}`)
           for (const folder of packages) mkdirSync(path.join(directory, folder), { recursive: true })

@@ -203,6 +203,15 @@ export type Standing = {
 }
 /** Each line is read once for each of them, so no more are kept. */
 export const MOST_STANDING = 16
+/**
+ * What the lines before one, or the line that starts its shell, give it. `values`: those of variables as they are
+ * written. `links`: each link they make and where it leads.
+ */
+export type Given = {
+  readonly values: ReadonlyMap<string, readonly string[]>
+  readonly links: readonly (readonly [link: string, to: string])[]
+}
+const NOTHING: Given = { values: new Map(), links: [] }
 /** No more of a line that is not whole is kept: one as long stays so. */
 const MOST_OPEN = 20_000
 /** `unknown`: a word may name any folder, as only a run of the line tells what it is. */
@@ -248,6 +257,8 @@ type Scan = {
     readonly made?: ReadonlySet<string>
     readonly reads?: readonly string[]
   }
+  /** What the lines after this one get from it and from those before it. */
+  given: Given
   /** The whole line, where "always" is saved and answered only by that, with the folder (ShellPermission.ask). */
   exact?: string
   /** Vercel and Supabase CLI calls that act on a cloud account, by permission pattern. */
@@ -1521,6 +1532,9 @@ const LISTED = "\x01"
 // A folder made for the line alone.
 const TEMPORARY = path.join(os.tmpdir(), "tmp")
 const OPEN = /[?*[$`\0]/
+// A path that goes on behind a descriptor, or from the folder of another process.
+const DESCRIPTOR = /^\/(?:dev|proc\/[^/]*)\/fd\/[^/]+\/+/
+const FOLLOWED = new RegExp(`${DESCRIPTOR.source}|^/proc/(?!self/|thread-self/)[^/]+/(?:cwd|root)(?:/|$)`)
 const COMPLETED = /[$`\0]/
 
 // The values the line itself gives the variables of bash, as they are written: what is assigned, and the words of a
@@ -1530,6 +1544,11 @@ function assigned(root: Node) {
   const add = (name: string | undefined, values: string[]) => {
     if (name) found.set(name, [...(found.get(name) ?? []), ...values])
   }
+  // Also as a word of a command (`env HOME=/x sh`) or of a text that a shell gets.
+  for (const [, name, value] of root.text.matchAll(
+    /\b(HOME|CDPATH)=("[^"]*"|'[^']*'|[^\s;&|<>"'`()]*(?=[\s;&|<>"'`)]|$))/g,
+  ))
+    add(name, [value])
   for (const node of root.descendantsOfType(["variable_assignment", "for_statement", "command"])) {
     if (!node) continue
     if (node.type === "variable_assignment") {
@@ -1559,14 +1578,61 @@ function assigned(root: Node) {
   return found
 }
 
+// The values a line may find in its variables: its own, and those it is given, which something else may have changed.
+function withGiven(own: ReadonlyMap<string, readonly string[]>, given: Given["values"]) {
+  return new Map(
+    [...new Set([...own.keys(), ...given.keys()])].map((name) => {
+      const before = given.get(name) ?? []
+      if (own.has(name) || ["HOME", "CDPATH", "cdpath"].includes(name))
+        return [name, [...new Set([...(own.get(name) ?? []), ...before])]] as const
+      return [name, [...before, process.env[name] ?? UNKNOWN]] as const
+    }),
+  )
+}
+
+const MOST_VALUES = 32
+// What a line hands on: the values and links it is given, with its own.
+function passedOn(given: Given, own: ReadonlyMap<string, readonly string[]>, links: Given["links"]): Given {
+  return {
+    values: new Map([
+      ...given.values,
+      ...[...own].map(([name, values]) => {
+        const all = [...new Set([...(given.values.get(name) ?? []), ...values])]
+        return [name, all.length > MOST_VALUES ? [UNKNOWN, ...all.slice(-MOST_VALUES)] : all] as const
+      }),
+    ]),
+    links: [...given.links, ...links].slice(-200),
+  }
+}
+
+// Where a path leads over links that are not there yet, each of at most four in one another.
+function overLinks(links: Given["links"], text: string, from: string, most = 4): string[] {
+  if (links.length === 0 || most === 0) return []
+  const parts = (path.isAbsolute(text) ? text : `${from}/${text}`).split(process.platform === "win32" ? /[\\/]/ : "/")
+  return parts
+    .flatMap((part, index) => {
+      const folder = path.resolve(parts.slice(0, index).join("/") || "/")
+      return links
+        .filter(
+          ([link]) =>
+            link === path.join(folder, part) ||
+            (/[*?[]/.test(part) && path.dirname(link) === folder && wildcard(part, false).test(path.basename(link))),
+        )
+        .map(([, to]) => [to, ...parts.slice(index + 1)].join("/"))
+    })
+    .flatMap((found) => [found, ...overLinks(links, found, from, most - 1)])
+}
+
 // The words bash can make of one by its variables and `$( )`, at most 64 of them.
 const COMPLETES =
   /\\[\s\S]|'[^']*'|\$\(\([^)]*\)\)|\$\((?:[^()]|\([^()]*\))*\)|`[^`]*`|\$\{(?:[^{}]|\{[^{}]*\})*\}|\$\w+|\$[@*#?$!-]/g
 function completions(
-  text: string,
-  input: { values: Map<string, string[]>; cwd: string; worktree: string },
+  written: string,
+  input: { values: ReadonlyMap<string, readonly string[]>; cwd: string; worktree: string },
   depth = 0,
 ): string[] {
+  // The home folder is the one the variable names.
+  const text = input.values.has("HOME") ? written.replace(/^~(?=\/|$)/, "$HOME") : written
   if (!/[$`]/.test(text)) return [text]
   if (depth > 4) return [UNKNOWN]
   const cooked = (raw: string) =>
@@ -1574,10 +1640,15 @@ function completions(
       const word = home(bashWord(item))
       return /\s/.test(word) ? [word, ...word.split(/\s+/)] : [word]
     })
-  const variable = (name: string) => {
+  const variable = (name: string): string[] => {
     const values = input.values.get(name)
+    if (name === "HOME") {
+      // A value that names it again means the one before.
+      const others = { ...input, values: new Map([...input.values].filter(([other]) => other !== name)) }
+      const set = (values ?? []).flatMap((value) => completions(value, others, depth + 1))
+      return [...set.map((value) => home(bashWord(value))), os.homedir()]
+    }
     if (values) return values.flatMap((value) => (value === UNKNOWN ? [UNKNOWN] : cooked(value)))
-    if (name === "HOME") return [os.homedir()]
     if (name === "PWD" || name === "OLDPWD") return [input.cwd]
     if (/^\d+$|^\W$/.test(name)) return [""]
     // A profile the shell reads may set one that is not known here.
@@ -2565,6 +2636,7 @@ const scanner = Effect.gen(function* () {
     instance: ScanPlace
     folder: ScanPlace
     win: boolean
+    links: Given["links"]
     complete: (text: string) => string[]
     read: (text: string) => string
     path: (text: string, from: string) => Effect.Effect<string>
@@ -2672,7 +2744,9 @@ const scanner = Effect.gen(function* () {
         text
           .replace(/\$HOME\b|\$\{HOME\b[^}]*\}|\$env:USERPROFILE\b|%USERPROFILE%/gi, () => os.homedir())
           .replace(/^(?:~\+|\$PWD\b|\$\{PWD\})/, ".")
-          .replace(/^\/proc\/(?:self|thread-self)\/(?:cwd|root(?=\/))/, (link) => (link.endsWith("cwd") ? "." : ""))
+          .replace(/^\/proc\/(?:self|thread-self|)\/(?:cwd|root(?=\/))/, (link) => (link.endsWith("cwd") ? "." : ""))
+          // Behind a descriptor: in the folder it was opened for.
+          .replace(DESCRIPTOR, "./")
           // The value of an option or an assignment: `--chdir=/x`, `-C/x`, `if=/x`, `@/x`, `file:///x`.
           .replace(/^(?:-{1,2}[\w-]*|[\w-]+=|--[\w-]+=|@|file:\/\/)(?=[~/.\\]|\w:[\\/])/, ""),
       )
@@ -2685,7 +2759,10 @@ const scanner = Effect.gen(function* () {
           const named = spelled(input.read(text))
           const read = /[\\/]/.test(named) ? named.replaceAll("{}", "*") : named
           // Alone, `/` is mostly where a text is split (`cut -d/`).
-          return read && !read.startsWith("-") && (read !== "/" || word.through) ? [{ ...word, text: read }] : []
+          const from = FOLLOWED.test(input.read(text)) ? [{ ...word, text: `${UNKNOWN}/${read}` }] : []
+          return read && !read.startsWith("-") && (read !== "/" || word.through)
+            ? [{ ...word, text: read }, ...from]
+            : []
         }),
     )
     // A word that starts with what only a run tells, where a command opens it or it goes on as a path, may name any
@@ -2710,9 +2787,12 @@ const scanner = Effect.gen(function* () {
     for (const [index, from] of input.places.entries()) {
       for (const word of whole)
         if (index === 0 || (!word.from && !path.isAbsolute(word.text)))
-          yield* look(word.text, word.from ?? from, { ...word, whole: !word.beside })
+          for (const text of [word.text, ...overLinks(input.links, word.text, word.from ?? from)])
+            yield* look(text, word.from ?? from, { ...word, whole: !word.beside })
       for (const text of new Set(partial))
-        if (index === 0 || !path.isAbsolute(text)) yield* look(text, from, { whole: false, through: false })
+        if (index === 0 || !path.isAbsolute(text))
+          for (const file of [text, ...overLinks(input.links, text, from)])
+            yield* look(file, from, { whole: false, through: false })
     }
     // A name can also start from a folder the line names elsewhere: `git -C ~ -C private`, `CDPATH=~ cd private`.
     for (const from of [...visited].slice(0, 16))
@@ -2804,6 +2884,7 @@ const scanner = Effect.gen(function* () {
     shell: string,
     instance: ScanPlace,
     changed = false,
+    given = NOTHING,
   ) {
     const scan: Scan = {
       dirs: new Set<string>(),
@@ -2819,6 +2900,7 @@ const scanner = Effect.gen(function* () {
       names: Effect.succeed({ names: [], unknown: false }),
       cloud: new Map(),
       gitReads: [],
+      given,
     }
     const shellKind = ShellID.toKind(Shell.name(shell))
     const win = ps || shellKind === "cmd"
@@ -2906,13 +2988,21 @@ const scanner = Effect.gen(function* () {
     // Variables that leave a search the program it is may stand beside it.
     const steered = win || changed || renames(root, true)
     const settings = shellKind === "bash" ? settled(root) : new Map<string, string>()
-    const variables = win ? undefined : { values: assigned(root), cwd, worktree: instance.worktree }
+    const own = win ? new Map<string, string[]>() : assigned(root)
+    const variables = win ? undefined : { values: withGiven(own, given.values), cwd, worktree: instance.worktree }
     const complete = (text: string) =>
       variables
         ? completions(text, variables).map((word) =>
             word.replace(/(?<=\/)\x01|\x01(?=\/)/g, "*").replaceAll(LISTED, ""),
           )
         : [text]
+    // `cd` looks for a folder in these as well. zsh has them as a list too.
+    const cdpath = ["CDPATH", "cdpath"]
+      .flatMap((name) => [...(variables?.values.get(name) ?? []), process.env[name] ?? ""])
+      .flatMap(complete)
+      .flatMap((text) => bashWord(text).split(":"))
+      .filter((text) => text !== "" && text !== ".")
+    const links: (readonly [string, string])[] = []
     const { lands, spelled } = landing()
     const real = (item: string | undefined) => item && (lands(item) ?? item)
     const folder = {
@@ -2949,7 +3039,7 @@ const scanner = Effect.gen(function* () {
     )
     const stood = new Map<number, string | undefined>()
     const stands: (node: Node) => Effect.Effect<string | undefined> = Effect.fnUntraced(function* (node) {
-      if (renamed || scan.enters || process.env.CDPATH) return undefined
+      if (renamed || scan.enters || cdpath.length > 0) return undefined
       if (stood.has(node.id)) return stood.get(node.id)
       const before = made.before(node)
       const last = changes.find((item) => item.node.id === before?.at(-1)?.id)
@@ -3028,6 +3118,35 @@ const scanner = Effect.gen(function* () {
         places.end = entered
         if (!containsPath(entered, instance)) scan.dirs.add(entered)
       }
+      // The links it makes, for what comes after them. One that is moved or copied leads where it did.
+      for (const run of win ? [] : CloudCli.chain(item.tokens, shellKind === "bash")) {
+        const name = path.basename(run[0])
+        if (!["ln", "mv", "cp"].includes(name)) continue
+        const words = run
+          .slice(1)
+          .flatMap(complete)
+          .map((text) => shellWord(text, cwd, ps, shell))
+        const operands = words.filter((word) => !word.startsWith("-"))
+        const [made] =
+          operands.length === 1
+            ? [{ target: ".", sources: operands }]
+            : writes(
+                name,
+                words.map((word) => word.replace(/^-\w+t$/, "-t")),
+              )
+        if (!made) continue
+        const at = yield* stands(item.node)
+        for (const from of at ? [at] : places.all) {
+          const target = path.resolve(from, made.target)
+          for (const source of made.sources)
+            for (const link of new Set([target, path.join(target, path.basename(source))])) {
+              const relative = name === "ln" && !words.some((word) => /^(?:-\w*r|--relative$)/.test(word))
+              const to = path.resolve(relative ? path.dirname(link) : from, source)
+              if (to !== link && (name === "ln" || [...given.links, ...links].some(([other]) => other === to)))
+                links.push([link, to])
+            }
+        }
+      }
       const moved = change(item)
       places.works ||= !moved
       if (!moved) continue
@@ -3049,9 +3168,22 @@ const scanner = Effect.gen(function* () {
           const stood = yield* stands(item.node)
           // The brackets of bash, zsh and sh are a shell of their own. Other shells change their folder in them too.
           const apart = ["bash", "sh", "zsh", "dash", "ksh"].includes(Shell.name(shell)) && made.apart.has(item.node.id)
-          const next = yield* Effect.forEach(stood ? [stood] : [cwd, apart ? places.last : places.end], (from) =>
-            towards(to, from),
-          )
+          const froms = stood ? [stood] : [cwd, apart ? places.last : places.end]
+          const beside = /^(?:\.{0,2}(?:\/|$)|~)/.test(to)
+            ? []
+            : froms.flatMap((from) => cdpath.map((part) => ({ from, part })))
+          const next = [
+            ...(yield* Effect.forEach(froms, (from) => towards(to, from))),
+            ...(yield* Effect.filter(
+              yield* Effect.forEach(beside, (item) => towards(`${item.part}/${to}`, item.from)),
+              (folder) => Effect.sync(() => folder !== undefined && kindOf(folder) === "folder"),
+            )),
+          ]
+          if (FOLLOWED.test(`${to}/`) || beside.some((item) => item.part.includes(UNKNOWN))) {
+            places.unknown = true
+            places.lost = true
+            places.untold = true
+          }
           for (const folder of next) if (folder) places.all.add(led(folder))
           if (places.works) for (const folder of next) if (folder) places.made.add(led(folder))
           const spreads = yield* spread(to, item.node)
@@ -3335,6 +3467,7 @@ const scanner = Effect.gen(function* () {
       instance,
       folder,
       win,
+      links: [...given.links, ...links],
       complete,
       read: (text) => shellWord(text, cwd, ps, shell),
       path: (text, from) => namedPath(text, from, shell),
@@ -3697,6 +3830,7 @@ const scanner = Effect.gen(function* () {
     // What a command does with input that is not part of its text is known only for those that print whatever they get.
     // With any other, nothing of the line is saved. bash's `coproc` takes its input from the rest of the line.
     scan.leaves = { folders: [...places.left], last: places.end, lost: places.untold, made: places.made }
+    scan.given = passedOn(given, own, links)
     scan.from = (node) => stands(node).pipe(Effect.map((folder) => (folder ? [folder] : [...places.all])))
     const open = (item: (typeof list)[number]) => item.cmd === "coproc" || input.fed(item.node)
     if (!list.some((item) => open(item) && !BashArity.always(item.tokens, ps))) return scan
@@ -3712,10 +3846,11 @@ const scanner = Effect.gen(function* () {
     shell: string,
     instance: ScanPlace,
     changed = false,
+    given = NOTHING,
     // How many lines may still be read, so that lines in one another come to an end.
     left = { lines: 100 },
   ): Effect.fn.Return<Scan, Effect.Error<ReturnType<typeof collect>>> {
-    const scan = yield* collect(root, cwd, ps, shell, instance, changed)
+    const scan = yield* collect(root, cwd, ps, shell, instance, changed, given)
     const kind = ShellID.toKind(Shell.name(shell))
     const settings = kind === "bash" ? settled(root) : new Map<string, string>()
     const input = inputs(root, ps)
@@ -3747,7 +3882,16 @@ const scanner = Effect.gen(function* () {
             Effect.sync(() => tree.delete()),
           ).pipe(
             Effect.flatMap((tree) =>
-              read(tree.rootNode, folder, Shell.ps(line.shell), line.shell, instance, changed || renames(root), left),
+              read(
+                tree.rootNode,
+                folder,
+                Shell.ps(line.shell),
+                line.shell,
+                instance,
+                changed || renames(root),
+                scan.given,
+                left,
+              ),
             ),
           ),
         )
@@ -3758,6 +3902,7 @@ const scanner = Effect.gen(function* () {
         scan.fed ||= inner.fed
         scan.names = both(scan.names, inner.names)
         if (inner.leaves?.reads) reads(inner.leaves.reads, inner.leaves.lost)
+        scan.given = inner.given
         if (line.stays && scan.leaves && inner.leaves)
           scan.leaves = {
             ...scan.leaves,
@@ -3852,6 +3997,8 @@ export const ShellPermission = Effect.gen(function* () {
         // Where the shell that reads the line may be by now, if not in `cwd`: what the line names there counts for the
         // rules that hold a folder.
         readonly standing?: Standing
+        // What the lines before it in the same shell give it (Scan.given).
+        readonly given?: Given
         // The caller's own ask, made after every refusal (the guest guards above and the ownership check) and before
         // the shell's asks, so a refused line asks nothing: the terminal's ask to run outside the shell sandbox.
         readonly first?: Omit<PermissionV1.Request, "id" | "sessionID" | "tool">
@@ -3888,15 +4035,21 @@ export const ShellPermission = Effect.gen(function* () {
           yield* checkComputer
           const held = ctx.heldRules ? yield* ctx.heldRules("read") : []
           const place = { ...instance, files: held.flatMap((rule) => (rule.pattern === "*" ? [] : [rule.pattern])) }
-          const scan = yield* lines.read(tree.rootNode, input.cwd, ps, input.shell, place, input.changed)
+          const scan = yield* lines.read(tree.rootNode, input.cwd, ps, input.shell, place, input.changed, input.given)
           if (!containsPath(input.cwd, instance)) scan.dirs.add(input.cwd)
           if (input.standing) {
             const { standing } = input
             const reads = yield* Effect.forEach(standing.folders, (folder) =>
               folder === input.cwd
                 ? Effect.succeed(scan)
-                : lines.read(tree.rootNode, folder, ps, input.shell, instance, input.changed),
+                : lines.read(tree.rootNode, folder, ps, input.shell, instance, input.changed, input.given),
             )
+            scan.given = {
+              ...scan.given,
+              links: [
+                ...new Map(reads.flatMap((read) => read.given.links).map((link) => [link.join("\0"), link])).values(),
+              ],
+            }
             const opened = reads.flatMap((read) =>
               read === scan
                 ? []

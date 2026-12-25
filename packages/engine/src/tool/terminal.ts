@@ -26,7 +26,7 @@ import { Plugin } from "@/plugin"
 import { TaskNotify } from "@/task/notify"
 import { TaskPlace } from "@/task/place"
 import type { TaskPromptOps } from "./task"
-import { MOST_STANDING, ShellPermission, type Standing } from "./shell"
+import { type Given, MOST_STANDING, ShellPermission, type Standing } from "./shell"
 import { Sandbox } from "./shell/sandbox"
 import { Tool } from "./tool"
 import DESCRIPTION from "./terminal.txt"
@@ -269,6 +269,8 @@ const above = new Map<PtyID, ReadonlyMap<number, Pick<Standing, "folders" | "los
 const visited = new Map<PtyID, Set<string>>()
 // The names of functions that lines typed there define: what they do, a line that calls one does not say.
 const functions = new Map<PtyID, Set<string>>()
+// What the lines typed there give the ones after them.
+const gives = new Map<PtyID, Given>()
 const DEFINES = /(?:\b(?:function|filter)\s+(?:global:)?([\w:.+-]+))|([\w:.+-]+)\s*\(\s*\)/gi
 // `cd -`, `popd`, `pushd` alone, `cd +1` and the like, and a word that starts at such a folder (`~-/a.txt`, `~2`).
 const BACK = new RegExp(
@@ -299,6 +301,7 @@ const forget = (id: PtyID) => {
   above.delete(id)
   visited.delete(id)
   functions.delete(id)
+  gives.delete(id)
   outside.delete(id)
   locks.delete(id)
 }
@@ -674,6 +677,7 @@ export const TerminalTool = Tool.define<
                 changed: changed.has(info.id) || !own(info, ctx) || (yield* pty.typed(info.id)),
                 unread: !line.exact || recalled || reader === "foreign" || (manual && line.quoted === true),
                 standing: from,
+                given: gives.get(info.id),
                 // A word of an unknown line that tab completion may have finished as a cloud CLI's name (`verc` and
                 // tab).
                 recalled:
@@ -684,6 +688,7 @@ export const TerminalTool = Tool.define<
                       .some((word) => word !== "" && CLOUD_CLIS.some((cli) => cli.startsWith(word.toLowerCase())))),
               })
               if (scan.lasting || !line.exact || recalled) changed.add(info.id)
+              gives.set(info.id, scan.given)
               if (stands && scan.leaves) {
                 const { folders, lost } = stands.behind ?? { folders: [], lost: false }
                 const all = [...new Set([...scan.leaves.folders, ...folders])]
