@@ -3808,24 +3808,28 @@ const layer = Layer.effect(
           (yield* SessionCompaction.helps({ messages: msgs, reply: grown, model }))
         ) {
           // The model that goes on writes the summary where it has the room to read the conversation. Where it has not,
-          // the one that wrote the last reply does, unless its own summary of this has failed, or it may no longer be
-          // used: a message on it would then fail before the person's.
+          // the one that wrote the last reply does, unless the newest summary that failed was its own, so that the two take
+          // turns, or it may no longer be used: a message on it would then fail before the person's.
           const by = yield* Effect.gen(function* () {
             const writer = msgs.find((message) => message.info.id === grown.parentID)?.info
             if (writer?.role !== "user") return lastUser
             if (yield* SessionCompaction.summarises({ messages: msgs, model })) return lastUser
             const old = yield* provider.getModel(writer.model.providerID, writer.model.modelID).pipe(Effect.option)
             if (Option.isNone(old)) return lastUser
-            const failed = (yield* sessions.messages({ sessionID }).pipe(Effect.orDie)).some(
+            // One that the person stopped says nothing about the model.
+            const failed = (yield* sessions.messages({ sessionID }).pipe(Effect.orDie)).findLast(
               (message) =>
                 message.info.role === "assistant" &&
                 message.info.summary &&
                 message.info.error &&
-                message.info.id > grown.id &&
-                message.info.providerID === old.value.providerID &&
-                message.info.modelID === old.value.id,
-            )
-            return failed ? lastUser : writer
+                !SessionV1.AbortedError.isInstance(message.info.error) &&
+                message.info.id > grown.id,
+            )?.info
+            return failed?.role === "assistant" &&
+              failed.providerID === old.value.providerID &&
+              failed.modelID === old.value.id
+              ? lastUser
+              : writer
           })
           yield* compaction.create({
             sessionID,
