@@ -9,6 +9,7 @@ import { LocationMutation } from "../location-mutation"
 import { Ripgrep } from "../ripgrep"
 import { RelativePath } from "../schema"
 import { PermissionV2 } from "../permission"
+import { ExternalDirectory } from "./external-directory"
 import { ToolRegistry } from "./registry"
 import { Tool } from "./tool"
 import { Tools } from "./tools"
@@ -86,26 +87,34 @@ const layer = Layer.effectDiscard(
                 agent: context.agent,
                 source,
               })
-              return yield* ripgrep
-                .glob({
-                  cwd: target.canonical,
-                  pattern: input.pattern,
-                  limit: input.limit ?? Number.MAX_SAFE_INTEGER,
-                  // Hidden folders such as .github are searched, as grep searches them; .git is always left out.
-                  hidden: true,
-                })
-                .pipe(
-                  Effect.map((result) =>
-                    result.map((entry) =>
-                      FileSystem.Entry.make({
-                        ...entry,
-                        path: RelativePath.make(
-                          path.relative(location.directory, path.resolve(target.canonical, entry.path)),
-                        ),
-                      }),
-                    ),
+              const limit = input.limit ?? Number.MAX_SAFE_INTEGER
+              // Hidden folders such as .github are searched, as grep searches them; .git is always left out.
+              const search = (limit: number) =>
+                ripgrep.glob({ cwd: target.canonical, pattern: input.pattern, limit, hidden: true })
+              const allowed = (entries: readonly FileSystem.Entry[]) =>
+                target.externalDirectory
+                  ? ExternalDirectory.withoutDenied(
+                      permission,
+                      { sessionID: context.sessionID, agent: context.agent, source },
+                      [target.canonical, path.resolve(location.directory, input.path ?? ".")],
+                      entries,
+                    )
+                  : Effect.succeed(entries)
+              const first = yield* search(limit)
+              const shown = yield* allowed(first)
+              // What a rule denies takes no place from the files behind the limit.
+              const all =
+                shown.length < first.length && first.length >= limit
+                  ? yield* allowed(yield* search(Number.MAX_SAFE_INTEGER))
+                  : shown
+              return all.slice(0, limit).map((entry) =>
+                FileSystem.Entry.make({
+                  ...entry,
+                  path: RelativePath.make(
+                    path.relative(location.directory, path.resolve(target.canonical, entry.path)),
                   ),
-                )
+                }),
+              )
             }).pipe(Effect.mapError(Tool.failure(`Unable to find files matching ${input.pattern}`))),
         }),
       })

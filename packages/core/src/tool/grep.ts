@@ -12,6 +12,7 @@ import { PermissionV2 } from "../permission"
 import { WebFence } from "../research/fence"
 import { Ripgrep } from "../ripgrep"
 import { RelativePath } from "../schema"
+import { ExternalDirectory } from "./external-directory"
 import { ToolRegistry } from "./registry"
 import { Tool } from "./tool"
 import { Tools } from "./tools"
@@ -127,15 +128,27 @@ const layer = Layer.effectDiscard(
                   message: `Search path is not a file or directory: ${input.path ?? "."}`,
                 })
               const cwd = info.type === "Directory" ? target.canonical : path.dirname(target.canonical)
-              const candidates =
-                info.type === "File"
-                  ? [{ file: `./${path.basename(target.canonical)}`, resource: target.resource }]
-                  : (yield* ripgrep.find({
+              const found =
+                info.type === "Directory"
+                  ? yield* ripgrep.find({
                       cwd,
                       pattern: input.include ?? "*",
                       hidden: true,
                       limit: Number.MAX_SAFE_INTEGER,
-                    })).map((entry) => ({
+                    })
+                  : []
+              const listed = target.externalDirectory
+                ? yield* ExternalDirectory.withoutDenied(
+                    permission,
+                    { sessionID: context.sessionID, agent: context.agent, source },
+                    [cwd, path.resolve(location.directory, input.path ?? ".")],
+                    found,
+                  )
+                : found
+              const candidates =
+                info.type === "File"
+                  ? [{ file: `./${path.basename(target.canonical)}`, resource: target.resource }]
+                  : listed.map((entry) => ({
                       file: `./${entry.path}`,
                       resource: (target.externalDirectory
                         ? path.resolve(cwd, entry.path)
