@@ -1,0 +1,68 @@
+name: trace page kill
+on:
+  push:
+    branches: [trace-page-kill]
+permissions:
+  contents: read
+jobs:
+  trace:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/.playwright-browsers
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "24.15"
+      - uses: ./.github/actions/setup-bun
+      - name: Browser
+        working-directory: packages/app
+        run: |
+          bunx playwright install-deps chromium
+          bunx playwright install chromium
+      - name: How a page ends here
+        working-directory: packages/app
+        run: |
+          cat /proc/sys/kernel/core_pattern; ulimit -c
+          cat > "$RUNNER_TEMP/kill.mjs" <<'NODE'
+          import { createRequire } from "node:module"
+          import http from "node:http"
+          const { chromium } = createRequire(process.cwd() + "/package.json")("@playwright/test")
+          const server = http.createServer((q, r) => { r.setHeader("content-type", "text/html"); r.end("<body>hello") }).listen(0)
+          await new Promise((r) => server.once("listening", r))
+          const url = `http://127.0.0.1:${server.address().port}/`
+          const browser = await chromium.launch()
+          console.log(browser.version())
+          for (const how of ["Page.crash", "chrome://kill", "chrome://crash"]) {
+            const context = await browser.newContext()
+            const page = await context.newPage()
+            await page.goto(url)
+            await page.evaluate(() => {
+              localStorage.clear()
+              for (const name of ["beforeunload", "pagehide", "unload", "visibilitychange", "freeze"])
+                addEventListener(name, () => localStorage.setItem("heard:" + name, "1"), true)
+              localStorage.setItem("kept", "yes")
+            })
+            await page.waitForTimeout(300)
+            const at = Date.now()
+            const crashed = page.waitForEvent("crash", { timeout: 10000 }).then(() => "crash after " + (Date.now() - at), (e) => "none: " + e.message.split("\n")[0])
+            if (how === "Page.crash") void (await context.newCDPSession(page)).send(how).catch(() => undefined)
+            else void page.goto(how).catch(() => undefined)
+            console.log(how, await crashed)
+            const next = await context.newPage()
+            await next.goto(url)
+            console.log("  stored", JSON.stringify(await next.evaluate(() => ({ ...localStorage }))))
+            await context.close()
+          }
+          await browser.close(); server.close()
+          NODE
+          node "$RUNNER_TEMP/kill.mjs" || true
+      - name: The test
+        run: bun --cwd packages/app test:e2e e2e/signature/first-message.spec.ts -g "page is killed"
+        env:
+          CI: true
+          PLAYWRIGHT_WORKERS: "1"
