@@ -57,6 +57,8 @@ const settings = (baseURL: string) => ({
     // Their keys are in the environment, beside a name that says where they are and the keys of OpenAI and Anthropic.
     "azure-cognitive-services": { options: { baseURL } },
     databricks: { options: { baseURL } },
+    // Nothing has a key for it.
+    minimax: { options: { baseURL } },
     neon: {
       npm: "@ai-sdk/openai-compatible",
       env: ["NEON_AI_GATEWAY_BASE_URL", "NEON_AI_GATEWAY_TOKEN"],
@@ -443,6 +445,11 @@ const cases: Record<string, Case> = {
     model: "neon/gpt-5-2",
     signed: "Bearer own",
     sent: { max_output_tokens: 32_000, store: false, reasoning: { effort: "medium", summary: "auto" }, ...encrypted },
+  },
+  "a provider with Anthropic's package and no key": {
+    model: "minimax/MiniMax-M2",
+    signed: "",
+    sent: { max_tokens: 32_000, temperature: 1, top_p: 0.95, top_k: 20 },
   },
   "a compatible model of an Anthropic provider": { model: "mixed/plain", sent: { max_tokens: 32_000 } },
   "an effort and a length as a compatible server spells them": {
