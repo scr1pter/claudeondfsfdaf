@@ -349,6 +349,46 @@ const LINES: Record<"bash" | "sh" | "zsh" | "pwsh" | "cmd", Record<string, Expec
     "$f = '.env'; Get-Content $f": { commands: ["Get-Content $f", "$f = '.env'"], reads: [".env"] },
     "foreach ($f in 'a', '.env') { Get-Content $f }": { commands: ["Get-Content $f"], reads: [".env"] },
     "if ($f -eq '.env') { Get-Date }": { commands: ["Get-Date"] },
+    // Each name of a list is a file of its own.
+    "Get-Content 'notes.txt','.env'": { commands: ["Get-Content 'notes.txt','.env'"], reads: [".env"] },
+    'cat ".env", "notes.txt" -TotalCount 5': {
+      commands: ['cat ".env", "notes.txt" -TotalCount 5'],
+      reads: [".env"],
+    },
+    "Get-Content 'notes.txt' , '.env'": { commands: ["Get-Content 'notes.txt' , '.env'"], reads: [".env"] },
+    "Select-String -Path 'notes.txt','src/api/.env' -Pattern KEY": {
+      commands: ["Select-String -Path 'notes.txt','src/api/.env' -Pattern KEY"],
+      reads: ["src/api/.env"],
+    },
+    "Remove-Item 'notes.txt','{out}/private/a.txt'": {
+      commands: ["Remove-Item 'notes.txt','{out}/private/a.txt'"],
+      directories: ["{out}/private"],
+    },
+    "Remove-Item -Path:'notes.txt', '{out}/private/a.txt' -Force": {
+      commands: ["Remove-Item -Path:'notes.txt', '{out}/private/a.txt' -Force"],
+      directories: ["{out}/private"],
+    },
+    "Remove-Item notes.txt ,{out}/private/a.txt": {
+      commands: ["Remove-Item notes.txt ,{out}/private/a.txt"],
+      directories: ["{out}/private"],
+    },
+    "Remove-Item ('notes.txt', $x, '{out}/private/a.txt')": {
+      commands: ["Remove-Item ('notes.txt', $x, '{out}/private/a.txt')"],
+      directories: ["{out}/private"],
+    },
+    "Get-Content @('notes.txt', (Get-Date), '{out}/private/a.txt')": {
+      commands: ["Get-Content @('notes.txt', (Get-Date), '{out}/private/a.txt')", "Get-Date"],
+      directories: ["{out}/private"],
+    },
+    "Copy-Item 'notes.txt','src/a.ts' src/api": {
+      commands: ["Copy-Item 'notes.txt','src/a.ts' src/api"],
+      writes: ["src/api/notes.txt", "src/api/a.ts"],
+    },
+    "Move-Item -Destination src/api -Path ('notes.txt', 'src/a.ts')": {
+      commands: ["Move-Item -Destination src/api -Path ('notes.txt', 'src/a.ts')"],
+      writes: ["src/api/notes.txt", "src/api/a.ts"],
+    },
+    "sudo rm 'a.txt','b.txt'": { commands: ["sudo rm 'a.txt','b.txt'", "rm 'a.txt','b.txt'"] },
     // Text for another shell, or for this one, is a line of its own.
     "bash -c \"cat '.env'\"": { commands: ["bash -c \"cat '.env'\"", "cat '.env'"], reads: [".env"] },
     'cmd /c "type .env & del notes.txt"': {
@@ -829,6 +869,31 @@ describe("the scan core's bash tool gets", () => {
           git: false,
         }),
       ).toMatchObject({ reads: [] })
+    }),
+  )
+
+  it.live("holds a rule of the person's own for each file of a list in PowerShell", () =>
+    Effect.gen(function* () {
+      const folder = yield* tmpdirScoped()
+      yield* Effect.promise(() =>
+        Promise.all(["a.txt", "private/plan.txt"].map((file) => Bun.write(path.join(folder, file), "Nothing.\n"))),
+      )
+      const scan = yield* CommandScan.Service
+      const shell = yield* standIn("pwsh")
+      const held = ["private/*"]
+      const read = (command: string) =>
+        scan.read({ command, cwd: folder, shell, directory: folder, worktree: folder, git: false, files: held })
+      for (const names of [
+        "'a.txt','private/plan.txt'",
+        "'private/plan.txt', 'a.txt'",
+        '"a.txt" , "private/plan.txt"',
+        "('a.txt', 'private/plan.txt')",
+        "@('private/plan.txt', $more)",
+      ])
+        expect((yield* read(`Get-Content ${names}`)).reads.map(slashed)).toEqual(["private/plan.txt"])
+      expect((yield* read("Get-Content 'a.txt','b.txt'")).reads).toEqual([])
+      // One the scan cannot place is asked for as written, beside the ones it can.
+      expect((yield* read("Copy-Item 'a.txt',$more private")).writes.map(slashed)).toContain("private/a.txt")
     }),
   )
 

@@ -299,7 +299,8 @@ function isWord(node: Node) {
   return ARGUMENTS.has(node.type) || node.type === "variable_assignment" || node.type.endsWith("_redirect")
 }
 
-function parts(node: Node): Part[] {
+// `whole`: an argument of PowerShell that is a list stays as it is written.
+function parts(node: Node, whole = false): Part[] {
   const out: Part[] = []
   for (let i = 0; i < node.childCount; i++) {
     const child = node.child(i)
@@ -308,7 +309,7 @@ function parts(node: Node): Part[] {
       for (let j = 0; j < child.childCount; j++) {
         const item = child.child(j)
         if (!item || item.type === "command_argument_sep" || item.type === "redirection") continue
-        out.push({ type: item.type, text: item.text })
+        out.push(...(whole ? [{ type: item.type, text: item.text }] : listed(item)))
       }
       continue
     }
@@ -327,6 +328,40 @@ function parts(node: Node): Part[] {
         : [],
     ),
   ]
+}
+
+// What only holds a list or one word of PowerShell.
+const HOLDS = new Set([
+  "array_expression",
+  "parenthesized_expression",
+  "sub_expression",
+  "statement_list",
+  "pipeline",
+  "pipeline_chain",
+  "logical_expression",
+  "bitwise_expression",
+  "comparison_expression",
+  "additive_expression",
+  "multiplicative_expression",
+  "format_expression",
+  "range_expression",
+  "array_literal_expression",
+  "unary_expression",
+])
+// The words of an argument of PowerShell: each of a list is one of its own (`gc 'a', '.env'`, `gc ('a', '.env')`). The
+// grammar leaves the comma on one that has no quotes or a blank before it. Brackets that hold more than plain words stay
+// as they are written, beside those words.
+function listed(item: Node): Part[] {
+  const inner = item.namedChildren.filter((child): child is Node => child !== null)
+  const whole = { type: item.type, text: item.text.replace(/^,\s*/, "") }
+  if (item.type === "array_literal_expression") return inner.flatMap(listed)
+  const holds =
+    (HOLDS.has(item.type) && (inner.length === 1 || item.type === "statement_list")) ||
+    (item.type === "expression_with_unary_operator" && item.text.startsWith(","))
+  if (!holds) return [whole]
+  const words = inner.flatMap(listed)
+  const plain = words.filter((word) => ["string_literal", "variable", "integer_literal"].includes(word.type))
+  return plain.length === words.length && plain.length > 0 ? plain : [whole, ...plain]
 }
 
 // What of a bash word stands outside its quotes. What runs in it is read as a command of its own.
@@ -1916,7 +1951,7 @@ function psParameter(text: string, names: readonly string[]) {
 type PsArgument = { type: string; text: string; colon: boolean }
 
 // A PowerShell command's arguments as written, each parameter marked when a colon joins it to its value
-// (`-Destination:x`, `-Recurse:$false`), which parts() drops.
+// (`-Destination:x`, `-Recurse:$false`), which parts() drops, and all but the first of a list with its comma.
 function psArguments(node: Node) {
   const out: PsArgument[] = []
   for (const child of node.children) {
@@ -1928,7 +1963,14 @@ function psArguments(node: Node) {
         if (item.text === ":" && last?.type === "command_parameter") last.colon = true
         continue
       }
-      out.push({ type: item.type, text: item.text, colon: false })
+      const list = item.text.startsWith(",")
+      out.push(
+        ...listed(item).map((word, index) => ({
+          type: word.type,
+          text: list || index > 0 ? `,${word.text}` : word.text,
+          colon: false,
+        })),
+      )
     }
   }
   return out
@@ -2968,7 +3010,7 @@ const scanner = Effect.gen(function* () {
       })
       const tokens = words.map((item) => item.text)
       const joined = tokens[0] === undefined ? undefined : glued(tokens[0], shellKind)
-      const command = joined
+      const command: Part[] = joined
         ? [joined.name, joined.rest].map((text): Part => ({ type: "word", text })).concat(words.slice(1))
         : words
       // PowerShell runs `Microsoft.PowerShell.Management\Get-Content` and its alias `gc` as Get-Content, cmd runs
@@ -2978,6 +3020,8 @@ const scanner = Effect.gen(function* () {
         node,
         command,
         tokens,
+        // A list of PowerShell stands here as it is written: what an "always" and the rules about a command go by.
+        written: ps ? parts(node, true).map((item) => item.text) : tokens,
         joined: joined !== undefined,
         cmd:
           joined?.name ??
@@ -2997,12 +3041,14 @@ const scanner = Effect.gen(function* () {
       const rest = item.tokens.slice(1).join(" ")
       if (!rest.includes("'")) return [item]
       const words = unixWords(rest)
+      const tokens = [...item.tokens.slice(0, 1), ...words]
       return [
         item,
         {
           ...item,
           command: [...item.command.slice(0, 1), ...words.map((text): Part => ({ type: "word", text }))],
-          tokens: [...item.tokens.slice(0, 1), ...words],
+          tokens,
+          written: tokens,
         },
       ]
     })
@@ -3551,7 +3597,8 @@ const scanner = Effect.gen(function* () {
       // cmd runs a file of such a name in the current folder before the program, and only `echo` is its own command.
       if (shellKind === "cmd" && name && name !== "echo") return false
       if (!name || BashArity.NAMES_NO_FILE.has(name)) return true
-      const words = item.command.slice(1).map((arg) => shellWord(arg.text, cwd, ps, shell))
+      const args = ps ? item.written.slice(1) : item.command.slice(1).map((arg) => arg.text)
+      const words = args.map((arg) => shellWord(arg, cwd, ps, shell))
       const flags = words.filter((word) => word.startsWith("-"))
       const others = words.filter((word) => !word.startsWith("-"))
       const known = (flag: string) => {
@@ -3698,7 +3745,7 @@ const scanner = Effect.gen(function* () {
         }
       }
 
-      const started = CloudCli.started(tokens, shellKind === "bash")
+      const started = CloudCli.started(item.written, shellKind === "bash")
       // A file named as such a word would run in its place, so that one is asked for as a command too.
       if (tokens.length && (item.joined || !cmd || !CWD.has(cmd))) {
         scan.patterns.add(shown(source(item.node)))
@@ -3706,7 +3753,7 @@ const scanner = Effect.gen(function* () {
         const start = item.node.childForFieldName("name")?.startIndex ?? item.node.startIndex
         const set = root.text.slice(item.node.startIndex - root.startIndex, start - root.startIndex)
         if (shellKind === "bash" && /^\w+\+?=/.test(set)) scan.patterns.add(source(item.node).replace(set, () => ""))
-        const always = input.joined ? undefined : BashArity.always(tokens, ps)
+        const always = input.joined ? undefined : BashArity.always(item.written, ps)
         if (always) scan.always.add(always)
         else asWritten(scan, shown(source(item.node)))
         // `timeout 60 git push` runs `git push`.
@@ -4061,7 +4108,7 @@ const scanner = Effect.gen(function* () {
     }
     scan.sent = (node) => ran[list.findIndex((item) => item.node.id === node.id)] ?? []
     const open = (item: (typeof list)[number]) => item.cmd === "coproc" || input.fed(item.node)
-    if (!list.some((item) => open(item) && !BashArity.always(item.tokens, ps))) return scan
+    if (!list.some((item) => open(item) && !BashArity.always(item.written, ps))) return scan
     scan.always.clear()
     return { ...scan, fed: true }
   })
