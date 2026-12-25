@@ -661,6 +661,21 @@ test("flag on: a cancelled Morning job is cancelled in the list, and the line fo
   await expect(line).toHaveCount(0)
 })
 
+test("flag on: Resume on the card of a paused Hands run reaches the computer, once", async ({ page }) => {
+  const pane = await open(page, { hands: "paused" })
+  const hands = pane.locator('[data-computer-card="holder"]')
+  await hands.getByRole("button", { name: "Resume", exact: true }).click()
+  expect((await calls(page)).filter((call) => call.method === "command")).toEqual([
+    { method: "command", command: "resume" },
+  ])
+  await expect(hands).toBeVisible()
+  // As the desktop sends it once it goes on.
+  const rest = { queue: [], escStops: false, stopChord: "Esc", lease: 1, reduceMotion: false }
+  await pushState(page, { ...rest, ...computerScript("working")!.state } as Computer.ComputerState)
+  await expect(hands.getByRole("button", { name: "Take over" })).toBeVisible()
+  await expect(hands.getByRole("button", { name: "Resume", exact: true })).toHaveCount(0)
+})
+
 test("flag on: a subagent whose session is gone leaves the keyboard on what says so", async ({ page }) => {
   const pane = await open(page)
   await pane.getByRole("button", { name: "Swarm worker 3", exact: true }).focus()
