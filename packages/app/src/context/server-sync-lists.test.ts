@@ -43,7 +43,13 @@ const session = (id: string, directory: string, rest: Partial<Session["time"]> =
 
 function engine(sessions: Session[]) {
   const asked: URL[] = []
-  const state = { broken: [] as string[], gone: [] as string[], projects: [] as Project[] }
+  const state = {
+    broken: [] as string[],
+    gone: [] as string[],
+    projects: [] as Project[],
+    /** By path: what answers instead. */
+    answers: {} as Record<string, (() => Response | Promise<Response>) | undefined>,
+  }
   const listeners = new Set<(event: { name: string; details: Event }) => void>()
   const answer = (url: URL) => {
     const directory = url.searchParams.get("directory") ?? ""
@@ -70,7 +76,7 @@ function engine(sessions: Session[]) {
   const fetch = async (request: Request) => {
     const url = new URL(request.url)
     asked.push(url)
-    return answer(url)
+    return state.answers[url.pathname]?.() ?? answer(url)
   }
   const create = (options: object = {}) =>
     load.client!.createVectorClient({ baseUrl: "http://engine", fetch: fetch as typeof globalThis.fetch, ...options })
@@ -423,3 +429,97 @@ test("a first connection that comes late starts no folder that only has rows, an
   expect(asked("/repo")).toContain("/agent")
   expect(asked("/idle").sort()).toEqual(["/permission", "/question", "/session/status"])
 })
+
+async function until(check: () => boolean) {
+  const deadline = Date.now() + 2_000
+  while (!check() && Date.now() < deadline) await Bun.sleep(5)
+  expect(check()).toBe(true)
+}
+
+/** What a queued message waits for (features/followup/followup-queue.tsx). */
+const NEEDS = ["agent", "config", "permission", "question", "status"] as const
+const known = (sync: Sync) => {
+  const folder = sync.child("/repo", { bootstrap: false })[0]
+  return NEEDS.filter((need) => folder.known?.[need])
+}
+
+const anew = [
+  ["the connection came back", (from: ReturnType<typeof engine>) => from.connected()],
+  [
+    "the engine was reloaded",
+    (from: ReturnType<typeof engine>) => from.emit("global", { type: "global.disposed", properties: {} }),
+  ],
+  [
+    "the folder was reloaded",
+    (from: ReturnType<typeof engine>) =>
+      from.emit("/repo", { type: "server.instance.disposed", properties: { directory: "/repo" } }),
+  ],
+] as const
+
+test.each(anew)("what was known of a folder has to be read anew once %s", async (_, happens) => {
+  const from = engine([session("ses_a", "/repo")])
+  const sync = await mount(from)
+  hold(sync, ["/repo"])
+  sync.child("/repo")
+  await until(() => known(sync).length === NEEDS.length)
+
+  from.state.answers["/question"] = () => Response.json({ name: "UnknownError" }, { status: 400 })
+  happens(from)
+  expect(known(sync)).toEqual([])
+  await until(() => known(sync).length === NEEDS.length - 1)
+  await Bun.sleep(30)
+  expect(known(sync)).toEqual(["agent", "config", "permission", "status"])
+
+  from.state.answers["/question"] = undefined
+  await sync.project.readAgain("/repo", NEEDS)
+  expect(known(sync)).toEqual([...NEEDS])
+})
+
+test.each(anew)(
+  "an answer asked for before counts for nothing once %s, and no notice tells of it",
+  async (_, happens) => {
+    const from = engine([session("ses_a", "/repo")])
+    const paths = { question: "/question", permission: "/permission", status: "/session/status", config: "/config" }
+    const early = Promise.withResolvers<void>()
+    const late = Promise.withResolvers<void>()
+    const asked = { early: 0 }
+    Object.values(paths).forEach((path) => {
+      from.state.answers[path] = async () => {
+        asked.early++
+        await early.promise
+        if (path === "/session/status")
+          return Response.json({ ses_a: { type: "retry", attempt: 1, message: "", next: 1 } })
+        return Response.json(path === "/config" ? {} : [])
+      }
+    })
+    const sync = await mount(from)
+    hold(sync, ["/repo"])
+    sync.child("/repo")
+    await until(() => asked.early >= 4)
+
+    Object.values(paths).forEach((path) => {
+      from.state.answers[path] = async () => {
+        await late.promise
+        if (path === "/session/status") return Response.json({ ses_a: { type: "busy" } })
+        if (path !== "/question") return Response.json(path === "/config" ? {} : [])
+        return Response.json([{ id: "que_1", sessionID: "ses_a", questions: [] }])
+      }
+    })
+    happens(from)
+    await Bun.sleep(60)
+    early.resolve()
+    await Bun.sleep(60)
+    expect(known(sync)).toEqual(["agent"])
+    expect(sync.session.data.session_status.ses_a).toBeUndefined()
+    // Nothing was read of these yet, so nothing says that it was.
+    const folder = sync.child("/repo", { bootstrap: false })[0]
+    expect([folder.config_read, folder.status_read].filter(Boolean)).toEqual([])
+
+    late.resolve()
+    await until(() => known(sync).length === NEEDS.length)
+    expect(sync.session.data.session_status.ses_a).toEqual({ type: "busy" })
+    expect(sync.session.data.question.ses_a?.map((item) => item.id)).toEqual(["que_1"])
+    expect(folder.status).toBe("complete")
+    expect(toasts).toEqual([])
+  },
+)

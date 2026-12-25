@@ -36,10 +36,15 @@ function running() {
   ]
 }
 
-async function busySession(page: Page, settings: Record<string, unknown> = {}, before?: () => Promise<unknown>) {
+async function busySession(
+  page: Page,
+  settings: Record<string, unknown> = {},
+  before?: () => Promise<unknown>,
+  sessions?: ReturnType<typeof session>[],
+) {
   const status: Status = { [rootID]: { type: "busy" } }
   const messages: Record<string, unknown[]> = { [rootID]: running() }
-  const app = await setup(page, { status: () => status, messages, settings })
+  const app = await setup(page, { status: () => status, messages, settings, sessions })
   await before?.()
   await app.open()
   // Stop shows while the turn runs and the composer is empty.
@@ -312,6 +317,46 @@ for (const [ending, error, reason] of [
     expect(reads.failed).toBe(1)
     expect(posts(app.capture.session, prompt)).toHaveLength(0)
   })
+
+test("a queue of a closed page waits for the questions that were asked while no events came", async ({ page }) => {
+  const helper = { ...session("ses_helper", "Reads the parser"), parentID: rootID }
+  const { app, reconnect } = await busySession(page, { followup: "queue" }, undefined, [helper])
+  await type(page, "Then summarise what changed")
+  await page.keyboard.press("Enter")
+  await expect(row(page)).toContainText("Then summarise what changed")
+  await leaveSession(page)
+  await app.send("server.connected", {}, "global")
+
+  // The first time it is asked for the open questions, the engine cannot say.
+  const asked = { count: 0 }
+  await page.route(
+    (url) => url.port === "4096" && url.pathname === "/question",
+    (route) => {
+      asked.count++
+      return route.fulfill({
+        status: asked.count === 1 ? 500 : 200,
+        json:
+          asked.count === 1
+            ? { name: "UnknownError" }
+            : [
+                {
+                  id: "que_1",
+                  sessionID: helper.id,
+                  questions: [{ question: "Which?", header: "Which", options: [] }],
+                },
+              ],
+        headers: { "access-control-allow-origin": "*" },
+      })
+    },
+  )
+  await reconnect({ status: { type: "idle" } })
+  await expect.poll(() => asked.count, { timeout: 15_000 }).toBeGreaterThan(1)
+  await page.waitForTimeout(1500)
+  expect(posts(app.capture.session, prompt)).toHaveLength(0)
+
+  await app.send("question.replied", { sessionID: helper.id, requestID: "que_1", answers: [] })
+  await expect.poll(() => posts(app.capture.session, prompt).length, { timeout: 15_000 }).toBe(1)
+})
 
 test("a queue of a closed page goes on when its run ended well while no events came", async ({ page }) => {
   const { app, reconnect } = await busySession(page, { followup: "queue" })

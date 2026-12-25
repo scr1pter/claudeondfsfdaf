@@ -311,11 +311,21 @@ function folderReads(
     (request) => {
       const giveUp = new AbortController()
       asking.set(input.store, (asking.get(input.store) ?? new Map()).set(need, giveUp))
-      // Given up for a newer request, which is no failure to show.
-      return request({ signal: giveUp.signal }).catch((error: unknown) => {
-        throw giveUp.signal.aborted ? new CancelledError({ silent: true }) : error
+      return new Promise((resolve, reject) => {
+        // Given up for a newer request, which is no failure to show. What this one still brings is old.
+        giveUp.signal.addEventListener("abort", () => reject(new CancelledError({ silent: true })), { once: true })
+        request({ signal: giveUp.signal }).then(resolve, reject)
       })
     }
+  // One that was given up has read nothing: the newer request says when that is done.
+  const done = (read: "config_read" | "status_read", request: Promise<unknown>) =>
+    request.then(
+      () => input.setStore(read, true),
+      (error: unknown) => {
+        if (!(error instanceof CancelledError)) input.setStore(read, true)
+        throw error
+      },
+    )
   // With the sessions above it: the conversation that started a helper is asked by it too.
   const resolveUp = (sessionID: string): Promise<unknown> =>
     input.session!.resolve(sessionID).then((info) => info.parentID && resolveUp(info.parentID).catch(() => undefined))
@@ -332,47 +342,53 @@ function folderReads(
         })
         .finally(() => input.setStore("agent_read", true)),
     config: () =>
-      retry(() =>
-        ask("config")((options) => input.sdk.config.get(undefined, options)).then((x) => {
-          input.setStore("config", reconcile(x.data!, { merge: false }))
-          answered("config")
-        }),
-      ).finally(() => input.setStore("config_read", true)),
+      done(
+        "config_read",
+        retry(() =>
+          ask("config")((options) => input.sdk.config.get(undefined, options)).then((x) => {
+            input.setStore("config", reconcile(x.data!, { merge: false }))
+            answered("config")
+          }),
+        ),
+      ),
     status: () =>
-      retry(() => {
-        const before = Object.fromEntries(
-          Object.entries(input.session?.data.session_status ?? {}).map(([id, status]) => [id, status.type]),
-        )
-        return ask("status")((options) => input.sdk.session.status(undefined, options)).then(async (x) => {
-          if (!input.session) {
-            input.setStore("session_status", x.data!)
+      done(
+        "status_read",
+        retry(() => {
+          const before = Object.fromEntries(
+            Object.entries(input.session?.data.session_status ?? {}).map(([id, status]) => [id, status.type]),
+          )
+          return ask("status")((options) => input.sdk.session.status(undefined, options)).then(async (x) => {
+            if (!input.session) {
+              input.setStore("session_status", x.data!)
+              answered("status")
+              return
+            }
+            const statuses = x.data ?? {}
+            input.session.set(
+              "session_status",
+              produce((draft) => {
+                for (const sessionID of Object.keys(draft)) {
+                  if (statuses[sessionID]) continue
+                  // A message sent since the question was asked: the answer does not know of it yet.
+                  if (before[sessionID] !== draft[sessionID]?.type) continue
+                  if (input.session?.get(sessionID)?.directory === input.directory) delete draft[sessionID]
+                }
+              }),
+            )
+            for (const [sessionID, status] of Object.entries(statuses)) {
+              input.session.set("session_status", sessionID, reconcile(status))
+            }
             answered("status")
-            return
-          }
-          const statuses = x.data ?? {}
-          input.session.set(
-            "session_status",
-            produce((draft) => {
-              for (const sessionID of Object.keys(draft)) {
-                if (statuses[sessionID]) continue
-                // A message sent since the question was asked: the answer does not know of it yet.
-                if (before[sessionID] !== draft[sessionID]?.type) continue
-                if (input.session?.get(sessionID)?.directory === input.directory) delete draft[sessionID]
-              }
-            }),
-          )
-          for (const [sessionID, status] of Object.entries(statuses)) {
-            input.session.set("session_status", sessionID, reconcile(status))
-          }
-          answered("status")
-          // Warm session info only after seeding statuses so a stalled session
-          // fetch cannot park busy indicators behind it, mirroring how live
-          // session.status events apply first and resolve info in the background.
-          await Promise.all(
-            Object.keys(statuses).map((sessionID) => input.session!.resolve(sessionID).catch(() => undefined)),
-          )
-        })
-      }).finally(() => input.setStore("status_read", true)),
+            // Warm session info only after seeding statuses so a stalled session
+            // fetch cannot park busy indicators behind it, mirroring how live
+            // session.status events apply first and resolve info in the background.
+            await Promise.all(
+              Object.keys(statuses).map((sessionID) => input.session!.resolve(sessionID).catch(() => undefined)),
+            )
+          })
+        }),
+      ),
     command: () =>
       fetchLatest(
         input.queryClient,
@@ -384,61 +400,76 @@ function folderReads(
       }),
     permission: () =>
       retry(() =>
-        ask("permission")((options) => input.sdk.permission.list(undefined, options)).then((x) => {
-          const ids = (x.data ?? []).map((perm) => perm?.sessionID).filter((id): id is string => !!id)
-          const grouped = groupBySession(
-            (x.data ?? []).filter((perm): perm is PermissionRequest => !!perm?.id && !!perm.sessionID),
-          )
-          const warm = input.session
-            ? Promise.all(ids.map(resolveUp)).then(() => undefined)
-            : warmSessions({ ids, store: input.store, setStore: input.setStore, sdk: input.sdk })
-          // Before the sessions are read: a stalled read must not hide what waits for an answer.
-          batch(() => {
-            const current = input.session?.data.permission ?? input.store.permission
-            for (const sessionID of Object.keys(current)) {
-              if (grouped[sessionID]) continue
-              if (input.session?.get(sessionID)?.directory !== input.directory) continue
-              const value = openRequests([], current[sessionID], input.heard)
-              if (input.session) input.session.set("permission", sessionID, value)
-              if (!input.session) input.setStore("permission", sessionID, value)
-            }
-            for (const [sessionID, permissions] of Object.entries(grouped)) {
-              const value = openRequests(permissions, current[sessionID], input.heard)
-              if (input.session) input.session.set("permission", sessionID, value)
-              if (!input.session) input.setStore("permission", sessionID, value)
-            }
-          })
-          return warm.then(() => answered("permission"))
-        }),
-      ),
+        ask("permission")((options) =>
+          input.sdk.permission.list(undefined, options).then((x) => {
+            if (options?.signal.aborted) return
+            const ids = (x.data ?? []).map((perm) => perm?.sessionID).filter((id): id is string => !!id)
+            const grouped = groupBySession(
+              (x.data ?? []).filter((perm): perm is PermissionRequest => !!perm?.id && !!perm.sessionID),
+            )
+            const warm = input.session
+              ? Promise.all(ids.map(resolveUp)).then(() => undefined)
+              : warmSessions({ ids, store: input.store, setStore: input.setStore, sdk: input.sdk })
+            // Before the sessions are read: a stalled read must not hide what waits for an answer.
+            batch(() => {
+              const current = input.session?.data.permission ?? input.store.permission
+              for (const sessionID of Object.keys(current)) {
+                if (grouped[sessionID]) continue
+                if (input.session?.get(sessionID)?.directory !== input.directory) continue
+                const value = openRequests([], current[sessionID], input.heard)
+                if (input.session) input.session.set("permission", sessionID, value)
+                if (!input.session) input.setStore("permission", sessionID, value)
+              }
+              for (const [sessionID, permissions] of Object.entries(grouped)) {
+                const value = openRequests(permissions, current[sessionID], input.heard)
+                if (input.session) input.session.set("permission", sessionID, value)
+                if (!input.session) input.setStore("permission", sessionID, value)
+              }
+            })
+            return warm
+          }),
+        ),
+      ).then(() => answered("permission")),
     question: () =>
       retry(() =>
-        ask("question")((options) => input.sdk.question.list(undefined, options)).then((x) => {
-          const ids = (x.data ?? []).map((question) => question?.sessionID).filter((id): id is string => !!id)
-          const grouped = groupBySession((x.data ?? []).filter((q): q is QuestionRequest => !!q?.id && !!q.sessionID))
-          const warm = input.session
-            ? Promise.all(ids.map(resolveUp)).then(() => undefined)
-            : warmSessions({ ids, store: input.store, setStore: input.setStore, sdk: input.sdk })
-          // Before the sessions are read: a stalled read must not hide what waits for an answer.
-          batch(() => {
-            const current = input.session?.data.question ?? input.store.question
-            for (const sessionID of Object.keys(current)) {
-              if (grouped[sessionID]) continue
-              if (input.session?.get(sessionID)?.directory !== input.directory) continue
-              const value = openRequests([], current[sessionID], input.heard)
-              if (input.session) input.session.set("question", sessionID, value)
-              if (!input.session) input.setStore("question", sessionID, value)
-            }
-            for (const [sessionID, questions] of Object.entries(grouped)) {
-              const value = openRequests(questions, current[sessionID], input.heard)
-              if (input.session) input.session.set("question", sessionID, value)
-              if (!input.session) input.setStore("question", sessionID, value)
-            }
-          })
-          return warm.then(() => answered("question"))
-        }),
-      ),
+        ask("question")((options) =>
+          input.sdk.question.list(undefined, options).then((x) => {
+            if (options?.signal.aborted) return
+            const ids = (x.data ?? []).map((question) => question?.sessionID).filter((id): id is string => !!id)
+            const grouped = groupBySession((x.data ?? []).filter((q): q is QuestionRequest => !!q?.id && !!q.sessionID))
+            const warm = input.session
+              ? Promise.all(ids.map(resolveUp)).then(() => undefined)
+              : warmSessions({ ids, store: input.store, setStore: input.setStore, sdk: input.sdk })
+            // Before the sessions are read: a stalled read must not hide what waits for an answer.
+            batch(() => {
+              const current = input.session?.data.question ?? input.store.question
+              for (const sessionID of Object.keys(current)) {
+                if (grouped[sessionID]) continue
+                if (input.session?.get(sessionID)?.directory !== input.directory) continue
+                const value = openRequests([], current[sessionID], input.heard)
+                if (input.session) input.session.set("question", sessionID, value)
+                if (!input.session) input.setStore("question", sessionID, value)
+              }
+              for (const [sessionID, questions] of Object.entries(grouped)) {
+                const value = openRequests(questions, current[sessionID], input.heard)
+                if (input.session) input.session.set("question", sessionID, value)
+                if (!input.session) input.setStore("question", sessionID, value)
+              }
+            })
+            return warm
+          }),
+        ),
+      ).then(() => answered("question")),
   }
+}
+
+/**
+ * The engine was reloaded, or the connection came back: what is known of a folder is old, and so is what is still being
+ * read. Its queued messages wait until it is read anew, which whoever calls this starts.
+ */
+export function forgetFolder(input: Pick<FolderReads, "store" | "setStore">) {
+  input.setStore("known", undefined)
+  asking.get(input.store)?.forEach((giveUp) => giveUp.abort())
 }
 
 /**
