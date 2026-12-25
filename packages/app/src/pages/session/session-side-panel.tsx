@@ -147,7 +147,7 @@ import { toaster } from "@kobalte/core/toast"
 import { PreviewPanel, setPreviewRequest } from "@/pages/session/preview-panel"
 import "@/pages/session/session-registrations"
 import { useSignature } from "@/signature/flag"
-import { ESCAPE_FIRST } from "@/signature/frame/covers"
+import { ESCAPE_FIRST, isCovered } from "@/signature/frame/covers"
 import { AFTER_CLOSE, handFocus } from "@/signature/frame/hand-focus"
 import { registerEditorFiles } from "@/signature/screens/palette/session-files"
 import { SignatureCodeEditor } from "@/signature/screens/session-tools/editor"
@@ -4813,11 +4813,10 @@ export function SessionSidePanel(props: {
 
   const handleKeydown = (event: KeyboardEvent) => {
     if (event.key !== "Escape" || !open() || event.defaultPrevented) return
-    const layers = document.querySelectorAll(ESCAPE_FIRST)
     // Signature: the code keeps its own Esc (a selection, carets, its lists), and Monaco leaves a hidden list in it.
     const inCode = (node: EventTarget | null) => node instanceof Element && node.closest(".monaco-editor") !== null
     if (signature() && inCode(event.target)) return
-    if ([...layers].some((layer) => !signature() || !inCode(layer))) return
+    if (signature() ? isCovered(inCode) : document.querySelector(ESCAPE_FIRST)) return
     // This capture listener runs before everything else's Esc. Leave it to the
     // surfaces that close on their own: the diff find bar (portalled to the body),
     // the Background tasks pane, Preview's picking and its list of page errors, and a

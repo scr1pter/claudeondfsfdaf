@@ -25,6 +25,13 @@ export interface Model {
   readonly reasoning: boolean
   /** The effort levels it can be set to, and the options each one stands for, as the settings write options. */
   readonly levels: Readonly<Record<string, Readonly<Record<string, unknown>>>>
+  /** What a request says where the person's settings say nothing; `options` as the settings write options. */
+  readonly defaults: {
+    readonly temperature?: number
+    readonly topP?: number
+    readonly topK?: number
+    readonly options: Readonly<Record<string, unknown>>
+  }
 }
 
 export interface Settings {
@@ -48,6 +55,9 @@ export interface Settings {
     readonly project: boolean
   }[]
   readonly trust: WorkspaceTrust.Snapshot
+  /** The files `trust` was taken of, and the workspace it was taken in. */
+  readonly trustInputs: readonly string[]
+  readonly trustInputWorkspace: string
   /** The settings of the repository are in use, under the person's approval. */
   readonly trusted: boolean
   /** Whether a saved key may be sent where these settings send it (Config.Interface.current). */

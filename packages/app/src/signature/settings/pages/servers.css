@@ -30,12 +30,13 @@ html[data-shell="signature"] [data-vxs-servers] .vxs-servers-search [data-slot="
   color: var(--vxs-text-3);
 }
 
-html[data-shell="signature"] [data-vxs-servers] .vxs-servers-search [data-slot="leading"] svg {
+html[data-shell="signature"] [data-vxs-servers] .vxs-servers-search [data-slot="leading"] svg * {
   stroke-width: 1.75;
 }
 
 html[data-shell="signature"] [data-vxs-servers] > [data-part="toolbar"] > [data-part="space"] {
-  flex: 1;
+  /* As much as the field, whose padding counts on top of its share. */
+  flex: 1 1 18px;
 }
 
 html[data-shell="signature"] [data-vxs-servers] > [data-part="empty"] {

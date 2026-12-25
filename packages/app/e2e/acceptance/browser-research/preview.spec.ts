@@ -1,3 +1,4 @@
+import { signature } from "../../utils/app"
 import { expect, newSession, openProject, restartEngine, sendPrompt, test, waitForReply } from "../helpers"
 import {
   installPreload,
@@ -103,7 +104,11 @@ test("Preview finds the dev server, opens typed addresses and steps back and for
     expect.arrayContaining([`http://localhost:${port}/`, `http://localhost:${port}/page2`]),
   )
 
-  await page.getByRole("button", { name: "Open in system browser" }).click()
+  if (await signature(page)) {
+    await page.locator("[data-vxs-browser]").getByRole("button", { name: "More", exact: true }).click()
+    await page.getByRole("menuitem", { name: "Open in your browser", exact: true }).click()
+  }
+  if (!(await signature(page))) await page.getByRole("button", { name: "Open in system browser" }).click()
   await expect.poll(() => preload.links()).toEqual([`http://localhost:${port}/page2`])
   await dev.close()
 })

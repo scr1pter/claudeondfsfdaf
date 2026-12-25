@@ -125,7 +125,7 @@ export function SearchModel() {
                     data-download=""
                     onClick={() => act({ action: "download", model: modelID(option) }, MODEL_DONE.download)}
                   >
-                    <VxsIcon name="download" size={12} stroke-width="1.75" />
+                    <VxsIcon name="download" size={12} stroke={1.75} />
                     {t("vxs.brain.search.download", { size: megabytes(option.bytes) })}
                   </Action>
                 </Show>
@@ -137,7 +137,7 @@ export function SearchModel() {
                         act({ action: "download", model: modelID(option), variant: "fp32" }, MODEL_DONE.fallback)
                       }
                     >
-                      <VxsIcon name="download" size={12} stroke-width="1.75" />
+                      <VxsIcon name="download" size={12} stroke={1.75} />
                       {t("vxs.brain.search.full", { size: megabytes(Number(size())) })}
                     </Action>
                   )}
