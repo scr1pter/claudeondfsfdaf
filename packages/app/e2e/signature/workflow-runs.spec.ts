@@ -603,7 +603,7 @@ test("the launcher names what an agent in a new workspace goes without", async (
   await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
   await page.keyboard.press("ControlOrMeta+Shift+W")
   await expect(page.getByRole("dialog", { name: "New isolated agent" })).toContainText(
-    "Agents in a new workspace can’t use your MCP servers yet: house. Plugins made for normal sessions don’t run in a new workspace, so what they check or refuse does not apply there.",
+    "Plugins made for normal sessions don’t run in a new workspace, so what they check or refuse does not apply there. Agents in a new workspace can’t use your MCP servers yet: house.",
   )
 })
 

@@ -1,6 +1,7 @@
 export * as PermissionV2 from "./permission"
 
 import { makeLocationNode } from "./effect/app-node"
+import { LocationPending } from "./effect/location-pending"
 import { Context, Deferred, Effect as EffectRuntime, Layer, Schema } from "effect"
 import { Permission } from "@vectordevai/schema/permission"
 import { PermissionPolicy } from "@vectordevai/schema/permission-policy"
@@ -102,6 +103,9 @@ export class CorrectedError extends Schema.TaggedErrorClass<CorrectedError>()("P
 
 export class DeniedError extends Schema.TaggedErrorClass<DeniedError>()("PermissionV2.DeniedError", {
   rules: Permission.Ruleset,
+  action: Schema.String.pipe(Schema.optional),
+  /** The first of the resources asked about that a rule refuses. */
+  resource: Schema.String.pipe(Schema.optional),
 }) {}
 
 /** Something a rule asks about, where nobody can be asked. The agent and the person both read the message. */
@@ -173,19 +177,10 @@ const layer = Layer.effect(
     const sessions = yield* SessionStore.Service
     const saved = yield* PermissionSaved.Service
     const { db } = yield* Database.Service
-    const pending = new Map<ID, Pending>()
-
-    yield* EffectRuntime.addFinalizer(() =>
-      EffectRuntime.forEach(pending.values(), (item) => Deferred.fail(item.deferred, new RejectedError()), {
-        discard: true,
-      }).pipe(
-        EffectRuntime.ensuring(
-          EffectRuntime.sync(() => {
-            pending.clear()
-          }),
-        ),
-      ),
+    const waiting = yield* LocationPending.open<ID, Pending>("permission", (item) =>
+      Deferred.fail(item.deferred, new RejectedError()),
     )
+    const pending = waiting.items
 
     const savedRules = EffectRuntime.fnUntraced(function* () {
       const items = yield* saved.list({ projectID: location.project.id })
@@ -226,6 +221,14 @@ const layer = Layer.effect(
       return rules.flat().filter((rule) => Wildcard.match(input.action, rule.action))
     }
 
+    function refusal(input: AssertInput, rules: Permission.Ruleset[]) {
+      return new DeniedError({
+        rules: relevant(input, rules),
+        action: input.action,
+        resource: input.resources.find((resource) => evaluate(input.action, resource, ...rules).effect === "deny"),
+      })
+    }
+
     const evaluateInput = EffectRuntime.fnUntraced(function* (input: AssertInput) {
       const rules = yield* configured(input.sessionID, input.agent)
       if (denied(input, rules)) return { effect: "deny" as const, rules }
@@ -260,6 +263,7 @@ const layer = Layer.effect(
           const item = { request, agent, deferred }
           if (pending.has(request.id)) return yield* EffectRuntime.die(`Duplicate pending permission ID: ${request.id}`)
           pending.set(request.id, item)
+          waiting.own.add(item)
           yield* events
             .publish(Event.Asked, request)
             .pipe(EffectRuntime.onError(() => EffectRuntime.sync(() => pending.delete(request.id))))
@@ -278,11 +282,7 @@ const layer = Layer.effect(
       EffectRuntime.uninterruptibleMask((restore) =>
         EffectRuntime.gen(function* () {
           const result = yield* evaluateInput(input)
-          if (result.effect === "deny") {
-            return yield* new DeniedError({
-              rules: relevant(input, result.rules),
-            })
-          }
+          if (result.effect === "deny") return yield* refusal(input, result.rules)
           if (result.effect === "allow") return
           if (unattended()) return yield* new UnansweredError()
           const item = yield* create(request(input), input.agent)
@@ -347,7 +347,7 @@ const layer = Layer.effect(
             EffectRuntime.catchTag("Session.NotFoundError", () => EffectRuntime.succeed([missingAgentPermissions])),
           )
           if (denied(existing.request, rules)) {
-            yield* Deferred.fail(existing.deferred, new DeniedError({ rules: relevant(existing.request, rules) }))
+            yield* Deferred.fail(existing.deferred, refusal(existing.request, rules))
             pending.delete(input.requestID)
             return
           }

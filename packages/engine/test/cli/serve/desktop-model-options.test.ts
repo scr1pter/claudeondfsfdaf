@@ -29,10 +29,14 @@ const settings = (baseURL: string) => ({
       reasoningEffort: "low",
       options: { textVerbosity: "low", extra: 2 },
     },
+    signed: { mode: "primary", headers: { "x-agent": "1" }, options: { headers: { "x-agent": "2" } } },
   },
   provider: {
     // One the catalog lists, with its models.
     anthropic: { options: { baseURL, apiKey: "k" } },
+    zai: { options: { baseURL, apiKey: "k" } },
+    "alibaba-cn": { options: { baseURL, apiKey: "k" } },
+    baseten: { options: { baseURL, apiKey: "k" } },
     compatible: {
       npm: "@ai-sdk/openai-compatible",
       options: { baseURL, apiKey: "k" },
@@ -59,6 +63,9 @@ const settings = (baseURL: string) => ({
         },
         plain: { limit },
         warm: { limit, temperature: true },
+        "gpt-5.1": { limit, reasoning: true },
+        "qwen3-coder": { limit, temperature: true },
+        "minimax-m2.5": { limit, temperature: true },
       },
     },
     gateway: {
@@ -86,6 +93,10 @@ const settings = (baseURL: string) => ({
         reasons: { limit, reasoning: true },
         warm: { limit, temperature: true, options: { sendReasoning: true, extra: 1 } },
         "claude-opus-4-8": { limit, reasoning: true },
+        "kimi-k2.5": { limit, reasoning: true, temperature: true },
+        "kimi-k2.6": { limit, reasoning: true, options: { thinking: { type: "disabled" } } },
+        "minimax-m2.5": { limit, temperature: true },
+        "minimax-m3": { limit, reasoning: true },
         "claude-opus-4-1": { limit: { context: 200_000, output: 32_000 }, reasoning: true },
       },
     },
@@ -96,6 +107,8 @@ const settings = (baseURL: string) => ({
         tuned: { limit, options: { reasoningEffort: "low", textVerbosity: "low", temperature: 0.2 } },
         reasons: { limit, reasoning: true },
         warm: { limit, temperature: true, options: { strictJsonSchema: true, extra: 1 } },
+        "gpt-5.1": { limit, reasoning: true },
+        "gpt-5.2": { limit, reasoning: true, options: { reasoningSummary: "detailed", textVerbosity: "high" } },
       },
     },
     signed: {
@@ -104,6 +117,12 @@ const settings = (baseURL: string) => ({
       models: { plain: { limit } },
     },
   },
+})
+
+// The name of a model can have slashes of its own.
+const parts = (model: string) => ({
+  providerID: model.split("/")[0],
+  id: model.slice(model.indexOf("/") + 1),
 })
 
 const encrypted = { include: ["reasoning.encrypted_content"] }
@@ -260,6 +279,84 @@ const cases: Record<string, Case> = {
       ...encrypted,
     },
   },
+  "headers of an agent, which no request has": {
+    model: "messages/warm",
+    agent: "signed",
+    sent: { max_tokens: 32_000 },
+  },
+  "the defaults of a GPT-5 model": {
+    model: "responses/gpt-5.1",
+    sent: {
+      max_output_tokens: 32_000,
+      store: false,
+      reasoning: { effort: "medium", summary: "auto" },
+      text: { verbosity: "low" },
+      ...encrypted,
+    },
+  },
+  "the defaults of a GPT-5 model below its settings and the chosen level": {
+    model: "responses/gpt-5.2",
+    variant: "high",
+    sent: {
+      max_output_tokens: 32_000,
+      store: false,
+      reasoning: { effort: "high", summary: "auto" },
+      text: { verbosity: "high" },
+      ...encrypted,
+    },
+  },
+  "the defaults of a GPT-5 model below an agent's options": {
+    model: "responses/gpt-5.2",
+    agent: "tuned",
+    sent: {
+      max_output_tokens: 32_000,
+      store: false,
+      reasoning: { effort: "low", summary: "detailed" },
+      text: { verbosity: "low" },
+      ...encrypted,
+    },
+  },
+  "the defaults of a GPT-5 model on a compatible server": {
+    model: "compatible/gpt-5.1",
+    sent: { max_tokens: 32_000, reasoning_effort: "medium", verbosity: "low" },
+  },
+  "the default temperature of a model": {
+    model: "compatible/qwen3-coder",
+    sent: { max_tokens: 32_000, temperature: 0.55, top_p: 1 },
+  },
+  "the default temperature of a model below an agent's": {
+    model: "compatible/minimax-m2.5",
+    agent: "tuned",
+    sent: { max_tokens: 32_000, temperature: 0.3, top_p: 0.8, reasoning_effort: "low", verbosity: "low", extra: 2 },
+  },
+  "the default sampling of a model with Anthropic's API": {
+    model: "messages/minimax-m2.5",
+    sent: { max_tokens: 32_000, temperature: 1, top_p: 0.95, top_k: 40 },
+  },
+  "thinking by default with Anthropic's API": {
+    model: "messages/kimi-k2.5",
+    sent: { max_tokens: 48_000, thinking: { type: "enabled", budget_tokens: 16_000 } },
+  },
+  "thinking by default that the settings turn off": {
+    model: "messages/kimi-k2.6",
+    sent: { max_tokens: 32_000 },
+  },
+  "adaptive thinking by default": {
+    model: "messages/minimax-m3",
+    sent: { max_tokens: 32_000, thinking: { type: "adaptive" } },
+  },
+  "thinking by default at zai": {
+    model: "zai/glm-4.7",
+    sent: { max_tokens: 32_000, temperature: 1, thinking: { type: "enabled", clear_thinking: false } },
+  },
+  "thinking by default at alibaba-cn": {
+    model: "alibaba-cn/kimi-k2.5",
+    sent: { max_tokens: 32_000, temperature: 1, top_p: 0.95, enable_thinking: true },
+  },
+  "thinking by default at baseten": {
+    model: "baseten/zai-org/GLM-4.7",
+    sent: { max_tokens: 32_000, temperature: 1, chat_template_args: { enable_thinking: true } },
+  },
   "a gateway with a query and a header of its own": {
     model: "gateway/plain",
     signed: "Token t",
@@ -292,6 +389,7 @@ const cases: Record<string, Case> = {
 const wire = (request: Recorded) => ({
   signed: request.headers.authorization ?? request.headers["x-api-key"],
   query: request.query,
+  marked: request.headers["x-agent"] ?? "",
   body: omit(request.body, [
     "messages",
     "input",
@@ -343,7 +441,7 @@ describe("a model's options and effort levels", () => {
 
         const results = yield* Effect.forEach(Object.entries(cases), ([name, item]) =>
           Effect.gen(function* () {
-            const [providerID, id] = item.model.split("/")
+            const { providerID, id } = parts(item.model)
             const chat = yield* recorded(
               Effect.gen(function* () {
                 const session = yield* post(`/session${at}`, { title: "one" })
@@ -373,10 +471,11 @@ describe("a model's options and effort levels", () => {
         expect(Object.fromEntries(results)).toEqual(
           Object.fromEntries(
             Object.entries(cases).map(([name, item]) => {
-              const [providerID, id] = item.model.split("/")
+              const { providerID, id } = parts(item.model)
               const sent = {
                 signed: item.signed ?? (["messages", "anthropic"].includes(providerID) ? "k" : "Bearer k"),
                 query: item.query ?? {},
+                marked: "",
                 body: { model: id, ...item.sent },
               }
               return [name, { chat: [sent], agent: [sent] }]

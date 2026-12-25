@@ -732,6 +732,8 @@ export const PartDelta = define({
     partID: PartID,
     field: Schema.String,
     delta: Schema.String,
+    // Where in the field `delta` stands, so a reader that got part of the text elsewhere neither doubles nor skips words.
+    at: Schema.optional(Schema.Finite),
   },
 })
 

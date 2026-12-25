@@ -28,6 +28,8 @@ export type PanelDefinition = {
   width?: number
   /** How much of a narrow window the chat keeps beside it when it opens (px, the board's). Default 360. */
   chat?: number
+  /** The narrowest the pane is of use in (px). With less room beside the chat it lies over it. Default 240. */
+  least?: number
   /** Asked for the pane's chip in the side panel and for its row in the Panels menu. */
   badge?(ctx: PanelContext, place: "chip" | "menu"): PanelBadge | undefined
   /** Runs once while the session's side panel is mounted, the pane open or not: keeps what `badge` reads. */

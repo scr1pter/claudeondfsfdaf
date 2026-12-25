@@ -16,6 +16,7 @@ import { FREE_MODEL_TRAINING_OWNER_ONLY } from "@vectordevai/core/free-model-cho
 import { LLMEvent } from "@vectordevai/llm"
 import { SessionProjector } from "@vectordevai/core/session/projector"
 import { eq } from "drizzle-orm"
+import { EventV2 } from "@vectordevai/core/event"
 import { EventV2Bridge } from "@/event-v2-bridge"
 import { afterAll, expect, test } from "bun:test"
 import { $ } from "bun"
@@ -46,6 +47,7 @@ import { Session } from "@/session/session"
 import { SessionMessageTable } from "@vectordevai/core/session/sql"
 import { LLM } from "../../src/session/llm"
 import { MessageV2 } from "../../src/session/message-v2"
+import { SessionLive } from "@/session/live"
 import { FSUtil } from "@vectordevai/core/fs-util"
 import { SessionCompaction } from "../../src/session/compaction"
 import { SessionSummary } from "../../src/session/summary"
@@ -72,7 +74,7 @@ import { Format } from "../../src/format"
 import { reloadInstance, TestInstance, tmpdirScoped, trustWorkspace } from "../fixture/fixture"
 import { awaitWithTimeout, pollWithTimeout, testEffect } from "../lib/effect"
 import { seen } from "../lib/file-state"
-import { reply, TestLLMServer, type Reply } from "../lib/llm-server"
+import { raw, reply, TestLLMServer, type Reply } from "../lib/llm-server"
 import { SpendGuard } from "@vectordevai/core/spend-guard"
 import { Brain } from "@vectordevai/core/brain/brain"
 import { BrainKnowledge } from "@vectordevai/core/brain/knowledge"
@@ -3156,6 +3158,57 @@ it.instance("a stop ends each message its run had not read yet, so none is left 
     })
     expect(next.parts).toContainEqual(expect.objectContaining({ type: "text", text: "answered" }))
     expect(JSON.stringify((yield* llm.hits).at(-1)?.body)).toContain("and then this")
+  }),
+)
+
+it.instance("a window that opens while an answer is written reads the words so far, and where the next ones go", () =>
+  Effect.gen(function* () {
+    const { llm } = yield* useServerConfig(providerCfg)
+    const prompt = yield* SessionPrompt.Service
+    const sessions = yield* Session.Service
+    const events = yield* EventV2Bridge.Service
+    const chat = yield* sessions.create({ title: "Pinned" })
+    const pieces: { at?: number; delta: string }[] = []
+    const off = yield* events.listen((event) => {
+      if (event.type === MessageV2.Event.PartDelta.type)
+        pieces.push(event.data as EventV2.Data<typeof MessageV2.Event.PartDelta>)
+      return Effect.void
+    })
+    yield* Effect.addFinalizer(() => off)
+    let go = () => {}
+    const words = (text: string) => ({ choices: [{ delta: { content: text } }] })
+    yield* llm.push(
+      raw({
+        head: [words("The answer"), words(" so far")],
+        wait: new Promise<void>((resolve) => (go = resolve)),
+        tail: [words(", and its end"), { choices: [{ delta: {}, finish_reason: "stop" }] }],
+      }),
+    )
+    const running = yield* prompt
+      .prompt({ sessionID: chat.id, agent: "build", model: ref, parts: [{ type: "text", text: "write" }] })
+      .pipe(Effect.forkChild)
+    const read = sessions.messages({ sessionID: chat.id }).pipe(
+      Effect.map((messages) =>
+        SessionLive.read(messages).flatMap((message) =>
+          message.info.role === "assistant"
+            ? message.parts.flatMap((part) => (part.type === "text" ? [part.text] : []))
+            : [],
+        ),
+      ),
+    )
+    yield* llm.wait(1)
+    yield* pollWithTimeout(
+      read.pipe(Effect.map((texts) => (texts.join("") === "The answer so far" ? true : undefined))),
+      "the words so far were never read",
+    )
+    // A window that has them puts the next ones behind them, and leaves out what it has.
+    go()
+    yield* Fiber.join(running)
+    expect(yield* read).toEqual(["The answer so far, and its end"])
+    expect(pieces.reduce((text, piece) => text.slice(0, piece.at) + piece.delta, "")).toBe(
+      "The answer so far, and its end",
+    )
+    expect(pieces.every((piece) => typeof piece.at === "number")).toBe(true)
   }),
 )
 
