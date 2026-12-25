@@ -161,6 +161,8 @@ export function modeSupported(
   body: Readonly<Record<string, unknown>> | undefined,
 ) {
   if (!body) return true
+  // Anthropic ended fast mode on Opus 4.8; a request that asks for it is refused.
+  if (body.speed === "fast" && /opus-4[.-]8/.test(modelID)) return false
   const tier = "service_tier" in body ? String(body.service_tier) : undefined
   if (npm === "@ai-sdk/amazon-bedrock") return tier === undefined || BEDROCK_SERVICE_TIERS.has(tier)
   if (!npm || !OPENAI_STYLE_PACKAGES.has(npm)) return true

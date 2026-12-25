@@ -1796,6 +1796,23 @@ test("catalog modes the bundled SDKs cannot send are not offered as models", () 
   ])
 })
 
+test("the fast mode Anthropic ended on Opus 4.8 is not offered", () => {
+  const fast = (id: string) => ({
+    id,
+    name: id,
+    limit: { context: 200_000, output: 64_000 },
+    experimental: { modes: { fast: { provider: { body: { speed: "fast" } } } } },
+  })
+  const anthropic = Provider.fromModelCatalogProvider({
+    id: "anthropic",
+    name: "Anthropic",
+    npm: "@ai-sdk/anthropic",
+    env: [],
+    models: { "claude-opus-4-8": fast("claude-opus-4-8"), "claude-opus-5": fast("claude-opus-5") },
+  } as unknown as ModelCatalog.Provider).models
+  expect(Object.keys(anthropic).sort()).toEqual(["claude-opus-4-8", "claude-opus-5", "claude-opus-5-fast"])
+})
+
 test("the model catalog normalization fills required response fields", () => {
   const provider = {
     id: "gateway",

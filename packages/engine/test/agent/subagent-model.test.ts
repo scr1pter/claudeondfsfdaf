@@ -409,6 +409,24 @@ describe("SubagentModel effort", () => {
     expect((await choose(input({ parent, ask: { effort: "default" } }))).effort).toBe("default")
   })
 
+  test("a Claude that thinks unasked has the level it then thinks at", () => {
+    const claude = catalog.find((item) => item.id === "claude-sonnet")!
+    const level = (id: string) => ProviderTransform.defaultEffort({ ...claude, api: { ...claude.api, id } })
+    expect(["claude-opus-5-5", "claude-haiku-5-5", "claude-opus-5-6", "claude-sonnet-5-6"].map(level)).toEqual([
+      "medium",
+      "medium",
+      "medium",
+      "medium",
+    ])
+    expect(["claude-sonnet-5", "claude-opus-5", "claude-sonnet-5-5", "claude-fable-5-1"].map(level)).toEqual([
+      "high",
+      "high",
+      "high",
+      "high",
+    ])
+    expect(["claude-opus-4-8", "claude-haiku-4-5"].map(level)).toEqual(["off", "off"])
+  })
+
   test("a brief's effort must be one the child's model has", async () => {
     const parent = { model: ref("solo", "think"), sized: "high" as const }
     expect(await refused(input({ parent, ask: { effort: "low" } }))).toBe(
