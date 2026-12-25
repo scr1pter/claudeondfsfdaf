@@ -838,6 +838,47 @@ describe("the settings both engines answer from", () => {
         ["edit", "src/a", "allow"],
       ],
     },
+    {
+      name: "tools an agent of the person's refuses beside its mode's allow for some calls",
+      own: {
+        agent: { build: { permission: { "mcp_*": { "main*": "ask", "*": "deny" } } } },
+        mode: { build: { permission: { "mcp_*": { "main*": "allow" } } } },
+      },
+      asked: [
+        ["mcp_github_list", "main", "deny"],
+        ["mcp_github_list", "other", "deny"],
+      ],
+    },
+    {
+      name: "a tool an agent of the person's asks about beside its mode's allow for everything",
+      own: {
+        agent: { build: { permission: { "*": { "npm *": "deny", "*": "ask" }, webfetch: "ask" } } },
+        mode: { build: { permission: { "*": "allow" } } },
+      },
+      asked: [["webfetch", "https://docs.example.com/a", "ask"]],
+    },
+    {
+      name: "some calls a mode of the person's asks about beside the agent's allow for everything",
+      own: {
+        agent: { build: { permission: { "mcp_*": "allow", "*": "allow" } } },
+        mode: { build: { permission: { "mcp_*": { "*": "allow", "main*": "ask" } } } },
+      },
+      asked: [
+        ["mcp_github_list", "main", "ask"],
+        ["mcp_github_list", "other", "allow"],
+      ],
+    },
+    {
+      name: "a tool an agent of the person's allows beside its mode's rules for some calls of every tool",
+      own: {
+        agent: { build: { permission: { question: "allow" } } },
+        mode: { build: { permission: { "*": { "git push *": "deny", ls: "deny" } } } },
+      },
+      asked: [
+        ["question", "*", "allow"],
+        ["bash", "git push origin", "deny"],
+      ],
+    },
     ...(["agent", "mode"] as const).map((key) => ({
       name: `a tool a company switches off for one agent, but for some commands (${key})`,
       own: {},
