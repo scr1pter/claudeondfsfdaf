@@ -2475,6 +2475,7 @@ const scanner = Effect.gen(function* () {
             ? { folder: before.folder, through: true }
             : { folder: isFolder ? file : parent, through }),
           all: all || before?.all === true,
+          file: state.there && !state.folder,
         })
       }
     })

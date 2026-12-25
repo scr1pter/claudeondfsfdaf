@@ -29,6 +29,8 @@ export type OutsideName = {
   readonly path: string
   /** The folder itself where it is one, else the one it lies in. */
   readonly folder: string
+  /** A plain file that is there, so nothing can lie in it. */
+  readonly file?: boolean
   /** The command goes through all that is in it. */
   readonly through: boolean
   /** It counts for a rule about every folder too, not only for one that names its folder. */
@@ -75,7 +77,7 @@ export const namesAsked = (name: OutsideName, held: readonly string[], denied: r
     const own =
       Wildcard.match(folder, `${rule}/*`) ||
       // The folder of a rule for all that is in it (`~/private/*`), named before it is there.
-      Wildcard.match(`${name.path}/*`, rule) ||
+      (!name.file && Wildcard.match(`${name.path}/*`, rule)) ||
       (name.through && Wildcard.match(rule, folder))
     return own ? [rule] : []
   })
