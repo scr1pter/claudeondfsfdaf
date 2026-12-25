@@ -258,8 +258,11 @@ const tainted = new Set<PtyID>()
 // options (Scan.lasting): no saved "always" answers a line typed there after. Nor does one in a terminal the agent did
 // not open, or in which someone else typed (Pty.typed): nobody read those lines.
 const changed = new Set<PtyID>()
-// Where the lines the agent typed may have left each terminal's shell, for the rules that hold a folder.
-const standing = new Map<PtyID, Standing>()
+// Where the lines the agent typed may have left each terminal's shell, for the rules that hold a folder, and when the
+// last of them was typed.
+const standing = new Map<PtyID, Standing & { readonly at: number }>()
+// By then a shell at its prompt has begun to read what was typed.
+const READ_WITHIN = 250
 // Terminals the agent opened that the user let run outside the sandbox: asked as they opened while one was
 // required, or since (askOutside).
 const outside = new Set<PtyID>()
@@ -276,13 +279,15 @@ const forget = (id: PtyID) => {
   locks.delete(id)
 }
 // Where a terminal's shell may be now: where the system says it is, and as long as a line typed there may not have run
-// yet, wherever that leads.
+// yet, wherever that leads. A shell that is where the last line leads may have been there before it came to any of them,
+// so it has to wait for the next one too.
 const standingOf = (info: Pty.Info): Standing => {
-  const now = PtyProcess.folders(info.pid)
   const typed = standing.get(info.id)
-  const ran =
-    !typed ||
-    (typed.lost ? PtyProcess.prompting(info.pid, Shell.name(info.command)) : now.includes(FSUtil.realpath(typed.last)))
+  const waits =
+    !typed || (Date.now() - typed.at >= READ_WITHIN && PtyProcess.waiting(info.pid, Shell.name(info.command)))
+  // Read after that, so it is where the shell came to.
+  const now = PtyProcess.folders(info.pid)
+  const ran = waits && (!typed || typed.lost || now.includes(FSUtil.realpath(typed.last)))
   if (now.length > 0 && ran) return { folders: now, last: now[0], lost: false }
   if (!typed) return { folders: [info.cwd], last: info.cwd, lost: changed.has(info.id) }
   const folders = [...new Set([typed.last, ...now, ...typed.folders])]
@@ -597,7 +602,7 @@ export const TerminalTool = Tool.define<
           // One admission for every line the strokes submit, before the first keystroke: a line refused above or here
           // types nothing, and leaves no claim on a file an earlier line of the same call names.
           yield* permission.admit(ctx, scans)
-          if (stands) standing.set(info.id, stands)
+          if (stands) standing.set(info.id, { ...stands, at: Date.now() })
           const from = (yield* pty.read(info.id, { limit: 0 })).end
           for (const [index, data] of writes.entries()) {
             // A program reads escape and the key right after it as one Alt combination, unless they come apart.

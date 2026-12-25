@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test"
+import { afterEach, describe, expect, test } from "bun:test"
 import { spawnSync } from "node:child_process"
 import fs from "node:fs/promises"
 import os from "node:os"
@@ -72,4 +72,49 @@ describe.skipIf(process.platform === "win32")("PtyProcess.prompting", () => {
     expect(PtyProcess.prompting(process.pid, "bash")).toBe(false)
     expect(PtyProcess.prompting(-1, "bash")).toBe(false)
   })
+})
+
+describe.skipIf(process.platform === "win32")("PtyProcess.waiting", () => {
+  for (const line of ["", "sleep 30 &"])
+    test(`is true for a shell that waits for a line${line && " beside a job in the background"}`, async () => {
+      const shell = interactive(line)
+      expect(await until(() => PtyProcess.waiting(shell.pid, "bash"))).toBe(true)
+      expect(PtyProcess.waiting(shell.pid, "zsh")).toBe(false)
+    })
+
+  // What `wait` waits for is known only on Linux.
+  for (const line of [
+    "sleep 30",
+    "x=$(sleep 30)",
+    "while :; do :; done",
+    ...(process.platform === "linux" ? ["sleep 30 & wait"] : []),
+  ])
+    test(`is false for a shell that has not come to the end of ${line}`, async () => {
+      const shell = interactive("")
+      expect(await until(() => PtyProcess.waiting(shell.pid, "bash"))).toBe(true)
+      shell.terminal?.write(`${line}\n`)
+      expect(await until(() => !PtyProcess.waiting(shell.pid, "bash"))).toBe(true)
+      expect(Array.from({ length: 5 }, () => PtyProcess.waiting(shell.pid, "bash"))).toEqual(Array(5).fill(false))
+    })
+
+  test("is false for a pid that is not usable", () => {
+    expect(PtyProcess.waiting(-1, "bash")).toBe(false)
+  })
+
+  const shells: Bun.Subprocess[] = []
+  afterEach(() => shells.splice(0).forEach((shell) => PtyProcess.signal(shell.pid, "SIGKILL")))
+
+  function interactive(line: string) {
+    const shell = Bun.spawn(["/bin/bash", "--norc", "--noprofile", "-i"], { terminal: { cols: 80, rows: 24 } })
+    shells.push(shell)
+    if (line) shell.terminal?.write(`${line}\n`)
+    return shell
+  }
+
+  async function until(done: () => boolean, tries = 100): Promise<boolean> {
+    if (done()) return true
+    if (tries === 0) return false
+    await Bun.sleep(50)
+    return until(done, tries - 1)
+  }
 })
