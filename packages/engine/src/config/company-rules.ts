@@ -3,7 +3,7 @@ export * as ConfigCompanyRules from "./company-rules"
 import { holdbackSpelling } from "@vectordevai/core/review/permission"
 import { ConfigPermissionV1 } from "@vectordevai/core/v1/config/permission"
 import { Wildcard } from "@vectordevai/core/util/wildcard"
-import { sortBy } from "remeda"
+import { mapValues, pickBy, sortBy } from "remeda"
 import { Permission } from "@/permission"
 import { UNREAD } from "@/tool/shell/unread"
 
@@ -50,6 +50,106 @@ export function stricter(rules: Rules, mode: Rules): Rules {
 /** A company's rules with those of a later file of its own over them, which have the say on what both name. */
 export function later(rules: Rules, next: Rules): Rules {
   return combined(rules, next, (own, theirs) => [...own, ...theirs])
+}
+
+/**
+ * Rules with a `file` of a repository's merged into them, where what it names again of the `earlier` files of that
+ * repository kept its place. What it refuses or asks about there behind a looser rule of its own stands behind that one
+ * here too, or that one before it. What the person's own files name keeps its place (inOrder).
+ */
+export function nested(rules: Rules, file: Rules, earlier: Rules, person: Rules = {}): Rules {
+  const inside = mapValues(rules, (rule, tool): ConfigPermissionV1.Rule => {
+    const own = file[tool]
+    if (typeof rule === "string" || own === undefined || typeof own === "string") return rule
+    const names = (owner: Rules) => {
+      const said = owner[tool] ?? {}
+      return Object.keys(typeof said === "string" ? { "*": said } : said)
+    }
+    return behind(rule, Object.keys(own), names(earlier), names(person), (pattern) =>
+      reach({ tool, pattern, action: rule[pattern]! }, tool).map(folded),
+    )
+  })
+  // The file's own word for more tools keeps the say on what else was said of this one, and on what this one allows.
+  return behind(
+    inside,
+    Object.keys(file),
+    Object.keys(earlier),
+    Object.keys(person),
+    (tool) => [tool],
+    (rule, tool, other) => {
+      const [own, word] = [file[tool]!, file[other]]
+      if (typeof word !== "string" || !Wildcard.covers(other, tool)) return
+      if (typeof rule === "string" || typeof own === "string") return rule
+      return mapValues(
+        pickBy(rule, (_, pattern) => Object.hasOwn(own, pattern)),
+        (action) => (RANK[action] < RANK[word] ? word : action),
+      )
+    },
+  )
+}
+
+// Tools or patterns, where each named `again` that `file` is stricter about than about one it names before it goes behind
+// that one. Where that would lift what others refuse in between, or move one of the person's, what the file allows goes
+// before it instead. `alone` is what is left of a rule under one of the file's own for more tools.
+function behind<T extends ConfigPermissionV1.Rule>(
+  rules: Record<string, T>,
+  file: string[],
+  again: string[],
+  person: string[],
+  spellings: (name: string) => string[],
+  alone?: (rule: T, name: string, other: string) => T | undefined,
+): Record<string, T> {
+  const places = new Map(file.map((name, at) => [name, at]))
+  const [before, persons] = [new Set(again), new Set(person)]
+  const ranks = mapValues(rules, (rule: ConfigPermissionV1.Rule) =>
+    (typeof rule === "string" ? [rule] : Object.values(rule)).map((action) => RANK[action]),
+  )
+  const least = (name: string) => Math.min(...(ranks[name] ?? []))
+  const most = (name: string) => Math.max(...(ranks[name] ?? []))
+  const reached = Object.keys(rules).flatMap((name) => spellings(name).map((pattern) => ({ name, pattern })))
+  const sharing = Wildcard.sharing(reached.map((item) => item.pattern))
+  const near = (name: string) =>
+    new Set(
+      spellings(name).flatMap((pattern) =>
+        sharing(pattern)
+          .map((at) => reached[at]!)
+          .filter((other) => Wildcard.overlap(other.pattern, pattern)?.length !== 0)
+          .map((other) => other.name),
+      ),
+    )
+  const done = file.reduce(
+    (done, name, at) => {
+      const own = (other: string) => (places.get(other) ?? at) < at
+      const looser = (other: string) => own(other) && least(other) < most(name)
+      if (!before.has(name) || !(most(name) > 0)) return done
+      const place = done.order.indexOf(name)
+      if (!done.order.some((other, there) => there > place && looser(other))) return done
+      const fitting = near(name)
+      const last = done.order.findLastIndex((other) => looser(other) && fitting.has(other))
+      if (last < place) return done
+      const passed = done.order.slice(place + 1, last + 1)
+      const between = passed.filter((other) => fitting.has(other))
+      const under = (rule: T, other: string) => (own(other) ? alone?.(rule, name, other) : undefined)
+      const rule = done.rules[name]!
+      const lifts = (other: string) => most(other) > least(name) && under(rule, other) === undefined
+      if (persons.has(name) || between.some(lifts)) {
+        const allowed = new Set(passed.filter((other) => own(other) && most(other) === 0 && !persons.has(other)))
+        // Before them, what the file allows would no longer answer the person's other questions.
+        const asked = passed.filter((other) => persons.has(other) && most(other) > 0)
+        if (asked.some((other) => [...near(other)].some((theirs) => allowed.has(theirs)))) return done
+        const rest = done.order.slice(place).filter((other) => !allowed.has(other))
+        return { ...done, order: [...done.order.slice(0, place), ...allowed, ...rest] }
+      }
+      return {
+        order: [...done.order.slice(0, place), ...passed, name, ...done.order.slice(last + 1)],
+        rules: alone
+          ? { ...done.rules, [name]: between.reduce((rule, other) => under(rule, other) ?? rule, rule) }
+          : done.rules,
+      }
+    },
+    { order: Object.keys(rules), rules },
+  )
+  return Object.fromEntries(done.order.map((name) => [name, done.rules[name]!]))
 }
 
 /**

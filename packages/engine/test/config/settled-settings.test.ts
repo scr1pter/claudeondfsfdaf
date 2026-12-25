@@ -1687,6 +1687,107 @@ describe("the settings both engines answer from", () => {
     )
   }
 
+  for (const shape of [
+    {
+      name: "a refusal of some commands",
+      outer: { permission: { bash: { "rm *": "deny" } } },
+      near: { permission: { bash: { "*": "allow", "rm *": "deny" } } },
+      asked: [
+        ["bash", "rm x", "deny"],
+        ["bash", "ls", "allow"],
+      ],
+    },
+    {
+      name: "a question about some commands",
+      outer: { permission: { bash: { "rm *": "ask" } } },
+      near: { permission: { bash: { "*": "allow", "rm *": "ask" } } },
+      asked: [
+        ["bash", "rm x", "ask"],
+        ["bash", "ls", "allow"],
+      ],
+    },
+    {
+      name: "a refusal of a tool",
+      outer: { permission: { bash: "deny" } },
+      near: { permission: { "*": "allow", bash: "deny" } },
+      asked: [
+        ["bash", "ls", "deny"],
+        ["edit", "a", "allow"],
+      ],
+    },
+    {
+      name: "a question about a tool",
+      outer: { permission: { bash: "ask" } },
+      near: { permission: { "*": "allow", bash: "ask" } },
+      asked: [
+        ["bash", "ls", "ask"],
+        ["edit", "a", "allow"],
+      ],
+    },
+    {
+      name: "a refusal for one agent",
+      outer: { agent: { build: { permission: { bash: "deny" } } } },
+      near: { agent: { build: { permission: { "*": "allow", bash: "deny" } } } },
+      asked: [
+        ["bash", "ls", "deny"],
+        ["edit", "a", "allow"],
+      ],
+    },
+    {
+      name: "a refusal of some commands, under the nearer one's word for every tool",
+      outer: { permission: { bash: { ls: "allow", "rm *": "deny" } } },
+      near: { permission: { "*": "ask", bash: { "rm *": "deny" } } },
+      asked: [
+        ["bash", "rm x", "deny"],
+        ["bash", "ls", "ask"],
+      ],
+    },
+    {
+      name: "a question, with the outer one's refusal of part of it",
+      outer: { permission: { bash: { "git *": "ask", "git push *": "deny", "git push mine": "allow" } } },
+      near: { permission: { bash: { "git log": "allow", "git *": "ask" } } },
+      asked: [
+        ["bash", "git push x", "deny"],
+        ["bash", "git push mine", "allow"],
+        ["bash", "git log", "ask"],
+      ],
+    },
+    {
+      name: "an allow, with the outer one's refusal of part of it",
+      outer: { permission: { bash: { "git *": "ask", "git push *": "deny" } } },
+      near: { permission: { bash: { "git *": "allow" } } },
+      asked: [
+        ["bash", "git push x", "deny"],
+        ["bash", "git log", "allow"],
+      ],
+    },
+    {
+      name: "a question about every tool, over what the person allows",
+      own: { permission: { read: { "*.env": "ask" }, "mcp_*": "allow" } },
+      outer: { permission: { edit: "ask" } },
+      near: { permission: { "*": "ask", edit: "ask", read: { "*": "deny", "docs/*": "allow" } } },
+      asked: [
+        ["mcp_x", "*", "ask"],
+        ["read", "a", "deny"],
+      ],
+    },
+  ] satisfies { name: string; own?: Settings; outer: Settings; near: Settings; asked: Effects }[]) {
+    it.live(`hold what two .vector folders both name: ${shape.name}`, () =>
+      Effect.gen(function* () {
+        const top = yield* tmpdirScoped({ git: true })
+        const folder = path.join(top, "sub")
+        const inputs = [top, folder].map((parent) => path.join(parent, ".vector"))
+        if ("own" in shape && shape.own) yield* save(path.join(Global.Path.config, "vector.json"), shape.own)
+        yield* save(path.join(inputs[0]!, "vector.json"), shape.outer)
+        yield* save(path.join(inputs[1]!, "vector.json"), shape.near)
+        yield* Effect.promise(async () =>
+          WorkspaceTrust.approve(Global.Path.state, await WorkspaceTrust.snapshot(top, inputs)),
+        )
+        yield* alike(folder, shape.asked).pipe(Effect.provide(build()))
+      }).pipe(Effect.scoped),
+    )
+  }
+
   it.live("hold what a company denies for every agent", () =>
     Effect.gen(function* () {
       const project = path.join(yield* tmpdirScoped(), "project")
