@@ -10,10 +10,18 @@ asWindows({
   cwd: project,
   files: [
     `${project}\\src\\a.ts`,
+    `${project}\\src\\locked\\a.ts`,
+    "C:\\work\\other\\b.txt",
     "C:\\Program Files\\Git\\bin\\bash.exe",
     "C:\\Users\\me\\a.txt",
     "C:\\Users\\me\\AppData\\Local\\x\\token",
   ],
+  links: {
+    [`${project}\\kept`]: `${project}\\src\\locked`,
+    [`${project}\\out`]: "C:\\work\\other",
+    "C:\\way": "C:\\work",
+    "Z:\\": project,
+  },
 })
 
 const { LayerNode } = await import("@vectordevai/core/effect/layer-node")
@@ -32,8 +40,8 @@ const SHELLS = {
   cmd: "C:\\Windows\\System32\\cmd.exe",
 }
 
-// What a rule that denies `held` says to a line, and that nothing was looked for on another computer.
-const read = (kind: keyof typeof SHELLS, command: string, held: string) =>
+// What a line does, and that nothing was looked for on another computer.
+const scanned = (kind: keyof typeof SHELLS, command: string) =>
   Effect.gen(function* () {
     looked.length = 0
     const scan = yield* CommandScan.Service
@@ -47,12 +55,18 @@ const read = (kind: keyof typeof SHELLS, command: string, held: string) =>
       names: true,
     })
     expect({ command, away: away() }).toEqual({ command, away: [] })
-    return {
-      command,
-      asked: line.names.some((name) => CommandScan.namesAsked(name, [held], [held]).length > 0),
-      unread: line.unread !== undefined,
-    }
+    return line
   }).pipe(Effect.provide(layer), Effect.runPromise)
+
+// What a rule that denies `held` says to it.
+const read = async (kind: keyof typeof SHELLS, command: string, held: string) => {
+  const line = await scanned(kind, command)
+  return {
+    command,
+    asked: line.names.some((name) => CommandScan.namesAsked(name, [held], [held]).length > 0),
+    unread: line.unread !== undefined,
+  }
+}
 
 const PRIVATE = "//srv/share/private/*"
 
@@ -190,6 +204,44 @@ test("each name of a PowerShell list is held on another computer as on this one"
     expect(await read("pwsh", command, PRIVATE)).toEqual({ command, asked: true, unread: false })
   for (const command of ["Get-Content 'src\\a.ts','\\\\srv\\share\\open\\a.txt'", "gc ('src\\a.ts', 'src\\b.ts')"])
     expect(await read("pwsh", command, PRIVATE)).toEqual({ command, asked: false, unread: false })
+})
+
+test("a file behind a link counts by the name the line gives it and by the one it has", async () => {
+  const kept = ["kept\\a.ts", "src\\locked\\a.ts"]
+  for (const [kind, command, writes] of [
+    ["bash", "echo x > src/locked/a.ts", ["src\\locked\\a.ts"]],
+    ["bash", "echo x > SRC/Locked/A.ts", ["src\\locked\\a.ts"]],
+    ["bash", "echo x > kept/a.ts", kept],
+    ["bash", "echo x > KEPT/A.ts", ["KEPT\\a.ts", "src\\locked\\a.ts"]],
+    ["bash", "cd kept && echo x > a.ts", kept],
+    ["bash", "echo x > kept/new.ts", ["kept\\new.ts", "src\\locked\\new.ts"]],
+    ["bash", "cp src/a.ts kept", kept],
+    ["bash", "echo x > /c/way/project/kept/a.ts", kept],
+    ["bash", "echo x > z:/kept/a.ts", kept],
+    ["bash", "echo x > c:/way/project/src/a.ts", ["src\\a.ts"]],
+    ["pwsh", "Copy-Item src\\a.ts kept", kept],
+    ["pwsh", "Set-Location Z:\\; Get-Date > kept\\a.ts", kept],
+    ["cmd", "copy src\\a.ts C:\\way\\project\\kept", kept],
+  ] as const) {
+    const line = await scanned(kind, command)
+    expect({ command, writes: line.writes.toSorted(), directories: line.directories }).toEqual({
+      command,
+      writes: writes.toSorted(),
+      directories: [],
+    })
+  }
+  // A rule that names the folder by its other name holds, and one behind a link out of the project by both.
+  for (const [command, held] of [
+    ["echo x > /c/way/project/src/a.ts", "C:/way/project/src/*"],
+    ["cat z:/src/a.ts", "Z:/src/*"],
+    ["cd /c/way/project/src && cat a.ts", "C:/way/project/src/*"],
+    ["cat out/b.txt", "C:/work/other/*"],
+    ["cat /c/way/other/b.txt", "C:/way/other/*"],
+    ["cat /c/way/other/b.txt", "C:/work/other/*"],
+  ] as const)
+    expect(await read("bash", command, held)).toEqual({ command, asked: true, unread: false })
+  for (const command of ["cat src/a.ts", "cat z:/src/a.ts", "echo x > /c/way/project/src/a.ts"])
+    expect(await read("bash", command, "C:/work/other/*")).toEqual({ command, asked: false, unread: false })
 })
 
 test("a word of cmd is read with its variables filled in, and one that only a run tells is not known", async () => {
