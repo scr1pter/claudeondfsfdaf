@@ -2055,17 +2055,20 @@ describe("tool.terminal input safety", () => {
         const rejected = "Error: rejected external_directory"
         const inside = (folder: string) => `(cd ${folder} && ls)`
         const maybe = (folder: string) => `[ -f nosuch ] && cd ${folder}`
-        for (const [lines, outcome] of [
-          [[`cd ${outside}`, ...enter(20, inside), cat], rejected],
-          [[`cd ${outside}`, ...enter(17, (folder) => `echo "$(cd ${folder} && pwd)"`), cat], rejected],
-          [[`cd ${outside}`, ...enter(3, maybe), cat], rejected],
-          // More than are kept: any folder may be the one.
-          [[`cd ${outside}`, ...enter(17, maybe), cat], "asked as written"],
-          [[...enter(20, inside), cat], "typed"],
-          [[`(cd ${outside} && ls)`, cat], "typed"],
-        ] as const)
-          for (const calls of [[lines.join("\n")], [...lines]])
-            expect({ calls, outcome: yield* typed(calls) }).toEqual({ calls, outcome })
+        const cases = (
+          [
+            [[`cd ${outside}`, ...enter(20, inside), cat], rejected],
+            [[`cd ${outside}`, ...enter(17, (folder) => `echo "$(cd ${folder} && pwd)"`), cat], rejected],
+            [[`cd ${outside}`, ...enter(3, maybe), cat], rejected],
+            // More than are kept: any folder may be the one.
+            [[`cd ${outside}`, ...enter(17, maybe), cat], "asked as written"],
+            [[...enter(20, inside), cat], "typed"],
+            [[`(cd ${outside} && ls)`, cat], "typed"],
+          ] as const
+        ).flatMap(([lines, outcome]) => [[lines.join("\n")], [...lines]].map((calls) => ({ calls, outcome })))
+        // Each in a terminal of its own.
+        const outcomes = yield* Effect.forEach(cases, (item) => typed(item.calls), { concurrency: 4 })
+        expect(cases.map((item, index) => ({ calls: item.calls, outcome: outcomes[index] }))).toEqual(cases)
       }),
     ),
   )
