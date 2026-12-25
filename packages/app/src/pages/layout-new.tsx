@@ -2042,8 +2042,8 @@ export default function NewLayout(props: ParentProps) {
   ) => {
     const recordScope = scopeForParallelRecord(record)
     const folders = [recordScope.projectPath, record.openedPath, record.repositoryPath].filter(
-      (folder) => !!folder,
-    ) as string[]
+      (folder) => folder !== undefined,
+    )
     if (dashboardAlone()) {
       const repository = taskRepository()
       return !repository || folders.some((folder) => sameFolder(folder, repository))

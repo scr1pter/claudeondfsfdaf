@@ -1164,11 +1164,9 @@ function agentName(input: Pick<CreateParallelWorkspaceInput, "nameFromTask" | "t
       .map((record) => record.name),
   )
   const line = input.nameFromTask ? (input.taskPrompt.trim().split("\n")[0] ?? "") : ""
-  const words = line
-    .split(/\s+/)
-    .reduce((kept, word) => (kept && kept.length + 1 + word.length >= 40 ? kept : `${kept} ${word}`.trim()), "")
-    .slice(0, 60)
-    .replace(/[\s.,:;]+$/, "")
+  const flat = line.trim().replace(/\s+/g, " ")
+  // Whole words up to 39 letters; a first word longer than that is cut.
+  const words = (flat.match(/^.{1,39}(?=\s|$)/u)?.[0] ?? [...flat].slice(0, 60).join("")).replace(/[\s.,:;]+$/, "")
   const free = (named: (count: number) => string, from: number): string =>
     taken.has(named(from)) ? free(named, from + 1) : named(from)
   if (!words) return free((count) => `Agent ${count}`, 1)
