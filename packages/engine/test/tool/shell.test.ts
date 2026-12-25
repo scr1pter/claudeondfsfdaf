@@ -3590,7 +3590,9 @@ describe("tool.shell what always-allow saves", () => {
             return found
           })
           expect(yield* stopped(more)).toEqual(more)
-          expect(yield* stopped([...same, `cd ${typed(directory)} && npm test`])).toEqual([])
+          // With a drive's `:` a line is not of plain words, so Git Bash gets the path as it writes it itself.
+          const full = typed(directory).replace(/^([A-Za-z]):/, (_, drive: string) => `/${drive.toLowerCase()}`)
+          expect(yield* stopped([...same, `cd ${full} && npm test`])).toEqual([])
         }),
       ),
     120_000,
