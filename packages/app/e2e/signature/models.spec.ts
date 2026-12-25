@@ -1027,6 +1027,8 @@ for (const { repository, speed } of [
   test(`flag on: beside a pane in a small window no chip lies over another (${repository ?? "vector"}, ${speed})`, async ({
     page,
   }) => {
+    // The browser's own frames, kept before the fixed clock puts a timer in their place.
+    await page.addInitScript(() => Object.assign(window, { drawnFrame: window.requestAnimationFrame.bind(window) }))
     await open(page, {}, { width: 1100, sidebar: 383 })
     if (repository) {
       const directory = models().mock.directory
@@ -1057,20 +1059,28 @@ for (const { repository, speed } of [
       await page.locator('[data-action="prompt-execution-mode"]').click()
       await page.getByRole("menuitemradio", { name: new RegExp(`^${speed}`) }).click()
     }
-    // What a person sees of the change: the chips of each frame, right after it is drawn.
+    // What a person sees of the change: where the chips are in each frame that is painted, as the browser itself reports
+    // it. Asked for the boxes between two frames, it would lay out a row that is measured before the next one is drawn.
     const over = await page.evaluateHandle(() => {
       const seen = { frames: 0, over: [] as string[] }
-      const drawn = new MessageChannel()
-      const next = () => requestAnimationFrame(() => drawn.port2.postMessage(0))
-      drawn.port1.onmessage = () => {
+      const frame = (window as unknown as { drawnFrame: typeof requestAnimationFrame }).drawnFrame
+      const next = () => {
         const all = [...document.querySelectorAll('[data-component="vxs-chip-row"] [data-component="vxs-chip"]')]
-        const boxes = all.map((el) => el.getBoundingClientRect())
-        seen.frames += 1
-        if (boxes.some((box, index) => box.right > (boxes[index + 1]?.left ?? Infinity) + 0.5))
-          seen.over.push(boxes.map((box) => `${Math.round(box.left)}-${Math.round(box.right)}`).join(" "))
-        next()
+        const painted = new IntersectionObserver((entries) => {
+          painted.disconnect()
+          // Those of one frame: a busy page can be told of two at once. A chip that is gone by then has no box.
+          const boxes = entries
+            .filter((entry) => entry.time === entries[0]?.time && entry.boundingClientRect.height > 0)
+            .toSorted((a, b) => all.indexOf(a.target) - all.indexOf(b.target))
+            .map((entry) => entry.boundingClientRect)
+          seen.frames += 1
+          if (boxes.some((box, index) => box.right > (boxes[index + 1]?.left ?? Infinity) + 0.5))
+            seen.over.push(boxes.map((box) => `${Math.round(box.left)}-${Math.round(box.right)}`).join(" "))
+        })
+        all.forEach((chip) => painted.observe(chip))
+        frame(next)
       }
-      next()
+      frame(next)
       return seen
     })
     // Beside Changes the chat keeps the board's width; any other pane leaves it its narrowest.
