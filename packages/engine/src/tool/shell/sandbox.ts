@@ -1645,6 +1645,8 @@ export function credentialStorePaths(home: string, data: string, configHome = pr
       names.map((name) => path.join(root, name)),
     ),
     ...desktops.map((app) => path.join(app, "xdg-data", "vector")),
+    // Vector Beta's engine in WSL, started by the desktop app on Windows (packages/desktop/src/main/wsl/scripts.ts).
+    path.join(home, ".vector-beta", "xdg-data", "vector"),
   ]
   return [
     ...directories.flatMap((directory) => [

@@ -1200,8 +1200,16 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       ? caretLeft.at
       : (prompt.cursor() ?? promptLength(prompt.current()))
 
+  const surfaceInFocus = () =>
+    document.activeElement?.closest('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]')
+
   const restoreFocus = () => {
+    const from = surfaceInFocus()
     requestAnimationFrame(() => {
+      // On a slow computer the person can have opened the next menu before this frame: taking its focus closes it, and
+      // what they type for it lands in the message.
+      const now = surfaceInFocus()
+      if (signature() && now && now !== from && !now.contains(editorRef)) return
       const cursor = (document.activeElement === editorRef ? currentCursor() : null) ?? caret()
       editorRef.focus()
       setCursorPosition(editorRef, cursor)
@@ -2597,8 +2605,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   const { abort } = submission
   // Esc and Ctrl+G stop what runs, or a message that still waits to go to a conversation where nothing does.
   const stoppable = () =>
-    working() ||
-    (!!props.controls.session.id && !trainingAsked() && (!!early() || submission.sending?.() === true))
+    working() || (!!props.controls.session.id && !trainingAsked() && (!!early() || submission.sending?.() === true))
   const stopHere = () => (working() ? void abort() : stopWaits(props.controls.session.id!))
   // The new design's button does the same for such a message; today's only says that it is busy.
   const stopsWait = () => signature() && !working() && stoppable()

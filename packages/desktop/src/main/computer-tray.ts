@@ -11,6 +11,7 @@ const ACTIVE = new Set<Computer.ComputerPhase>(["working", "waiting", "asking", 
 /** The tray's view of a run in progress, or undefined when Hands holds nothing and the tray stays as it was. */
 export function computerTrayItems(
   state: ComputerTrayState | undefined,
+  name?: string,
 ): { tooltip: string; items: ComputerTrayItem[] } | undefined {
   if (!state || !ACTIVE.has(state.phase)) return
   const labels = ComputerMainCopy.labels
@@ -27,7 +28,7 @@ export function computerTrayItems(
   else if ((state.phase === "working" || state.phase === "waiting") && state.mode !== "background")
     items.push({ label: labels.takeOver, enabled: true, command: "takeover" })
   items.push({ label: ComputerMainCopy.trayStop(), enabled: true, command: "stop" })
-  return { tooltip: ComputerMainCopy.trayTooltip(), items }
+  return { tooltip: ComputerMainCopy.trayTooltip(name), items }
 }
 
 /** Projects the controller's state for the tray; the app is the latest verified app name, never model text. */

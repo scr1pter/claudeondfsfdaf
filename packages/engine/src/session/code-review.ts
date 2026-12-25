@@ -7,6 +7,7 @@ import { ModelCatalog } from "@vectordevai/core/model-catalog"
 import { parseReviewConfig, REVIEW_CONFIG_PATH } from "@vectordevai/core/review/config"
 import { decodeLocalRun, type DecodedRun } from "@vectordevai/core/review/local-result"
 import { SessionAudience } from "@vectordevai/core/session/audience"
+import { MessageOrder } from "@vectordevai/core/session/message-order"
 import { SpendGuard } from "@vectordevai/core/spend-guard"
 import { TaskSize } from "@vectordevai/core/task-size"
 import { ConfigConnectV1 } from "@vectordevai/core/v1/config/connect"
@@ -95,14 +96,19 @@ export function eligible(input: {
   if (newest?.role !== "user" || newest.codeReview !== true) return
   // Work sent before the setting was turned on is never counted.
   const floor =
-    users[users.findLastIndex((user) => user.info.role === "user" && user.info.codeReview !== true) + 1]!.info.id
-  const since = input.previous && input.previous.reviewedThrough > floor ? input.previous.reviewedThrough : floor
+    users[users.findLastIndex((user) => user.info.role === "user" && user.info.codeReview !== true) + 1]!.info
+  const reviewed = input.previous && MessageOrder.to(seen, input.previous.reviewedThrough)
   const request = SessionTaskSize.size({ messages: seen, caching: false, lifetime: 0 }).at(-1)
   // A task that ends by asking the user something is reviewed after the answer, as the judge waits for it.
   if (!request || SessionTaskSize.waiting(request)) return
   const last = request.messages.findLast((message) => message.info.role === "assistant")?.info
   if (last?.role !== "assistant" || last.error || !last.time.completed) return
-  const fenced = seen.filter((message) => message.info.role === "assistant" && message.info.id > since)
+  const fenced = seen.filter(
+    (message) =>
+      message.info.role === "assistant" &&
+      MessageOrder.compare(message.info, floor) > 0 &&
+      (!reviewed || reviewed(message) > 0),
+  )
   // A judge the user stopped holds back only the work it judged: what Vector does after it is reviewed on its own.
   const after = fenced.slice(
     fenced.findLastIndex((message) =>

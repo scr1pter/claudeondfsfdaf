@@ -185,6 +185,7 @@ import {
   shouldPersistCollaborationGraph,
   type TeamCollaborationGraph,
 } from "./layout-collaboration"
+import { LAUNCH_ONLY } from "@/signature/data/session-title"
 import {
   editorWorkspacePreparation,
   holdLaunch,
@@ -285,6 +286,10 @@ export type ParallelWorkspaceRecord = {
   id: string
   revision?: number
   name: string
+  /** How the last run ended when it did not finish and left changes, which make the status "needs review". */
+  cutShort?: "failed" | "stopped"
+  /** Its merge was refused, which makes the status "failed" too. The agent's own work is done. */
+  mergeFailure?: "conflict" | "error"
   taskPrompt: string
   runtime: ParallelAgentRuntime
   provider: string
@@ -1021,7 +1026,8 @@ export default function NewLayout(props: ParentProps) {
   const [commitMessageTouched, setCommitMessageTouched] = createSignal(false)
   const [followUpDrafts, setFollowUpDrafts] = createSignal<ExternalAgentFollowUpDrafts>({})
   const [followUpBusy, setFollowUpBusy] = createSignal(false)
-  const [pendingAgentOpenID, setPendingAgentOpenID] = createSignal<string>()
+  /** An agent that opens as soon as its own session is there, and the task it was launched from. */
+  const [pendingAgentOpen, setPendingAgentOpen] = createSignal<{ id: string; task?: string }>()
   const [agentRerun, setAgentRerun] = createSignal<{ id: string; from: string }>()
   const [backgroundTaskRecords, setBackgroundTaskRecords] = createSignal<BackgroundTaskRecord[]>([], {
     equals: samePolledRecords,
@@ -1374,18 +1380,19 @@ export default function NewLayout(props: ParentProps) {
     if (project) return project.worktree
     return isInternalProjectPath(directory) ? undefined : directory
   }
-  const taskOpen = () =>
+  const taskOpen = () => Boolean(activeDraftID()) || startedTaskOpen()
+  /** A task that has a session, or is an agent's. A new session has no agents yet, so it is none. */
+  const startedTaskOpen = () =>
     Boolean(
       activeTaskSessionID() ||
-        activeDraftID() ||
         coveredWorkspace() ||
         coveredSessionID() ||
         parallelWorkspaceIDFromPath(location.pathname),
     )
-  // The Agent Dashboard over no task, as after a reload or from Home: it is about every agent of the open repository, or
+  // The Agent Dashboard over no task, as after a reload, from Home or over a session not sent yet: it is about every agent of the open repository, or
   // of all of them when none is open. Asked for no task, the desktop would answer with the agents that belong to none.
   const dashboardAlone = () =>
-    onPlace() && !taskOpen() && !agentPlaceID() && parsePlacePath(location.pathname)?.id === "agent-dashboard"
+    onPlace() && !startedTaskOpen() && !agentPlaceID() && parsePlacePath(location.pathname)?.id === "agent-dashboard"
   // The desktop looks only at folders of this computer; another server's are not here to look at.
   const folderCheck = (key?: ServerConnection.Key) =>
     signature() && server.scope(key) === ServerScope.local
@@ -1496,7 +1503,7 @@ export default function NewLayout(props: ParentProps) {
   let launchedDraft = false
   // The drafts a session was made of: Editor pressed again, or a launch, gets the same one, also until its page is drawn.
   const materializing = new Map<string, Promise<{ sourcePath: string; parentSessionId?: string }>>()
-  const ensureTaskWorkspaceParent = (scope: { sourcePath: string; parentSessionId?: string }) => {
+  const ensureTaskWorkspaceParent = (scope: { sourcePath: string; parentSessionId?: string }, launch = false) => {
     const target = taskServer()
     const draftID = activeDraftID()
     const draft = tabs.store.find((tab): tab is DraftTab => tab.type === "draft" && tab.draftID === draftID)
@@ -1514,7 +1521,7 @@ export default function NewLayout(props: ParentProps) {
             tabs,
             draft,
             scope: target.sdk.scope,
-            create: async () => {
+            create: async (empty) => {
               // The tab's own fields change when the draft is moved or its chip is used while this is under way.
               const place = { server: draft.server, directory: draft.directory }
               const client = target.sdk.createClient({ directory: sourcePath, throwOnError: true })
@@ -1533,7 +1540,7 @@ export default function NewLayout(props: ParentProps) {
               }
               return target.sdk
                 .createClient({ directory: folder, throwOnError: true })
-                .session.create()
+                .session.create(signature() && launch && empty ? { metadata: LAUNCH_ONLY } : undefined)
                 .then((result) => result.data ?? undefined)
             },
           }))
@@ -2053,11 +2060,10 @@ export default function NewLayout(props: ParentProps) {
   }
 
   createEffect(() => {
-    const id = pendingAgentOpenID()
-    if (!id) return
-    const record = parallelRecords().find((item) => item.id === id)
+    const pending = pendingAgentOpen()
+    const record = pending && parallelRecords().find((item) => item.id === pending.id)
     if (!record?.agentSessionId) return
-    setPendingAgentOpenID(undefined)
+    setPendingAgentOpen(undefined)
     void openParallelWorkspace(record)
   })
 
@@ -2749,7 +2755,9 @@ export default function NewLayout(props: ParentProps) {
     setSwarmRuns([])
     setSwarmSelectedID(undefined)
     setBackgroundTaskRecords([])
-    setPendingAgentOpenID(undefined)
+    // A launch from a new session makes that one a task, and the page gets there after the agent was made.
+    if (!scope.parentSessionId || untrack(pendingAgentOpen)?.task !== scope.parentSessionId)
+      setPendingAgentOpen(undefined)
     surfaces.review.hide()
     surfaces.runs.hide()
     void loadParallelWorkspaces(scope)
@@ -2957,7 +2965,7 @@ export default function NewLayout(props: ParentProps) {
     }
     setParallelBusy(true)
     setParallelError("")
-    const scope = await ensureTaskWorkspaceParent(unresolvedScope).catch((error: unknown) => {
+    const scope = await ensureTaskWorkspaceParent(unresolvedScope, true).catch((error: unknown) => {
       setParallelError(error instanceof Error ? error.message : String(error))
       return undefined
     })
@@ -3115,7 +3123,8 @@ export default function NewLayout(props: ParentProps) {
       })
     if (follows) {
       setParallelSelectedID(first.id)
-      if (records.length === 1 && first.runtime === "vector") setPendingAgentOpenID(first.id)
+      if (records.length === 1 && first.runtime === "vector")
+        setPendingAgentOpen({ id: first.id, task: scope.parentSessionId })
       if (records.length === 1 && first.runtime !== "vector") void openParallelWorkspace(first)
       setParallelDetailTab("session")
     }
@@ -3182,7 +3191,7 @@ export default function NewLayout(props: ParentProps) {
     }
     setParallelBusy(true)
     setParallelError("")
-    const scope = await ensureTaskWorkspaceParent(unresolvedScope).catch((error: unknown) => {
+    const scope = await ensureTaskWorkspaceParent(unresolvedScope, true).catch((error: unknown) => {
       setParallelError(error instanceof Error ? error.message : String(error))
       return undefined
     })
@@ -3347,7 +3356,7 @@ export default function NewLayout(props: ParentProps) {
       navigate(destination.href)
       return
     }
-    setPendingAgentOpenID(record.id)
+    setPendingAgentOpen({ id: record.id, task: record.parentSessionId })
     showToast({
       title: "Agent is starting",
       description: "Vector will open its workspace as soon as the isolated session is ready.",
@@ -5427,6 +5436,7 @@ export default function NewLayout(props: ParentProps) {
     parallelRecords: bridgeRecords,
     swarmRuns,
     coordinatedRuns: () => ({ total: swarmRuns().length, running: swarmRuns().filter(isSwarmRunning).length }),
+    recordsRead: workspacesRead,
     workspaceItems: workspaceNavigationItems,
     workspaceMode,
     projectName: projectDisplayName,

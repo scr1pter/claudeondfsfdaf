@@ -19,6 +19,7 @@ import { BranchChip } from "./branch-popover"
 import { PanelsButton, useSidePanelState } from "./panels-button"
 import { changesActive } from "./panels-menu"
 import { TasksButton } from "./tasks-button"
+import { shownTitle } from "../data/session-title"
 import { StatusChip } from "../screens/session-dialogs/status-chip"
 
 const tip = (label: string, keybind: string) => [label, keybind].filter(Boolean).join("  ")
@@ -32,7 +33,8 @@ export function SessionTitle(props: { title?: string; project?: string }) {
         <VxsIcon name="session-branch" size={14} />
       </span>
       <span data-vxs-part="header-title" data-vector-session-title>
-        {props.title || state.session()?.title || language.t("command.session.new")}
+        {shownTitle(props.title || state.session()?.title || "", language.t("vxs.frame.newSession")) ||
+          language.t("vxs.frame.newSession")}
       </span>
       <span data-vxs-part="header-project" title={state.projectDirectory()}>
         {props.project || state.name()}
