@@ -406,6 +406,83 @@ export function merge(...rulesets: PermissionV1.Ruleset[]): PermissionV1.Rule[] 
   return rulesets.flat()
 }
 
+/**
+ * An agent's rules with what a company denies after them, so no rule of theirs lifts it. What the company leaves out of
+ * a deny again is decided by the agent's rules, as it was: they are repeated there for that part alone.
+ */
+export function hold(rules: PermissionV1.Ruleset, company: PermissionV1.Ruleset): PermissionV1.Rule[] {
+  const first = company.findIndex((rule) => rule.action === "deny")
+  if (first === -1) return merge(rules)
+  return merge(
+    rules,
+    company.slice(first).flatMap((part) => {
+      if (part.action === "deny") return [part]
+      const known = parts.get(part) ?? new WeakMap<PermissionV1.Rule, PermissionV1.Rule[]>()
+      parts.set(part, known)
+      return rules.flatMap((rule) => {
+        const left = known.get(rule) ?? within(rule, part)
+        known.set(rule, left)
+        return left
+      })
+    }),
+  )
+}
+
+// Agents share most of their rules, and a list of sites holds thousands, so each is worked out once.
+const parts = new WeakMap<PermissionV1.Rule, WeakMap<PermissionV1.Rule, PermissionV1.Rule[]>>()
+
+// What is left of a rule in the part another one names. Where two patterns have too many wildcards to work that out,
+// the part keeps the company's deny.
+function within(rule: PermissionV1.Rule, part: PermissionV1.Rule): PermissionV1.Rule[] {
+  const permissions = overlap(rule.permission, part.permission)
+  if (permissions?.length === 0) return []
+  const patterns = overlap(rule.pattern, part.pattern)
+  if (!permissions || !patterns) return rule.action === "allow" ? [] : [{ ...part, action: "deny" }]
+  // A rule that refuses a file or asks for it means it in any case (evaluate), so also where the part has capitals. The
+  // file as the part spells it comes last, and is still asked for.
+  const folded = holdbackSpelling(part.pattern)
+  const files = folded !== part.pattern && rule.action !== "allow" && permissions.some((p) => Wildcard.match("read", p))
+  return [
+    ...(files
+      ? (overlap(rule.pattern, folded) ?? [folded]).map((pattern) => ({
+          permission: "read",
+          pattern,
+          action: "deny" as const,
+        }))
+      : []),
+    ...permissions.flatMap((permission) => patterns.map((pattern) => ({ permission, pattern, action: rule.action }))),
+  ]
+}
+
+// The patterns for what two patterns both match. "ls *" matches "ls" alone too, so the two are worked out apart.
+function overlap(one: string, other: string) {
+  if (one === "*" || one === other) return [other]
+  if (other === "*") return [one]
+  const stars = (pattern: string) => pattern.split("*").length - 1
+  if (stars(one) * stars(other) > 12) return
+  const apart = (pattern: string) => (pattern.endsWith(" *") ? [pattern.slice(0, -2), pattern] : [pattern])
+  const found = new Set(apart(one).flatMap((a) => apart(other).flatMap((b) => meet(a, b))))
+  return [...found].map((pattern) =>
+    pattern.endsWith(" *") && !found.has(pattern.slice(0, -2)) ? `${pattern}*` : pattern,
+  )
+}
+
+function meet(one: string, other: string): string[] {
+  if (one === "*" || one === other) return [other]
+  if (other === "*") return [one]
+  if (!one || !other) return /^\**$/.test(one + other) ? [""] : []
+  if (one[0] !== "*" && other[0] !== "*") {
+    if (one[0] !== other[0] && one[0] !== "?" && other[0] !== "?") return []
+    return meet(one.slice(1), other.slice(1)).map((rest) => (one[0] === "?" ? other[0] : one[0]) + rest)
+  }
+  if (one[0] === other[0])
+    return [...meet(one.slice(1), other), ...meet(one, other.slice(1))].map((rest) =>
+      rest.startsWith("*") ? rest : `*${rest}`,
+    )
+  const [star, text] = one[0] === "*" ? [one, other] : [other, one]
+  return [...meet(star.slice(1), text), ...meet(star, text.slice(1)).map((rest) => text[0] + rest)]
+}
+
 export function disabled(tools: string[], ruleset: PermissionV1.Ruleset): Set<string> {
   const edits = ["edit", "write", "apply_patch"]
   const reads = ["list_mcp_resources", "list_mcp_resource_templates", "read_mcp_resource"]

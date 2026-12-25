@@ -27,6 +27,7 @@ import { AppNodeBuilderV1 } from "../../src/effect/app-node-builder-v1"
 import { InstanceStore } from "../../src/project/instance-store"
 import { Permission } from "../../src/permission"
 import { provideInstance, resetPromptTrust, tmpdirScoped, trustWorkspace } from "../fixture/fixture"
+import { useManagedPolicyFixture } from "../fixture/managed-policy"
 import { testEffect } from "../lib/effect"
 
 // Built anew in each test, since the services read the settings files as they start.
@@ -38,6 +39,7 @@ type Effects = readonly (readonly [action: string, resource: string, effect: str
 type Settings = Record<string, unknown> | string
 
 const HOME = process.env.VECTOR_TEST_HOME!
+const MANAGED = path.join(process.env.VECTOR_TEST_MANAGED_CONFIG_DIR!, "vector.json")
 const variables = ["VECTOR_AGENT_CONFIG_DIR", "VECTOR_CONFIG_CONTENT", "VECTOR_PERMISSION", "ZZ_TOOL"]
 
 const save = (file: string, settings: Settings) =>
@@ -59,7 +61,7 @@ const answers = Effect.fnUntraced(function* (directory: string, asked: Effects, 
     Effect.gen(function* () {
       const agents = yield* AgentV2.Service
       const agent = yield* agents.get(AgentV2.ID.make(name))
-      return [agent?.permissions ?? [], ...(yield* agents.held(AgentV2.ID.make(name)))]
+      return [...(yield* agents.held(AgentV2.ID.make(name))), agent?.permissions ?? []]
     }),
   )
   return {
@@ -86,7 +88,9 @@ const clean = async () => {
   resetPromptTrust()
   ConfigManaged.useTestPolicies(undefined)
   await Promise.all(
-    [Global.Path.config, path.join(HOME, ".vector")].map((folder) => rm(folder, { recursive: true, force: true })),
+    [Global.Path.config, path.join(HOME, ".vector"), MANAGED].map((folder) =>
+      rm(folder, { recursive: true, force: true }),
+    ),
   )
   await mkdir(Global.Path.config, { recursive: true })
 }
@@ -347,6 +351,93 @@ describe("the settings both engines answer from", () => {
       ],
     },
     {
+      name: "a company's deny over what the person allows one agent",
+      own: { agent: { build: { permission: { bash: "allow" } } } },
+      company: { permission: { bash: { "curl *": "deny" } }, tools: { websearch: false } },
+      asked: [
+        ["bash", "curl example.com", "deny"],
+        ["bash", "bun test", "allow"],
+        ["websearch", "weather", "deny"],
+      ],
+    },
+    {
+      name: "a company's deny over a rule for everything that the person's file names last",
+      own: { permission: { bash: { "ls *": "allow" }, "*": "allow" } },
+      company: { permission: { bash: { "curl *": "deny" } } },
+      asked: [
+        ["bash", "curl example.com", "deny"],
+        ["bash", "bun test", "allow"],
+      ],
+    },
+    {
+      name: "a company's deny over an agent only the person's settings have",
+      own: { agent: { helper: { prompt: "Help.", mode: "primary", permission: { "*": "allow" } } } },
+      company: { permission: { bash: "deny" } },
+      agent: "helper",
+      asked: [
+        ["bash", "ls", "deny"],
+        ["edit", "README.md", "allow"],
+      ],
+    },
+    {
+      name: "a company's exceptions to its deny, of which the person refuses some and is asked for others",
+      own: {
+        agent: {
+          build: {
+            permission: { bash: { "*": "allow", "git push *": "deny", "* --force": "ask", "git log": "deny" } },
+          },
+        },
+      },
+      company: { permission: { bash: { "*": "deny", "git *": "allow" } } },
+      asked: [
+        ["bash", "bun test", "deny"],
+        ["bash", "git status", "allow"],
+        ["bash", "git push", "deny"],
+        ["bash", "git push origin", "deny"],
+        ["bash", "git clean --force", "ask"],
+        ["bash", "git log", "deny"],
+        ["bash", "git log --oneline", "allow"],
+        ["bash", "rm --force", "deny"],
+      ],
+    },
+    {
+      name: "a company's allow and ask, which leave the person's rules for one agent as they are",
+      own: { agent: { build: { permission: { bash: "deny", edit: "allow" } } } },
+      company: { permission: { read: { "secrets/*": "deny" }, bash: "allow", edit: "ask" } },
+      asked: [
+        ["bash", "ls", "deny"],
+        ["edit", "README.md", "allow"],
+        ["read", "secrets/a", "deny"],
+      ],
+    },
+    {
+      name: "a company's own rules for one agent",
+      own: { agent: { build: { permission: { bash: "allow", edit: "allow" } } } },
+      company: {
+        permission: { bash: "deny" },
+        agent: { build: { permission: { bash: { "ls *": "allow" } } } },
+        mode: { build: { permission: { edit: { "zzz*": "deny" } } } },
+      },
+      asked: [
+        ["bash", "ls -la", "allow"],
+        ["bash", "bun test", "deny"],
+        ["edit", "zzz.md", "deny"],
+        ["edit", "README.md", "allow"],
+      ],
+    },
+    {
+      name: "a company's deny beside what a trusted repository allows one agent",
+      own: { permission: { edit: "deny" } },
+      company: { permission: { bash: { "curl *": "deny" } } },
+      repository: { agent: { build: { permission: { bash: "allow", edit: "allow" } } } },
+      trusted: true,
+      asked: [
+        ["bash", "curl example.com", "deny"],
+        ["bash", "bun test", "allow"],
+        ["edit", "README.md", "deny"],
+      ],
+    },
+    {
       name: "patterns the person adds to their own word in a later file",
       own: { permission: { bash: "deny" } },
       named: { permission: { bash: { "rm *": "deny" } } },
@@ -384,11 +475,20 @@ describe("the settings both engines answer from", () => {
           process.env.VECTOR_AGENT_CONFIG_DIR = path.join(root, "named")
           yield* save(path.join(root, "named", "vector.json"), shape.named)
         }
-        if ("company" in shape)
-          ConfigManaged.useTestPolicies([{ source: "policy", text: JSON.stringify(shape.company) }])
         if ("repository" in shape && shape.repository) yield* save(path.join(project, "vector.json"), shape.repository)
         if ("trusted" in shape && shape.trusted) yield* Effect.promise(() => trustWorkspace(project))
-        yield* alike(project, shape.asked, "agent" in shape ? shape.agent : undefined).pipe(Effect.provide(build()))
+        const both = alike(project, shape.asked, "agent" in shape ? shape.agent : undefined)
+        if (!("company" in shape) || !shape.company) return yield* both.pipe(Effect.provide(build()))
+        // A company's settings are a policy of the system or a file of the administrator's.
+        ConfigManaged.useTestPolicies([{ source: "policy", text: JSON.stringify(shape.company) }])
+        yield* both.pipe(Effect.provide(build()))
+        ConfigManaged.useTestPolicies(undefined)
+        yield* save(MANAGED, shape.company)
+        yield* Effect.acquireRelease(
+          Effect.sync(() => useManagedPolicyFixture(path.dirname(MANAGED))),
+          (restore) => Effect.sync(restore),
+        )
+        yield* both.pipe(Effect.provide(build()))
       }).pipe(Effect.scoped),
     )
   }
