@@ -209,3 +209,79 @@ One section for each version of the joined redesign that all of GitHub's tests r
 - merge: Stop holds for a message that is still being taken in
 - merge: the agent leaves the person's own tabs, and Vector Hands says which steps ran
 - merge: the phone's question names the folder, a failed memory save is not made later
+- fix(core): what Vector asks git before another git starts holds nothing up
+- merge: one press on Remove, Disconnect or Stop is for its own row
+- merge: what a page may do for a step of Vector's, and what a refused step of Vector Hands says
+- merge: shells, plans and merges as the newest reading left them
+- merge: what works for a chat under zero data retention is held as that chat is
+- merge: what Manual and Full access do, on the Permissions page
+- merge: words typed early wait for the page they belong to
+- merge: a first run without a repository, an empty Live and the boards' notices
+- merge: two windows on one plan
+- merge: the last cases of Manual
+- merge: browser tests that know the app as it is now, the Solid patch stays in
+- chore(core): the review pipeline as joined, and formatting
+- test(app): the plan buttons know that a refused approval reads the conversation again
+- docs(design): release notes of the newest repairs
+- test(engine): the lines that end a saved "always" are typed side by side
+- chore(app): drop an import the Browser page no longer uses
+- merge: the note of the last upload
+- test: three tests no longer hang on line ends, on how fast a computer is or on how often a clock ticks
+- docs: the release notes list only what the new version has
+- U34C a letter typed behind a picked command stays there, and five acceptance specs wait for what they ask about
+- U49 the launcher says beforehand when zero data retention holds the conversation
+- fix(ui): a notice's cross is found by its name, and two tests know the joined plan and sources panes
+- the cookie check in the real Electron follows whose page is in front
+- the reader's lane has the terminal test side by side
+- U20 the browser pane says in plain words what a page could not do
+- docs: the release notes name the newest repairs
+- test(app): a box that waits for a terminal command is known by what it asks for, as the new design draws it
+- U35 an open menu keeps every key, and what fades out leaves Escape to the page
+- U44 a git that is asked first can be stopped, and what it left unsaid starts nothing
+- docs: the release notes say that Git no longer holds Vector up
+- U20 a pick waits for the end of the one before it
+- U17 Reset to defaults keeps the keyboard's place, and Settings-More pressed through
+- fix(engine): an approval does not wait for a message about the plan that takes its time
+- merge: U44 the dev server knows the packages only workers use, and the model picker is measured as painted
+- merge: agents in their own workspace use the settings and keys saved in the app
+- chore(core): the pin of the review's sources after the join
+- docs: release notes, agents in their own workspace use the saved settings and keys
+- chore(desktop): commit the measured Mac helper identity 1.0.19
+- test(app): the Brain tests expect kept words on Escape and wait for what was sent
+- merge: dialogs, chips and menus keep the focus with less motion and on a slow computer (U24A)
+- merge: a new automation is offered this computer's repositories (U17)
+- merge: the hand-off and notice tests run on the test build too (U49)
+- merge: words for the agent leave the terminal mode, and an undone command comes back as one (U27)
+- merge: the keyboard keeps its place under a dialog that closes as it loads (U53)
+- merge: Vector takes no guests, and vector invite is no longer part of it
+- chore(core): the pin of the review's sources after the join
+- merge: feature tests 1, the focus after Stop trusting and two tests
+- merge: U49, a draft's page held back on the test build
+- merge: U44, keys pressed as a dialog opens, and the test server's packages prepared first
+- merge: U22, the desktop app walked, with its repairs
+- test(core): one test says which settings folders load, for every client
+- fix(desktop): a merge knows of a missing filter program from the changes it read
+- fix(app): in Brain the focus moves on when a row has really gone, however slow the answer
+- merge: settings and keys of the app, proven against a real server in both engines
+- fix(desktop): Vector opened again while it still quits starts anew
+- fix(app): Ctrl+Q quits during the quick tour too
+- fix(app): the Edited card keeps Rewind and Review in a narrow window
+- fix(app): a session's first message is not met by the greeting of an empty one
+- fix(app): the field for a model's context size is one line high
+- test(app): a Commit button with a long branch goes under the note in a narrow panel
+- docs: the owner's trial of Vector Beta in the words the app really shows
+- docs: the free plan's list names self-hosted sessions alone, and a note on keys in dialogs
+- fix(engine): cmd's lines are also read as Git's own programs read them
+- fix(app): an agent that waits for a review is finished in Tasks, not running
+- fix(app): the header counts the changed files that Changes lists
+- fix(app): the row of an undone terminal command says the command (U27)
+- feat(app): Set up Vector Local has the new look everywhere it opens (U39A)
+- fix(app): the first message and what is typed behind it keep their order, and outlive a crash
+- merge: the window's top strip, a sidebar of 300 px and the purple surfaces
+- fix(core): one decision about a git start looks at each path once
+- fix(app): opening another session by keyboard leaves the keyboard on its page (U19, U35)
+- fix(app): Search coding agents tells a screen reader which row is lit (U35)
+- fix(app): the Tasks line of Done by Morning goes when its job is cancelled (U19)
+- test(app): Resume on the Hands card of Tasks reaches the computer (U19)
+- fix(app,engine): a message the agent had not read when Stop was pressed waits above the box, and is never left without a word (U27)
+- chore(core): the review's sources as they are now
