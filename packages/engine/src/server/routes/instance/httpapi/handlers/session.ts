@@ -1,3 +1,4 @@
+import path from "path"
 import { PublicShareRemovalError, publicShareWarning } from "@vectordevai/schema/public-share"
 import { PublicSession } from "@vectordevai/schema/public-session"
 import { PublicSessionShare } from "@vectordevai/core/public-session-share"
@@ -47,7 +48,10 @@ import { eq } from "drizzle-orm"
 import { isDeepStrictEqual } from "node:util"
 import { Cause, Deferred, Effect, Option, Schema, Scope } from "effect"
 import * as Stream from "effect/Stream"
+import { InstanceRef } from "@/effect/instance-ref"
 import { InstanceState } from "@/effect/instance-state"
+import { InstanceStore } from "@/project/instance-store"
+import { GlobalLifecycle } from "@/server/global-lifecycle"
 import { isRecord } from "@/util/record"
 import { HttpServerRequest, HttpServerResponse } from "effect/unstable/http"
 import { HttpApiBuilder, HttpApiError, HttpApiSchema } from "effect/unstable/httpapi"
@@ -70,6 +74,7 @@ import {
   UpdatePayload,
 } from "../groups/session"
 import { ConflictError, InvalidRequestError, PermissionNotFoundError, notFound } from "../errors"
+import { markInstanceForDisposal } from "../lifecycle"
 import * as SessionError from "./session-errors"
 import { RequestPrincipal } from "@vectordevai/protocol/middleware/authorization"
 import { ForbiddenError } from "@vectordevai/protocol/errors"
@@ -90,6 +95,13 @@ const V2_UNDO =
   "Undo does not cover a launched agent's or an automation's work, so nothing was changed. Discard the agent's changes, or undo them with Git."
 const V2_DELETE =
   "A launched agent's or an automation's work cannot be deleted from a chat, so nothing was changed. Delete the whole chat instead."
+
+// The session of an agent in a workspace of its own says which folder that is a copy of (parallelSessionCreateRequest).
+const decodeCopy = Schema.decodeUnknownOption(
+  Schema.Struct({
+    vector: Schema.Struct({ kind: Schema.Literal("parallel-agent"), sourcePath: Schema.String }),
+  }),
+)
 
 const tryParseJson = (text: string) =>
   Effect.try({
@@ -306,9 +318,36 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
           ),
         )
       yield* SessionAudienceHttp.admit(created.id, owner)
+      if (owner) yield* inheritTrust(metadata)
       if (owner && promptSvc.recordScreenedRecallJob && (yield* RequestOwner.authenticated))
         yield* promptSvc.recordScreenedRecallJob(created)
       return created
+    })
+
+    // An agent's workspace is a new copy of the repository it works on. While its settings are the ones the owner
+    // approved there, the copy has that approval too, as an isolated task checkout does, or the agent would work
+    // without the repository's rules. The copy is open already, so it loads them once nothing runs there.
+    const inheritTrust = Effect.fn("SessionHttpApi.inheritTrust")(function* (metadata: Record<string, unknown>) {
+      const source = Option.getOrUndefined(decodeCopy(metadata))?.vector.sourcePath
+      const ctx = yield* InstanceState.context
+      if (!source || path.resolve(source) === ctx.directory) return
+      const store = yield* InstanceStore.Service
+      const inherited = yield* store.load({ directory: source }).pipe(
+        Effect.flatMap((origin) =>
+          config
+            .inheritTrust(ctx.worktree === "/" ? ctx.directory : ctx.worktree)
+            .pipe(Effect.provideService(InstanceRef, origin)),
+        ),
+        // A repository that cannot be opened any more leaves its copy without the approval.
+        Effect.catchCause((cause) =>
+          Effect.logWarning("could not take over the approval of the copied repository", { cause }).pipe(
+            Effect.as(false),
+          ),
+        ),
+      )
+      if (!inherited) return
+      yield* GlobalLifecycle.reloadOutdatedLocations()
+      yield* markInstanceForDisposal(ctx, { idle: true })
     })
 
     // A guest's session may hang only under a session the guest may open. A helper session is left out of every

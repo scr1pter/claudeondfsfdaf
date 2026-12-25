@@ -92,6 +92,10 @@ A working list, kept by the lead while units are joined. The wording is the owne
 - Vector no longer starts programs that only a repository's own Git settings name when it reads the repository, until you trust it; your own Git settings, such as Git LFS, work as before. (both)
 - What you do with a finding of a review stays: "Don't flag this again" can be undone after a restart, and a finding goes to the conversation it was meant for, once. (both)
 - Escape no longer throws away words you changed in Brain.
+- An agent in its own workspace uses the providers, keys and rules you saved in Vector, in the order Vector itself reads them. What your settings ask about is refused there, and the agent says why. It reads web pages without asking. (both)
+- Such an agent does not use your MCP servers or the plugins made for normal sessions; the launcher says so where you have some. A model it cannot run is not offered for it, with the reason.
+- A mistake in a settings file stops such an agent before its next request, and the chat names the file and the place. (both)
+- In a narrow window, a panel beside the chat covers it until you close the panel.
 
 ## Faster or repaired
 
@@ -134,6 +138,7 @@ A working list, kept by the lead while units are joined. The wording is the owne
 - After "Stop automatic sharing", the public copies made automatically no longer follow their conversations, and one that never went through is withdrawn. (both)
 - What you type into a dialog that opens together with another page stays in that dialog.
 - Dictation leaves the keyboard in the message box.
+- Tab reaches every button of Connect a provider. (both)
 - A chat begun under zero data retention offers only the models it may use. (both)
 - What works for such a chat, its planner, agents and helpers, is held as the chat is, also after a restart. (both)
 - Vector's browser opens an agent's page beside a page of yours, never over it, and no page the agent uses prints or changes your clipboard. (both)

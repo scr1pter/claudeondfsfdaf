@@ -2,7 +2,7 @@ import fs from "fs/promises"
 import { realpathSync } from "node:fs"
 import path from "path"
 import { describe, expect, test } from "bun:test"
-import { Effect, Layer } from "effect"
+import { Effect, Layer, Schema } from "effect"
 import { ChildProcess } from "effect/unstable/process"
 import { FSUtil } from "@vectordevai/core/fs-util"
 import { Config } from "@vectordevai/core/config"
@@ -20,6 +20,7 @@ import { ToolOutputStore } from "@vectordevai/core/tool-output-store"
 import { Egress } from "@vectordevai/core/local-mode/egress"
 import { LocalShell } from "@vectordevai/core/local-mode/shell"
 import { LocalPolicy } from "@vectordevai/core/local-mode/policy"
+import { ConfigMigrateV1 } from "@vectordevai/core/v1/config/migrate"
 import { PermissionPolicy } from "@vectordevai/schema/permission-policy"
 import { location } from "./fixture/location"
 import { tmpdir } from "./fixture/tmpdir"
@@ -504,6 +505,28 @@ describe("BashTool", () => {
                 expect(runs).toMatchObject([{ shell: realpathSync(first) }])
               }),
             ),
+          )
+        },
+        (tmp) => Effect.promise(() => tmp[Symbol.asyncDispose]()),
+      ),
+    )
+
+    it.live("keeps the configured shell when a later file in the older format names none", () =>
+      Effect.acquireUseRelease(
+        Effect.promise(() => tmpdir()),
+        (tmp) => {
+          reset()
+          const shell = path.join(tmp.path, "own-shell")
+          configEntries = [
+            new Config.Document({ type: "document", info: new Config.Info({ shell }) }),
+            new Config.Document({
+              type: "document",
+              info: Schema.decodeUnknownSync(Config.Info)(ConfigMigrateV1.migrate({ permission: { bash: "allow" } })),
+            }),
+          ]
+          return Effect.promise(() => fs.writeFile(shell, "shell")).pipe(
+            Effect.andThen(withTool(tmp.path, (registry) => executeTool(registry, call({ command: "pwd" })))),
+            Effect.andThen(Effect.sync(() => expect(runs).toMatchObject([{ shell: realpathSync(shell) }]))),
           )
         },
         (tmp) => Effect.promise(() => tmp[Symbol.asyncDispose]()),
