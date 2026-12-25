@@ -286,7 +286,7 @@ const standingOf = (info: Pty.Info): Standing => {
   const waits =
     !typed || (Date.now() - typed.at >= READ_WITHIN && PtyProcess.waiting(info.pid, Shell.name(info.command)))
   // Read after that, so it is where the shell came to.
-  const now = PtyProcess.folders(info.pid)
+  const now = PtyProcess.reader(info.pid, Shell.name(info.command)).places.flatMap((place) => place.folder ?? [])
   const ran = waits && (!typed || typed.lost || now.includes(FSUtil.realpath(typed.last)))
   if (now.length > 0 && ran) return { folders: now, last: now[0], lost: false }
   if (!typed) return { folders: [info.cwd], last: info.cwd, lost: changed.has(info.id) }
