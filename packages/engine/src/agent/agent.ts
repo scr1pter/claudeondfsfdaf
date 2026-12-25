@@ -83,7 +83,7 @@ export const Info = Schema.Struct({
 }).annotate({ identifier: "Agent" })
 export type Info = DeepMutable<Schema.Schema.Type<typeof Info>>
 
-// Permissions whose Vector Cloud actions publish, change a database, write a
+// Permissions for cloud account changes: they publish, change a database, write a
 // host's environment or change hosting settings (projects, protection and
 // domains). Keep agent defaults explicit; the runtime permission boundary also
 // requires a fresh decision when a configured rule allows one of these actions.
@@ -361,7 +361,7 @@ const layer = Layer.effect(
           websearch: "ask",
           // With Vector Local on, a shell command that may reach the network asks first (tool/shell.ts).
           network_command: "ask",
-          // Vector Cloud actions that publish, change a database or write a
+          // Cloud account changes that publish, change a database or write a
           // host's environment act on the user's own accounts and may bill them.
           vector_cloud_publish: "ask",
           vector_cloud_database: "ask",
@@ -963,7 +963,7 @@ const layer = Layer.effect(
 
         // A wildcard allow (an agent's or the user's "*": "allow") must not silently
         // approve cloud actions in the agent defaults. The runtime also requires
-        // confirmation when a rule names a Cloud mutation explicitly.
+        // confirmation when a rule names a cloud mutation explicitly.
         for (const name in agents) {
           const permission = agents[name].permission
           const unnamed = CLOUD_MUTATIONS.filter((key) => {

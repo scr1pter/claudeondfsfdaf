@@ -2,13 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test"
 import { mkdtemp, readdir, rm, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import Store from "electron-store"
-import {
-  cleanupStoreFiles,
-  deleteStoreFileIfEmpty,
-  removeLegacyAccessFiles,
-  setAsideDamagedStores,
-} from "./store-cleanup"
+import { cleanupStoreFiles, deleteStoreFileIfEmpty, removeLegacyAccessFiles } from "./store-cleanup"
 
 const roots: string[] = []
 
@@ -109,23 +103,4 @@ describe("store cleanup", () => {
 
     expect(await readdir(root)).toEqual(["vector.global.dat"])
   })
-})
-
-test("a store that cannot be read is set aside with what is in it, and a good one stays", async () => {
-  const dir = await tempRoot()
-  const damaged = { cut: '{"records":[{"provider":"verc', empty: "", zero: "\0".repeat(64), list: "[]" }
-  await Promise.all(Object.entries(damaged).map(([name, text]) => writeFile(join(dir, name), text)))
-  await writeFile(join(dir, "good"), '{"records":[]}')
-
-  expect(setAsideDamagedStores(dir, [...Object.keys(damaged), "good", "missing"], 7)).toEqual(Object.keys(damaged))
-  expect((await readdir(dir)).sort()).toEqual(
-    [...Object.keys(damaged).map((name) => `${name}.damaged-7`), "good"].sort(),
-  )
-  for (const [name, text] of Object.entries(damaged))
-    expect(await Bun.file(join(dir, `${name}.damaged-7`)).text()).toBe(text)
-
-  // Now each opens as a new one does.
-  Object.keys(damaged).forEach((name) =>
-    expect(new Store({ name, cwd: dir, fileExtension: "" }).get("records")).toBeUndefined(),
-  )
 })

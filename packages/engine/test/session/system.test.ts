@@ -9,12 +9,12 @@ import { Permission } from "../../src/permission"
 import {
   ALL_SUBAGENTS,
   COMPLETION_POLICY,
+  DEPLOY_POLICY,
   SUBAGENT_POLICY,
   SystemPrompt,
   subagentAvailability,
   subagentPolicy,
   TERMINAL_POLICY,
-  VECTOR_CLOUD_POLICY,
 } from "../../src/session/system"
 import { MCP } from "../../src/mcp"
 import { Hands } from "@vectordevai/schema/hands"
@@ -472,14 +472,24 @@ describe("session.system", () => {
     }),
   )
 
-  it.instance("sends the Vector Cloud rules only to an agent offered the cloud tool", () =>
+  it.instance("sends the deploy rules only to an agent that talks to the user and may edit and use the shell", () =>
     Effect.gen(function* () {
       const prompt = yield* SystemPrompt.Service
       const model = { api: { id: "model" }, providerID: "provider" } as unknown as Provider.Model
-      const cloud = (yield* prompt.environment(model, { tools: ["edit", "vector_cloud"] })).stable.join("\n")
-      const plain = (yield* prompt.environment(model, { tools: ["edit"] })).stable.join("\n")
-      expect(cloud).toContain(VECTOR_CLOUD_POLICY)
-      expect(plain).not.toContain("<vector_cloud_policy>")
+      const main = (yield* prompt.environment(model, { tools: ["edit", "bash"] })).stable.join("\n")
+      expect(main).toContain(DEPLOY_POLICY)
+      for (const options of [
+        { tools: ["edit"] },
+        { tools: ["read", "bash"] },
+        { tools: ["edit", "bash"], nested: true },
+      ])
+        expect((yield* prompt.environment(model, options)).stable.join("\n")).not.toContain("<deploy_policy>")
+      expect(DEPLOY_POLICY).toContain("push to the branch its host deploys")
+      expect(DEPLOY_POLICY).toContain("Vector has no hosting or deploy page of its own")
+      expect(DEPLOY_POLICY).toContain("ask before any production release")
+      expect(DEPLOY_POLICY).toContain("Never ask for secret values in the chat")
+      expect(DEPLOY_POLICY.split(/\s+/).length).toBeLessThan(125)
+      expect(main).not.toMatch(/vector[ _-]cloud/i)
     }),
   )
 

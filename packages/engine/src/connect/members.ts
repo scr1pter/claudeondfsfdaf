@@ -10,7 +10,7 @@ import { ConnectPolicy } from "@vectordevai/core/connect/policy"
 // a copy, calls a model or reaches the network. Members that already have a tool are listed with that tool as their
 // way in; only members with no tool take hand-offs through connect (VectorScope, through its adapter). Hands is listed
 // by its own list-only adapter, with its tool as its way in, and the GitHub agent by its own list-only adapter
-// (connect/adapters/github-agent.ts) from this repository's workflow file, with nothing to reach. In a Vector cloud
+// (connect/adapters/github-agent.ts) from this repository's workflow file, with nothing to reach. In a cloud
 // workspace (CW-24) what runs in this engine runs on Vector's servers, so its members read `vector-cloud` (`located`)
 // before Vector Local applies.
 
@@ -61,7 +61,7 @@ export interface Sources {
   /** Vector Local is on. */
   readonly local: boolean
   /**
-   * The engine runs in a Vector cloud workspace (RuntimeFlags.cloudWorkspace). Only the hub sets it, from the engine's
+   * The engine runs in a cloud workspace (RuntimeFlags.cloudWorkspace). Only the hub sets it, from the engine's
    * own flags; never from a request.
    */
   readonly cloudWorkspace?: boolean
@@ -114,7 +114,7 @@ export const HELPERS = {
  * Tools listed under their own member, so the plain tool list does not repeat them, and connect's own tool, which is
  * how members are reached rather than a member. `computer` is listed by the Hands adapter (connect/adapters/hands.ts).
  */
-const NAMED_TOOLS = new Set(["research", "browser", "computer", "vector_cloud", "task", "workflow", "skill", "connect"])
+const NAMED_TOOLS = new Set(["research", "browser", "computer", "task", "workflow", "skill", "connect"])
 
 const decode = Schema.decodeUnknownOption(Connect.Member)
 
@@ -150,7 +150,7 @@ export function compose(sources: Sources): Connect.Member[] {
 }
 
 /**
- * Where a member runs, for this engine. A member's `local` means "in this engine", which in a Vector cloud workspace is
+ * Where a member runs, for this engine. A member's `local` means "in this engine", which in a cloud workspace is
  * Vector's servers. A member in the user's own accounts or already on Vector's servers keeps its place, and `sendsTo`
  * (the model's real destination) is never touched. The hub applies it to the list and before a hand-off is admitted.
  */
@@ -258,16 +258,6 @@ function toolMembers(sources: Sources): MemberInput[] {
       place: "local",
       reach: "browser",
       ...offered("browser", "The browser works in the Vector desktop app."),
-    },
-    {
-      id: "vector-cloud",
-      kind: "service",
-      title: "Vector Cloud",
-      summary: "Publishes and sets up databases with your own Vercel and Supabase accounts.",
-      owner: "main",
-      place: "vector-cloud",
-      reach: "vector_cloud",
-      ...offered("vector_cloud", "Vector Cloud works in the Vector desktop app."),
     },
     ...tools
       .filter((id) => !NAMED_TOOLS.has(id) && /^[A-Za-z0-9_.:-]{1,128}$/.test(id))

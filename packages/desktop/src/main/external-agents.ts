@@ -156,22 +156,15 @@ export async function resolveAgentPath(
 /**
  * The first `cli` that no agent could have put where it lies (core outside-repository.ts), in the project at `project`
  * or, where none is known, in any Vector has open. For a program that acts with the person's sign-in or starts others
- * itself. `installed` also takes one from a PATH folder inside a package cache (npx, as pnpm installs Node.js): the
- * engine's sandbox keeps those as they are, but neither the other folders such a program may lie in nor the files it
- * starts.
+ * itself.
  */
 export async function outsideAgentPath(
   cli: string,
   project: string | undefined,
   env: AgentEnvironment = agentEnvironment(),
-  options: { installed?: boolean } = {},
 ) {
-  const onPath = new Set((env.PATH ?? "").split(pathSeparator(process.platform)))
-  const strict = outside(project)
-  const kept = outside(project, options)
-  return (await agentCandidatePaths(cli, env))
-    .filter((file) => isAbsolute(file))
-    .find((file) => (onPath.has(dirname(file)) ? kept : strict)(file))
+  const kept = outside(project)
+  return (await agentCandidatePaths(cli, env)).filter((file) => isAbsolute(file)).find(kept)
 }
 
 // Editors ship their shell command inside the bundle, and the ChatGPT app

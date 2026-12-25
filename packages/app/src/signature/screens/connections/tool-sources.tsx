@@ -35,7 +35,6 @@ import { useServerSync } from "@/context/server-sync"
 import { useSync } from "@/context/sync"
 import { useMcpToggle } from "@/context/mcp"
 import { savedEntries, savedRequest } from "@/features/background-tasks/workflow-model"
-import { cloudApi } from "@/features/cloud/cloud-api"
 import { useHostedComputer, type HostedComputer } from "@/features/cloud/hosted/hosted-composer"
 import { decodeJobs, isLive, type HostedJob } from "@/features/cloud/hosted/hosted-model"
 import { agentsApi } from "@/features/github-agents/agents-model"
@@ -426,37 +425,36 @@ export function useConnectedReader(input: {
   }
 }
 
+/** What the desktop answers about them: nothing to connect one with. */
+type AccountsApi = {
+  saved: () => Promise<Pick<AccountSource, "provider" | "account">[]>
+  disconnect: (provider: AccountSource["provider"]) => Promise<{ revoked: boolean; missing?: boolean }>
+}
+
 const UNREAD: readonly AccountSource[] = [
   { provider: "vercel", unread: true },
   { provider: "supabase", unread: true },
 ]
 
-// The accounts the deploy console of earlier versions connected. The desktop keeps them for the whole computer, so they
-// are kept here outside the page: one that is being disconnected still says so when the page is opened again.
+// The accounts an earlier version connected. The desktop keeps them for the whole computer, so they are kept here
+// outside the page: one that is being disconnected still says so when the page is opened again.
 const [accounts, setAccounts] = createSignal<readonly AccountSource[]>([])
 const [leaving, setLeaving] = createSignal<readonly AccountSource["provider"][]>([])
 const accountReads = { last: 0 }
 
 function useAccounts() {
-  const api = cloudApi()?.connections
-  // Only what is saved on this computer: the full list asks Vector's service first, which can take its time.
-  const saved = () =>
-    api
-      ?.saved()
-      .then((items) =>
-        items.filter((item) => item.connected).map((item) => ({ provider: item.provider, account: item.account })),
-      )
+  const api = (window as unknown as { api?: { cloud?: { connections: AccountsApi } } }).api?.cloud?.connections
   const read = () => {
     const mine = ++accountReads.last
-    void saved()
-      // Never nothing: an account that cannot be seen could still be used.
-      ?.catch(() => UNREAD)
+    void api
+      ?.saved()
+      // Never nothing: an account that cannot be seen could still be there.
+      .catch(() => UNREAD)
       .then((next) => mine === accountReads.last && setAccounts(next))
   }
   read()
   // Another window can have disconnected one.
   makeEventListener(window, "focus", read)
-  onCleanup(cloudApi()?.onChange(read) ?? (() => {}))
   return {
     accounts: () => accounts().map((item) => ({ ...item, leaving: leaving().includes(item.provider) })),
     again: read,
@@ -469,7 +467,7 @@ function useAccounts() {
         done()
         throw error
       })
-      const rest = (await saved()?.catch(() => undefined)) ?? accounts().filter((item) => item.provider !== provider)
+      const rest = (await api.saved().catch(() => undefined)) ?? accounts().filter((item) => item.provider !== provider)
       const drop = () => {
         // What was asked before the account left could still name it.
         accountReads.last++

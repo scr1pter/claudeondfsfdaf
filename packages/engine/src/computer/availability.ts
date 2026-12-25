@@ -31,14 +31,14 @@ const MESSAGES: Record<Reason, string> = {
   "macos-version": `${Hands.NAME} needs macOS 14 or later.`,
   policy: `Your company turned off ${Hands.NAME}.`,
   offline: `Vector Local's Web access is None, and apps ${Hands.NAME} uses could reach the network without Vector seeing it, so ${Hands.NAME} is off. Change Web access in Vector Local to use it.`,
-  // Place-neutral: the engine may run in a Vector cloud workspace, where its machine is not the owner's computer.
+  // Place-neutral: the engine may run in a cloud workspace, where its machine is not the owner's computer.
   guest: `A guest is in this conversation, and only the owner can let ${Hands.NAME} use their apps.`,
   wsl: `${Hands.NAME} needs Vector's engine to run on Windows, not inside WSL.`,
   elevated: `Vector is running as administrator, so ${Hands.NAME} is off. Restart Vector normally to use it.`,
   "may-train": `${Hands.NAME} keeps your screen from models that may train on it. Pick another model, or change this in Settings › ${Hands.NAME}.`,
   unattended: `${Hands.NAME} is only available in a conversation you're in.`,
   disabled: `${Hands.NAME} is turned off for this conversation.`,
-  "cloud-workspace": `${Hands.NAME} isn't available in a Vector cloud workspace. Open this conversation in the Vector desktop app on your computer to use it.`,
+  "cloud-workspace": `${Hands.NAME} isn't available in a cloud workspace. Open this conversation in the Vector desktop app on your computer to use it.`,
 }
 
 export function message(reason: Reason) {

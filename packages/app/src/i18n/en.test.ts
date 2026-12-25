@@ -312,8 +312,8 @@ describe("computer English copy", () => {
       expect(dict[key]).not.toContain("{{")
     }
     expect(dict["toast.permissions.autoaccept.on.description"]).toBe(
-      "Permission requests are approved automatically. Vector Cloud account changes, sensitive browser actions, " +
-        `${Hands.NAME} and repeated tool calls still ask.`,
+      "Permission requests are approved automatically. Vercel and Supabase account changes, sensitive browser " +
+        `actions, ${Hands.NAME} and repeated tool calls still ask.`,
     )
     expect(dict["settings.permissions.tool.computer_app.description"]).toContain("still asks before using each app")
     expect(dict["settings.permissions.tool.computer_sensitive.description"]).toContain("before every sensitive action")

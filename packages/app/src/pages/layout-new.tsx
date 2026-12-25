@@ -1628,7 +1628,6 @@ export default function NewLayout(props: ParentProps) {
   const browserAgentRoute = () => location.pathname === "/browser-agent"
   const parallelWorkspacesRoute = () =>
     location.pathname === "/parallel-workspaces" || location.pathname.startsWith("/parallel-workspaces/")
-  const cloudRoute = () => location.pathname === "/cloud"
   // Held prompt files are one server's, so the chat or draft on screen says which one is asked, and about which folder.
   // Another server than the selected one is asked only about the task's own: it does not have this one's folders. An
   // agent's page is this computer's, whichever is selected.
@@ -1841,8 +1840,8 @@ export default function NewLayout(props: ParentProps) {
     const path = location.pathname
     // Fullscreen workspaces must NOT be
     // recorded as the return target, or their own "Back" button would navigate
-    // to the page you're already on. Cloud was missing here — that was the bug.
-    if (browserAgentRoute() || parallelWorkspacesRoute() || cloudRoute() || onPlace()) return
+    // to the page you're already on.
+    if (browserAgentRoute() || parallelWorkspacesRoute() || onPlace()) return
     setFullscreenReturnPath(path + (location.search ?? ""))
   })
   // A first message can become its session while a place covers the draft: from then on the place covers that session.
@@ -4589,7 +4588,7 @@ export default function NewLayout(props: ParentProps) {
   // controls that all toast "open a task first". A persisted last-project does
   // NOT count — you have to open something in this view.
   const navUnlocked = () =>
-    !["/", "/code", "/work", "/cloud"].includes(location.pathname) ||
+    !["/", "/code", "/work"].includes(location.pathname) ||
     toolsOpen() ||
     parallelOpen() ||
     browserAgentOpen() ||
@@ -4730,7 +4729,7 @@ export default function NewLayout(props: ParentProps) {
 
   // The first-run tour walks the REAL app: each step spotlights the actual
   // control it teaches, and prepare hooks below put the right surface on
-  // screen — Home, a draft workspace with the sidebar, Cloud, then Settings.
+  // screen — Home, a draft workspace with the sidebar, then Settings.
   const [tourOpen, setTourOpen] = createSignal(false)
   const [tourStep, setTourStep] = createSignal(0)
 
@@ -4776,10 +4775,6 @@ export default function NewLayout(props: ParentProps) {
     showSidebar: () => {
       setNavigationVisible(true)
       setWorkspaceTreeOpen(true)
-    },
-    goCloud: () => {
-      closeTourSettings()
-      if (location.pathname !== "/cloud") navigate("/cloud")
     },
     openSettingsDialog: openTourSettings,
     closeSettingsDialog: closeTourSettings,
@@ -4895,8 +4890,6 @@ export default function NewLayout(props: ParentProps) {
   let lastPath = ""
   createEffect(() => {
     const path = location.pathname
-    // The focused-section request is one-shot: clear it whenever we're not on
-    // Cloud so a normal Cloud open always lands on Overview.
     if (path !== lastPath) {
       lastPath = path
       setToolsOpen(false)
@@ -4915,13 +4908,6 @@ export default function NewLayout(props: ParentProps) {
       navigate(parentSessionID ? sessionHref(server.key, parentSessionID) : fullscreenReturnPath() || "/", {
         replace: true,
       })
-      return
-    }
-    if (cloudRoute()) {
-      launcherAfterNavigation = false
-      setBrowserAgentOpen(false)
-      setParallelOpen(false)
-      surfaces.launcher.hide()
       return
     }
     setBrowserAgentOpen(false)
@@ -5015,7 +5001,6 @@ export default function NewLayout(props: ParentProps) {
       browserAgentRoute() ||
       parallelOpen() ||
       parallelWorkspacesRoute() ||
-      cloudRoute() ||
       agentPlaceID() !== undefined
     if (event.key === "Escape" && (toolsOpen() || sidePanelOpen() || fullscreenWorkspaceOpen)) {
       // Background tasks beside an agent's page closes itself, as beside a chat.

@@ -96,6 +96,7 @@ A working list, kept by the lead while units are joined. The wording is the owne
 - Such an agent does not use your MCP servers or the plugins made for normal sessions; the launcher says so where you have some. A model it cannot run is not offered for it, with the reason.
 - A mistake in a settings file stops such an agent before its next request, and the chat names the file and the place. (both)
 - In a narrow window, a panel beside the chat covers it until you close the panel.
+- Vector Cloud is gone. Ask Vector to deploy: it pushes to GitHub or uses your host's own command line, and asks before it publishes. (both)
 - `vector invite` is no longer part of Vector; to show someone a conversation, share it. (both)
 
 ## Faster or repaired
@@ -162,8 +163,8 @@ A working list, kept by the lead while units are joined. The wording is the owne
 - With Vector Local on: pushes do not push submodules, a reset does not fetch missing ones, `vector pr` does not work, and a repository that an agent made inside an opened folder is not used until its note is deleted.
 - Reviews of private code through a model gateway on this computer are refused.
 - With Vector Local on, Git and the GitHub command line of Vector reach only the servers on your list.
-- With Vector Local on, the app's own pushes, pull requests, clones, GitHub and GitLab sign-in and publishing through Vercel ask it first too; what is blocked does not start, and the reason is shown.
-- With Vector Local on, a pull request is made with `gh` in the repository the work came from, and publishing no longer uses the npx that `pnpm env use` installs.
+- With Vector Local on, the app's own pushes, pull requests, clones and GitHub and GitLab sign-in ask it first too; what is blocked does not start, and the reason is shown.
+- With Vector Local on, a pull request is made with `gh` in the repository the work came from.
 - Files that Git ignores, and very large ones, are not covered by undo.
 - In a repository you have not trusted whose own Git settings convert its files (git-crypt, nbstripout), Changes shows the reason instead of a count until you trust it. (both)
 - Going back to an older version: with zero data retention on it may refuse to start, saved browser sign-ins are lost, and settings of the new version are not read.

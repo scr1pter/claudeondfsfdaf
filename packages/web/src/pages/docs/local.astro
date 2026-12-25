@@ -119,11 +119,8 @@ Set-ItemProperty -Path $key -Name Config -Value $json -Type String`
             that a command makes, and a submodule whose <code>.git</code> is a folder of its own rather than a file.
             While Vector Local is on, Vector's own Git does not look inside either. That is the Git behind the changes
             view, undo, branch switching, the Commit button, agents' working trees, and the desktop app's GitHub and
-            GitLab buttons and parallel workspaces. It saves only the commit such a repository is at. The Vercel CLI asks
-            Git itself, so Vector shows it no repository, and what you publish then names no commit. Vector starts that
-            CLI with <code>npx</code>, but not with one in pnpm's folder, because a command can write the Node.js it
-            starts there. Vector does not run <code>git submodule</code> either, so resetting a working tree does not
-            fetch a missing submodule, and does not reset one that has filters of its own, such as git-crypt. Git in
+            GitLab buttons and parallel workspaces. It saves only the commit such a repository is at. Vector does not run
+            <code>git submodule</code> either, so resetting a working tree does not fetch a missing submodule, and does not reset one that has filters of its own, such as git-crypt. Git in
             your own terminal does look inside, so check a repository you did not make before you use Git in it. Check
             it before you open its folder in Vector too, because Vector uses the settings of a repository that was there
             when you opened it.

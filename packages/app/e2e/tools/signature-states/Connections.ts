@@ -129,7 +129,7 @@ const states: BoardStates = {
       all: {},
       computer: { actions: place("This computer") },
       actions: { actions: place("GitHub Actions") },
-      vectorcloud: { actions: place("Vector cloud") },
+      vectorcloud: { actions: place("Cloud") },
       remote: { actions: place("Remote") },
     },
     selected: {

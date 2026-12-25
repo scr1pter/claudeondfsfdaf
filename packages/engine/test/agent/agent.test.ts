@@ -979,7 +979,7 @@ it.instance("research agents are never handed a terminal", () =>
   }),
 )
 
-it.instance("Vector Cloud publishing, database and host environment changes ask by default", () =>
+it.instance("cloud account publishing, database and host environment changes ask by default", () =>
   Effect.gen(function* () {
     for (const name of ["build", "plan", "general", "debug", "test", "performance", "migration"]) {
       const agent = yield* load((svc) => svc.get(name))
@@ -995,7 +995,7 @@ it.instance("Vector Cloud publishing, database and host environment changes ask 
 )
 
 it.instance(
-  "a wildcard allow does not approve Vector Cloud changes",
+  "a wildcard allow does not approve cloud account changes",
   () =>
     Effect.gen(function* () {
       for (const name of ["build", "deployer"]) {

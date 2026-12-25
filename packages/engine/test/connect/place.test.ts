@@ -32,7 +32,7 @@ import { disposeAllInstances, TestInstance } from "../fixture/fixture"
 import { it, testEffect } from "../lib/effect"
 import { testProviderConfig } from "../lib/test-provider"
 
-// CW-24a: in a Vector cloud workspace the supervisor sets VECTOR_CLOUD_WORKSPACE_WORKER=1 on the engine's container,
+// CW-24a: in a cloud workspace the supervisor sets VECTOR_CLOUD_WORKSPACE_WORKER=1 on the engine's container,
 // and connect then lists what runs in this engine on Vector's servers, before Vector Local applies, for the list and
 // for a hand-off alike. Without the marker nothing changes, byte for byte. The hub runs over a fake review member, the
 // Hands adapter with a fake availability and the GitHub agent's adapter, and once over VectorScope's own adapter with a
@@ -108,7 +108,7 @@ const SOURCES: Omit<ConnectMembers.Sources, "local"> = {
     legacy: { status: "unknown" },
   },
   remoteMcp: new Set(["tracker"]),
-  tools: ["task", "browser", "vector_cloud", "computer", "read", "research"],
+  tools: ["task", "browser", "computer", "read", "research"],
   desktop: { workspaces: 1, swarm: 2 },
 }
 
@@ -189,10 +189,8 @@ describe("the member list", () => {
 
       const local = row(before, "vectorscope")!
       const mine = row(before, "github-agent")!
-      const deploy = row(before, "vector-cloud")!
       expect(ConnectMembers.located(local, false)).toBe(local)
       expect(ConnectMembers.located(mine, true)).toBe(mine)
-      expect(ConnectMembers.located(deploy, true)).toBe(deploy)
       const relocated = ConnectMembers.located(local, true)
       expect(relocated).toEqual({ ...local, place: "vector-cloud" })
       expect(local.place).toBe("local")
@@ -227,7 +225,6 @@ describe("the member list", () => {
         ["parallel-workspaces", "off", OFF_CLOUD],
         ["tasks", "off", OFF_CLOUD],
         ["browser", "off", OFF_CLOUD],
-        ["vector-cloud", "off", OFF_CLOUD],
         ["tool:read", "off", OFF_CLOUD],
         ["skill:release", "off", OFF_CLOUD],
         ["workflow:ship", "off", OFF_CLOUD],
@@ -316,7 +313,7 @@ const graph = (cloudWorkspace: boolean) =>
 const cloud = testEffect(graph(true))
 const plain = testEffect(graph(false))
 
-const TOOLS = ["task", "browser", "vector_cloud", "computer", "read"]
+const TOOLS = ["task", "browser", "computer", "read"]
 
 const hands = {
   id: "computer",
@@ -409,7 +406,7 @@ describe("the hub in a cloud workspace", () => {
       ])
       expect(row(list, Hands.ID)).toEqual({
         ...hands,
-        summary: "The agent uses apps in this Vector cloud workspace, with your approval.",
+        summary: "The agent uses apps in this cloud workspace, with your approval.",
         place: "vector-cloud",
       })
       expect(row(list, "vectorscope")).toMatchObject({
@@ -439,10 +436,7 @@ describe("the hub in a cloud workspace", () => {
         place: "local",
       })
       expect(row(list, "vectorscope")?.place).toBe("local")
-      // The only member on Vector's servers is the deploy service.
-      expect(list.filter((member) => member.place === "vector-cloud").map((member) => member.id)).toEqual([
-        "vector-cloud",
-      ])
+      expect(list.filter((member) => member.place === "vector-cloud")).toEqual([])
       // The engine's place is its own flag, never a request's.
       // @ts-expect-error the members input has no place
       const asked = yield* hub.members({ tools: TOOLS, cloudWorkspace: true })

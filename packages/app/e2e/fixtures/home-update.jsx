@@ -54,9 +54,6 @@ render(
               <button type="button" data-variant="primary">
                 Start building
               </button>
-              <button type="button" data-variant="secondary">
-                Vector Cloud
-              </button>
               <HomeUpdate
                 update={navigationUpdate(updater.state())}
                 onUpdate={() => void installUpdate(updater, (message) => fixture.calls.push(`failed: ${message}`))}

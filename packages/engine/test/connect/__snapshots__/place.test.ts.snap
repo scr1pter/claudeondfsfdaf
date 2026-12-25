@@ -174,16 +174,6 @@ exports[`the member list unset, the list is byte-for-byte what it was: local fal
     "reach": "browser"
   },
   {
-    "id": "vector-cloud",
-    "kind": "service",
-    "title": "Vector Cloud",
-    "summary": "Publishes and sets up databases with your own Vercel and Supabase accounts.",
-    "owner": "main",
-    "place": "vector-cloud",
-    "state": "ready",
-    "reach": "vector_cloud"
-  },
-  {
     "id": "tool:read",
     "kind": "tool",
     "title": "read",
@@ -486,17 +476,6 @@ exports[`the member list unset, the list is byte-for-byte what it was: local tru
     "place": "local",
     "state": "ready",
     "reach": "browser"
-  },
-  {
-    "id": "vector-cloud",
-    "kind": "service",
-    "title": "Vector Cloud",
-    "summary": "Publishes and sets up databases with your own Vercel and Supabase accounts.",
-    "owner": "main",
-    "place": "vector-cloud",
-    "state": "off",
-    "reason": "Off in Vector Local: it runs on Vector's servers.",
-    "reach": "vector_cloud"
   },
   {
     "id": "tool:read",

@@ -15,7 +15,6 @@ import { VxsTooltip } from "@vectordevai/ui/signature/recipes/tooltip"
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import "../../src/index.css"
 import "../../src/vector-premium.css"
-import "../../src/product-suite.css"
 import "@vectordevai/ui/signature/styles"
 
 document.documentElement.dataset.shell = "signature"

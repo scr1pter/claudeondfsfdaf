@@ -42,7 +42,7 @@ function fixture() {
     abortAfterBase: undefined as AbortController | undefined,
     savedCommit: {
       sha: commit,
-      message: `Vector Cloud: Add hello${trailer}`,
+      message: `Vector: Add hello${trailer}`,
       tree: { sha: tree },
       parents: [{ sha: base }],
     },
@@ -181,7 +181,7 @@ test("an existing deterministic branch is reusable only for the same parent, dig
     value.state.branchCommit = commit
     if (mismatch === "parent") value.state.savedCommit.parents = [{ sha: "f".repeat(40) }]
     if (mismatch === "digest")
-      value.state.savedCommit.message = `Vector Cloud: Add hello${trailer.replace(snapshot.digest, "f".repeat(64))}`
+      value.state.savedCommit.message = `Vector: Add hello${trailer.replace(snapshot.digest, "f".repeat(64))}`
     if (mismatch === "tree") value.state.savedCommit.tree.sha = "f".repeat(40)
     await expect(publishWorkspaceChanges(input, value.fetcher)).rejects.toThrow("publication_conflict")
     expect(value.state.refPosts).toBe(0)

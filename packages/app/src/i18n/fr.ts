@@ -413,7 +413,7 @@ export const dict = {
   "toast.workspace.disabled.title": "Espaces de travail désactivés",
   "toast.workspace.disabled.description": "Seul le worktree principal est affiché dans la barre latérale",
   "toast.permissions.autoaccept.on.title": "Acceptation automatique des permissions",
-  "toast.permissions.autoaccept.on.description": `Les demandes de permission sont approuvées automatiquement. Les modifications de comptes Vector Cloud, les actions sensibles du navigateur, ${Hands.NAME} et les appels d'outils répétés demandent toujours votre accord.`,
+  "toast.permissions.autoaccept.on.description": `Les demandes de permission sont approuvées automatiquement. Les modifications de comptes Vercel et Supabase, les actions sensibles du navigateur, ${Hands.NAME} et les appels d'outils répétés demandent toujours votre accord.`,
   "toast.permissions.autoaccept.off.title": "Acceptation automatique des permissions arrêtée",
   "toast.permissions.autoaccept.off.description": "Les demandes de permission nécessiteront une approbation",
   "toast.permissions.mode.failed.title": "Vector n'a pas pu changer le mode",

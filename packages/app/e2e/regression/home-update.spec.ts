@@ -28,9 +28,9 @@ test("a downloaded update shows Update on Home, before Settings, which stays", a
   await expect(update).toBeVisible()
   await expect(update).toHaveText("Update")
   await expect(update).toHaveAttribute("data-state", "ready")
-  await expect(actions.getByRole("button")).toHaveText(["Start building", "Vector Cloud", "Update", "Settings"])
-  // The tour finds Vector Cloud and Settings by this selector; Update has its own variant and stays out of it.
-  await expect(actions.locator('button[data-variant="secondary"]')).toHaveText(["Vector Cloud", "Settings"])
+  await expect(actions.getByRole("button")).toHaveText(["Start building", "Update", "Settings"])
+  // The tour finds Settings by this selector; Update has its own variant and stays out of it.
+  await expect(actions.locator('button[data-variant="secondary"]')).toHaveText(["Settings"])
   await capture(page, testInfo, "home-update-ready.png")
 
   for (const state of ["idle", "downloading", "error"]) {

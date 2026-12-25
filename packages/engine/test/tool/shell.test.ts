@@ -530,7 +530,7 @@ describe("tool.shell permissions", () => {
     )
   }
 
-  each("asks every time under Vector Cloud's permission before a cloud CLI changes an account", () =>
+  each("asks every time under a cloud account permission before a cloud CLI changes an account", () =>
     Effect.gen(function* () {
       const tmp = yield* tmpdirScoped()
       yield* runIn(

@@ -103,7 +103,7 @@ export function narrowing(input: {
   if (input.cloud && !input.effects.includes("cloud"))
     return refuse(
       "effect",
-      "This action was declared as sending your code to a Vector cloud service but no longer says so, so connect did not start it.",
+      "This action was declared as sending your code to Vector's servers but no longer says so, so connect did not start it.",
     )
   const patterns = input.patterns && input.patterns.length > 0 ? input.patterns : ["*"]
   for (const base of bases)
@@ -141,7 +141,8 @@ export function admit(input: {
  * What each consent asks and who may answer it. `connect` is allowed by the build agent's `*` default, so only a
  * user's rule makes it ask or deny. `connect_model` asks once per request and may be saved per model. `connect_write`
  * asks every time: it joins `requiresApproval`, so no rule, saved approval or auto-accept answers it. `connect_cloud`
- * is asked the same way on every hand-off of a `cloud` action, and names the Vector cloud service the code goes to.
+ * is asked the same way on every hand-off of a `cloud` action, and names the service on Vector's servers that gets the
+ * code.
  */
 export const CONSENTS = {
   connect: {
@@ -167,7 +168,7 @@ export const CONSENTS = {
   },
   connect_cloud: {
     permission: "connect_cloud",
-    when: "Each hand-off whose action sends your code or screen to a Vector cloud service, naming it.",
+    when: "Each hand-off whose action sends your code or screen to Vector's servers, naming the service.",
     default: "ask",
     asked: "every-time",
     saveable: false,
@@ -373,7 +374,7 @@ export function localGate(input: {
   if (input.place === "your-cloud")
     return { state: "off", reason: "Off in Vector Local: it runs in your own cloud accounts, not on this computer." }
   if (input.effects?.includes("cloud"))
-    return { state: "off", reason: "Off in Vector Local: it sends your code or screen to a Vector cloud service." }
+    return { state: "off", reason: "Off in Vector Local: it sends your code or screen to Vector's servers." }
   if (input.sendsTo !== undefined && !Connect.isLocal(input.sendsTo))
     return {
       state: "off",

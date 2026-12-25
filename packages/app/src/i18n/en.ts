@@ -707,7 +707,7 @@ export const dict = {
   "toast.workspace.disabled.description": "Only the main worktree is shown in the sidebar",
 
   "toast.permissions.autoaccept.on.title": "Auto-accepting permissions",
-  "toast.permissions.autoaccept.on.description": `Permission requests are approved automatically. Vector Cloud account changes, sensitive browser actions, ${Hands.NAME} and repeated tool calls still ask.`,
+  "toast.permissions.autoaccept.on.description": `Permission requests are approved automatically. Vercel and Supabase account changes, sensitive browser actions, ${Hands.NAME} and repeated tool calls still ask.`,
   "toast.permissions.autoaccept.off.title": "Stopped auto-accepting permissions",
   "toast.permissions.autoaccept.off.description": "Permission requests will require approval",
   "toast.permissions.mode.failed.title": "Vector could not change the mode",
@@ -1628,19 +1628,16 @@ export const dict = {
     "The held prompt files changed since this list was shown, so nothing was approved. Check the list again.",
   "settings.permissions.tool.vector_cloud_publish.title": "Publish",
   "settings.permissions.tool.vector_cloud_publish.description":
-    "Deploy, promote, roll back, redeploy or cancel releases on your Vercel account",
+    "Deploy to your Vercel account, or change which deployment is live",
   "settings.permissions.tool.vector_cloud_database.title": "Supabase",
   "settings.permissions.tool.vector_cloud_database.description":
-    "Create, link or change your Supabase project: schema, SQL, auth, storage, Edge Functions and secrets",
+    "Change your Supabase project or account, or read its data or keys",
   "settings.permissions.tool.vector_cloud_environment.title": "Environment variables",
   "settings.permissions.tool.vector_cloud_environment.description":
-    "Change your Vercel project's variables, remove a variable Vector stores for a repository, or write the stored variables or Vercel's development values into .env",
+    "Read or change your Vercel project's environment variables",
   "settings.permissions.tool.vector_cloud_hosting.title": "Hosting settings",
   "settings.permissions.tool.vector_cloud_hosting.description":
-    "Create, link or configure your Vercel project, its deployment protection, its domains and Vector's release checks",
-  "settings.permissions.tool.vector_cloud_inspect.title": "Inspect database",
-  "settings.permissions.tool.vector_cloud_inspect.description":
-    "Read which migrations your Supabase database has applied",
+    "Change your Vercel project, its domains or your Vercel account",
 
   "session.delete.failed.title": "Failed to delete session",
   "session.delete.title": "Delete session",

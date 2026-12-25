@@ -7,7 +7,6 @@ const steps = createSpotlightSteps({
   goHome: noop,
   ensureWorkspace: noop,
   showSidebar: noop,
-  goCloud: noop,
   openSettingsDialog: noop,
   closeSettingsDialog: noop,
 })

@@ -376,7 +376,7 @@ test("session gates preserve attended reader models and withhold unreviewed free
   )
 })
 
-// CW-24: an engine in a Vector cloud workspace runs on Vector's servers, and the connect list shows these reasons
+// CW-24: an engine in a cloud workspace runs on Vector's servers, and the connect list shows these reasons
 // there, so none of them calls the engine's machine "this computer".
 test("no reason calls the engine's machine this computer", () => {
   // Every reason, which the type checks.

@@ -11,7 +11,7 @@ import type { ConnectAdapter } from "../adapter"
 // tool, in the user's own conversation, under Hands' own questions. This adapter has no `handle`, so the hub refuses
 // every hand-off to it as unknown before anything is read or asked, whoever asks: a person, a workflow stage, a
 // background or after-run review (I10, I11). Whether this build offers the tool is the registry's answer, applied in
-// members.ts `registered`. In a Vector cloud workspace (CW-24) the summary names the workspace, read from the engine's
+// members.ts `registered`. In a cloud workspace (CW-24) the summary names the workspace, read from the engine's
 // own flag; the hub reports the place (members.ts `located`).
 
 /** The member id, which is also the tool id. */
@@ -38,7 +38,7 @@ export const factory: ConnectAdapter.Factory<Services> = Effect.gen(function* ()
             kind: "tool",
             title: Hands.NAME,
             summary: flags.cloudWorkspace
-              ? "The agent uses apps in this Vector cloud workspace, with your approval."
+              ? "The agent uses apps in this cloud workspace, with your approval."
               : "The agent uses apps on this computer, with your approval.",
             owner: "hands",
             // In this engine; the hub reads it as Vector's servers in a cloud workspace.

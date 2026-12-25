@@ -1396,7 +1396,7 @@ for (const sidebar of [228, 383, 460])
     }
   })
 
-/** The desktop's saved Vercel and Supabase accounts, as the deploy console of earlier versions left them. */
+/** The desktop's saved Vercel and Supabase accounts, as an earlier version left them. */
 const accounts = (page: Page, input: { unreadable?: boolean } = {}) =>
   page.addInitScript((unreadable) => {
     const left = new Map([
@@ -1405,17 +1405,9 @@ const accounts = (page: Page, input: { unreadable?: boolean } = {}) =>
     ])
     const state = { asked: [] as string[], unreadable, answer: undefined as undefined | (() => void), hold: false }
     const connections = {
-      // It asks Vector's service on the web first, which here never answers.
-      list: () => new Promise(() => {}),
       saved: async () => {
         if (state.unreadable) throw new Error("The store cannot be read.")
-        return ["vercel", "supabase"].map((provider) => ({
-          provider,
-          configured: true,
-          connected: left.has(provider),
-          account: left.get(provider),
-          detail: "",
-        }))
+        return [...left].map(([provider, account]) => ({ provider, account }))
       },
       disconnect: async (provider: string) => {
         state.asked.push(provider)
@@ -1423,14 +1415,10 @@ const accounts = (page: Page, input: { unreadable?: boolean } = {}) =>
         if (state.unreadable) left.clear()
         state.unreadable = false
         left.delete(provider)
-        return { revoked: provider === "vercel" && !unreadable, detail: "" }
+        return { revoked: provider === "vercel" && !unreadable }
       },
     }
-    const onChange = (listener: () => void) => {
-      window.addEventListener("cloud-changed", listener)
-      return () => window.removeEventListener("cloud-changed", listener)
-    }
-    Object.assign(window, { __accounts: { state, left }, api: { cloud: { connections, onChange } } })
+    Object.assign(window, { __accounts: { state, left }, api: { cloud: { connections } } })
   }, input.unreadable)
 type Accounts = {
   state: { asked: string[]; hold: boolean; answer?: () => void }
@@ -1498,10 +1486,10 @@ test("an account being disconnected still says so when the page is left and open
   await expect(page.getByText("Vercel is disconnected")).toBeVisible()
   expect(await asked(page)).toEqual(["vercel"])
 
-  // Another window disconnected the other one meanwhile, and the desktop says so.
+  // Another window disconnected the other one meanwhile, which this one reads when it is looked at again.
   await page.evaluate(() => {
     ;(window as unknown as { __accounts: Accounts }).__accounts.left.clear()
-    window.dispatchEvent(new Event("cloud-changed"))
+    window.dispatchEvent(new Event("focus"))
   })
   await expect(tool(page, "account:supabase")).toHaveCount(0)
 })

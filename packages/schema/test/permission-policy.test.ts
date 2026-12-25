@@ -71,7 +71,7 @@ test("auto-accept never answers a terminal the agent did not open, nor a termina
   expect(PermissionPolicy.canAlwaysApprove(PermissionPolicy.TERMINAL_UNSANDBOXED, platform, platform)).toBe(false)
 })
 
-// Connected tools' cloud hand-off (CW-23): sending code or a screen to a Vector cloud service asks every time, so no
+// Connected tools' cloud hand-off (CW-23): sending code or a screen to Vector's servers asks every time, so no
 // saved "Always allow", rule or client auto-accept answers it, whatever `always` and the patterns say.
 test("connect_cloud always asks and can never be approved for good", () => {
   expect(PermissionPolicy.requiresApproval("connect_cloud")).toBe(true)

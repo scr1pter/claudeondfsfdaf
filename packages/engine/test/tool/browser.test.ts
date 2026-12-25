@@ -142,7 +142,7 @@ describe("browser sensitive action detection", () => {
     ).toBe(`Click “Buy ${"🛒".repeat(76)}” on evil.test`)
   })
 
-  test("requires approval for the cloud dashboard actions vector_cloud asks for every time", () => {
+  test("requires approval for the cloud dashboard actions the shell asks about every time", () => {
     for (const text of [
       "Promote to Production",
       "Instant Rollback",

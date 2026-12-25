@@ -20,7 +20,6 @@ import { ReviewRoutes } from "@/review/route"
 import { BrowserTool } from "@/tool/browser"
 import type { Tool } from "@/tool/tool"
 import { Truncate } from "@/tool/truncate"
-import { VectorCloudTool } from "@/tool/vector-cloud"
 import { WebFetchTool } from "@/tool/webfetch"
 import { MessageID, SessionID } from "@/session/schema"
 import { ZdrLog } from "@/zdr/log"
@@ -360,16 +359,13 @@ toolIt.instance(
     Effect.gen(function* () {
       const fetch = yield* (yield* WebFetchTool).init()
       const browser = yield* (yield* BrowserTool).init()
-      const cloud = yield* (yield* VectorCloudTool).init()
       setZdr({ enabled: true })
       yield* fetch.execute({ url: `${origin}/page?token=secret`, format: "text" }, ctx).pipe(Effect.exit)
       yield* browser.execute({ action: "open_url", url: "https://docs.example.com/guide" }, ctx)
-      yield* cloud.execute({ action: "status" }, ctx).pipe(Effect.exit)
       expect(hits).toEqual([])
       expect(lines()).toMatchObject([
         { source: "webfetch", tool: "webfetch", origin },
         { source: "agent-browser", tool: "browser", origin: "https://docs.example.com" },
-        { source: "vector-cloud", tool: "vector_cloud" },
       ])
       lines().forEach((event) =>
         expect(event).toMatchObject({

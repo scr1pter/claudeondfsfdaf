@@ -2,8 +2,8 @@ import type { SpotlightStep } from "./spotlight-tour"
 
 // The full tour: every control in the shipped UI, surface by surface, in the
 // order a new user meets them — Home, the composer, the sidebar, the panels,
-// Vector Cloud, then Settings. Claims here must match what each control
-// actually does; when a surface changes, its step changes with it.
+// then Settings. Claims here must match what each control actually does; when a
+// surface changes, its step changes with it.
 //
 // The host (layout) supplies the state transitions. Every callback must be
 // idempotent: steps re-run prepare when the user goes Back across a boundary.
@@ -14,7 +14,6 @@ export type SpotlightTourHost = {
   ensureWorkspace: () => void
   /** Un-hide the sidebar and expand the project tree. */
   showSidebar: () => void
-  goCloud: () => void
   openSettingsDialog: () => void
   closeSettingsDialog: () => void
 }
@@ -65,18 +64,6 @@ export function createSpotlightSteps(host: SpotlightTourHost): SpotlightStep[] {
       body: "The front door: opens a fresh session on your selected repository. Describe one outcome in plain language and press Enter — the agent plans, edits files, runs commands, and narrates each step.",
       tip: "Brief it like an engineer: name the outcome, not the implementation.",
       target: '[data-vector-home] .vector-home-heading__actions button[data-variant="primary"]',
-      placement: "bottom",
-      prepare: host.goHome,
-    },
-    {
-      id: "home-cloud-button",
-      section: "Home",
-      title: "Vector Cloud.",
-      body: "One console for shipping: Vercel deployments, live health checks, domains, environment variables, and a Supabase database, scoped to whichever repository you pick. We'll visit it later in the tour.",
-      target: byText(
-        '[data-vector-home] .vector-home-heading__actions button[data-variant="secondary"]',
-        "Vector Cloud",
-      ),
       placement: "bottom",
       prepare: host.goHome,
     },
@@ -342,29 +329,6 @@ export function createSpotlightSteps(host: SpotlightTourHost): SpotlightStep[] {
     }),
 
     {
-      id: "cloud-home",
-      section: "Vector Cloud",
-      title: "Ship it from here.",
-      body: "Pick a repository and Vector Cloud becomes its release console: publish previews and releases to your own Vercel account, check live health, point domains, manage .env variables, link a Supabase database, and tune build settings. The agent can do the same from chat, and asks before anything changes.",
-      tip: "Deploy early, even half-finished — a live URL makes every change after it feel real.",
-      target: "[data-vector-cloud-home]",
-      placement: "auto",
-      group: "cloud",
-      sentinel: true,
-      prepare: host.goCloud,
-    },
-    {
-      id: "cloud-sections",
-      section: "Vector Cloud",
-      title: "One console per repository.",
-      body: "Deployments publishes previews and promotes them to production. Logs and Observability show build output and live health. Domains handles DNS with live verification. Environment variables writes your .env. Database links Supabase. Connections holds your Vercel and Supabase accounts, and Hosting settings pins your build.",
-      target: "[data-cloud-console] .cloud-sidebar",
-      placement: "right",
-      group: "cloud",
-      prepare: host.goCloud,
-    },
-
-    {
       id: "settings-open",
       section: "Settings",
       title: "Everything about how Vector runs.",
@@ -424,7 +388,7 @@ export function createSpotlightSteps(host: SpotlightTourHost): SpotlightStep[] {
       id: "finale",
       section: "You're set",
       title: "You know every button now.",
-      body: "That's the whole workspace: Home, the composer, the sidebar, repository tools, connections, Vector Cloud, and Settings. Next up is a short checklist — connect a model, open a repository, run your first task.",
+      body: "That's the whole workspace: Home, the composer, the sidebar, repository tools, connections, and Settings. Next up is a short checklist — connect a model, open a repository, run your first task.",
       tip: "Replay this tour any time from Getting started (the ? in the sidebar footer).",
       prepare: () => {
         host.closeSettingsDialog()

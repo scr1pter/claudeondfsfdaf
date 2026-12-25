@@ -80,7 +80,7 @@ describe("autoRespondsPermission", () => {
     expect(autoRespondsPermission(autoAccept, sessions, permission("root"), directory)).toBe(true)
   })
 
-  test("leaves every Vector Cloud change to the user, and answers only the read-only dry run", () => {
+  test("leaves every Vercel and Supabase change to the user, and answers only the read-only dry run", () => {
     const directory = "/tmp/project"
     const sessions = [session({ id: "root" })]
     const autoAccept = {

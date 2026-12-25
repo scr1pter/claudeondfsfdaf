@@ -1,7 +1,6 @@
 import { contextBridge, webUtils } from "electron"
 import { ipcRenderer } from "./ipc"
 import type { ElectronAPI, WslServersEvent } from "./types"
-import { vercelPreloadApi } from "./cloud-vercel"
 import { returnedBrainPreloadApi } from "./github-agents-returned"
 import type { UpdaterState } from "@vectordevai/app/updater"
 import { APP_NAMES } from "../shared/app-names"
@@ -439,65 +438,10 @@ const api: ElectronAPI = {
     cancel: (id) => ipcRenderer.invoke("background-tasks-cancel", id),
     clearCompleted: (scope) => ipcRenderer.invoke("background-tasks-clear-completed", scope),
   },
-  publish: {
-    targets: () => ipcRenderer.invoke("publish-targets"),
-    run: (input) => ipcRenderer.invoke("publish-project", input),
-    subscribe: (cb) => {
-      const handler = (_: unknown, event: Parameters<typeof cb>[0]) => cb(event)
-      ipcRenderer.on("cloud-publish-progress", handler)
-      return () => ipcRenderer.removeListener("cloud-publish-progress", handler)
-    },
-  },
   cloud: {
-    overview: (directory) => ipcRenderer.invoke("cloud-overview", directory),
-    onChange: (cb) => {
-      const handler = () => cb()
-      ipcRenderer.on("cloud-changed", handler)
-      return () => ipcRenderer.removeListener("cloud-changed", handler)
-    },
     connections: {
-      list: () => ipcRenderer.invoke("cloud-connections-list"),
       saved: () => ipcRenderer.invoke("cloud-connections-saved"),
-      connect: (provider) => ipcRenderer.invoke("cloud-connections-connect", provider),
-      cancel: (provider) => ipcRenderer.invoke("cloud-connections-cancel", provider),
-      connectWithToken: (provider, token) => ipcRenderer.invoke("cloud-connections-connect-token", provider, token),
       disconnect: (provider) => ipcRenderer.invoke("cloud-connections-disconnect", provider),
-    },
-    providers: {
-      resources: (provider) => ipcRenderer.invoke("cloud-provider-resources-list", provider),
-      links: (projectPath, taskId) => ipcRenderer.invoke("cloud-provider-links-list", projectPath, taskId),
-    },
-    vercel: vercelPreloadApi(ipcRenderer),
-    deployments: {
-      list: (projectPath, taskId) => ipcRenderer.invoke("cloud-deployments-list", projectPath, taskId),
-      remove: (projectPath, taskId, id) => ipcRenderer.invoke("cloud-deployments-remove", projectPath, taskId, id),
-      check: (projectPath, taskId, id) => ipcRenderer.invoke("cloud-deployments-check", projectPath, taskId, id),
-      checkAll: (projectPath, taskId) => ipcRenderer.invoke("cloud-deployments-check-all", projectPath, taskId),
-      rerunChecks: (projectPath, taskId, id) =>
-        ipcRenderer.invoke("cloud-deployments-rerun-checks", projectPath, taskId, id),
-    },
-    env: {
-      list: (projectPath, taskId) => ipcRenderer.invoke("cloud-env-list", projectPath, taskId),
-      set: (projectPath, taskId, key, value, visibility) =>
-        ipcRenderer.invoke("cloud-env-set", projectPath, taskId, key, value, visibility),
-      remove: (projectPath, taskId, key) => ipcRenderer.invoke("cloud-env-remove", projectPath, taskId, key),
-      apply: (projectPath, taskId) => ipcRenderer.invoke("cloud-env-apply", projectPath, taskId),
-    },
-    database: {
-      get: (projectPath, taskId) => ipcRenderer.invoke("cloud-db-get", projectPath, taskId),
-    },
-    supabase: {
-      run: (command, input) => ipcRenderer.invoke("cloud-supabase", command, input),
-      subscribe: (cb) => {
-        const handler = (_: unknown, event: Parameters<typeof cb>[0]) => cb(event)
-        ipcRenderer.on("cloud-supabase-progress", handler)
-        return () => ipcRenderer.removeListener("cloud-supabase-progress", handler)
-      },
-    },
-    build: {
-      get: (projectPath, taskId) => ipcRenderer.invoke("cloud-build-get", projectPath, taskId),
-      detect: (projectPath, taskId) => ipcRenderer.invoke("cloud-build-detect", projectPath, taskId),
-      set: (projectPath, taskId, input) => ipcRenderer.invoke("cloud-build-set", projectPath, taskId, input),
     },
   },
   serverCredentials: {

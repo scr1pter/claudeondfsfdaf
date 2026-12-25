@@ -42,7 +42,6 @@ import { DialogSelectServer, useServerManagementController } from "@/components/
 import { DialogServerV2 } from "@/components/settings-v2/dialog-server-v2"
 import { ServerConnection, serverName, useServer } from "@/context/server"
 import { sessionHasOpenTab, useTabs } from "@/context/tabs"
-import { cloudHref } from "@/features/cloud/cloud-handoff"
 import { useLanguage } from "@/context/language"
 import { useNotification } from "@/context/notification"
 import {
@@ -570,30 +569,6 @@ export function NewHome() {
                   Start building
                 </button>
               </Show>
-              <button
-                type="button"
-                data-variant="secondary"
-                onClick={() => navigate(cloudHref(newSessionProject()?.worktree))}
-              >
-                <svg viewBox="0 0 16 16" class="size-4" aria-hidden="true">
-                  <path
-                    d="M4.35 12.2a2.9 2.9 0 0 1-.3-5.78 3.6 3.6 0 0 1 6.96-1.2 2.7 2.7 0 0 1 .54 5.34"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="1.15"
-                    stroke-linecap="round"
-                  />
-                  <path
-                    d="M8 8v4.3m0 0 1.6-1.6M8 12.3l-1.6-1.6"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="1.15"
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                  />
-                </svg>
-                Vector Cloud
-              </button>
               <Show when={updateAction}>
                 {(action) => (
                   <HomeUpdate

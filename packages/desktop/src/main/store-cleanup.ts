@@ -1,4 +1,3 @@
-import { readFileSync, renameSync } from "node:fs"
 import { readdir, readFile, rm, stat } from "node:fs/promises"
 import { join } from "node:path"
 
@@ -72,29 +71,6 @@ export async function deleteStoreFileIfEmpty(userDataPath: string, name: string)
 
   await rm(file, { force: true })
   return true
-}
-
-/**
- * Moves each of these stores that cannot be read out of the way and answers with their names. Reading one throws, which
- * would end the start of the app before it has a window. The file stays beside, since it can hold a person's sign-in.
- */
-export function setAsideDamagedStores(userDataPath: string, names: readonly string[], now = Date.now()) {
-  return names.filter((name) => {
-    const file = join(userDataPath, name)
-    if (readable(file)) return false
-    renameSync(file, `${file}.damaged-${now}`)
-    return true
-  })
-}
-
-/** A file that is not there reads as an empty store. */
-function readable(file: string) {
-  try {
-    const value: unknown = JSON.parse(readFileSync(file, "utf8"))
-    return !!value && typeof value === "object" && !Array.isArray(value)
-  } catch (error) {
-    return error instanceof Error && "code" in error && error.code === "ENOENT"
-  }
 }
 
 // Earlier builds stored an activation key and a salted device hash here. Vector

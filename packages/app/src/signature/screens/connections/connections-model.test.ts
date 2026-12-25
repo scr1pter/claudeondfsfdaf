@@ -446,7 +446,7 @@ describe("where a tool runs and what is not known yet", () => {
   })
 })
 
-describe("an account the deploy console connected", () => {
+describe("an account an earlier version connected", () => {
   test("stands under Services with its name and only a Disconnect", () => {
     expect(rows().filter((item) => item.id.startsWith("account:"))).toEqual([])
     expect(row("account:vercel", { accounts: [{ provider: "vercel", account: "acme" }] })).toMatchObject({
@@ -487,7 +487,7 @@ describe("the filter", () => {
 
   test("looks in every word a row shows, whatever the case", () => {
     expect(ids("all", "  AUTHORIZATION ")).toEqual(["mcp:docs"])
-    expect(ids("all", "vector cloud")).toEqual(["cloud"])
+    expect(ids("all", "cloud")).toEqual(["cloud"])
     expect(ids("computer", "docs")).toEqual([])
   })
 })

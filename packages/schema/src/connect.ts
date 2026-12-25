@@ -30,8 +30,8 @@ function distinct(values: ReadonlyArray<string>) {
 }
 
 // What an action may do. `read` maps to the requester's `read` rules and `write` to its `edit` rules. `cloud` (CW-23)
-// sends your code or a screen to a Vector cloud service: the hub accepts it only in an action whose adapter declared
-// it, with the service's name, when the hub was built, and asks `connect_cloud` on every hand-off, naming where the code
+// sends your code or a screen to a service on Vector's servers: the hub accepts it only in an action whose adapter
+// declared it, with the service's name, when the hub was built, and asks `connect_cloud` on every hand-off, naming where the code
 // goes. `run`, `network`, `post` and `screen` arrive with the work package that first needs one, and the hub refuses any
 // effect it does not know.
 export const Effect = Schema.Literals(["read", "write", "cloud"]).annotate({ identifier: "Connect.Effect" })
@@ -60,8 +60,8 @@ export function isLocal(sendsTo: SendsTo | undefined) {
 }
 
 /**
- * The Vector cloud service a `cloud` action sends your code or a screen to, in plain words. Vector code fixes it when
- * the adapter is built, never a model, and the `connect_cloud` question names it. A blank name, or one with a
+ * The service on Vector's servers a `cloud` action sends your code or a screen to, in plain words. Vector code fixes it
+ * when the adapter is built, never a model, and the `connect_cloud` question names it. A blank name, or one with a
  * bidirectional or zero-width character, is refused, so the question cannot "name" a destination a person cannot read.
  */
 export const CloudDestination = Schema.String.annotate({ identifier: "Connect.CloudDestination" }).check(
@@ -105,7 +105,7 @@ export const State = Schema.Literals(["ready", "busy", "unavailable", "off", "no
 export type State = typeof State.Type
 
 // How to reach a member: through the hand-off protocol (`connect`), through the tool that already reaches it (its
-// tool id: `research`, `browser`, `computer`, `vector_cloud`, `task`, `workflow`, or a listed tool's own id), by a
+// tool id: `research`, `browser`, `computer`, `task`, `workflow`, or a listed tool's own id), by a
 // person in the app (`ui`), or not at all (`none`). Tool ids are open, because MCP and plugin tools name themselves.
 export const ToolReach = Schema.String.check(Schema.isLengthBetween(1, 128), Schema.isPattern(/^[A-Za-z0-9_.:-]+$/))
 export const Reach = Schema.Union([Schema.Literals(["connect", "ui", "none"]), ToolReach]).annotate({

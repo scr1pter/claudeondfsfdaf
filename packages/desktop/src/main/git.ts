@@ -252,7 +252,7 @@ const GIT_NAMES = process.platform === "win32" ? ["git.com", "git.exe", "git.bat
  * The environment for a program that starts git by name itself in `cwd` (the GitHub CLI): outsideEnvironment, and with
  * Vector Local on what gitCommand gives git, as far as an environment can say it. git reads no option from there that
  * keeps `status` and `diff` out of the repositories in this one, so the program must not run those: one that does
- * (`gh pr create`, the Vercel CLI) may not run in a repository. Throws GitGuard.Refused where git may not start.
+ * (`gh pr create`) may not run in a repository. Throws GitGuard.Refused where git may not start.
  */
 export function gitEnvironment(cwd: string, env: NodeJS.ProcessEnv): Record<string, string | undefined> {
   const command = gitCommand(["push"], cwd, env)

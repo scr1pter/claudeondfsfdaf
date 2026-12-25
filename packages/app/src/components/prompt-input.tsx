@@ -2822,7 +2822,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     })
   })
 
-  // A prompt another surface handed over to send (Fix this deploy, for example)
+  // A prompt another surface handed over to send (a finding to fix, for example)
   // goes through the same submission as pressing Enter, so it gets the user's
   // model, agent and permissions. Without a model, that submission keeps the
   // prompt in the composer and points the user at connecting one.

@@ -1,7 +1,7 @@
 // The documentation behind the Help drawer: today's entries (features/help/help-retrieval.ts) with the places as the
 // redesign draws them. The Documentation tab lists them and the assistant answers from them, so it can never name a
-// control the person cannot also read about. Left out: Vector Cloud, which is not part of the redesign, and the entries
-// about places it does not have (Overview, agent tabs) or has twice (the editor).
+// control the person cannot also read about. Left out: the entries about places it does not have
+// (Overview, agent tabs) or has twice (the editor).
 import { findRelevantDocs, helpDocs, renderDocsContext, type HelpDoc } from "@/features/help/help-retrieval"
 import type { VxsKey } from "../../i18n"
 import type { FrameContext } from "../../registry/context"

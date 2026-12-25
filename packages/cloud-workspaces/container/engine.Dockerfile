@@ -1,6 +1,6 @@
 FROM node:24-bookworm-slim@sha256:01d566e8d94d8c619591d78652babfccd3c6992a3dffa9ed5ab39e11cf6c70e9
 ARG VECTOR_SOURCE_REVISION
-LABEL org.opencontainers.image.title="Vector Cloud workspace engine" \
+LABEL org.opencontainers.image.title="Vector cloud workspace engine" \
       org.opencontainers.image.revision=$VECTOR_SOURCE_REVISION
 RUN apt-get update && apt-get install -y --no-install-recommends bash ca-certificates git python3 ripgrep \
     && rm -rf /var/lib/apt/lists/* \

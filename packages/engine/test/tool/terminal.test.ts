@@ -825,7 +825,7 @@ describe("tool.terminal permissions", () => {
           ["read", [path.relative(worktree, path.join(directory, ".env"))]],
         ])
 
-        // A cloud CLI asks under Vector Cloud's permission; refused, nothing reaches the terminal.
+        // A cloud CLI asks under a cloud account permission; refused, nothing reaches the terminal.
         asked.length = 0
         const cloud = yield* tool
           .execute(

@@ -2145,9 +2145,9 @@ it.instance(
       expect(body).not.toContain("You are a Subagent working on a brief")
       // No team is configured here, so neither the teammate tool nor its guidance is sent.
       expect(body).not.toContain("send_teammate_message")
-      // The browser and cloud tools are not offered outside the desktop, so their policies are left out too.
+      // The browser tool is not offered outside the desktop, so its policy is left out too.
       expect(body).not.toContain("<browser_engineering_policy>")
-      expect(body).not.toContain("<vector_cloud_policy>")
+      expect(body).toContain("<deploy_policy>")
       expect(body).toContain("<completion_policy>")
     }),
   15_000,

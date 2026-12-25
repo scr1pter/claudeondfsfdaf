@@ -43,7 +43,9 @@ Session URL helpers: `sessionHref(server, id)` and `legacySessionServer` in `uti
 - `layout-new.tsx:5586` is `<Show when={false && ...}>` and `:7342` (Engineering Console `<aside>`, opened by `toolsOpen()`) has no `setToolsOpen(true)` caller in the file. Both are dead surfaces still mounted in the JSX.
 - Drafts and sessions are tabs: `context/tabs.tsx` (`SessionTab`, `DraftTab`, `Persist.window("tabs")`, line 63). The tab strip components `components/titlebar-tab-strip.tsx`, `titlebar-tab-nav.tsx`, `titlebar-tab-popover.tsx` are **not imported anywhere** (grep shows only each other). The tab store is live (Home opens sessions through it, shortcuts below move between tabs) but nothing draws a strip.
 
-### 1.4 Owner ruling D1 retired: the deploy console is still in this branch
+### 1.4 Owner ruling D1 retired: the deploy console is removed
+
+The console, its `/cloud` page and Home's button are gone from the code. What follows is how it stood when this map was drawn.
 
 The owner's ruling says the Vector Cloud deploy console was deleted. At `2fb72ad6a` it is not: `/cloud` is routed (`app.tsx:884`), `features/cloud/` holds the console (sections: overview, deployments, logs, observability, domains, environment, database, authentication, storage, functions, data-logs, security, connections, settings; `features/cloud/cloud-handoff.ts:10-25`), Home has a "Vector Cloud" button (`pages/home.tsx:772-796`, `navigate(cloudHref(...))`), `navUnlocked` lists `/cloud` (`layout-new.tsx:3270-3274`), and `layout-new.tsx:1116` has `cloudRoute()`. The Signature frame must not add a Deploy row; removing the code is a separate cleanup the architect should assign (the cloud computer, cloud workspaces and cloud agents live elsewhere: `features/cloud/hosted/`, `features/cloud/ops/`).
 

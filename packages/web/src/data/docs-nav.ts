@@ -147,8 +147,9 @@ export const docsNav: DocGroup[] = [
       },
       {
         id: "cloud-services",
-        title: "Vector Cloud",
-        blurb: "What an agent does with a Vercel or Supabase account you connected, and how to disconnect it.",
+        title: "Deploying",
+        blurb:
+          "Ask the agent to deploy: it pushes to the branch your host deploys or uses the host's own command line, with your own sign-in.",
       },
       {
         id: "desktop-app",

@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { createRequire } from "node:module"
 import { tmpdir } from "node:os"
 import path from "node:path"
@@ -8,14 +8,10 @@ import { _electron, expect, test } from "@playwright/test"
 // The built dev app (out/), started for real in a home folder of its own. VECTOR_COMPUTER_TEST_ISOLATED=1 says that the
 // machine may be used for it, as in computer.e2e.ts.
 const directory = fileURLToPath(new URL("../", import.meta.url))
-const DAMAGED = {
-  "cloud-provider-connections": '{"records":[{"provider":"verc',
-  "cloud-projects": "",
-  "cloud-provider-links": "\0".repeat(256),
-  "cloud-deployments": '{"a":',
-}
+const STORE = "cloud-provider-connections"
+const DAMAGED = '{"records":[{"provider":"verc'
 
-test("Vector opens when its saved accounts and links are damaged, and keeps the files beside", async () => {
+test("Vector opens when its saved accounts are damaged, and leaves the file as it is", async () => {
   if (process.env.CI !== "true" && process.env.VECTOR_COMPUTER_TEST_ISOLATED !== "1")
     throw new Error("Desktop e2e requires an explicitly isolated test environment.")
   const root = await mkdtemp(path.join(tmpdir(), "vector-damaged-e2e-"))
@@ -53,15 +49,13 @@ test("Vector opens when its saved accounts and links are damaged, and keeps the 
     const first = await start()
     await first.app.firstWindow()
     await first.app.close()
-    await Promise.all(Object.entries(DAMAGED).map(([name, text]) => writeFile(path.join(first.userData, name), text)))
+    await writeFile(path.join(first.userData, STORE), DAMAGED)
 
     const again = await start()
     const page = await again.app.firstWindow({ timeout: 30_000 })
     await expect(page.locator("#root > *").first()).toBeAttached()
     await again.app.close()
-    const files = await readdir(again.userData)
-    for (const name of Object.keys(DAMAGED))
-      expect(files.filter((file) => file.startsWith(`${name}.damaged-`))).toHaveLength(1)
+    expect(await readFile(path.join(again.userData, STORE), "utf8")).toBe(DAMAGED)
   } finally {
     await rm(root, { recursive: true, force: true, maxRetries: 5 })
   }

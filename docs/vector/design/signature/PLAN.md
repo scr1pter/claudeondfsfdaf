@@ -156,7 +156,7 @@ Size is for one agent: S a quarter day, M half a day, L a full day, XL two days 
 | **U51** | Fixes: frame, session, panes, overlays | the failures U50 lists | U50 | L |
 | **U52** | Fixes: Settings, places | the failures U50 lists | U50 | L |
 | **U54** | Read all the code once more | no board | U51, U52, U53B | M |
-| **U55** | Switch the new design on for everyone, put the old deploy console out of reach, open the final pull request. The console's code goes in the first change after the release | flag on by default | U54 | M |
+| **U55** | Switch the new design on for everyone, put the old deploy console out of reach, open the final pull request. The console's code is removed too | flag on by default | U54 | M |
 
 ### After the release: On-call and the iOS Simulator
 
@@ -212,7 +212,7 @@ We talk only through GitHub. Commands are in [HOW-TO.md](HOW-TO.md).
 - **The app's own surfaces carry the purple of the boards** (the owner, December 25). The boards are drawn on a purple wallpaper that shows through their sidebar; the app stands on any wallpaper or none. So the sidebar, the strip, the stage and what lies on them are a little more purple than the values written on the boards. The values are in `packages/ui/src/signature/tokens.css`; the tool that compares boards puts the boards' own values back for its pictures.
 - A running session shows once in the sidebar: in Live while it runs, otherwise in its repository.
 - **Vector says "repository", never "project",** also where a board writes "project" (Dec 23). It is the one wanted difference in words. The boards are not redrawn: `board-shot.ts` reads them that way, so pictures and words are still compared exactly. Another product's own project (Vercel, Supabase, GitLab) keeps its word; names in code and translation keys stay as they are.
-- The Vector Cloud deploy console goes away. The cloud computer, cloud workspaces and cloud agents stay. Since U55 nothing in the new design leads to it, and `/cloud` opens the start. Its code is removed in the first change after the release.
+- The Vector Cloud deploy console is removed, its code and the agent's `vector_cloud` tool too. The agent deploys with a push or the host's own command line, which asks before it publishes. The cloud computer, cloud workspaces and cloud agents stay.
 - Codium shows percentages only, never tokens or prices.
 - On-call comes after the release. **Artifacts takes its place:** the fourth row of the sidebar is Artifacts, where many boards draw On-call. Until then nothing in the app mentions On-call, and the Live row that came from Slack is left out too. The boards are not redrawn. For the sidebar's position compare with the More board, which also has six rows; the Chat board has five, so its lower rows sit 30 px higher.
 

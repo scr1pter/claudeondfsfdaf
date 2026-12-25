@@ -5,7 +5,7 @@
 // JavaScript to read and the component's scoped styles always apply.
 
 interface Props {
-  kind: "editor" | "memory" | "browser" | "cloud" | "agents" | "automations" | "work" | "cost" | "terminal" | "diff"
+  kind: "editor" | "memory" | "browser" | "agents" | "automations" | "work" | "cost" | "terminal" | "diff"
   tag: string
   note: string
 }
@@ -77,11 +77,6 @@ const browserSteps = [
   { text: "Handed the live browser to you", ok: true },
   { text: "Resumed after you completed the protected step", ok: true },
   { text: "Expected a receipt, got a 500", ok: false },
-]
-
-const cloudTargets = [
-  { id: "vercel", name: "Vercel", detail: "vector-web · production", status: "Deployed 4m ago", meta: "Your account, your billing." },
-  { id: "supabase", name: "Supabase", detail: "vector-db · migrations", status: "2 migrations applied", meta: "Secrets redacted from every log line." },
 ]
 
 const boardAgents = [
@@ -242,25 +237,6 @@ const automations = [
           ))}
         </div>
         <button type="button" class="fd-run" data-run>Run the check</button>
-      </div>
-    )}
-
-    {kind === "cloud" && (
-      <div class="fd-cloud">
-        <div class="fd-targets">
-          {cloudTargets.map((target, index) => (
-            <button type="button" class={`fd-target${index === 0 ? " is-on" : ""}`} data-target={target.id}>
-              <span class="fd-target-name">{target.name}</span>
-              <span class="fd-target-detail">{target.detail}</span>
-            </button>
-          ))}
-        </div>
-        {cloudTargets.map((target, index) => (
-          <div class="fd-detail" data-detail={target.id} hidden={index !== 0}>
-            <p class="fd-detail-status">{target.status}</p>
-            <p class="fd-hint">{target.meta}</p>
-          </div>
-        ))}
       </div>
     )}
 
@@ -439,18 +415,6 @@ const automations = [
           steps[shown].hidden = false
           shown += 1
           run.textContent = shown >= steps.length ? "Run it again" : "Next step"
-        })
-      }
-
-      if (kind === "cloud") {
-        root.querySelectorAll("[data-target]").forEach((button) => {
-          button.addEventListener("click", () => {
-            const id = button.dataset.target
-            root.querySelectorAll("[data-target]").forEach((other) => other.classList.toggle("is-on", other === button))
-            root.querySelectorAll("[data-detail]").forEach((detail) => {
-              detail.hidden = detail.dataset.detail !== id
-            })
-          })
         })
       }
 
@@ -1021,52 +985,6 @@ const automations = [
     background: rgba(143, 82, 255, 0.28);
   }
 
-  .fd-targets {
-    display: grid;
-    gap: 6px;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    margin-bottom: 10px;
-  }
-
-  .fd-target {
-    padding: 8px 10px;
-    border: 1px solid var(--hairline, rgba(224, 211, 255, 0.16));
-    border-radius: 8px;
-    background: rgba(255, 255, 255, 0.022);
-    color: inherit;
-    font: inherit;
-    text-align: left;
-    cursor: pointer;
-  }
-
-  .fd-target.is-on {
-    border-color: rgba(143, 82, 255, 0.55);
-    background: rgba(143, 82, 255, 0.12);
-  }
-
-  .fd-target-name {
-    display: block;
-    font-size: 12px;
-    font-weight: 500;
-    color: #fff;
-  }
-
-  .fd-target-detail {
-    display: block;
-    margin-top: 2px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    font-size: 10.5px;
-    color: rgba(255, 255, 255, 0.4);
-  }
-
-  .fd-detail-status {
-    margin: 0;
-    font-size: 12.5px;
-    color: #6ee7b7;
-  }
-
   .fd-board {
     display: grid;
     gap: 8px;
@@ -1202,8 +1120,7 @@ const automations = [
 
   @media (max-width: 720px) {
     .fd-editor,
-    .fd-board,
-    .fd-targets {
+    .fd-board {
       grid-template-columns: minmax(0, 1fr);
     }
   }

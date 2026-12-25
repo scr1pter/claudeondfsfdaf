@@ -132,7 +132,7 @@ const NAMES: Record<string, string> = {
   "mcp-remote": "Remote MCP servers",
   github: "GitHub pull requests",
   gitlab: "GitLab merge requests",
-  "vector-cloud": "Vector Cloud",
+  "vector-cloud": "Vercel and Supabase accounts",
   "git-remote": "Vector's own git fetches and pushes",
   webfetch: "Web reads",
   "computer-bridge": `${Hands.NAME} on this computer`,

@@ -7,84 +7,65 @@ export const prerender = true
 
 <DocsPage id="cloud-services">
   <p>
-    An agent in the desktop app can work with your own Vercel and Supabase accounts: publish a preview, read logs, apply
-    migrations and more. The accounts stay yours, with their own billing, quotas and terms. Free model inference does
-    not make hosting or database operations free.
+    Ask the agent to deploy. It makes a preview unless you ask for production. It pushes to the branch your host
+    deploys, or runs your host's own command line, such as <code>vercel</code> or <code>supabase</code>. The accounts are
+    yours, with their own billing, quotas and terms. Free model inference does not make hosting or databases free.
   </p>
   <p class="note">
-    <strong>{release121.since}</strong> the Vector Cloud screens are gone, and with them the only place in Vector to
-    connect a Vercel or Supabase account. An account you connected before stays connected, and nothing you deployed
-    changes. Up to desktop 1.99.120, Home opens the screens.
+    <strong>{release121.since}</strong> Vector has no deploy screens of its own and connects no Vercel or Supabase
+    account. What you deployed stays as it is. Up to desktop 1.99.120, Home opens those screens as Vector Cloud.
   </p>
 
-  <h2 id="connected-account">See and disconnect a connected account</h2>
+  <h2 id="git-push">Deploy with a push</h2>
   <p>
-    {release121.since} choose <strong>More</strong> in the sidebar, then <strong>Connected tools</strong>. Vercel and
-    Supabase each have a row there while they are connected, with the account's name. <strong>Disconnect</strong> asks
-    once more, then removes Vector's saved access. For an account you signed in to, it also ends Vector's access on the
-    other side, and says so when Vercel or Supabase did not confirm that. An access token you pasted stays valid until you
-    delete it in Vercel's or Supabase's own settings. A disconnected account cannot be connected again in Vector.
+    If your host builds from GitHub or GitLab, a push to the branch it watches is the deploy. A push to the production
+    branch releases production. Whether that push asks first depends on your
+    <a href="/docs/permissions#modes">mode</a> and your rules. To be asked in every mode, add
+    <code>{`"permission": { "bash": { "git push *": "ask" } }`}</code> to your <code>vector.json</code>.
   </p>
 
-  <h2 id="without-account">Work without a connected account</h2>
+  <h2 id="command-line">Deploy with your host's command line</h2>
   <p>
-    {release121.since} the agent says that no account is connected instead of offering to publish or to create a
-    database. It can use the <code>vercel</code> or <code>supabase</code> command line in the shell, with your own login
-    there. A command that deploys or changes an account asks you every time. Such a deploy does not go through Vector's
-    release checks.
+    Install the command line and sign in to it yourself, in a terminal: <code>vercel login</code> or
+    <code>supabase login</code>, for example. The agent then runs its commands with that sign-in. <code>vercel</code> makes
+    a preview of a linked Vercel project; <code>vercel --prod</code> releases production.
   </p>
-
-  <h2 id="cloud-actions">What the agent does with a connected account</h2>
   <p>
-    The agent's cloud tool can inspect connections, detect build settings, prepare a linked database or authentication,
-    and manage Vercel projects and their settings, deployments, logs, promotion and rollback, variables and domains,
-    Supabase projects, migrations, SQL, sign-in settings, storage, Edge Functions, logs and security checks, and
-    Vector's own release checks: it can
-    probe live releases, re-run a release's checks, and change the build commands and which checks are required before
-    production. It can also list the names of the variables Vector stores for the repository, write them to .env and
-    remove one, but it cannot read or set a stored value. Once values are in .env, the agent can read
-    them: the read tool and shell commands that name the file ask first, auto-accept answers that prompt, and a
-    program the agent runs can open the file without one. It asks
-    before it publishes, moves
-    production, changes a database, writes a host's environment, .env or the stored variables, or changes a Vercel
-    project or domain, and the prompt
-    names the provider, the Vercel or Supabase project or the repository it acts on, and the environment, and shows any SQL that would run. It asks every time: auto-accepting
-    permissions, a permission rule that allows it and an earlier approval never skip these prompts, and none of them
-    offers Always allow. Only the read-only migration dry run can be answered by auto-accept. Vector also looks for
-    direct calls to the Vercel or Supabase command-line tool in the agent's shell commands, such as vercel --prod,
-    vercel env add or supabase db push, including quoted or escaped spellings such as ve''rcel, calls behind
-    wrappers such as timeout, xargs, script, arch or strace, package runners such as npx, pnpm dlx, corepack or deno
-    run npm:vercel, node running the CLI's own file, and sh -c, and asks for those the same way every time. Local work
-    such as supabase start does not ask; vercel dev does, since it downloads the Vercel project's Development variables.
-    This is a best-effort check on the command line, not a boundary: a call it cannot see, such as one inside a
-    package script (npm run deploy), behind a variable, an alias or a wrapper it does not know, or in a program that
-    uses the command-line tool's stored login itself, runs without that prompt. Only the shell sandbox
-    (VECTOR_SHELL_SANDBOX=1, off by default), which hides those stored logins from the agent's commands, closes that
-    route. Vercel's and Supabase's own MCP servers, added from Plugins or by hand, follow the same rule: a tool that
-    changes the account, runs SQL or returns keys asks every time and shows its input, while plain list and read tools
-    do not. The Plugins Supabase entry starts its server read-only. One route stays outside these prompts: for a
-    Vercel project connected to Git, a git push to its production branch releases production through Vercel's own Git
-    integration, without Vector's release checks. Add a permission rule that asks for git push if pushes must wait for
-    you.
-    A new migration file asks like any other edit, showing both the migration and its down file. OAuth client secrets, function secret values and the database password never go through the chat: you
-    set them in Vercel or Supabase itself, and the agent can only refer to variables Vector already stores. Query results
-    reach the agent as the query returns them, except cells in columns named like passwords, tokens or secrets, values
-    under such names inside JSON, and password hashes, which are hidden. A query that reads Supabase's own credential
-    tables, such as auth.users, shows the agent only their known non-credential columns, named as they are, so a
-    renamed column or a whole row comes back hidden. A credential read through a view or a function the query calls is
-    not recognised.
-    Publishing goes to the Vercel project linked to the repository, as a preview unless you ask for production;
-    without a linked Vercel project, the tool returns setup guidance. A failed publish reaches the agent with its failed
-    checks and log lines, so it can fix the cause. A failed Vercel deployment never triggers a deployment somewhere
-    else. The agent is instructed not to ask for secret values in the chat, and to name the variable you need to set in Vercel or Supabase instead.
+    Each <code>vercel</code> or <code>supabase</code> command that publishes, changes your account or a linked database, or
+    reads its data or keys, asks you every time and shows the command. Auto-accept, Full access, a permission rule that
+    allows it and an earlier approval never answer that question, and it offers no Always allow. A rule that denies it
+    still refuses it. Local work such as <code>supabase start</code> and plain lists such as <code>vercel ls</code> ask only
+    as other commands do. <code>vercel dev</code> does ask, because it downloads the Vercel project's Development
+    variables.
   </p>
-  <ul class="feature-list">
-    <li><strong>Deployment checks and logs</strong><span>Publishing can run configured build, health and browser checks. Their results and provider logs show what was verified and what failed.</span></li>
-    <li><strong>Database setup</strong><span>Reuse a linked Supabase project, or explicitly approve creation in a chosen organization. Provider quotas and billing still apply. Vector does not automatically upgrade plans or move creation to another organization after a limit.</span></li>
-    <li><strong>Repository migrations</strong><span>Inspect a dry-run plan before applying .sql migrations to the linked database. Each file runs in one transaction with its record, which Vector keeps with a checksum in a private schema your app's API keys cannot reach. Files the Supabase CLI already applied are skipped, an applied file that was edited stops the run, and execution stops at the first failure.</span></li>
-  </ul>
   <p class="note">
-    These actions run through the Vector desktop app, which keeps the connected accounts. The standalone terminal CLI
-    reports the desktop cloud tool as unavailable.
+    Vector reads the command line to find these commands, and that is a best effort, not a boundary. A call inside a
+    package script (<code>npm run deploy</code>) or in a program that uses the stored sign-in itself asks only
+    as other commands do, and so do the command lines of other hosts. Commands that run in Vector's sandbox
+    (<code>VECTOR_SHELL_SANDBOX=1</code>, or <a href="/docs/local">Vector Local</a>) cannot read those stored sign-ins, so
+    the agent cannot deploy this way there.
+  </p>
+
+  <h2 id="secrets">Variables and secrets</h2>
+  <p>
+    Set passwords, tokens and other secret values with your host, in its dashboard or its command line, not in the chat.
+    The agent can name the variable that is missing. Vector asks before a command reads a <code>.env</code> file by name,
+    auto-accept answers that question, and a program the agent runs can open the file without one.
+  </p>
+
+  <h2 id="mcp-servers">Vercel's and Supabase's MCP servers</h2>
+  <p>
+    You can also <a href="/docs/mcp-and-plugins">add the MCP server</a> of Vercel or Supabase, from Plugins or by hand. A
+    tool of theirs that changes the account, runs SQL or returns keys asks every time and shows its input. Tools that
+    only list or read ask as other MCP tools do. The Supabase entry in Plugins starts its server read-only.
+  </p>
+
+  <h2 id="connected-account">Disconnect an account from an earlier version</h2>
+  <p>
+    {release121.since} choose <strong>More</strong> in the sidebar, then <strong>Connected tools</strong>. A Vercel or
+    Supabase account you connected in an earlier version has a row there. <strong>Disconnect</strong> asks once more,
+    then removes Vector's saved access. For an account you signed in to, it also ends Vector's access on the other side,
+    and says so when Vercel or Supabase did not confirm that. An access token you pasted stays valid until you delete it
+    in Vercel's or Supabase's own settings. A disconnected account cannot be connected again in Vector.
   </p>
 </DocsPage>

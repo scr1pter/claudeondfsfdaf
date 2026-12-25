@@ -270,8 +270,7 @@ body::after {
 
 /* The same radiance inside fullscreen workspaces (they paint opaque
  * backgrounds above body::after). */
-.vector-fullscreen-workspace::after,
-[data-cloud-console]::after {
+.vector-fullscreen-workspace::after {
   content: "";
   position: absolute;
   inset: 0;
@@ -282,16 +281,14 @@ body::after {
 }
 
 /* Content sits above the ambience. */
-.vector-fullscreen-workspace > *,
-[data-cloud-console] > * {
+.vector-fullscreen-workspace > * {
   position: relative;
   z-index: 1;
 }
 
 @media (prefers-reduced-motion: reduce) {
   body::after,
-  .vector-fullscreen-workspace::after,
-  [data-cloud-console]::after {
+  .vector-fullscreen-workspace::after {
     animation: none;
     opacity: 0.6;
   }

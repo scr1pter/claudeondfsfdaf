@@ -72,8 +72,6 @@ const WITHOUT_SOURCE: Readonly<Record<string, string>> = {
     "DigitalOcean's sign-in and its model router list, decided by the backstop guard.",
   "packages/core/src/oauth/owned.ts":
     "A signed-in provider's fetch, which provider.ts's model call decision sends through.",
-  "packages/engine/src/tool/vector-cloud.ts":
-    "The desktop app's bridge on this computer; the desktop makes Vector Cloud's requests (vector-cloud).",
   "packages/engine/src/control-plane/dev/debug-workspace-plugin.ts": "A development-only workspace plugin.",
   // Not labelled yet: the backstop guard decides these as unlabelled, so with Vector Local on they reach only this
   // computer and the model servers on the list.

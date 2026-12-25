@@ -2949,8 +2949,7 @@ const ask = Effect.fn("ShellTool.ask")(function* (
     })
   }
   // After the shell's own permission, so a session that may not run the command
-  // is refused without a cloud prompt. These ask every time, as vector_cloud's
-  // own actions do: auto-accept and allow rules never answer them.
+  // is refused without a cloud prompt. These ask every time: auto-accept and allow rules never answer them.
   for (const [pattern, item] of scan.cloud) {
     yield* ctx.ask({
       permission: item.permission,
@@ -2961,7 +2960,7 @@ const ask = Effect.fn("ShellTool.ask")(function* (
         provider: item.provider,
         environment: item.environment,
         action: item.action,
-        summary: `Run \`${item.command}\` in the shell. It would ${item.summary} with the ${item.provider} command-line tool's own login, outside Vector Cloud.`,
+        summary: `Run \`${item.command}\` in the shell. It would ${item.summary} with the ${item.provider} command-line tool's own login.`,
       },
     })
   }
@@ -2972,7 +2971,7 @@ const UNREAD_NETWORK_REASON =
   "Vector Local is on, and Vector cannot read what this terminal line runs: the shell recalled, completed or edited part of it. It may connect to the network."
 
 const RECALLED_SUMMARY =
-  "Run a terminal line Vector cannot read: the shell may have recalled it from its history or completed part of it. It may run a Vercel or Supabase command with the command-line tool's own login, outside Vector Cloud."
+  "Run a terminal line Vector cannot read: the shell may have recalled it from its history or completed part of it. It may run a Vercel or Supabase command with the command-line tool's own login."
 
 // The sandbox a command must run in, decided before the command is announced or run: an unattended session's, or the one
 // Vector Local requires (Sandbox.vectorLocal). Undefined where none is required; the user's own sandbox is cmd's.

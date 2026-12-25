@@ -310,7 +310,7 @@ export interface Interface {
   readonly clients: () => Effect.Effect<Record<string, MCPClient>>
   readonly instructions: () => Effect.Effect<ServerInstructions[]>
   readonly tools: () => Effect.Effect<Record<string, Tool>>
-  /** Tools of Vercel's and Supabase's own MCP servers that ask under a vector_cloud permission, by tool key. */
+  /** Tools of Vercel's and Supabase's own MCP servers that ask under a vector_cloud_* permission, by tool key. */
   readonly cloudTools: () => Effect.Effect<Record<string, McpCloud.Request>>
   /**
    * The keys of the tools that say they only read (MCP's readOnlyHint), from servers in the user's own settings or added

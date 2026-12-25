@@ -23,13 +23,13 @@ export interface Adapter {
   readonly owner: Connect.Owner
   /**
    * No model call and no new network destination. It may read the member's own cached availability. Its `place` is
-   * relative to this engine: `local` means in this engine, which the hub reports as `vector-cloud` in a Vector cloud
+   * relative to this engine: `local` means in this engine, which the hub reports as `vector-cloud` in a cloud
    * workspace (ConnectMembers.located); an adapter words its own summary for that place.
    */
   readonly describe: () => Effect.Effect<Connect.Member>
   /**
-   * The actions that send your code or a screen to a Vector cloud service, each with that service's name in plain
-   * words. Vector code writes it, never a model. The hub reads it once, when its layer builds the adapter: an action
+   * The actions that send your code or a screen to a service on Vector's servers, each with that service's name in
+   * plain words. Vector code writes it, never a model. The hub reads it once, when its layer builds the adapter: an action
    * whose effects name `cloud` is refused unless it is listed here, a listed action whose effects leave `cloud` out is
    * refused too, and a listed one asks `connect_cloud`, naming the service, on every hand-off before the adapter starts.
    */

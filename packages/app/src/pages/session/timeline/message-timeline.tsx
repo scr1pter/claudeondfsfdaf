@@ -1733,6 +1733,14 @@ export function MessageTimeline(props: {
                             <MenuV2.Portal>
                               <MenuV2.Content style={{ width: "200px", "min-width": "200px" }}>
                                 <MenuV2.Item onSelect={() => void actions.share(id)}>Share publicly…</MenuV2.Item>
+                                <Show when={actions.canPush()}>
+                                  <MenuV2.Item onSelect={() => void actions.pushToGitHub()}>
+                                    {language.t("vxs.dialogs.push.menu")}
+                                  </MenuV2.Item>
+                                  <MenuV2.Item onSelect={() => void actions.pushToGitLab()}>
+                                    {language.t("vxs.dialogs.push.menuGitlab")}
+                                  </MenuV2.Item>
+                                </Show>
                                 <MenuV2.Item onSelect={() => actions.rename(id)}>
                                   {language.t("common.rename")}
                                 </MenuV2.Item>

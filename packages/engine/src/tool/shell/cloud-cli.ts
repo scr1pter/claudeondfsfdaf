@@ -3,10 +3,9 @@ export * as CloudCli from "./cloud-cli"
 import path from "node:path"
 
 // Vercel and Supabase command-line calls that act on the user's cloud accounts.
-// vector_cloud asks for the same work every time, under a permission that
-// auto-accept, permission rules and earlier approvals never answer
-// (PermissionPolicy). Typed into the shell instead, it would run on the CLI's
-// own login without a prompt, so the shell asks under that same permission.
+// They run on the CLI's own login, so the shell asks for each one every time,
+// under a permission that auto-accept, permission rules and earlier approvals
+// never answer (PermissionPolicy).
 // This is a best-effort reading of the command line: it reads words as the
 // shell does (`ve''rcel`), and sees the CLI behind wrappers, package runners,
 // node running its entry file and `sh -c` strings (`script`), but not behind a

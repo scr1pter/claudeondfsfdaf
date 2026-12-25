@@ -87,9 +87,7 @@ const SECRETS = [
   "Library/Application Support/Microsoft Edge",
   "Library/Application Support/Arc",
   // The Vercel and Supabase command-line logins. With them an agent could
-  // deploy, promote or change a database outside vector_cloud, whose prompts
-  // auto-accept never answers. Vector's own publish runs in the desktop with
-  // its own token, outside this sandbox.
+  // deploy, promote or change a database with no prompt.
   "Library/Application Support/com.vercel.cli",
   ".local/share/com.vercel.cli",
   ".vercel",

@@ -843,7 +843,7 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
           const result: Awaited<ReturnType<NonNullable<typeof execute>>> = yield* Effect.gen(function* () {
             yield* ctx.ask({ permission: key, metadata: {}, patterns: ["*"], always: ["*"] })
             // A Vercel or Supabase server's tool that changes the account or
-            // reads its data or keys asks again under vector_cloud, every time
+            // reads its data or keys asks again under a vector_cloud_* permission, every time
             // (McpCloud), after its own permission so a denied tool is refused first.
             const account = cloud[key]
             if (account) {
@@ -856,7 +856,7 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
                   provider: account.provider,
                   environment: "account",
                   action: account.tool,
-                  summary: `Call ${account.tool} on the "${account.server}" MCP server. It acts on the ${account.provider} account that server is signed in to, outside Vector Cloud.`,
+                  summary: `Call ${account.tool} on the "${account.server}" MCP server. It acts on the ${account.provider} account that server is signed in to.`,
                   statements: [{ label: "Input", sql: input.slice(0, 4000), length: input.length }],
                 },
               })

@@ -126,7 +126,7 @@ export type McpSource = {
   plugin?: { name: string; token: boolean }
 }
 
-/** An account of the person's own that the deploy console of earlier versions connected. */
+/** An account of the person's own that an earlier version connected. Nothing uses it; it is there to disconnect. */
 export type AccountSource = {
   provider: "vercel" | "supabase"
   /** Its name on the other side, when the desktop knows it. */
@@ -722,7 +722,7 @@ function account(source: AccountSource, t: Translate): ToolRow {
     place: "remote",
     placeName: t("vxs.connections.account.place"),
     placeTip: t("vxs.connections.place.accounts.tip"),
-    sends: { kind: "text", text: t(`vxs.connections.account.${source.provider}.sends`) },
+    sends: { kind: "none", text: t("vxs.connections.sends.none") },
     ...(source.unread
       ? { state: "cantcheck", reason: t("vxs.connections.account.unread") }
       : { state: "ready", reason: source.account ?? t("vxs.connections.state.connected") }),
