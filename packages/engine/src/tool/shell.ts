@@ -106,6 +106,9 @@ const PS_ALIASES = new Map([
   ["type", "get-content"],
 ])
 // Programs that go through all that lies in a folder they are given, however deep.
+// Commands whose words are only printed, and those that take a text saying what to do.
+const PRINTS = new Set(["echo", "printf", "tr"])
+const SCRIPTS = new Set(["awk", "gawk", "jq", "mawk", "nawk", "perl", "sed", "yq"])
 const THROUGH = new Set([
   "ack",
   "ag",
@@ -2232,7 +2235,8 @@ const scanner = Effect.gen(function* () {
   const outside = Effect.fn("ShellTool.outside")(function* (input: {
     line: string
     /** `from`: the folder the word is surely read in. Without one it may be any of the places. */
-    words: { text: string; from?: string; through: boolean; opens: boolean; links: boolean }[]
+    // `script`: text for the command itself, such as what sed and awk do, which names a file only where it is spelled out.
+    words: { text: string; from?: string; through: boolean; opens: boolean; links: boolean; script: boolean }[]
     places: string[]
     /** A change of folder leads where only a run of the line tells. */
     lost: boolean
@@ -2262,7 +2266,7 @@ const scanner = Effect.gen(function* () {
     const look: (
       text: string,
       from: string,
-      word: { whole: boolean; through: boolean; links?: boolean },
+      word: { whole: boolean; through: boolean; links?: boolean; script?: boolean },
       start?: number,
     ) => Effect.Effect<void> = Effect.fnUntraced(function* (text, from, word, start = 0) {
       if (++listed.looks > MOST_LOOKS) return
@@ -2270,7 +2274,12 @@ const scanner = Effect.gen(function* () {
       const open = special === -1 ? -1 : start + special
       const known = open === -1 ? text : text.slice(0, open).replace(/[^\\/]*$/, "")
       if (known.startsWith("~")) return
+      // What follows a colon is a name of its own (`$HOME/bin:$PATH`).
+      if (!input.win && text[open - 1] === ":") return
       const part = open === -1 ? "" : text.slice(known.length).split(/[\\/]/)[0]
+      // Mostly no path: `/^$/d`, `/* a comment */`, `/word/ {print $1}`.
+      const loose = open !== -1 && (!word.whole || word.script || /\s/.test(part))
+      if (loose && (/^(?:\.\/)*\*+(?:\/|$)/.test(text) || (known && known === path.parse(known).root))) return
       // A wildcard names what is there, as the shell completes it. In the folder only a link can lead outside.
       if (part && !COMPLETED.test(part)) {
         const place = known ? yield* input.path(known, from) : from
@@ -2295,6 +2304,7 @@ const scanner = Effect.gen(function* () {
       const named = yield* input.path(known, from)
       // Nothing lies in a folder that is not there, so no link leads out from it.
       if (containsPath(named, input.instance) && !read(from).there) return
+      if (loose && (named === path.parse(named).root || !read(named).there)) return
       const target = read(named).target
       // Another spelling of the folder itself (`/tmp` on macOS).
       if (target && containsPath(target, input.folder)) return word.links ? yield* follow(target) : undefined
@@ -2305,15 +2315,16 @@ const scanner = Effect.gen(function* () {
         const isFolder = open !== -1 || state.folder
         const parent = path.dirname(file)
         const all =
-          word.whole &&
-          file === named &&
-          (isFolder || state.there || (parent !== path.dirname(parent) && read(parent).folder))
+          word.whole && file === named && (state.there || (parent !== path.dirname(parent) && read(parent).folder))
         const before = found.get(file)
         if (isFolder) visited.add(file)
+        // Under a folder that is not there, nothing can be meant.
+        const through = (open !== -1 && state.there) || (word.through && isFolder)
         found.set(file, {
           path: file,
-          folder: isFolder ? file : parent,
-          through: open !== -1 || (word.through && isFolder) || before?.through === true,
+          ...(before?.through && !through
+            ? { folder: before.folder, through: true }
+            : { folder: isFolder ? file : parent, through }),
           all: all || before?.all === true,
         })
       }
@@ -2352,7 +2363,8 @@ const scanner = Effect.gen(function* () {
     // A word that starts with what only a run tells, where a command opens it or it goes on as a path, may name any
     // folder. So may one in the home folder of somebody else.
     const unknown =
-      input.lost || whole.some((word) => (word.opens ? /^(?:\0|~[\w-])/ : /^(?:\0|~[\w-]+)[\\/]/).test(word.text))
+      input.lost ||
+      whole.some((word) => !word.script && (word.opens ? /^(?:\0|~[\w-])/ : /^(?:\0|~[\w-]+)[\\/]/).test(word.text))
     // The rest as text: as written, without its quotes, and without what is escaped.
     const pieces = [
       input.line,
@@ -2370,7 +2382,7 @@ const scanner = Effect.gen(function* () {
     for (const [index, from] of input.places.entries()) {
       for (const word of whole)
         if (index === 0 || (!word.from && !path.isAbsolute(word.text)))
-          yield* look(word.text, word.from ?? from, { whole: true, through: word.through, links: word.links })
+          yield* look(word.text, word.from ?? from, { ...word, whole: true })
       for (const text of new Set(partial))
         if (index === 0 || !path.isAbsolute(text)) yield* look(text, from, { whole: false, through: false })
     }
@@ -2548,8 +2560,8 @@ const scanner = Effect.gen(function* () {
       )
       return [...new Set(files.filter((file) => file !== undefined))]
     })
-    // The folders outside that a word with a wildcard opens (`~/priv*/a.txt`), beside the one before the wildcard. One
-    // that leads to more names than can be listed leaves the line to be approved as written.
+    // The folders outside that a word with a wildcard opens (`~/priv*/a.txt`), beside the one before the wildcard. Where
+    // it leads to more names than can be listed, a rule for any folder below that one counts (`outside`).
     const listed = { names: 0 }
     const spread = Effect.fnUntraced(function* (text: string, node?: Node) {
       const word = shellWord(text, cwd, ps, shell)
@@ -2581,7 +2593,6 @@ const scanner = Effect.gen(function* () {
           }),
         Effect.succeed(deep ? [] : from),
       )
-      if (deep || listed.names > 20_000) unread(scan, root.text)
       // A wildcard leads only to what is there.
       const opened = yield* Effect.filter([...new Set(found)], (file) => fs.existsSafe(file))
       const folders = yield* Effect.forEach(opened, (file) =>
@@ -2619,7 +2630,7 @@ const scanner = Effect.gen(function* () {
           const spreads = yield* spread(to, item.node)
           for (const folder of spreads) places.all.add(folder)
           places.last = spreads[0] ?? next.at(-1) ?? places.last
-          places.lost ||= !next.at(-1) || spreads.length > 1
+          places.lost ||= !next.at(-1) || spreads.length > 1 || to.includes("**")
         }
       }
     }
@@ -2793,6 +2804,8 @@ const scanner = Effect.gen(function* () {
       return found.every((file) => file !== undefined && containsPath(file, folder))
     })
     scan.reaches = (yield* Effect.forEach(list, inside)).includes(false)
+    // What a command prints names files once another one takes it for its words.
+    const given = list.some((item) => !!item.cmd && ["xargs", "parallel"].includes(path.basename(item.cmd)))
     scan.names = outside({
       line: root.text,
       words: list.flatMap((item, position) => {
@@ -2801,11 +2814,19 @@ const scanner = Effect.gen(function* () {
         const opens = !!item.cmd && FILES.has(item.cmd)
         const links =
           through && item.tokens.some((word) => /^(?:-\w*[LR]\w*|--follow|-follow|--dereference.*)$/.test(word))
-        const words = item.tokens.flatMap((word, index) =>
-          index === 0 || index === text ? [] : [{ text: word, from: starts[position], through, opens, links }],
-        )
+        const program = item.cmd && path.basename(item.cmd)
+        const first = item.tokens.findIndex((word, index) => index > 0 && !/^["']?-/.test(word))
+        const at = { from: starts[position], through, opens, links }
+        const words = item.tokens.flatMap((word, index) => {
+          if (index === 0 || index === text) return []
+          const script =
+            !!program &&
+            ((PRINTS.has(program) && !given) ||
+              (SCRIPTS.has(program) && (index === first || /^(?:-\w*e|--expression)$/.test(item.tokens[index - 1]))))
+          return [{ ...at, text: word, script }]
+        })
         const named = words.filter((word) => !word.text.startsWith("-")).length - (text === undefined ? 1 : 0)
-        return links && named < 1 ? [...words, { text: ".", from: starts[position], through, opens, links }] : words
+        return links && named < 1 ? [...words, { ...at, text: ".", script: false }] : words
       }),
       places: [...places.all],
       lost: places.unknown,
