@@ -150,6 +150,24 @@ const settings = (baseURL: string) => ({
         "gpt-5.2": { limit, reasoning: true, options: { reasoningSummary: "detailed", textVerbosity: "high" } },
       },
     },
+    // A sign-in header of the settings' own beside a key from the environment or one saved in Vector.
+    ...Object.fromEntries(
+      ["listed", "saved"].flatMap((place) =>
+        Object.entries({
+          token: { npm: "@ai-sdk/openai-compatible", headers: { "x-api-key": "own" } },
+          named: { npm: "@ai-sdk/openai-compatible", headers: { "Api-Key": "own" } },
+          bearer: { npm: "@ai-sdk/anthropic", headers: { Authorization: "Token own" } },
+        }).map(([name, item]) => [
+          `${place}-${name}`,
+          {
+            npm: item.npm,
+            env: place === "listed" ? ["VECTOR_TEST_LISTED_KEY"] : [],
+            options: { baseURL, headers: item.headers },
+            models: { plain: { limit } },
+          },
+        ]),
+      ),
+    ),
     signed: {
       npm: "@ai-sdk/anthropic",
       options: { baseURL, apiKey: "k", headers: { "X-Api-Key": "own", "Anthropic-Beta": "own-2025-01-01" } },
@@ -475,6 +493,16 @@ const cases: Record<string, Case> = {
     sent: { max_tokens: 32_000 },
     beta: ["own-2025-01-01"],
   },
+  ...Object.fromEntries(
+    ["listed", "saved"].flatMap((place) =>
+      Object.entries({ token: "Bearer k,own", named: "Bearer k,own", bearer: "Token own,k" }).map(
+        ([name, signed]): [string, Case] => [
+          `a ${place} key beside a sign-in header of the settings (${name})`,
+          { model: `${place}-${name}/plain`, signed, sent: { max_tokens: 32_000 } },
+        ],
+      ),
+    ),
+  ),
   "options Anthropic takes only beside their names": { model: "messages/early", sent: begun, beta: names },
   "those names beside the ones the settings write": {
     model: "signed/early",
@@ -540,7 +568,12 @@ describe("a model's options and effort levels", () => {
         const app = yield* vector.serve({
           env: {
             VECTOR_CONFIG_CONTENT: "{}",
-            VECTOR_AUTH_CONTENT: "",
+            VECTOR_AUTH_CONTENT: JSON.stringify(
+              Object.fromEntries(
+                ["token", "named", "bearer"].map((name) => [`saved-${name}`, { type: "api", key: "k" }]),
+              ),
+            ),
+            VECTOR_TEST_LISTED_KEY: "k",
             ANTHROPIC_API_KEY: "k",
             AZURE_RESOURCE_NAME: "resource",
             ZHIPU_API_KEY: "other",
