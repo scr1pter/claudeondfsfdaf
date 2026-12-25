@@ -47,6 +47,7 @@ describe("a word that names another computer on Windows", () => {
       "s#a#//server/share/key#",
       "see https://example.com/a and //server/share/key",
       "file:////server/share/key",
+      "//server",
       "/log:\\\\server\\share\\key",
       "copy C:\\\\work\\key \\\\server\\share\\key",
     ])
