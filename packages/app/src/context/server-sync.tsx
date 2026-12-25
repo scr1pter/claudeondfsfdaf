@@ -713,7 +713,14 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
         for (const directory of Object.keys(children.children)) {
           if (event.type === "global.disposed" || reconnected) reloaded.add(directoryKey(directory))
           if (away.has(directoryKey(directory))) continue
-          if (event.type === "global.disposed" && resting(directory)) continue
+          if (!reconnected && resting(directory)) {
+            // What began there before the first connection was told by no event.
+            if (event.type === "server.connected") {
+              activityRead.delete(directoryKey(directory))
+              void loadActivity(directory)
+            }
+            continue
+          }
           queue.push(directory)
         }
       }
