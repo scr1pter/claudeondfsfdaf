@@ -450,7 +450,13 @@ export async function sendFollowupDraft(input: FollowupSendInput) {
 
   const echo =
     input.shown ??
-    draftEcho({ ...input, agent, images, text, messageID: input.messageID ?? Identifier.ascending("message") })
+    draftEcho({
+      ...input,
+      agent,
+      images,
+      text,
+      messageID: input.messageID ?? Identifier.next(input.sync.data.message?.[input.draft.sessionID]),
+    })
   const messageID = echo.message.id
   const baseParts = echo.parts
 
@@ -2597,7 +2603,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       }
     }
 
-    const messageID = shownFirst?.message.id ?? Identifier.ascending("message")
+    const messageID = shownFirst?.message.id ?? Identifier.next(synced.data.message?.[session.id])
     if (shownFirst) toChat(messageID)
     // From here on the send itself takes it back.
     own.unshow = undefined
