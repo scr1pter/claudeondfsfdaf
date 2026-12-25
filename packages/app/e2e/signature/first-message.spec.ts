@@ -289,6 +289,39 @@ for (const on of [true, false]) {
     await expect.poll(() => box(page).innerText()).toMatch(/^, then なまえ?の$/)
   })
 
+  test(`${design}: a first message that waits stands in its session's box, where it can be stopped`, async ({
+    page,
+  }) => {
+    const { messages, made } = await open(page, { on, hold: true, retention: true })
+    const sent: string[] = []
+    page.on("request", (request) => {
+      if (/\/session\/[^/]+\/(?:prompt|message|command)/.test(request.url()) && request.method() === "POST")
+        sent.push(request.url())
+    })
+    const last = await sendHeld(page)
+    made.resolve()
+    messages.resolve()
+    await last.asked
+    await expect(page).toHaveURL(/\/session\/ses_new$/)
+    await expect(box(page)).toHaveText(TEXT)
+    const send = page.locator('[data-action="prompt-submit"]')
+    // The same words are the same message, which is on its way.
+    await box(page).click()
+    await page.keyboard.press("Enter")
+    if (on) await send.click()
+    if (!on) await page.keyboard.press("Escape")
+    await expect(page.getByText("Your message was not sent", { exact: true })).toBeVisible()
+    last.answer()
+    await page.waitForTimeout(500)
+    expect(sent).toEqual([])
+    await expect(box(page)).toHaveText(TEXT)
+    await box(page).click()
+    await page.keyboard.press("Enter")
+    await expectSession(page)
+    await expect(box(page)).toHaveText("")
+    await expect.poll(() => sent.length).toBe(1)
+  })
+
   test(`${design}: words typed in another session meanwhile stay there`, async ({ page }) => {
     const { messages, made, other } = await open(page, { on, hold: true, retention: true })
     const last = await sendHeld(page)
