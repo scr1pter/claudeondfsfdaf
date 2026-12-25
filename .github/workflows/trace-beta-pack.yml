@@ -1096,12 +1096,12 @@ jobs:
       with:
         persist-credentials: false
         sparse-checkout: .github/trace-beta-pack
-    - name: The packed Vector Beta of run 51743867974
+    - name: The packed Vector Beta of run 51747475753
       shell: bash
       env:
         GH_TOKEN: ${{ github.token }}
       run: |
-        gh run download 51743867974 --repo "$GITHUB_REPOSITORY" --name vector-desktop-windows-v1.99.120-1 --dir packed
+        gh run download 51747475753 --repo "$GITHUB_REPOSITORY" --name vector-desktop-windows-v1.99.120-1 --dir packed
         ls -la packed
     - name: Start test
       shell: powershell
@@ -1155,12 +1155,12 @@ jobs:
       with:
         persist-credentials: false
         sparse-checkout: .github/trace-beta-pack
-    - name: The packed Vector Beta of run 51743867974
+    - name: The packed Vector Beta of run 51747475753
       shell: bash
       env:
         GH_TOKEN: ${{ github.token }}
       run: |
-        gh run download 51743867974 --repo "$GITHUB_REPOSITORY" --name vector-desktop-mac-v1.99.120-1 --dir packed
+        gh run download 51747475753 --repo "$GITHUB_REPOSITORY" --name vector-desktop-mac-v1.99.120-1 --dir packed
         ls -la packed
     - name: Start test
       shell: bash
@@ -1188,12 +1188,12 @@ jobs:
       with:
         persist-credentials: false
         sparse-checkout: .github/trace-beta-pack
-    - name: The packed Vector Beta of run 51743867974
+    - name: The packed Vector Beta of run 51747475753
       shell: bash
       env:
         GH_TOKEN: ${{ github.token }}
       run: |
-        gh run download 51743867974 --repo "$GITHUB_REPOSITORY" --name vector-desktop-mac-v1.99.120-1 --dir packed
+        gh run download 51747475753 --repo "$GITHUB_REPOSITORY" --name vector-desktop-mac-v1.99.120-1 --dir packed
         ls -la packed
     - name: Start test
       shell: bash
@@ -1248,12 +1248,12 @@ jobs:
       with:
         persist-credentials: false
         sparse-checkout: .github/trace-beta-pack
-    - name: The packed Vector Beta of run 51743867974
+    - name: The packed Vector Beta of run 51747475753
       shell: bash
       env:
         GH_TOKEN: ${{ github.token }}
       run: |
-        gh run download 51743867974 --repo "$GITHUB_REPOSITORY" --name vector-desktop-linux-v1.99.120-1 --dir packed
+        gh run download 51747475753 --repo "$GITHUB_REPOSITORY" --name vector-desktop-linux-v1.99.120-1 --dir packed
         ls -la packed
     - name: Start test
       shell: bash
