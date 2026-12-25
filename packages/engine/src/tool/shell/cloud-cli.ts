@@ -95,8 +95,8 @@ function starts(words: readonly string[], posix: boolean): readonly (readonly st
 
 // The options with which these change to a folder before they start their command.
 const CHANGES: Record<string, RegExp> = {
-  env: /^(?:--chdir(?:=|$)|-[0iv]*C)(.*)$/s,
-  sudo: /^(?:--chdir(?:=|$)|-[ABbEeHiKklNnPSsVv]*D)(.*)$/s,
+  env: /^(?:--c[a-z]*(?:=|$)|-[0iv]*C)(.*)$/s,
+  sudo: /^(?:--chd[a-z]*(?:=|$)|-[ABbEeHiKklNnPSsVv]*D)(.*)$/s,
 }
 /** The folders that `env -C` and `sudo -D` change to before what they start, in order and as they are written. */
 export function moved(words: readonly string[]): readonly string[] {
@@ -126,7 +126,7 @@ export function filled(words: readonly string[]): readonly string[] {
     .slice(at + 1, command)
     .map(word)
     .flatMap((option, index) => {
-      const found = /^(?:--replace(?:=|$)|-[0oprtx]*([IJi]))(.*)$/s.exec(option)
+      const found = /^(?:--r[a-z]*(?:=|$)|-[0oprtx]*([IJi]))(.*)$/s.exec(option)
       return found ? [found[2] || (/[IJ]/.test(found[1] ?? "") ? rest[index + 1] : "{}")] : []
     })
     .at(-1)
@@ -165,7 +165,7 @@ type Invocation =
 const WRAPPERS: Record<string, { values: Set<string>; positional?: number; line?: RegExp }> = {
   env: {
     values: new Set(["-u", "--unset", "-C", "--chdir", "-a", "--argv0", "-P"]),
-    line: /^(?:--split-string=|-[0iv]*S)(.+)$/s,
+    line: /^(?:--s[a-z-]*(?:=|$)|-[0iv]*S)(.*)$/s,
   },
   time: { values: new Set(["-f", "--format", "-o", "--output"]) },
   nohup: { values: new Set() },
@@ -202,11 +202,9 @@ const WRAPPERS: Record<string, { values: Set<string>; positional?: number; line?
       "-a",
       "--max-args",
       "--max-procs",
-      "--max-lines",
       "--max-chars",
       "--delimiter",
       "--arg-file",
-      "--eof",
       "--process-slot-var",
     ]),
   },
@@ -218,7 +216,13 @@ const WRAPPERS: Record<string, { values: Set<string>; positional?: number; line?
   coproc: { values: new Set() },
   busybox: { values: new Set() },
   // `flock deploy.lock vercel --prod`
-  flock: { values: new Set(["-w", "--timeout", "-E", "--conflict-exit-code"]), positional: 1 },
+  flock: { values: new Set(["-w", "--wait", "--timeout", "-E", "--conflict-exit-code"]), positional: 1 },
+  // `taskset 0x3 vercel --prod`, `chrt -f 10 vercel --prod`. With `-p` they only change a program that runs.
+  taskset: { values: new Set(["-p", "--pid"]), positional: 1 },
+  chrt: {
+    values: new Set(["-p", "--pid", "-T", "--sched-runtime", "-P", "--sched-period", "-D", "--sched-deadline"]),
+    positional: 1,
+  },
   // Command Prompt's `call vercel --prod`.
   call: { values: new Set() },
   // Run the command under another architecture, a tracer or a package manager shim:
@@ -333,6 +337,11 @@ function unwrap(tokens: string[]): Invocation | undefined {
   // `command -v vercel` only looks the program up.
   if (name === "command" && (rest[0] === "-v" || rest[0] === "-V")) return
   const wrapper = WRAPPERS[name]
+  if (name === "flock") {
+    // `flock deploy.lock -c 'vercel --prod'`
+    const [, option, text] = skipOptions(rest, wrapper.values)
+    if (text !== undefined && (option === "-c" || option === "--command")) return { script: text, shell: "sh" }
+  }
   if (wrapper) return unwrap(skipOptions(rest, wrapper.values, wrapper.line).slice(wrapper.positional ?? 0))
   const runner = RUNNERS[name]
   if (runner) return run(rest, runner)
@@ -415,16 +424,28 @@ function find(tokens: string[]) {
   }, undefined)
 }
 
+// `env NAME=value cmd`
+const NAMED = /^\s*[A-Za-z_][A-Za-z0-9_]*=/
 function skipOptions(tokens: string[], values: ReadonlySet<string>, line?: RegExp): string[] {
   const [first, ...rest] = tokens
   if (first === undefined) return []
-  if (first === "--") return rest
-  // `env NAME=value cmd`
-  if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(first)) return skipOptions(rest, values, line)
+  if (first === "--") {
+    // Behind it env still takes names.
+    const command = line ? rest.findIndex((item) => !NAMED.test(item)) : 0
+    return command === -1 ? [] : rest.slice(command)
+  }
+  // For env a lone `-` is `-i`.
+  if (NAMED.test(first) || (line && first === "-")) return skipOptions(rest, values, line)
   if (!first.startsWith("-") || first === "-") return tokens
-  const held = line?.exec(first)?.[1]
-  if (held) return [held, ...rest]
-  return skipOptions(values.has(first) || bundled(first, values) ? rest.slice(1) : rest, values, line)
+  const text = line?.exec(first)?.[1]
+  if (text !== undefined) {
+    const [held, ...after] = text ? [text, ...rest] : rest
+    // Such a text may begin with options and names of env's own.
+    return held === undefined ? [] : [/^\s*-/.test(held) || NAMED.test(held) ? `env ${held}` : held, ...after]
+  }
+  // A long option can be cut short (`timeout --kill 5 60 vercel`).
+  const valued = values.has(first) || (/^--\w/.test(first) && [...values].some((item) => item.startsWith(first)))
+  return skipOptions(valued || bundled(first, values) ? rest.slice(1) : rest, values, line)
 }
 
 // Short options in one word, of which the last takes the next word for its value: `sudo -Hu www-data`, `xargs -0I {}`.
