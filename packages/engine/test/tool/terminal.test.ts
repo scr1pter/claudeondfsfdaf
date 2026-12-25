@@ -1955,6 +1955,43 @@ describe("tool.terminal input safety", () => {
         ),
     )
 
+  // The shell never comes to the lines, so where it will be is known only from what they say.
+  ptyTest("a line is held to the rules for the folder many changes of folder lead to", () =>
+    project(({ directory }) =>
+      Effect.gen(function* () {
+        const outside = FSUtil.realpath(yield* tmpdirScoped())
+        const deep = Array.from({ length: 20 }, (_, index) => `d${index}`)
+        mkdirSync(path.join(outside, ...deep, "private"), { recursive: true })
+        writeFileSync(path.join(outside, ...deep, "private/a.txt"), "Nothing.\n")
+        const tool = yield* init()
+        const typed = Effect.fnUntraced(function* (held: string, calls: string[]) {
+          const rules = [{ permission: "external_directory", pattern: `${held}/*`, action: "deny" as const }]
+          const ctx: Tool.Context = {
+            ...context([], {
+              reject: (ask) =>
+                ask.permission === "external_directory" &&
+                ask.patterns.some((item) => Permission.evaluate(ask.permission, item, rules).action === "deny"),
+            }),
+            heldRules: () => Effect.succeed(rules),
+          }
+          const id = (yield* tool.execute({ action: "open", ...shellLike(directory, IDLE) }, context())).metadata.id
+          const [last, ...before] = calls.toReversed()
+          for (const text of before.toReversed()) yield* tool.execute({ action: "type", id, text, enter: true }, ctx)
+          const exit = yield* tool.execute({ action: "type", id, text: last, enter: true }, ctx).pipe(Effect.exit)
+          yield* tool.execute({ action: "close", id }, context())
+          return Exit.isSuccess(exit) ? "typed" : failure(exit)
+        })
+        const rejected = "Error: rejected external_directory"
+        const changes = [`cd ${outside}`, ...deep.map((name) => `cd ${name}`)]
+        const held = path.join(outside, ...deep, "private")
+        const five = path.join(outside, ...deep.slice(0, 5), "private")
+        expect(yield* typed(five, [...changes.slice(0, 6), "cat private/a.txt"])).toBe(rejected)
+        expect(yield* typed(held, [...changes, "cat private/a.txt"])).toBe(rejected)
+        expect(yield* typed(held, [...changes, "cat a.txt"])).toBe("typed")
+      }),
+    ),
+  )
+
   ptyTest("two inputs to one terminal in one message take turns: each scans the line the other left", () =>
     project(({ directory }) =>
       Effect.gen(function* () {
