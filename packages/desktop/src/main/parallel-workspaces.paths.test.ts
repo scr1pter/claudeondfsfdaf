@@ -1,6 +1,6 @@
 import { AgentBrief } from "@vectordevai/core/agent-brief"
 import { afterAll, afterEach, beforeEach, describe, expect, mock, test } from "bun:test"
-import { mkdir, mkdtemp, readFile, rename, rm, stat, symlink, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, realpath, rename, rm, stat, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import type { ParallelWorkspaceRecord } from "./parallel-workspaces"
@@ -144,7 +144,10 @@ test("agents are named after their task, each once in the repository, also those
   // It merges into the worktree it came from, and the repository's own list has it too.
   expect(first.repositoryPath).toBeUndefined()
   expect(slashes(second.sourcePath)).toEndWith("/tree")
-  expect(listParallelWorkspaces({ sourcePath }).map((record) => record.id)).toContain(second.id)
+  // Git names the repository by its real path.
+  expect(listParallelWorkspaces({ sourcePath: await realpath(sourcePath) }).map((record) => record.id)).toContain(
+    second.id,
+  )
   expect(listParallelWorkspaces({ sourcePath: worktree }).map((record) => record.id)).toEqual([second.id])
 })
 
