@@ -158,7 +158,13 @@ const markBoundaryGesture = (input: {
   }
 }
 
-function TimelineThinkingRow(props: { reasoningHeading?: string; showReasoningSummaries: boolean; waiting?: string }) {
+function TimelineThinkingRow(props: {
+  reasoningHeading?: string
+  showReasoningSummaries: boolean
+  waiting?: string
+  /** Nothing of the answer is there yet. */
+  first?: boolean
+}) {
   const language = useLanguage()
   const vxs = useSignatureAppearance()
 
@@ -187,6 +193,9 @@ function TimelineThinkingRow(props: { reasoningHeading?: string; showReasoningSu
         <span data-slot="vxs-thinking-verb">{props.waiting ?? language.t("ui.sessionTurn.status.thinking")}</span>
         <Show when={!props.showReasoningSummaries && !props.waiting && props.reasoningHeading}>
           <span data-slot="vxs-thinking-topic">{props.reasoningHeading}</span>
+        </Show>
+        <Show when={props.first && !props.waiting && !props.reasoningHeading}>
+          <span data-slot="vxs-thinking-topic">{language.t("vxs.work.first")}</span>
         </Show>
       </div>
     </Show>
@@ -1178,6 +1187,7 @@ export function MessageTimeline(props: {
                   reasoningHeading={thinkingRow().reasoningHeading}
                   showReasoningSummaries={settings.general.showReasoningSummaries()}
                   waiting={modelWait(sync().data.session_status[sessionID() ?? ""], language.t)}
+                  first={!lastAssistantGroupKey().has(thinkingRow().userMessageID)}
                 />
               </Show>
             </div>

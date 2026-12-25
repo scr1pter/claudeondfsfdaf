@@ -1,7 +1,7 @@
 // What Home knows about the server it is looking at: its repositories and their sessions. The automations read the same,
 // whichever design draws them.
 import type { Session } from "@vectordevai/sdk/v2/client"
-import { createMemo } from "solid-js"
+import { createMemo, type Accessor } from "solid-js"
 import { useGlobal } from "@/context/global"
 import { useLayout, type LocalProject } from "@/context/layout"
 import { ServerConnection, useServer } from "@/context/server"
@@ -22,7 +22,8 @@ export const homeProjectFolders = (project: LocalProject) => [project.worktree, 
 
 export type HomeServer = ReturnType<typeof useHomeServer>
 
-export function useHomeServer() {
+/** `pinned`: this server's repositories and sessions, whichever one is chosen on Home. */
+export function useHomeServer(pinned?: Accessor<ServerConnection.Any | undefined>) {
   const sync = useServerSync()
   const layout = useLayout()
   const server = useServer()
@@ -30,7 +31,10 @@ export function useHomeServer() {
   const selection = layout.home.selection
 
   const focusedServer = createMemo(
-    () => global.servers.list().find((conn) => ServerConnection.key(conn) === selection().server) ?? server.current,
+    () =>
+      pinned?.() ??
+      global.servers.list().find((conn) => ServerConnection.key(conn) === selection().server) ??
+      server.current,
   )
   const focusedServerCtx = createMemo(() => {
     const conn = focusedServer()

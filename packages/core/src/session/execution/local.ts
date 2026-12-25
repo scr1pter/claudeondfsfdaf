@@ -1,5 +1,6 @@
 import { FreeModelsResume } from "../free-model-resume"
 import { Cause, Effect, Layer } from "effect"
+import type { Location } from "../../location"
 import { LocationServiceMap } from "../../location-service-map"
 import { makeGlobalNode } from "../../effect/app-node"
 import { PluginInternal } from "../../plugin/internal"
@@ -32,6 +33,28 @@ const layer = Layer.effect(
           ),
         )
     const locations = yield* LocationServiceMap.Service
+    // The folder's terminals stay when it opens anew.
+    const reopen = (ref: Location.Ref) => {
+      PtyHold.carry(ref)
+      return locations.invalidate(ref)
+    }
+    const run = (
+      session: SessionSchema.Info,
+      input: { readonly force: boolean; readonly reopened?: boolean },
+    ): Effect.Effect<void, SessionRunner.RunError> =>
+      loaded(
+        ordinary(session.id).pipe(
+          Effect.andThen(SessionRunner.Service.use((runner) => runner.run({ sessionID: session.id, ...input }))),
+        ),
+      ).pipe(
+        Effect.provide(locations.get(session.location)),
+        // The message it was about to answer may be out of the queue already, so the run goes on even if none waits.
+        Effect.catchTag("SessionRunner.OutdatedError", () =>
+          reopen(session.location).pipe(
+            Effect.andThen(Effect.suspend(() => run(session, { force: true, reopened: true }))),
+          ),
+        ),
+      )
     const coordinator = yield* SessionRunCoordinator.make<
       SessionSchema.ID,
       SessionRunner.RunError | FreeModelsResume.Rejected
@@ -40,28 +63,16 @@ const layer = Layer.effect(
         yield* ordinary(sessionID)
         const session = yield* store.get(sessionID)
         if (!session) return yield* Effect.die(`Session not found: ${sessionID}`)
-        return yield* loaded(
-          ordinary(sessionID).pipe(
-            Effect.andThen(SessionRunner.Service.use((runner) => runner.run({ sessionID, force }))),
-          ),
-        ).pipe(
-          Effect.provide(locations.get(session.location)),
+        return yield* run(session, { force }).pipe(
           Effect.tapCause((cause) =>
             Cause.hasInterruptsOnly(cause)
               ? Effect.void
               : Effect.logError("Failed to drain Session", cause).pipe(Effect.annotateLogs({ sessionID })),
           ),
-          // The folder read settings that changed since, or could not be used. The next message opens it on what they
-          // say then; terminals running there stay.
-          Effect.tapError((error) => {
-            if (
-              error._tag !== "SessionRunnerModel.SettingsChangedError" &&
-              error._tag !== "SessionRunnerModel.SettingsInvalidError"
-            )
-              return Effect.void
-            PtyHold.carry(session.location)
-            return locations.invalidate(session.location)
-          }),
+          // The folder read settings that changed since. The next message opens it on what they say then.
+          Effect.tapError((error) =>
+            error._tag === "SessionRunnerModel.SettingsChangedError" ? reopen(session.location) : Effect.void,
+          ),
         )
       }),
     })

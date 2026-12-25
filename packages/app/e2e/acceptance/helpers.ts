@@ -97,8 +97,18 @@ export const test = base.extend<Fixtures>({
     async ({ page, allowedErrors, diagnostics }, use) => {
       const errors: string[] = []
       const engine = harness().engine
+      // A page the test itself leaves, by a reload or an address, loses what it was still asking for. What it says of that
+      // comes before the next page is there.
+      const left = { page: false }
+      page.on("request", (request) => {
+        if (request.isNavigationRequest() && request.frame() === page.mainFrame()) left.page = true
+      })
+      page.on("domcontentloaded", () => {
+        left.page = false
+      })
       const add = (error: string, lost: boolean) => {
         const now = Date.now()
+        if (lost && left.page) return
         if (lost && restarts.some((restart) => now >= restart.start && now <= restart.end + RESTART_SETTLE)) return
         errors.push(error)
       }
@@ -433,8 +443,13 @@ export function sessionStatus(page: Page) {
   return page.locator('[data-vector-session-status], [data-vxs-part="header-status"]').first()
 }
 
-/** Waits until the question on screen takes an answer: in both designs it takes none in its first moment. */
+/** Waits until the permission question on screen takes an answer: in both designs it takes none in its first moment. */
 export const questionTakesAnswer = readPermission
+
+/** The same for the model's own question and for a plan, once it is on screen: only the new design's take none at first. */
+export async function askTakesAnswer(page: Page) {
+  await expect(page.locator("[data-vxs-ask]:not([data-armed])")).toHaveCount(0)
+}
 
 /** The permission the session is waiting on, above the composer. The new design has a dock of its own for a command. */
 export function permissionDock(page: Page) {

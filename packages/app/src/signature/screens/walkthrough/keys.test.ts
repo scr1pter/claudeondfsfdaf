@@ -133,6 +133,7 @@ describe("the tour's keyboard", () => {
       ["h", { metaKey: true }],
       ["m", { metaKey: true }],
       ["F4", { altKey: true }],
+      ["q", { ctrlKey: true }],
       ["ArrowRight", { ctrlKey: true, altKey: true }],
       ["Meta", { metaKey: true }],
     ]

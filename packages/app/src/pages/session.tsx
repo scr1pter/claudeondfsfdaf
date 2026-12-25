@@ -120,7 +120,7 @@ import {
   leftOutText,
   type CommitCheck,
 } from "@/pages/session/commit-check"
-import { readVcsChanges } from "@/pages/session/vcs-changes"
+import { readVcsChanges, vcsKey } from "@/pages/session/vcs-changes"
 import { MessageTimeline } from "@/pages/session/timeline/message-timeline"
 import { createTimelineModel } from "@/pages/session/timeline/model"
 import { type DiffStyle, SessionReviewTab, type SessionReviewTabProps } from "@/pages/session/review-tab"
@@ -148,7 +148,7 @@ import { useSessionHashScroll } from "@/pages/session/use-session-hash-scroll"
 import { diffs as list } from "@/utils/diffs"
 import { Persist, persisted } from "@/utils/persist"
 import { WORKSPACE_FILE_SAVED_EVENT, workspaceFileSavedMatchesDirectory } from "@/utils/workspace-file-saved"
-import { extractPromptFromParts, takenBack } from "@/utils/prompt"
+import { extractPromptFromParts, ranCommand, takenBack } from "@/utils/prompt"
 import { formatServerError, isLocalSessionNotFoundError, isSessionNotFoundError } from "@/utils/server-errors"
 import { legacySessionHref, requireServerKey, sessionHref } from "@/utils/session-route"
 import { stopWaits } from "@/utils/stop-signal"
@@ -967,24 +967,21 @@ export default function Page() {
   const vcsMode = createMemo<VcsMode | undefined>(() => {
     if (store.changes === "git" || store.changes === "branch") return store.changes
   })
-  const vcsKey = createMemo(
-    () =>
-      ["session-vcs", sdk().directory, sync().data.vcs?.branch ?? "", sync().data.vcs?.default_branch ?? ""] as const,
-  )
+  const checkout = createMemo(() => vcsKey(sdk().directory, sync().data.vcs))
   // Observed: read through a resource, the answer would take the whole page out for an instant, and the chat lose its place.
   const vcsQuery = createObservedQuery(() => {
     const mode = vcsMode()
     const enabled = wantsReview() && sync().project?.vcs === "git"
 
     return {
-      queryKey: [...vcsKey(), mode] as const,
+      queryKey: [...checkout(), mode] as const,
       enabled,
       // A change put back from a notice while another page is open marks this out of date, to be read on return.
       refetchOnMount: true,
       queryFn: mode ? () => readVcsChanges(() => sdk().client.vcs.diff({ mode }), language.t) : skipToken,
     }
   })
-  const refreshVcs = debounce(() => void queryClient.invalidateQueries({ queryKey: vcsKey() }), 100)
+  const refreshVcs = debounce(() => void queryClient.invalidateQueries({ queryKey: checkout() }), 100)
   const reviewDiffs = () => {
     if (store.changes === "git" || store.changes === "branch") return vcsQuery().data?.files ?? []
     return turnDiffs()
@@ -1663,7 +1660,7 @@ export default function Page() {
     messageID: () => lastUserMessage()?.id,
     composer: () => !isChildSession(),
     focusComposer: focusInput,
-    refresh: () => queryClient.invalidateQueries({ queryKey: vcsKey() }),
+    refresh: () => queryClient.invalidateQueries({ queryKey: checkout() }),
   })
 
   const reviewV2State = createReviewPanelV2State()
@@ -1817,6 +1814,8 @@ export default function Page() {
 
   // Counts the files and lists asked for in Changes, so that a read which ends late does not undo a newer choice.
   let reviewPick = 0
+  // What was pressed in the chat's card. The list takes the focus from it once it is read.
+  let reviewAsker: Element | undefined
   const focusReviewDiff = (path: string) => {
     reviewPick += 1
     openReviewPanel()
@@ -1829,6 +1828,8 @@ export default function Page() {
   const reviewFromChat = (path?: string) => {
     if (!signature()) return openReviewPanel()
     if (surface() === "chat") return askCopies(sessionKey(), { do: "pane", pane: "review", file: path })
+    const pressed = document.activeElement
+    reviewAsker = pressed?.closest('[data-component="vxs-edited-card"]') ? pressed : undefined
     const shown = desktopReviewOpen()
     openReviewPanel()
     tabs().setActive("review")
@@ -1845,7 +1846,7 @@ export default function Page() {
     // Edited a moment ago: the list is read again before it is asked for the file.
     const key = sessionKey()
     const pick = reviewPick
-    void queryClient.invalidateQueries({ queryKey: vcsKey() }).then(() => {
+    void queryClient.invalidateQueries({ queryKey: checkout() }).then(() => {
       if (sessionKey() === key && reviewPick === pick && tabs().active() === "review") setTree("asked", { file: path })
     })
   }
@@ -1885,10 +1886,9 @@ export default function Page() {
     requestAnimationFrame(() => {
       const panel = document.getElementById("review-panel")
       if (file) panel?.querySelector('[data-slot="session-review-v2-diff-scroll"]')?.scrollTo({ top: 0 })
-      // Not from someone who went on, to the message box for one.
+      // Not from someone who went on meanwhile, to the message box or to the card's next button.
       const active = document.activeElement
-      if (active && active !== document.body && !active.closest('#review-panel, [data-component="vxs-edited-card"]'))
-        return
+      if (active && active !== document.body && active !== reviewAsker && !active.closest("#review-panel")) return
       const target = [
         '[data-slot="session-review-v2-back"]',
         '[data-slot="session-review-v2-file-row"][data-opened]',
@@ -2197,6 +2197,9 @@ export default function Page() {
       .replace(/\s+/g, " ")
       .trim()
     if (text) return text
+    // A command that ran in the terminal has no words of its own: the row says the command.
+    const ran = params.id && ranCommand(id, sync().data.message[params.id] ?? [], sync().data.part)
+    if (ran) return ran.replace(/\s+/g, " ").trim()
     return `[${language.t("common.attachment")}]`
   }
 
@@ -2352,12 +2355,18 @@ export default function Page() {
     const parts = message === undefined ? undefined : target.data.part[message]
     // The messages an undo before this one can have put into the box.
     const held = again ? userMessages().flatMap((item) => (stillWaits(item.id) ? [] : [back(item.id)])) : []
+    // A message that ran a command in the terminal has no words; its command comes back for the terminal.
+    const answers = params.id ? (target.data.message[params.id] ?? []) : []
+    const ran = {
+      command: message === undefined ? undefined : ranCommand(message, answers, target.data.part),
+      before: again ? userMessages().flatMap((item) => ranCommand(item.id, answers, target.data.part) ?? []) : [],
+    }
     return {
       client: sdk().client,
       target,
       box: prompt.capture(),
       server: followupServer(),
-      put: (box: Parameters<typeof putBack>[0]) => putBack(box, value, held, parts),
+      put: (box: Parameters<typeof putBack>[0]) => putBack(box, value, held, parts, ran),
     }
   }
   // Handed to a mutation behind a function: a mutation keeps its input in a store, which would swap the live state in
@@ -2637,6 +2646,10 @@ export default function Page() {
               if (!id) return
               // Stop pauses the session's queue until Resume or a message sent from it (I7).
               void followups.pause(followupServer(), id, "aborted", sync().data.session_working(id))
+            }}
+            unread={(id) => {
+              const server = followupServer()
+              return (drafts) => followups.putBack(server, id, drafts)
             }}
           />
         }

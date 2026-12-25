@@ -717,6 +717,20 @@ test("activity opens and closes, and Open Vector goes to the agent's session", a
   await expect(page).toHaveURL(/\/session\/ses_swarm2/)
 })
 
+test("Open Vector pressed by keyboard leaves the keyboard on the title of the agent's session", async ({ page }) => {
+  const sheet = await openSheet(page, { agent: { agentSessionId: "ses_swarm2" } })
+  await button(sheet, "Open Vector").press("Enter")
+  await expect(sheet).toHaveCount(0)
+  await expect(page).toHaveURL(/\/session\/ses_swarm2/)
+  const title = page.locator("[data-vector-session-title]")
+  await expect(title).toBeFocused()
+  // It stays there while the session is still being read, and the next Tab goes on from the title.
+  await page.waitForTimeout(1_000)
+  await expect(title).toBeFocused()
+  await page.keyboard.press("Tab")
+  await expect(page.locator("[data-vxs-header] :focus")).toHaveCount(1)
+})
+
 test("an installed agent keeps its message box, its refresh and its stop", async ({ page }) => {
   await openSheet(page, {
     second: { runtime: "codex", provider: "codex", model: "", externalSessionId: "session-1", turns: [] },

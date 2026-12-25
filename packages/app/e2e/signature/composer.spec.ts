@@ -196,7 +196,9 @@ for (const on of [true, false])
     await page.keyboard.type("Check the evidence dates")
     await page.keyboard.press("Enter")
     await asked.promise
-    await expect(send).toHaveAttribute("aria-busy", "true")
+    // Until it goes it can be stopped; today's design says that Send is busy.
+    if (on) await expect(send).toHaveAttribute("aria-label", "Stop")
+    if (!on) await expect(send).toHaveAttribute("aria-busy", "true")
     await page.keyboard.press("Enter")
     await page.keyboard.type(", but change nothing")
     gate.resolve()
@@ -683,13 +685,15 @@ for (const on of [true, false])
         await expect(send).toBeEnabled()
         return expect(sent).toHaveLength(0)
       }
-      await expect(send).toHaveAttribute("aria-busy", "true")
+      if (on) await expect(send).toHaveAttribute("aria-label", "Stop")
+      if (!on) await expect(send).toHaveAttribute("aria-busy", "true")
       await expect(editor).toHaveText("What is wrong here?")
       if (end === "changed") {
         await page.keyboard.press("End")
         await page.keyboard.type(" And there?")
         await expect(kept).toBeVisible()
         await expect(send).not.toHaveAttribute("aria-busy")
+        await expect(send).toHaveAttribute("aria-label", "Send")
       }
       expect(sent).toHaveLength(0)
       await page.evaluate(() => (window as unknown as { pictureRead: () => void }).pictureRead())
@@ -1255,6 +1259,36 @@ for (const other of ["the same folder", "another folder"])
     await go(String(own.id))
     await expect(editor).toHaveText("Fix the login test and check the dates")
   })
+
+for (const on of [true, false])
+  for (const said of ["to the agent", "to the terminal"])
+    test(`flag ${on ? "on" : "off"}: words said ${said} go there, whatever the box is for once they were read`, async ({
+      page,
+    }) => {
+      await speech(page, "and check the dates")
+      await open(page, {}, scenario(), on)
+      const sent: string[] = []
+      page.on("request", (request) => {
+        const path = new URL(request.url()).pathname
+        if (request.method() === "POST" && /\/session\/[^/]+\/(?:shell|prompt_async)$/.test(path))
+          sent.push(path.split("/").at(-1)!)
+      })
+      const editor = page.locator('[data-component="prompt-input"]')
+      const command = async () => {
+        await editor.click()
+        await page.keyboard.type("!git status")
+      }
+      if (said === "to the terminal") await command()
+      await page.getByRole("button", { name: "Dictate prompt" }).click()
+      await expect.poll(() => heard(page)).toEqual([1, 0])
+      await page.getByRole("button", { name: /^Stop / }).click()
+      await expect.poll(() => heard(page)).toEqual([1, 1])
+      if (said === "to the agent") await command()
+      await answer(page)
+      await expect(editor).toHaveText("git status and check the dates")
+      await page.locator('[data-action="prompt-submit"]').click()
+      await expect.poll(() => sent).toEqual([said === "to the agent" ? "prompt_async" : "shell"])
+    })
 
 test("flag off: a file dropped beside the open code editor stands in the message once", async ({ page }) => {
   const setup = withReadme(scenario())

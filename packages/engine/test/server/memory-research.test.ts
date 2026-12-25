@@ -2,6 +2,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test
 import { Effect, ManagedRuntime } from "effect"
 import type { Brain } from "@vectordevai/core/brain/brain"
 import { Flag } from "@vectordevai/core/flag/flag"
+import { GUEST_REQUEST_HEADER } from "@vectordevai/core/free-model-guests"
 import { ResearchStore } from "@vectordevai/core/research/store"
 import { AppNodeBuilderV1 } from "../../src/effect/app-node-builder-v1"
 import { ServerAuth } from "../../src/server/auth"
@@ -9,7 +10,7 @@ import { Server } from "../../src/server/server"
 import { disposeAllInstances, tmpdir } from "../fixture/fixture"
 import { NetworkGuard } from "../../../core/test/lib/network-guard"
 
-// The research routes under /memory/research, over a real listener with an owner and an invited guest, as the app's
+// The research routes under /memory/research, over a real listener with the owner and a request marked as a guest's, as the app's
 // Settings > Memory > Research reads them: the list, one run, a source's saved text, Keep, export, and Forget for a
 // source, a run and all of a repository's research, and the memory erases that forget research with what they erase.
 // No route starts a run, so runs are written through the store the research tools use. The listener builds its own
@@ -18,21 +19,14 @@ import { NetworkGuard } from "../../../core/test/lib/network-guard"
 
 const guard = NetworkGuard.use()
 
-const keys = [
-  "VECTOR_SERVER_USERNAME",
-  "VECTOR_SERVER_PASSWORD",
-  "VECTOR_SERVER_GUEST_USERNAME",
-  "VECTOR_SERVER_GUEST_PASSWORD",
-  "VECTOR_SERVER_GUEST_WORKSPACES",
-  "VECTOR_SERVER_GUEST_WORKSPACE_DIRECTORIES",
-  "VECTOR_DISABLE_DEFAULT_PLUGINS",
-] as const
+const keys = ["VECTOR_SERVER_USERNAME", "VECTOR_SERVER_PASSWORD", "VECTOR_DISABLE_DEFAULT_PLUGINS"] as const
 const previous = Object.fromEntries(keys.map((key) => [key, process.env[key]]))
 const previousWorkspaceID = Flag.VECTOR_WORKSPACE_ID
 const previousDatabase = Flag.VECTOR_AGENT_DB
 const basic = (username: string, password: string) => ServerAuth.header({ username, password }) ?? ""
 const owner = { authorization: basic("vector", "owner-secret") }
-const guest = { authorization: basic("guest", "guest-secret") }
+// Owner credentials with the mark of a guest, which only ever narrows what they may do.
+const guest = { ...owner, [GUEST_REQUEST_HEADER]: "1" }
 
 // The store over the brain file the listener uses.
 const runtime = ManagedRuntime.make(AppNodeBuilderV1.build(ResearchStore.node))
@@ -52,10 +46,6 @@ beforeAll(async () => {
   Object.assign(process.env, {
     VECTOR_SERVER_USERNAME: "vector",
     VECTOR_SERVER_PASSWORD: "owner-secret",
-    VECTOR_SERVER_GUEST_USERNAME: "guest",
-    VECTOR_SERVER_GUEST_PASSWORD: "guest-secret",
-    VECTOR_SERVER_GUEST_WORKSPACES: "wrk_allowed",
-    VECTOR_SERVER_GUEST_WORKSPACE_DIRECTORIES: JSON.stringify({ wrk_allowed: shared.path }),
     VECTOR_DISABLE_DEFAULT_PLUGINS: "1",
   })
   Flag.VECTOR_WORKSPACE_ID = "wrk_allowed"
@@ -172,7 +162,7 @@ const seed = (where: Brain.Place, session = "ses_root") =>
   )
 
 describe("memory research routes", () => {
-  test("every research route is the owner's own: an invited guest gets 403 on each", async () => {
+  test("every research route is the owner's own: a request with the mark of a guest gets 403 on each", async () => {
     const where = await place(shared.path)
     const run = await seed(where)
     // The guest may use this workspace (a session list answers), so a 403 below is the owner-only gate itself.

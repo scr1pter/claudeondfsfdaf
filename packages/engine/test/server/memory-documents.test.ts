@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process"
 import fs from "fs/promises"
 import path from "path"
 import { Flag } from "@vectordevai/core/flag/flag"
+import { GUEST_REQUEST_HEADER } from "@vectordevai/core/free-model-guests"
 import { createVectorClient } from "@vectordevai/sdk/v2"
 import { ServerAuth } from "../../src/server/auth"
 import { Server } from "../../src/server/server"
@@ -10,7 +11,7 @@ import { resetDatabase } from "../fixture/db"
 import { disposeAllInstances, tmpdir } from "../fixture/fixture"
 import { lines, pdf } from "../../../core/test/brain/fixture/pdf"
 
-// The document routes under /memory/, over a real listener with an owner and an invited guest, as `vector serve`
+// The document routes under /memory/, over a real listener with the owner and a request marked as a guest's, as `vector serve`
 // runs them for the app: uploads as multipart form data held in memory, files by path, pasted text, the paged views
 // of a document and its records, citations, kept originals, and the gate that keeps all of it the owner's.
 
@@ -28,20 +29,13 @@ Uploads are limited to 50 MB per file.
 `
 
 const MB = 1024 * 1024
-const keys = [
-  "VECTOR_SERVER_USERNAME",
-  "VECTOR_SERVER_PASSWORD",
-  "VECTOR_SERVER_GUEST_USERNAME",
-  "VECTOR_SERVER_GUEST_PASSWORD",
-  "VECTOR_SERVER_GUEST_WORKSPACES",
-  "VECTOR_SERVER_GUEST_WORKSPACE_DIRECTORIES",
-  "VECTOR_DISABLE_DEFAULT_PLUGINS",
-] as const
+const keys = ["VECTOR_SERVER_USERNAME", "VECTOR_SERVER_PASSWORD", "VECTOR_DISABLE_DEFAULT_PLUGINS"] as const
 const previous = Object.fromEntries(keys.map((key) => [key, process.env[key]]))
 const previousWorkspaceID = Flag.VECTOR_WORKSPACE_ID
 const basic = (username: string, password: string) => ServerAuth.header({ username, password }) ?? ""
 const owner = { authorization: basic("vector", "owner-secret") }
-const guest = { authorization: basic("guest", "guest-secret") }
+// Owner credentials with the mark of a guest, which only ever narrows what they may do.
+const guest = { ...owner, [GUEST_REQUEST_HEADER]: "1" }
 
 let listener: Awaited<ReturnType<typeof Server.listen>>
 let shared: Awaited<ReturnType<typeof tmpdir>>
@@ -51,10 +45,6 @@ beforeAll(async () => {
   Object.assign(process.env, {
     VECTOR_SERVER_USERNAME: "vector",
     VECTOR_SERVER_PASSWORD: "owner-secret",
-    VECTOR_SERVER_GUEST_USERNAME: "guest",
-    VECTOR_SERVER_GUEST_PASSWORD: "guest-secret",
-    VECTOR_SERVER_GUEST_WORKSPACES: "wrk_allowed",
-    VECTOR_SERVER_GUEST_WORKSPACE_DIRECTORIES: JSON.stringify({ wrk_allowed: shared.path }),
     VECTOR_DISABLE_DEFAULT_PLUGINS: "1",
   })
   Flag.VECTOR_WORKSPACE_ID = "wrk_allowed"
@@ -95,7 +85,12 @@ const get = async (directory: string, route: string) => {
   expect(response.status).toBe(200)
   return (await response.json()) as any
 }
-const upload = (directory: string, name: string, bytes: Uint8Array<ArrayBuffer> | string, fields: Record<string, string> = {}) => {
+const upload = (
+  directory: string,
+  name: string,
+  bytes: Uint8Array<ArrayBuffer> | string,
+  fields: Record<string, string> = {},
+) => {
   const form = new FormData()
   form.set("file", new File([bytes], name))
   for (const [key, value] of Object.entries(fields)) form.set(key, value)
@@ -114,7 +109,7 @@ const searchable = async (directory: string, id: string) => {
 }
 
 describe("memory document routes", () => {
-  test("every document route is the owner's own: an invited guest gets 403 on each, and the owner gets in", async () => {
+  test("every document route is the owner's own: a request with the mark of a guest gets 403 on each, and the owner gets in", async () => {
     // The guest may use this workspace (a session list answers), so a 403 below is the owner-only gate itself.
     expect((await call(at(shared.path, "/session"), { headers: guest })).status).toBe(200)
     const form = new FormData()
@@ -280,9 +275,16 @@ describe("memory document routes", () => {
     const created = await upload(tmp.path, "Auth spec.md", SPEC, { title: "The auth spec" })
     expect(created.status).toBe(200)
     const result = (await created.json()) as { type: string; document: { id: string; title: string } }
-    expect(result).toMatchObject({ type: "queued", document: { title: "The auth spec", origin: "upload", visibility: "private" } })
+    expect(result).toMatchObject({
+      type: "queued",
+      document: { title: "The auth spec", origin: "upload", visibility: "private" },
+    })
     const id = result.document.id
-    expect(await searchable(tmp.path, id)).toMatchObject({ status: "searchable", stored: false, title: "The auth spec" })
+    expect(await searchable(tmp.path, id)).toMatchObject({
+      status: "searchable",
+      stored: false,
+      title: "The auth spec",
+    })
 
     const list = await get(tmp.path, "/memory/documents")
     expect(list).toMatchObject({
@@ -308,9 +310,14 @@ describe("memory document routes", () => {
 
     const record = await get(tmp.path, `/memory/records/${retry.id}`)
     expect(record.passage.text).toContain("retry at most 3 times")
-    const edited = await json(tmp.path, `/memory/records/${retry.id}`, "PATCH", { text: "Clients give up after three tries.", pinned: true })
+    const edited = await json(tmp.path, `/memory/records/${retry.id}`, "PATCH", {
+      text: "Clients give up after three tries.",
+      pinned: true,
+    })
     expect(edited.status).toBe(200)
-    expect(await edited.json()).toMatchObject({ record: { card: "Clients give up after three tries.", userEdited: true, pinned: true } })
+    expect(await edited.json()).toMatchObject({
+      record: { card: "Clients give up after three tries.", userEdited: true, pinned: true },
+    })
     const memory = await json(tmp.path, `/memory/records/${retry.id}`, "PATCH", { action: "make-memory" })
     expect(await memory.json()).toMatchObject({ entry: { text: "Clients give up after three tries.", private: true } })
 
@@ -319,9 +326,12 @@ describe("memory document routes", () => {
       [retry.id, "requirement"],
       [id, "document"],
     ])
-    const tooMany = await call(at(tmp.path, `/memory/knowledge?ids=${Array.from({ length: 51 }, (_, index) => `r${index}`).join(",")}`), {
-      headers: owner,
-    })
+    const tooMany = await call(
+      at(tmp.path, `/memory/knowledge?ids=${Array.from({ length: 51 }, (_, index) => `r${index}`).join(",")}`),
+      {
+        headers: owner,
+      },
+    )
     expect(tooMany.status).toBe(400)
 
     // A markdown file has no pages to read one by one, and nothing was kept to download.
@@ -350,9 +360,14 @@ describe("memory document routes", () => {
     )
     expect(second.history.find((event: { action: string }) => event.action === "pinned").record).toBe(retry.id)
     expect(second.usage).toEqual({ runs: 0, passed: 0, reverted: 0 })
-    expect(detail.history).toEqual([expect.objectContaining({ action: "added", actor: "user", detail: { version: 1 } })])
+    expect(detail.history).toEqual([
+      expect.objectContaining({ action: "added", actor: "user", detail: { version: 1 } }),
+    ])
     // Forgetting a document forgets every version of it.
-    const removed = await call(at(tmp.path, `/memory/documents/${version.document.id}`), { method: "DELETE", headers: owner })
+    const removed = await call(at(tmp.path, `/memory/documents/${version.document.id}`), {
+      method: "DELETE",
+      headers: owner,
+    })
     expect(await removed.json()).toBe(true)
     expect((await call(at(tmp.path, `/memory/documents/${id}`), { headers: owner })).status).toBe(400)
     expect((await get(tmp.path, "/memory/documents")).documents).toEqual([])
@@ -362,7 +377,9 @@ describe("memory document routes", () => {
     await using tmp = await tmpdir({ git: true, trusted: true, config: { formatter: false, lsp: false } })
     await using outside = await tmpdir()
     const book = pdf({
-      pages: Array.from({ length: 21 }, (_, index) => ({ runs: lines([`Page ${index + 1}: uploads are limited to 50 MB per file.`]) })),
+      pages: Array.from({ length: 21 }, (_, index) => ({
+        runs: lines([`Page ${index + 1}: uploads are limited to 50 MB per file.`]),
+      })),
     })
     await fs.writeFile(path.join(outside.path, "book.pdf"), book)
     await fs.writeFile(path.join(outside.path, "secret-plan.md"), "# Plan\n\nThe vault opens at dawn.")
@@ -408,7 +425,10 @@ describe("memory document routes", () => {
   test("the generated SDK uploads a file as multipart form data and reads it back", async () => {
     await using tmp = await tmpdir({ git: true, trusted: true, config: { formatter: false, lsp: false } })
     const sdk = createVectorClient({ baseUrl: listener.url.origin, directory: tmp.path, headers: owner })
-    const uploaded = await sdk.memory.documents.upload({ file: new File([SPEC], "Auth spec.md"), title: "From the SDK" })
+    const uploaded = await sdk.memory.documents.upload({
+      file: new File([SPEC], "Auth spec.md"),
+      title: "From the SDK",
+    })
     expect(uploaded.error).toBeUndefined()
     expect(uploaded.data).toMatchObject({ type: "queued", document: { title: "From the SDK", format: "markdown" } })
     await searchable(tmp.path, uploaded.data!.document.id)
@@ -421,10 +441,16 @@ describe("memory document routes", () => {
   test("a document linked to code lists its links, its drift needs a look, and settling it saves the decision", async () => {
     await using tmp = await tmpdir({ git: true, trusted: true, config: { formatter: false, lsp: false } })
     await fs.mkdir(path.join(tmp.path, "src"), { recursive: true })
-    await fs.writeFile(path.join(tmp.path, "src", "upload.ts"), "// Upload limits.\nexport const MAX_UPLOAD_BYTES = 64 * 1024 * 1024\n")
+    await fs.writeFile(
+      path.join(tmp.path, "src", "upload.ts"),
+      "// Upload limits.\nexport const MAX_UPLOAD_BYTES = 64 * 1024 * 1024\n",
+    )
     const sdk = createVectorClient({ baseUrl: listener.url.origin, directory: tmp.path, headers: owner })
     const uploaded = await sdk.memory.documents.upload({
-      file: new File(["# Limits\n\n## 1 Uploads\n\nUploads are limited to at most 50 MB per file by `MAX_UPLOAD_BYTES`.\n"], "Limits.md"),
+      file: new File(
+        ["# Limits\n\n## 1 Uploads\n\nUploads are limited to at most 50 MB per file by `MAX_UPLOAD_BYTES`.\n"],
+        "Limits.md",
+      ),
     })
     await searchable(tmp.path, uploaded.data!.document.id)
     const links = await sdk.memory.links({ file: "src/upload.ts" })
@@ -437,9 +463,14 @@ describe("memory document routes", () => {
     })
     const review = await sdk.memory.review.list({ check: "true" })
     const [item] = review.data!.filter((entry) => entry.kind === "drift")
-    expect(item).toMatchObject({ detail: { type: "value", document: "50 MB", code: "64 MB", path: "src/upload.ts", line: 2 } })
+    expect(item).toMatchObject({
+      detail: { type: "value", document: "50 MB", code: "64 MB", path: "src/upload.ts", line: 2 },
+    })
     const kept = await sdk.memory.review.resolve({ itemID: item!.id, action: "keep-code" })
-    expect(kept.data).toMatchObject({ item: { status: "resolved", winner: "code" }, entry: { kind: "decision", origin: "user" } })
+    expect(kept.data).toMatchObject({
+      item: { status: "resolved", winner: "code" },
+      entry: { kind: "decision", origin: "user" },
+    })
     expect((await sdk.memory.review.list()).data!.some((entry) => entry.kind === "drift")).toBe(false)
     const unknown = await sdk.memory.review.resolve({ itemID: "vnothing", action: "dismiss" })
     expect(unknown.error).toMatchObject({ data: { code: "not-found" } })
@@ -456,7 +487,9 @@ describe("memory document routes", () => {
     await using tmp = await tmpdir({ git: true, trusted: true, config: { formatter: false, lsp: false } })
     const on = await json(tmp.path, "/memory/settings", "PATCH", { keepOriginals: true })
     expect(await on.json()).toMatchObject({ learning: true, keepOriginals: true, repositoryDocs: true })
-    const created = (await (await upload(tmp.path, "notes <script>.html", "<h1>Notes</h1><p>Uploads MUST be scanned.</p>")).json()) as {
+    const created = (await (
+      await upload(tmp.path, "notes <script>.html", "<h1>Notes</h1><p>Uploads MUST be scanned.</p>")
+    ).json()) as {
       document: { id: string }
     }
     const id = created.document.id

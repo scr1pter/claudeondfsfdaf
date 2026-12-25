@@ -79,7 +79,7 @@ The catch is that a lot of the best flexibility isn't in the docs. That includes
   - Status: Documented.
   - Evidence: `web/src/pages/docs/external-agents.astro:32`; `schema/src/external-agent.ts:203-1035, 1096`.
 - **Headless server:** `vector serve --port --hostname --cors`, or a `server` block in vector.json. The owner password comes from `VECTOR_SERVER_PASSWORD`.
-  - Status: The flags and the owner password are Documented. The `server` block, `--mdns` and the guest variables that `vector invite` sets are Undocumented.
+  - Status: The flags and the owner password are Documented. The `server` block and `--mdns` are Undocumented.
   - Evidence: `engine/src/cli/cmd/serve.ts:6-23`; `engine/src/cli/network.ts:6-91`; `core/src/v1/config/server.ts:6-18`.
 - **Connect the desktop app to a Vector server on another machine:** add the address, username and password, then "Set as default". Each server shows its health and version.
   - Where: Settings → Environment & servers.
@@ -96,9 +96,6 @@ The catch is that a lot of the best flexibility isn't in the docs. That includes
   - `vector run --attach <url>` for scripts: Undocumented.
   - `vector tasks` to manage that server's subagents: Undocumented.
   - Evidence: `engine/src/cli/cmd/attach.ts:9-61`; `engine/src/cli/cmd/run.ts:267-280`; `engine/src/cli/cmd/tasks.ts:10-35`.
-- **Live multiplayer:** `vector invite` gives you an owner link and a guest link.
-  - Status: Documented. `--public-url` (for a tunnel), `--trusted-network` and the guest limits are Next CLI.
-  - Evidence: `web/src/pages/docs/multiplayer.astro:18-19`.
 - **Build your own client:** an HTTP API covers sessions, a live event stream, answering permission prompts, files, MCP, terminals and remote control of the TUI. `vector serve` serves its OpenAPI spec at `/doc`, and there is a JS SDK.
   - Status: The API is Undocumented. The SDK is Documented, but its docs say publication is pending, and `sdk/js/package.json` is private.
   - Evidence: `engine/src/server/routes/instance/httpapi/server.ts:211`; `engine/src/server/routes/instance/httpapi/groups/*`; `web/src/pages/docs/sdk.astro:6`.

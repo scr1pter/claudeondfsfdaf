@@ -215,7 +215,8 @@ export function findSettings(
         )
     )
   })
-  return [...found, ...sections]
+  // What has the words in its name comes before what only a keyword found (Search board).
+  return ranked([...found, ...sections], (row) => (row.title.toLowerCase().includes(text) ? 0 : 1))
 }
 
 /** The title cut where the query stands in it, for the heavier weight. */

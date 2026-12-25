@@ -43,7 +43,7 @@ export function SearchModel() {
       (changed) => {
         if (!changed) return
         // Pause becomes Resume, and a download has no button until it is done: what is there now takes the focus.
-        restoreFocus(brain.settled(), () => {
+        restoreFocus(brain.arrived(), () => {
           const panel = document.querySelector('[data-brain="model"]')?.parentElement
           return (
             panel?.querySelector<HTMLElement>('[data-brain="buttons"] button') ??

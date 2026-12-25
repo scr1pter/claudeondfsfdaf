@@ -1015,6 +1015,28 @@ test("a pick made in shell mode goes as a message", async ({ page }) => {
   expect(prompts()[0]!.filter((part) => part.type === "file").length).toBeGreaterThan(0)
 })
 
+test("a note sent after the box was turned to the terminal goes as a message, and nothing runs", async ({ page }) => {
+  const { prompts } = await open(page)
+  const ran: string[] = []
+  page.on("request", (request) => {
+    if (/\/session\/[^/]+\/shell$/.test(new URL(request.url()).pathname)) ran.push(request.url())
+  })
+  await pickPro(page)
+  const field = note(page).getByRole("textbox", { name: "Note for this pick" })
+  await field.pressSequentially("The name wraps")
+  await field.press("Enter")
+  await composer(page).click()
+  await page.keyboard.type("!")
+  await expect(composer(page)).toHaveAttribute("aria-placeholder", /^Run a terminal command/)
+  await page.keyboard.type("git status")
+  await button(page, "Note for pick 1").click()
+  await field.press("Meta+Enter")
+  await expect.poll(() => prompts().length).toBe(1)
+  expect(prompts()[0]!.find((part) => part.type === "text")?.text).toContain("git status")
+  expect(text(prompts()[0]!.find((part) => part.type === "file"))).toContain("The name wraps")
+  expect(ran).toEqual([])
+})
+
 test("with the switch off there is no Inspect", async ({ page }) => {
   await open(page, { on: false })
   await expect(page.locator('[data-vxs-part="inspect-drawer"], [data-slot="devices"], [data-pick]')).toHaveCount(0)

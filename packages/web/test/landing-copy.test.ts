@@ -161,7 +161,7 @@ test("what is not live when the page ships is labelled, and what ships with it i
   // Only Vector's own agent's runs are priced, and a spend cap is never a promise to the cent.
   expect(page).not.toMatch(/\bexactly\b|never exceeds|guaranteed|holds a run to|every chat priced|prices every chat/i)
   expect(page).not.toMatch(/cost of every run|economics of every run|absolute privacy|really cost|all of it stays/i)
-  // The judge is off by default and checks only large tasks; there is no hosted agent; inviting is a terminal command.
+  // The judge is off by default and checks only large tasks; there is no hosted agent, and Vector has no invitations.
   expect(page).not.toMatch(/verifies (?:its work )?before|from the cloud|invites your team/i)
   // Codium has no price yet and nothing on a screen reads as though it were on sale, and no session is shown as free.
   expect(boards.filter((board) => /Codium|\$0\.00/.test(board.text)).map((board) => board.name)).toEqual([])

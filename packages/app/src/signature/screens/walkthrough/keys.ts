@@ -9,11 +9,12 @@ import { altGraphHeld } from "@/context/command"
 const MAC = typeof navigator === "object" && /(Mac|iPod|iPhone|iPad)/.test(navigator.platform)
 const MODIFIERS = ["Shift", "Control", "Alt", "Meta", "CapsLock", "Fn"]
 
-/** Keys that belong to the system: quit, hide and minimise on a Mac, Alt+F4, and AltGr or VoiceOver's Ctrl and Alt. */
+/** Keys that belong to the system: quit, on a Mac also hide and minimise, Alt+F4, and AltGr or VoiceOver's Ctrl and Alt. */
 function system(event: KeyboardEvent) {
   if (MODIFIERS.includes(event.key)) return true
   if (event.ctrlKey && event.altKey) return true
   if (event.altKey && event.key === "F4") return true
+  if (event.ctrlKey && event.key.toLowerCase() === "q") return true
   return event.metaKey && ["q", "h", "m"].includes(event.key.toLowerCase())
 }
 

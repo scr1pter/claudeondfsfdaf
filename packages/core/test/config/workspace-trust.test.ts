@@ -89,6 +89,35 @@ describe("WorkspaceTrust", () => {
     expect(await WorkspaceTrust.hasApproval(state.path, changed)).toBe(true)
   })
 
+  // Settings read before a pull, or before Vector added a line to them, are of other files than the ones approved then.
+  test("an approval given or withdrawn since settings were read is noticed, whatever files it is for", async () => {
+    await using workspace = await tmpdir()
+    await using state = await tmpdir()
+    const write = async (model: string) => {
+      await fs.writeFile(path.join(workspace.path, "vector.json"), JSON.stringify({ model }))
+      return WorkspaceTrust.snapshot(workspace.path, [])
+    }
+    const first = await write("test/first")
+    const untrusted = await WorkspaceTrust.approvalWatch(state.path, first, false)
+    expect(await untrusted()).toBe(false)
+
+    const second = await write("test/second")
+    await WorkspaceTrust.approve(state.path, second)
+    expect(await untrusted()).toBe(true)
+    const trusted = await WorkspaceTrust.approvalWatch(state.path, second, true)
+    expect(await trusted()).toBe(false)
+
+    // Read without the approval of the files before them, they wait for one of their own.
+    const third = await write("test/third")
+    const waiting = await WorkspaceTrust.approvalWatch(state.path, third, false)
+    expect(await waiting()).toBe(false)
+    await WorkspaceTrust.approve(state.path, third)
+    expect([await trusted(), await waiting()]).toEqual([true, true])
+
+    await WorkspaceTrust.forget(state.path, workspace.path)
+    expect([await trusted(), await waiting(), await untrusted()]).toEqual([true, false, false])
+  })
+
   test("fingerprints sibling configs and local plugin sources but ignores housekeeping files", async () => {
     await using workspace = await tmpdir()
     const config = path.join(workspace.path, "vector.json")
@@ -479,7 +508,10 @@ await WorkspaceTrust.materialize(${JSON.stringify(state.path)}, snapshot)
     await Bun.write(at(".env"), "VALUE=held")
     await Bun.write(at(".ssh", "config"), "Host held")
     await Bun.write(at("docs", "shared.md"), "Shared words")
-    await Bun.write(at("vector.json"), JSON.stringify({ provider: { acme: { options: { apiKey: "{file:./acme.txt}" } } } }))
+    await Bun.write(
+      at("vector.json"),
+      JSON.stringify({ provider: { acme: { options: { apiKey: "{file:./acme.txt}" } } } }),
+    )
     await fs.mkdir(at(".vector", "agent"), { recursive: true })
     await fs.mkdir(at(".agents", "skills", "one"), { recursive: true })
     await fs.symlink("../../.env", at(".vector", "agent", "helper.md"))

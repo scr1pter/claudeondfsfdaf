@@ -158,6 +158,7 @@ import { usePlatform } from "@/context/platform"
 import { SignaturePanelBody, SignaturePanelShortcuts, SignaturePanelStrip } from "@/signature/session/panel-host"
 import { chipClosesPanel, panelStripKind } from "@/signature/session/panel-strip"
 import { PanelSlotProvider, setPanelFacts, type PanelSlots } from "@/signature/session/panel-slots"
+import { setWatchOffer } from "@/pages/session/watch-offer"
 import { answerCutOff, answerText, boundInlineCompletionContext, sanitizeInlineCompletion } from "@/utils/codespace-ai"
 import { keepLineEnds, lineEnds } from "@/components/line-ends"
 import { createInlineCompletionQueue, requestInlineCompletion } from "@/utils/inline-completion-request"
@@ -4651,12 +4652,16 @@ export function SessionSidePanel(props: {
   // Root session → the turn last toasted; undefined when it was not known.
   const followToasts = new Map<string, string | undefined>()
   const sessionParent = (sessionID: string) => sync().session.get(sessionID)?.parentID
-  // Signature takes the offer to watch away once the editor is open.
   let followToast: number | undefined
-  createEffect(() => {
-    if (!signature() || !codespaceOpen() || followToast === undefined) return
-    toaster.dismiss(followToast)
+  const withdraw = () => {
+    setWatchOffer(undefined)
+    if (followToast !== undefined) toaster.dismiss(followToast)
     followToast = undefined
+  }
+  onCleanup(() => setWatchOffer(undefined))
+  // Signature takes the offer to watch away once the editor is open.
+  createEffect(() => {
+    if (signature() && codespaceOpen()) withdraw()
   })
   // Nothing is left to watch once the session goes idle, which is also when a toast whose turn was not known ends.
   createEffect(() => {
@@ -4665,18 +4670,27 @@ export function SessionSidePanel(props: {
     const root = sessionLineage(page, sessionParent).at(-1)!
     if ((sync().data.session_status[root]?.type ?? "idle") !== "idle") return
     if (followToasts.has(root) && followToasts.get(root) === undefined) followToasts.delete(root)
-    if (followToast !== undefined) toaster.dismiss(followToast)
-    followToast = undefined
+    withdraw()
+  })
+  // The file being written: no edit that waits for an answer, and none that came to nothing.
+  const writing = createMemo(() => {
+    const target = agentFollow.target()
+    const cursor = agentFollow
+      .cursors()
+      .find((cursor) => cursor.agentId === target?.agentId && cursor.path === target.path)
+    return target && cursor && cursor.state !== "waiting" ? { target, landed: cursor.state === "landed" } : undefined
   })
   createEffect(
     on(
-      agentFollow.target,
-      (target) => {
+      writing,
+      (now) => {
+        if (!now) return withdraw()
+        const target = now.target
         // The Codespace only opens at desktop widths, so there is nothing to watch below them.
         if (!target || !settings.editor.followAgent() || !isDesktop() || codespaceOpen()) return
         if (Date.now() - target.token > 5_000) return
-        // Only this chat's session and its subagents. Another tab's session,
-        // or a multiplayer guest's, in the same directory is not this chat's.
+        // Only this chat's session and its subagents. Another tab's or
+        // window's session in the same directory is not this chat's.
         const page = params.id
         if (!page) return
         const lineage = sessionLineage(target.sessionID ?? target.agentId, sessionParent)
@@ -4690,13 +4704,27 @@ export function SessionSidePanel(props: {
           if (seen && last === undefined && turn !== undefined) followToasts.set(root, turn)
           return
         }
-        followToasts.set(root, turn)
-        followToast = showToast({
-          // This chat's own agent is Vector to the person; only a subagent has a name they know.
-          title: `${signature() && target.sessionID === root ? "Vector" : target.agentName} is editing ${fileBasename(target.path)}`,
-          description: target.path,
-          actions: [{ label: "Watch", onClick: vectorspaceTab }],
-        })
+        // This chat's own agent is Vector to the person; only a subagent has a name they know.
+        const agent = signature() && target.sessionID === root ? "Vector" : target.agentName
+        const offer = () => {
+          followToasts.set(root, turn)
+          if (signature())
+            return setWatchOffer({
+              page,
+              agent,
+              file: fileBasename(target.path),
+              open: vectorspaceTab,
+            })
+          followToast = showToast({
+            title: `${agent} is editing ${fileBasename(target.path)}`,
+            description: target.path,
+            actions: [{ label: "Watch", onClick: vectorspaceTab }],
+          })
+        }
+        if (now.landed) return offer()
+        // A call that asks first, or fails at once, says so a moment after it starts.
+        const timer = setTimeout(offer, 300)
+        onCleanup(() => clearTimeout(timer))
       },
       { defer: true },
     ),

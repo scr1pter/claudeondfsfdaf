@@ -287,7 +287,6 @@ export function AgentsScreen(props: { held: Held }) {
         closeLabel={t("vxs.agents.close")}
         closeTitle={`${t("vxs.agents.close")}  Esc`}
         onClose={close}
-        windows={ctx.platform.desktop && ctx.platform.os === "windows"}
       >
         <Show when={agents().length}>
           <span data-slot="counts" role="status">

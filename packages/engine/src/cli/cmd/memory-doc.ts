@@ -624,7 +624,7 @@ export const MemoryRepoDocsCommand = effectCmd({
       : yield* memory.knowledge.settings(memory.place)
     UI.println(
       settings.repositoryDocs
-        ? "Vector reads this repository's docs (READMEs, docs/, decision records and API specs). Unlike documents you add, they are not private: they are shared like the repository's memory, with invited guests and with models that may train on prompts."
+        ? "Vector reads this repository's docs (READMEs, docs/, decision records and API specs). Unlike documents you add, they are not private: they are shared like the repository's memory, also with models that may train on prompts."
         : "Vector does not read this repository's docs.",
     )
   }),

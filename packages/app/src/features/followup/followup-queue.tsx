@@ -36,6 +36,7 @@ import { Identifier } from "@/utils/id"
 import { formatServerError, isLocalSessionNotFoundError, isSessionNotFoundError } from "@/utils/server-errors"
 import { sessionHref } from "@/utils/session-route"
 import { onStop, stopSignal } from "@/utils/stop-signal"
+import { useSignature } from "@/signature/flag"
 import { showToast } from "@/utils/toast"
 import {
   adopt,
@@ -47,6 +48,7 @@ import {
   markFailed,
   nextToSend,
   pause,
+  putBack,
   release,
   remove,
   resume,
@@ -501,6 +503,19 @@ function createFollowups() {
       refusalToast(result.refused, language.t)
       return result.refused
     },
+    /** Holds what a stopped run had not read in front of the queue. False when it does not fit or cannot be stored. */
+    async putBack(server: string, session: string, drafts: readonly FollowupDraft[]) {
+      const items = drafts.map((draft) => queuedItem(draft))
+      return store
+        .update(server, session, (current, context) => {
+          const result = putBack(current, items, context.total, Date.now())
+          return "refused" in result ? KEEP : result.queue
+        })
+        .then(
+          (queue) => !!queue?.items.some((item) => item.id === items[0]?.id),
+          () => false,
+        )
+    },
     remove: (server: string, session: string, id: string) =>
       store.update(server, session, (current) => remove(current, id)).catch(() => undefined),
     /** `working`: a run is going on, which is what stops. */
@@ -570,6 +585,7 @@ function ServerDrain() {
   const platform = usePlatform()
   const dialog = useDialog()
   const navigate = useNavigate()
+  const signature = useSignature()
   const server = untrack(() => ServerConnection.key(serverSDK().server))
 
   const [holding, setHolding] = createSignal(false)
@@ -679,6 +695,8 @@ function ServerDrain() {
       })
     },
     paused(sessionID, reason, lastRunID) {
+      // In the redesign the chat that is open says it over its message box, with the same Resume.
+      if (signature() && followups.shown(server).has(sessionID)) return
       showToast({
         title: language.t("followup.toast.paused.title", { reason: pausedText(reason, language.t) }),
         actions: [

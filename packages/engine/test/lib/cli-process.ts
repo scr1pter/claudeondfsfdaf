@@ -137,6 +137,8 @@ export type ServeHandle = {
   readonly kill: () => void
   // Resolves with the exit code once the process exits. Bun returns a number.
   readonly exited: Promise<number>
+  // What the server wrote to stderr so far.
+  readonly stderr: () => string
 }
 
 // `vector acp` speaks newline-delimited JSON-RPC over stdin/stdout. It is
@@ -586,6 +588,7 @@ export function withCliFixture<A, E>(
           proc.kill()
         },
         exited: proc.exited as Promise<number>,
+        stderr: () => stderrChunks.join(""),
       } satisfies ServeHandle
     })
 

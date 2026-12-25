@@ -2,6 +2,7 @@
 import { useQuery } from "@tanstack/solid-query"
 import { ZDR_STICKY_METADATA } from "@vectordevai/core/review/session-admission"
 import { createMemo, type Accessor } from "solid-js"
+import { ServerConnection } from "@/context/server"
 import { buildHomeSessionRecords, HOME_SESSION_LIMIT, homeProjectFolders, type HomeServer } from "@/pages/home-data"
 import { displayName } from "@/pages/layout/helpers"
 import { sessionTitle } from "@/utils/session-title"
@@ -12,6 +13,10 @@ export function useAutomationSources(input: {
   /** The automations screen is on: load the sessions of every open repository. */
   open: Accessor<boolean>
 }) {
+  const server = () => {
+    const connection = input.home.focusedServer()
+    return connection && ServerConnection.key(connection)
+  }
   const directories = createMemo(() => input.home.projects().flatMap(homeProjectFolders))
   const repositories = createMemo<AutomationRepository[]>(() =>
     input.home.projects().map((project) => ({ directory: project.worktree, name: displayName(project) })),
@@ -39,7 +44,7 @@ export function useAutomationSources(input: {
   // The recents list only loads sessions for the focused repository, so opening
   // the panel pulls in the rest before the picker claims a repository has none.
   const load = useQuery(() => ({
-    queryKey: ["home", "automations", "sessions", input.home.selection().server, ...directories()] as const,
+    queryKey: ["home", "automations", "sessions", server(), ...directories()] as const,
     enabled: input.open(),
     queryFn: async () => {
       await Promise.all(
