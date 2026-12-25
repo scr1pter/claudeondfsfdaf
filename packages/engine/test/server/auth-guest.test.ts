@@ -1701,24 +1701,25 @@ describe("event stream presence", () => {
             authorization: basic("vector", "anything"),
             ...(profile ? { "x-vector-profile": profile } : {}),
           })
-        const first = yield* window("ada")
+        const first = yield* window("ada-profile")
         yield* next(first.events, "server.connected")
-        const second = yield* window("ada")
+        const second = yield* window("ada-profile")
         yield* next(second.events, "server.connected")
         second.close()
 
         // The first presence either window hears of is the other profile's, before and after the second one closed.
-        const other = yield* window("grace")
+        const other = yield* window("grace-profile")
         const joined = yield* next(first.events, "client.joined")
         yield* next(other.events, "server.connected")
         const seen = yield* next(other.events, "client.joined")
         expect(seen.properties.clientID).not.toBe(joined.properties.clientID)
-        expect(JSON.stringify([joined, seen])).not.toMatch(/ada|grace/)
+        // Ids are random letters and digits, so only a mark with a hyphen cannot turn up in one by chance.
+        expect(JSON.stringify([joined, seen])).not.toMatch(/ada-profile|grace-profile/)
 
         // A guest who learned the mark does not pass for the owner's window: relayed guests have the owner's name.
         const guest = yield* openAbortableEventStream(directory, {
           authorization: basic("vector", "anything"),
-          "x-vector-profile": "ada",
+          "x-vector-profile": "ada-profile",
           [GUEST_REQUEST_HEADER]: "1",
         })
         const unmasked = yield* next(first.events, "client.joined")
