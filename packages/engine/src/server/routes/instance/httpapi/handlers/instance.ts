@@ -63,8 +63,8 @@ export const instanceHandlers = HttpApiBuilder.group(InstanceHttpApi, "instance"
         Effect.mapError((error) => new ApiVcsReadError({ name: "VcsReadError", data: { message: error.message } })),
       )
 
-    const getVcsStatus = Effect.fn("InstanceHttpApi.vcsStatus")(function* () {
-      return yield* read(vcs.status())
+    const getVcsStatus = Effect.fn("InstanceHttpApi.vcsStatus")(function* (ctx: { query: { stats?: boolean } }) {
+      return yield* read(vcs.status({ stats: ctx.query.stats }))
     })
 
     const getVcsDiff = Effect.fn("InstanceHttpApi.vcsDiff")(function* (ctx: {

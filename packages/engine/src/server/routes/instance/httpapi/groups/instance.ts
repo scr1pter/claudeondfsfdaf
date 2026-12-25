@@ -15,6 +15,7 @@ import {
   WorkspaceRoutingQueryFields,
 } from "../middleware/workspace-routing"
 import { described } from "./metadata"
+import { QueryBoolean } from "./query"
 
 const PathInfo = Schema.Struct({
   home: Schema.String,
@@ -25,6 +26,8 @@ const PathInfo = Schema.Struct({
 }).annotate({ identifier: "Path" })
 
 export const CommandQuery = Schema.Struct({ ...WorkspaceRoutingQueryFields, sessionID: Schema.optional(SessionID) })
+
+export const VcsStatusQuery = Schema.Struct({ ...WorkspaceRoutingQueryFields, stats: Schema.optional(QueryBoolean) })
 
 export const VcsDiffQuery = Schema.Struct({
   ...WorkspaceRoutingQueryFields,
@@ -134,14 +137,15 @@ export const InstanceApi = HttpApi.make("instance")
           }),
         ),
         HttpApiEndpoint.get("vcsStatus", InstancePaths.vcsStatus, {
-          query: WorkspaceRoutingQuery,
+          query: VcsStatusQuery,
           success: described(Schema.Array(Vcs.FileStatus), "VCS status"),
           error: ApiVcsReadError,
         }).annotateMerge(
           OpenApi.annotations({
             identifier: "vcs.status",
             summary: "Get VCS status",
-            description: "Retrieve changed files in the current working tree without patches.",
+            description:
+              "Retrieve changed files in the current working tree without patches. With stats=false the lines are not counted and every count is 0, which is much faster with many untracked files.",
           }),
         ),
         HttpApiEndpoint.get("vcsDiff", InstancePaths.vcsDiff, {
