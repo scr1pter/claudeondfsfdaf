@@ -758,7 +758,7 @@ describe("the scan core's bash tool gets", () => {
             git: false,
             files: ["private/*", "gone.txt"],
           })
-          .pipe(Effect.map((line) => line.reads))
+          .pipe(Effect.map((line) => line.reads.map(slashed)))
       expect(yield* reads("cat private/plan.txt a.txt")).toEqual(["private/plan.txt"])
       expect(yield* reads("cat plan.txt ../a.txt", path.join(folder, "private"))).toEqual(["private/plan.txt"])
       expect(yield* reads("cd private && head plan.txt")).toEqual(["private/plan.txt"])
