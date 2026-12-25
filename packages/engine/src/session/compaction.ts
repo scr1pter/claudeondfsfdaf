@@ -245,6 +245,20 @@ export const room = Effect.fn("SessionCompaction.room")(function* (input: {
 })
 
 /**
+ * Whether a request that was refused as too long can fit with a short reply, and a summary would do no better: by our
+ * estimate it fits, and it is all there is (`alone`) or little has come since the last summary.
+ */
+export const brief = Effect.fn("SessionCompaction.brief")(function* (input: {
+  messages: SessionV1.WithParts[]
+  model: Provider.Model
+  alone: boolean
+}) {
+  const size = yield* estimate(input)
+  if (size + HEADROOM >= input.model.limit.context) return false
+  return input.alone || (yield* estimate({ messages: sinceSummary(input.messages), model: input.model })) < HEADROOM
+})
+
+/**
  * What an agent's instructions and tools take of a window: the provider's count of a request, less our estimate of the
  * conversation in it. The agent is the one that replied last, unless one is named. Undefined while nothing was counted
  * since the start or the last summary.

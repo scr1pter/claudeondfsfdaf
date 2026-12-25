@@ -34,6 +34,7 @@ import { reviewRequestProjection } from "./review-request-size"
 import { type Tool as AITool, tool, jsonSchema, asSchema } from "ai"
 import type { JSONSchema7 } from "@ai-sdk/provider"
 import { SessionCompaction } from "./compaction"
+import { HEADROOM, refusal } from "./overflow"
 import { SessionContextBreakdown } from "./context-breakdown"
 import { SystemPrompt } from "./system"
 import { Instruction } from "./instruction"
@@ -3445,6 +3446,8 @@ const layer = Layer.effect(
       let closing: "due" | "done" | undefined
       // Steps in a row that the provider refused as too long, each behind a new summary.
       let overflows = 0
+      // The next step asks for a short reply, since the last one was refused as too long before anything was counted.
+      let short = false
       // The latest compaction that failed in this run with a message behind it.
       let passed: MessageID | undefined
       let step = 0
@@ -4437,7 +4440,9 @@ const layer = Layer.effect(
           const reviews = session.internal?.startsWith(VECTORSCOPE) === true
           const room = reviews
             ? undefined
-            : yield* SessionCompaction.room({ messages: history, agent: stepAgent.name, model })
+            : short
+              ? HEADROOM
+              : yield* SessionCompaction.room({ messages: history, agent: stepAgent.name, model })
           const result = yield* handle.process({
             user: lastUser,
             ...(room === undefined ? {} : { room }),
@@ -4551,12 +4556,31 @@ const layer = Layer.effect(
               if (msg.info.id !== lastUser.id) return msg.parts.some((part) => part.type === "compaction")
               return !msg.parts.some((part) => part.type === "file" && MessageV2.isMedia(part.mime))
             })
+          // Some providers count the whole reply a request asks for. Until they have counted a request it asks for the
+          // model's longest, so one behind which a summary would find little to shorten goes out again with a short one.
+          short =
+            refused &&
+            !reviews &&
+            room === undefined &&
+            (yield* SessionCompaction.brief({ messages: history, model, alone }))
+          if (short) return "continue" as const
           overflows = refused ? overflows + 1 : 0
           // A second summary can still help, since the first keeps recent turns word for word. A third would not. A review
           // goes on to its summary, which its own rules allow or refuse with their reason.
           if ((alone && !reviews) || overflows > 2) {
+            // Whether it is the message or the agent that has no room there. Counted before the first summary, since
+            // nothing was behind the last one, and not for a fork, whose count has its parent's words in it.
+            const all = fork || model.limit.context === 0 ? [] : yield* sessions.messages({ sessionID }).pipe(Effect.orDie)
+            const summary = all.findIndex((message) => message.info.role === "assistant" && message.info.summary)
+            const fixed = yield* SessionCompaction.fixed({
+              messages: summary < 0 ? all : all.slice(0, summary),
+              agent: stepAgent.name,
+              model,
+            })
             handle.message.error = new SessionV1.ContextOverflowError({
-              message: "This is too long for the model. Shorten your message or choose a model with more room.",
+              message:
+                (fixed && refusal({ model, fixed, agent: stepAgent.name })) ||
+                "This is too long for the model. Shorten your message or choose a model with more room.",
             }).toObject()
             handle.message.finish = "error"
             yield* sessions.updateMessage(handle.message)

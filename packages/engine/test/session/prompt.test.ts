@@ -3692,11 +3692,11 @@ it.instance("a message that is too long for the model ends with what to do, and 
     expect(refused.info).toMatchObject({
       error: { name: "ContextOverflowError", data: { message: expect.stringContaining("Shorten your message") } },
     })
-    // No summary is paid for, since there is nothing but the message.
-    expect(yield* llm.calls).toBe(1)
+    // No summary is paid for, since there is nothing but the message. It goes out once more, for a short reply.
+    expect((yield* llm.hits).map((hit) => hit.text.includes("anchored summary"))).toEqual([false, false])
 
     expect(texts(yield* send("one"))).toEqual(["answered"])
-    const sent = (yield* llm.hits).slice(1).map((hit) => hit.text)
+    const sent = (yield* llm.hits).slice(2).map((hit) => hit.text)
     expect(sent.map((text) => text.includes("anchored summary"))).toEqual([false, true, false])
     // Its middle is left out of the summary's request, and no emoji is cut in half.
     expect(sent[1]).toContain("[The middle of this message was left out here.]")
@@ -3726,7 +3726,8 @@ it.instance("a conversation that the model keeps refusing as too long ends after
     )
     expect((yield* send("two")).info).toMatchObject({ error: { name: "ContextOverflowError" } })
     const sent = (yield* llm.hits).slice(3).map((hit) => hit.text.includes("anchored summary"))
-    expect(sent).toEqual([false, true, false, true, false])
+    // Behind a summary nothing is counted yet, so each time it goes out once more for a short reply.
+    expect(sent).toEqual([false, true, false, false, true, false, false])
   }),
 )
 
