@@ -66,7 +66,16 @@ const signature: Record<string, Surface> = {
     shown: '[role="dialog"]',
   },
   "send feedback": { open: (page) => help(page, "Send feedback"), shown: '[role="dialog"]' },
-  toast: { path: "/", open: launch, shown: '[data-vxs="toast-region"] [role="status"]', hold: true },
+  toast: {
+    open: async (page) => {
+      const row = page.locator('[data-vxs-part="tree-host"] [data-vxs-key^="ses_"]').last()
+      await row.hover()
+      await row.getByRole("button", { name: /^More for / }).click()
+      await page.getByRole("menuitem", { name: "Copy session link" }).click()
+    },
+    shown: '[data-vxs="toast-region"] [role="status"]',
+    hold: true,
+  },
   launcher: { open: launch, shown: "[data-vector-agent-launcher-overlay]" },
   settings: { path: "/place/settings", open: async () => {}, shown: '[data-place="settings"], [data-vxs-settings]' },
 }
