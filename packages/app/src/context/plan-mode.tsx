@@ -1,6 +1,7 @@
 import { createSimpleContext } from "@vectordevai/ui/context"
 import { useLocation } from "@solidjs/router"
 import { createEffect, createSignal, untrack } from "solid-js"
+import { useSignature } from "@/signature/flag"
 import { planModeRouteScope, shouldResetPlanMode } from "./plan-mode-scope"
 
 export const PLAN_MODE_INSTRUCTION = [
@@ -21,19 +22,25 @@ export const { use: usePlanMode, provider: PlanModeProvider } = createSimpleCont
     const [enabled, setEnabledSignal] = createSignal(false)
     const location = useLocation<unknown>()
     let activeScope = planModeRouteScope(location.pathname, location.search)
-    // Settings and the other places are pages in the new design: back in the same conversation or draft, Plan is on again.
+    // In the new design Settings and the other places are pages, and every new session has a Plan of its own: it is
+    // again as it was in a draft, and in a conversation that only a place stood over.
+    const signature = useSignature()
     const address = () => `${location.pathname}?${location.query.draftId ?? ""}`
-    const left = { from: address(), plan: false }
+    const plans = new Map<string, boolean>()
+    const shown = { at: address(), page: address() }
 
     createEffect(() => {
       const next = planModeRouteScope(location.pathname, location.search)
+      const at = address()
+      const moved = at !== shown.at
       const place = location.pathname.startsWith("/place/")
-      const back = !place && left.plan && left.from === address()
-      if (place) left.plan ||= untrack(enabled)
-      if (!place) Object.assign(left, { from: address(), plan: false })
+      if (moved) plans.set(shown.at, untrack(enabled))
       if (shouldResetPlanMode(activeScope, next)) setEnabledSignal(false)
-      if (back) setEnabledSignal(true)
+      if (moved && untrack(signature) && (location.pathname === "/new-session" || (!place && at === shown.page)))
+        setEnabledSignal(plans.get(at) ?? false)
       activeScope = next
+      shown.at = at
+      if (!place) shown.page = at
     })
 
     return {

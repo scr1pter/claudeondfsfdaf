@@ -867,6 +867,55 @@ test("Settings opened from a new session leaves its model, effort, speed and mod
   await expect(inChat("speed")).toHaveText("Normal")
 })
 
+test("two new sessions each keep their own picks, by Back and Forward, and a reload mixes nothing", async ({
+  page,
+}) => {
+  await open(page, {}, { before: () => configModel(page) })
+  const pick = async (model: string, speed: string, mode: string) => {
+    await chip(page, "model").click()
+    const models = page.getByRole("dialog", { name: "Choose model" })
+    await models.getByRole("textbox", { name: "Search models" }).fill(model)
+    await models
+      .getByRole("button", { name: new RegExp(`^${model}`) })
+      .first()
+      .click()
+    await dock(page).locator('[data-chip="speed"]').click()
+    await page.getByRole("menuitemradio", { name: new RegExp(`^${speed}`) }).click()
+    await dock(page).locator('[data-chip="mode"]').click()
+    await page.getByRole("menuitemradio", { name: new RegExp(`^${mode}`) }).click()
+  }
+  const shows = async (words: string, ...picks: string[]) => {
+    await expect(editor(page)).toHaveText(words)
+    for (const [index, name] of ["model", "speed", "mode"].entries())
+      await expect(dock(page).locator(`[data-chip="${name}"]`)).toHaveText(picks[index]!)
+  }
+  await expect(chip(page, "model")).toHaveText("Claude Haiku 5.5")
+  await pick("Claude Sonnet 5.5", "Fast", "Plan")
+  await editor(page).click()
+  await page.keyboard.type("First")
+  await page
+    .locator("[data-vxs-sidebar]")
+    .getByRole("button", { name: /^New session/ })
+    .first()
+    .click()
+  await shows("", "Claude Haiku 5.5", "Normal", "Manual")
+  await pick("GPT-6 Luna", "Quick", "Manual")
+  await editor(page).click()
+  await page.keyboard.type("Second")
+  await page.goBack()
+  await shows("First", "Claude Sonnet 5.5", "Fast", "Plan")
+  await page.goForward()
+  await shows("Second", "GPT-6 Luna", "Quick", "Manual")
+  await page.goBack()
+  await shows("First", "Claude Sonnet 5.5", "Fast", "Plan")
+
+  // The words are saved, the picks last as long as the window.
+  await page.reload()
+  await shows("First", "Claude Haiku 5.5", "Normal", "Manual")
+  await page.goForward()
+  await shows("Second", "Claude Haiku 5.5", "Normal", "Manual")
+})
+
 // Every full page. Those without a button in the sidebar are opened by a command or another page.
 for (const [place, verb] of [
   ["artifacts", "Artifacts"],
