@@ -975,6 +975,7 @@ console.log(JSON.stringify(await Effect.runPromise(read.pipe(Effect.provide(Laye
     'sed "/$MSG/d" src/a.ts',
     "grep -E '/foo$' src/a.ts",
     "grep -rn '/\\*\\*' src",
+    "grep -rn '//\\*' src",
     "jq '.a[] | select(.b == \"/x/$y\")' src/a.ts",
     "git commit -m 'docs: start each file with /** and end with */'",
     'git commit -m "/api: handle $MSG"',
