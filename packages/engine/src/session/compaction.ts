@@ -870,6 +870,10 @@ const layer = Layer.effect(
         const newest = asked.at(-1)?.info ?? userMessage
         // One of the person's that did is answered next in any case, by its own agent and model.
         const waits = asked.some((message) => message.info.id > input.parentID && Plan.spoken(message.parts))
+        // One that the summary was written ahead of has no reply yet, and stands before this one word for word.
+        const unanswered =
+          newest.id < input.parentID &&
+          !stored.some((message) => message.info.role === "assistant" && message.info.parentID === newest.id)
         if (replay) {
           const original = replay.info
           // The person may have asked for a plan while the summary was written; the message put back must not end that.
@@ -916,6 +920,7 @@ const layer = Layer.effect(
         if (!replay && !waits) {
           const info = yield* provider.getProvider(newest.model.providerID)
           if (
+            unanswered ||
             (yield* plugin.trigger(
               "experimental.compaction.autocontinue",
               {
@@ -946,7 +951,9 @@ const layer = Layer.effect(
               (input.overflow
                 ? "The previous request exceeded the provider's size limit due to large media attachments. The conversation was compacted and media files were removed from context. If the user was asking about attached images or files, explain that the attachments were too large to process and suggest they try again with smaller or fewer files.\n\n"
                 : "") +
-              "Continue if you have next steps, or stop and ask for clarification if you are unsure how to proceed."
+              (unanswered
+                ? "The conversation before the last message was summarized. That message has not been answered yet: answer it now."
+                : "Continue if you have next steps, or stop and ask for clarification if you are unsure how to proceed.")
             yield* session.updatePart({
               id: PartID.ascending(),
               messageID: continueMsg.id,
