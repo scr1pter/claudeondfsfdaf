@@ -214,7 +214,10 @@ const layer = Layer.effect(
         const matched = records.find((item) => item.messageID === answer.id)
         const spoken =
           matched?.messages ??
-          measureMessages(MessageV2.filterCompacted(all.filter((message) => MessageOrder.compare(message.info, answer) < 0)), model)
+          measureMessages(
+            MessageV2.filterCompacted(all.filter((message) => MessageOrder.compare(message.info, answer) < 0)),
+            model,
+          )
         const input = answer.tokens.input + answer.tokens.cache.read + answer.tokens.cache.write
         const sent = leaves({ fixed: matched?.fixed ?? records[0]?.fixed, messages: spoken, input })
         const estimated = found.compacted || input === 0
@@ -298,7 +301,9 @@ function latest(messages: readonly SessionV1.WithParts[]) {
   if (!answer) return
   return {
     answer,
-    compacted: answers.some((info) => info.summary && info.finish && !info.error && MessageOrder.compare(info, answer) > 0),
+    compacted: answers.some(
+      (info) => info.summary && info.finish && !info.error && MessageOrder.compare(info, answer) > 0,
+    ),
   }
 }
 

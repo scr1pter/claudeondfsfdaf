@@ -506,11 +506,7 @@ function launchesOf(list: readonly Group[]) {
 }
 
 // The request that last launched or resumed a child before its note; undefined when that launch is out of view.
-function launcher(
-  launches: ReadonlyMap<string, readonly Launch[]>,
-  note: Reported,
-  at: number,
-) {
+function launcher(launches: ReadonlyMap<string, readonly Launch[]>, note: Reported, at: number) {
   const launch = launches.get(note.taskID)?.findLast((item) => MessageOrder.compare(item.info, note.info) < 0)
   return launch && launch.request <= at ? launch.request : undefined
 }
