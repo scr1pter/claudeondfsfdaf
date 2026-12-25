@@ -13,6 +13,7 @@ import {
   test,
   waitForReply,
 } from "../helpers"
+import { signature } from "../../utils/app"
 import { engineJSON, ptys, removePty, terminalOutput, writeFiles } from "./support"
 import { patchGlobalConfig } from "../quality/support"
 
@@ -55,14 +56,16 @@ const barOf = (page: Page) => panelOf(page).getByRole("group", { name: "Failed c
 const failureOf = async (project: string) =>
   (await engineJSON<{ failure?: { id: number; command: string; exitCode: number } }[]>("/pty", project))[0]?.failure
 
-/** Reloads the page until its terminal is attached again: what is typed before that is lost. */
-async function reload(page: Page) {
+/** Does what attaches the terminal again, and waits until it is: what is typed before that is lost. */
+async function reattach(page: Page, act: () => Promise<unknown>) {
   const attached = page
     .waitForEvent("websocket", (socket) => socket.url().includes("/pty/"))
     .then((socket) => socket.waitForEvent("framereceived"))
-  await page.reload()
+  await act()
   await attached
 }
+
+const reload = (page: Page) => reattach(page, () => page.reload())
 
 async function run(page: Page, command: string) {
   await page.keyboard.type(command)
@@ -204,7 +207,9 @@ test("the command palette and the shortcuts settings know the command, and its s
   await key.click()
   await page.keyboard.press("Control+Shift+F9")
   await expect(key).toHaveText("Ctrl+Shift+F9")
-  await page.keyboard.press("Escape")
+  // Settings is a page in the new design, so the terminal comes back with the conversation.
+  const close = () => page.keyboard.press("Escape")
+  await ((await signature(page)) ? reattach(page, close) : close())
   await expect(settings).toHaveCount(0)
 
   // The new keys work from inside the terminal, and the palette runs it too.

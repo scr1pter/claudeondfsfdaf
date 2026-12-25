@@ -250,11 +250,11 @@ export function SettingsSelect<T extends string>(
       </VxsMenuTrigger>
       <VxsMenuContent
         data-vxs-settings="select-menu"
+        start="checked"
         aria-label={name()}
         aria-labelledby={props["aria-labelledby"]}
         style={{ "min-width": `${props.menuWidth ?? 220}px` }}
       >
-        <StartAtChecked />
         <VxsMenuRadioGroup
           value={props.value}
           onChange={(value: string) => {
@@ -286,36 +286,6 @@ export function SettingsSelect<T extends string>(
       </VxsMenuContent>
     </VxsMenu>
   )
-}
-
-/**
- * In a menu: it opens at the checked row, with the focus on it, so the arrow keys go on from there. A key that comes
- * first starts there too: the focus moved after it would undo what it did.
- */
-function StartAtChecked() {
-  let mark: HTMLSpanElement | undefined
-  onMount(() => {
-    const menu = mark?.closest<HTMLElement>('[role="menu"]')
-    const wait = { timer: 0, frame: 0 }
-    const stop = () => {
-      clearTimeout(wait.timer)
-      cancelAnimationFrame(wait.frame)
-      menu?.removeEventListener("keydown", start, true)
-    }
-    const start = () => {
-      stop()
-      const row = menu?.querySelector<HTMLElement>('[aria-checked="true"]')
-      row?.scrollIntoView({ block: "nearest" })
-      row?.focus({ preventScroll: true })
-    }
-    menu?.addEventListener("keydown", start, true)
-    // The menu gives the focus to itself or its first row in a timeout, and is measured before the next frame.
-    wait.timer = window.setTimeout(() => {
-      wait.frame = requestAnimationFrame(start)
-    })
-    onCleanup(stop)
-  })
-  return <span ref={mark} hidden />
 }
 
 /** Two to four choices side by side. */
