@@ -160,6 +160,20 @@ describe("a repository's settings change while it is open", () => {
     }),
   )
 
+  it.live("memory that comes with a repository's first settings waits for the person's answer", () =>
+    Effect.gen(function* () {
+      const directory = yield* folder()
+      expect((yield* running(directory)).held).toBe(false)
+      yield* write(directory, denies)
+      expect((yield* running(directory)).held).toBe(true)
+      expect((yield* trust(directory, "POST")).trusted).toBe(true)
+      yield* pollWithTimeout(
+        running(directory).pipe(Effect.map((now) => (now.held ? undefined : true))),
+        "The repository's memory stayed held after its approval.",
+      )
+    }),
+  )
+
   it.live("with --pure the person's own tools work in a repository they trusted, and none of its settings load", () =>
     Effect.gen(function* () {
       const [directory, other] = [yield* folder(denies), yield* folder(denies)]
