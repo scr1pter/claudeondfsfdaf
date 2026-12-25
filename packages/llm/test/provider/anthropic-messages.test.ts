@@ -687,6 +687,23 @@ describe("Anthropic Messages route", () => {
     }),
   )
 
+  it.effect("classifies a thought that does not fit its conversation", () =>
+    Effect.gen(function* () {
+      const message = "messages.1.content.0: Invalid `signature`. The block is bound to a different conversation."
+      const response = yield* LLMClient.generate(request).pipe(
+        Effect.provide(fixedResponse(sseEvents({ type: "error", error: { type: "invalid_request_error", message } }))),
+      )
+
+      expect(response.events).toEqual([
+        {
+          type: "provider-error",
+          message: `invalid_request_error: ${message}`,
+          classification: "thinking-mismatch",
+        },
+      ])
+    }),
+  )
+
   it.effect("falls back to error type when no message is present", () =>
     Effect.gen(function* () {
       const response = yield* LLMClient.generate(request).pipe(

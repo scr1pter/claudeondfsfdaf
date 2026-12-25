@@ -183,6 +183,27 @@ for (const on of [true, false]) {
   })
 }
 
+test("what is typed while the models fade out after Escape goes into the message", async ({ page }) => {
+  await open(page, conversation({ header: true }))
+  const box = page.locator('[data-component="prompt-input"]')
+  const picker = page.locator('[data-vxs-picker="popover"]')
+  await box.click()
+  await page.keyboard.type("one two")
+  for (const _ of "two") await page.keyboard.press("ArrowLeft")
+  await page.locator('[data-chip="model"]').first().click()
+  await expect(page.locator("input:focus")).toHaveCount(1)
+  // As long as on a slow computer.
+  await page.addStyleTag({ content: `[data-vxs-picker="popover"] { animation-duration: 2s !important }` })
+  await page.keyboard.press("Escape")
+  await expect(box).toBeFocused()
+  await expect(picker).toHaveCount(1)
+  await page.keyboard.type("and ")
+  await expect(box).toHaveText("one and two")
+  await expect(picker).toHaveCount(0)
+  await page.keyboard.type("half ")
+  await expect(box).toHaveText("one and half two")
+})
+
 test("a copy button keeps the keyboard focus", async ({ page }) => {
   await open(page, conversation({ header: true }))
   const copy = transcript(page).getByRole("button", { name: "Copy message" }).first()

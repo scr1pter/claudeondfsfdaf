@@ -562,7 +562,9 @@ const layer = Layer.effect(
           ? "medium"
           : userMessage.model.variant
       const cfg = yield* config.get()
-      const history = compactionPart && messages.at(-1)?.info.id === input.parentID ? messages.slice(0, -1) : messages
+      // What was sent after the compaction was asked for is no part of the summary: it still waits for its answer.
+      const asked = compactionPart ? messages.findIndex((message) => message.info.id === input.parentID) : -1
+      const history = asked === -1 ? messages : messages.slice(0, asked)
       const prior = completedCompactions(history)
       const hidden = new Set(prior.flatMap((item) => [item.userIndex, item.assistantIndex]))
       const previousSummary = prior.at(-1)?.summary
@@ -583,11 +585,12 @@ const layer = Layer.effect(
         ? [compacting.prompt, ...(input.context ?? [])].join("\n\n")
         : buildPrompt({ previousSummary, context: [...compacting.context, ...(input.context ?? [])] })
       // A summary is saved and sent from then on, so it is written without recalled memory, which may be forgotten later.
-      const msgs = structuredClone(selected.head.map(SessionMemory.withoutRecall))
+      const msgs = structuredClone(MessageV2.asRead(selected.head).map(SessionMemory.withoutRecall))
       yield* plugin.trigger("experimental.chat.messages.transform", {}, { messages: msgs })
       const modelMessages = yield* MessageV2.toModelMessagesEffect(msgs, model, {
         stripMedia: true,
         toolOutputMaxChars: TOOL_OUTPUT_MAX_CHARS,
+        foreign: true,
       })
       const ctx = yield* InstanceState.context
       const msg: SessionV1.Assistant = {
@@ -635,6 +638,11 @@ const layer = Layer.effect(
         // The summary replaces this history, so nothing reads its prefix back from the cache.
         cache: false,
         messages: [
+          // What an earlier summary kept can start in the middle of a turn, and Bedrock and Gemini refuse a conversation
+          // that starts with a reply.
+          ...(modelMessages[0]?.role === "assistant"
+            ? [{ role: "user" as const, content: "The conversation goes on here, in the middle of a turn." }]
+            : []),
           ...modelMessages,
           {
             role: "user",
@@ -663,20 +671,28 @@ const layer = Layer.effect(
       }
 
       if (result === "continue" && input.auto) {
+        const stored = yield* session.messages({ sessionID: input.sessionID }).pipe(Effect.orDie)
+        const asked = stored.flatMap((message) =>
+          message.info.role === "user" && !message.parts.some((part) => part.type === "compaction")
+            ? [{ info: message.info, parts: message.parts }]
+            : [],
+        )
+        // The newest message says who goes on: it can have come, for another agent or model, after the compaction's.
+        const newest = asked.at(-1)?.info ?? userMessage
+        // One of the person's that did is answered next in any case, by its own agent and model.
+        const waits = asked.some((message) => message.info.id > input.parentID && Plan.spoken(message.parts))
         if (replay) {
           const original = replay.info
           // The person may have asked for a plan while the summary was written; the message put back must not end that.
-          const planning =
-            original.agent !== "plan" &&
-            Plan.planning(yield* session.messages({ sessionID: input.sessionID }).pipe(Effect.orDie))
+          const planning = newest.agent !== "plan" && Plan.planning(stored)
           const replayMsg = yield* session.updateMessage({
             id: MessageID.after(yield* session.newestMessageID(input.sessionID)),
             role: "user",
             sessionID: input.sessionID,
             time: { created: Date.now() },
-            agent: planning ? "plan" : original.agent,
-            model: original.model,
-            ...(original.selected ? { selected: original.selected } : {}),
+            agent: planning ? "plan" : newest.agent,
+            model: newest.model,
+            ...(newest.selected ? { selected: newest.selected } : {}),
             format: original.format,
             tools: original.tools,
             system: original.system,
@@ -708,17 +724,15 @@ const layer = Layer.effect(
           }
         }
 
-        if (!replay) {
-          const info = yield* provider.getProvider(userMessage.model.providerID)
+        if (!replay && !waits) {
+          const info = yield* provider.getProvider(newest.model.providerID)
           if (
             (yield* plugin.trigger(
               "experimental.compaction.autocontinue",
               {
                 sessionID: input.sessionID,
-                agent: userMessage.agent,
-                model: yield* provider
-                  .getModel(userMessage.model.providerID, userMessage.model.modelID)
-                  .pipe(Effect.orDie),
+                agent: newest.agent,
+                model: yield* provider.getModel(newest.model.providerID, newest.model.modelID).pipe(Effect.orDie),
                 provider: {
                   source: info.source,
                   info,
@@ -735,9 +749,9 @@ const layer = Layer.effect(
               role: "user",
               sessionID: input.sessionID,
               time: { created: Date.now() },
-              agent: userMessage.agent,
-              model: userMessage.model,
-              ...(userMessage.selected ? { selected: userMessage.selected } : {}),
+              agent: newest.agent,
+              model: newest.model,
+              ...(newest.selected ? { selected: newest.selected } : {}),
             })
             const text =
               (input.overflow

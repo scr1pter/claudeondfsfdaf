@@ -416,6 +416,22 @@ describe("Bedrock Converse route", () => {
     }),
   )
 
+  it.effect("classifies a thought that does not fit its conversation", () =>
+    Effect.gen(function* () {
+      const message = "messages.1.content.0: Invalid `signature`. The block is bound to a different conversation."
+      const response = yield* LLMClient.generate(baseRequest).pipe(
+        Effect.provide(fixedBytes(eventStreamBody(["validationException", { message }]))),
+      )
+
+      expect(response.events.find((event) => event.type === "provider-error")).toEqual({
+        type: "provider-error",
+        message,
+        classification: "thinking-mismatch",
+        retryable: false,
+      })
+    }),
+  )
+
   it.effect("rejects requests with no auth path", () =>
     Effect.gen(function* () {
       const unsignedModel = AmazonBedrock.configure({

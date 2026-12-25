@@ -1326,6 +1326,22 @@ test("find: closed by keyboard, it hands the keyboard to the message box when no
   }
 })
 
+test("find: Escape closes a menu opened beside the bar first, then the bar", async ({ page }) => {
+  await open(page)
+  await page.keyboard.press("ControlOrMeta+f")
+  const find = page.getByRole("search", { name: "Find in chat" })
+  await expect(find.getByRole("searchbox")).toBeFocused()
+  const panels = page.getByRole("button", { name: "Panels", exact: true })
+  await panels.click()
+  await expect(page.getByRole("menu")).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(page.getByRole("menu")).toHaveCount(0)
+  await expect(find).toBeVisible()
+  await expect(panels).toBeFocused()
+  await page.keyboard.press("Escape")
+  await expect(find).toHaveCount(0)
+})
+
 test("find: a match inside a very long message comes on screen itself", async ({ page }) => {
   const live: { say?: (text: string) => void } = {}
   await open(page, { long: "zebra", live })

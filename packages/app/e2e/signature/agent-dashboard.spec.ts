@@ -501,6 +501,17 @@ test.describe("the menu of an agent", () => {
     }
   })
 
+  test("the card's own Review & merge gives the keyboard back to that button", async ({ page }) => {
+    await open(page)
+    const button = card(page, "pw_warn").locator("..").getByRole("button", { name: "Review & merge", exact: true })
+    await button.press("Enter")
+    const sheet = page.getByRole("dialog", { name: "Review Warn on review model evidence" })
+    await expect(sheet).toBeFocused()
+    await page.keyboard.press("Escape")
+    await expect(sheet).toHaveCount(0)
+    await expect(button).toBeFocused()
+  })
+
   test("works by key: Tab from the card, open, move and pick", async ({ page }) => {
     await open(page)
     await card(page, "pw_hands_review").focus()

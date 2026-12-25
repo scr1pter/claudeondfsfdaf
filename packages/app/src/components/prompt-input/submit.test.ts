@@ -42,6 +42,7 @@ const promoted: Array<{ directory: string; sessionID: string; model?: Choice }> 
 // Every model the composer was moved to.
 const chosen: Choice[] = []
 const sentShell: string[] = []
+const sessionUpdates: unknown[] = []
 const sentShellAgents: string[] = []
 const sentPrompts: Array<{
   directory: string
@@ -185,6 +186,7 @@ const clientFor = (directory: string) => {
           },
         }
       },
+      update: async (input: unknown) => void sessionUpdates.push(input),
       shell: async (input: { agent: string }) => {
         if (shellError) throw shellError
         sentShellAgents.push(input.agent)
@@ -3338,6 +3340,22 @@ describe("the first send of a draft", () => {
     expect(box.text()).toBe("ls")
   })
 
+  test("a command brings a session that was made for an agent's launch into the lists", async () => {
+    params = { id: "session-1" }
+    const metadata = { vector: { kind: "agent-launch" }, kept: true }
+    for (const [info, writes] of [
+      [{ id: "session-1", metadata }, [{ sessionID: "session-1", metadata: { kept: true } }]],
+      [{ id: "session-1", metadata: { kept: true } }, []],
+    ] as const) {
+      sentShell.length = 0
+      sessionUpdates.length = 0
+      await composer({ prompt: written("git status"), info: () => info, mode: () => "shell" }).handleSubmit(enter)
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      expect(sentShell).toHaveLength(1)
+      expect(sessionUpdates).toEqual([...writes])
+    }
+  })
+
   describe("a picture that stands beside a terminal command", () => {
     const picture = { type: "image" as const, id: "one", filename: "a.png", mime: "image/png", dataUrl: "data:," }
     const beside = (command: string, over: Parameters<typeof composer>[0] = {}) => {
@@ -4301,7 +4319,7 @@ describe("pasted text", () => {
   })
 
   test("a slash command of the new design goes out under an id this window knows, today's as before", async () => {
-    const { sentHere } = await import("./chip-state")
+    const { saidAt } = await import("./chip-state")
     params = { id: "session-1" }
     commands = [{ name: "review" }]
     const send = async (signature: boolean) => {
@@ -4326,7 +4344,7 @@ describe("pasted text", () => {
       }).handleSubmit({ preventDefault: () => undefined } as unknown as Event)
       return sentCommands.at(-1)!
     }
-    expect(sentHere.has(String((await send(true)).messageID))).toBe(true)
+    expect(saidAt.has(String((await send(true)).messageID))).toBe(true)
     expect(await send(false)).not.toHaveProperty("messageID")
   })
 
@@ -4830,10 +4848,10 @@ describe("computer mention send gate", () => {
   for (const kind of ["prompt", "command", "shell"] as const)
     test(`a queued ${kind} is known as this window's before it is echoed or asked for`, async () => {
       const { sendFollowupDraft } = await import("./submit")
-      const { sentHere } = await import("./chip-state")
+      const { saidAt } = await import("./chip-state")
       const id = `msg_own_${kind}`
       const known: [string, boolean][] = []
-      const note = (name: string) => async () => void known.push([name, sentHere.has(id)])
+      const note = (name: string) => async () => void known.push([name, saidAt.has(id)])
       await sendFollowupDraft({
         scope: ServerScope.local,
         client: {
@@ -4844,7 +4862,7 @@ describe("computer mention send gate", () => {
           data: { agent: [{ name: "build" }], command: [{ name: "review" }], message: {}, config: {} },
           session: {
             get: () => undefined,
-            optimistic: { add: () => void known.push(["echo", sentHere.has(id)]), remove: () => undefined },
+            optimistic: { add: () => void known.push(["echo", saidAt.has(id)]), remove: () => undefined },
           },
         } as unknown as SendInput["sync"],
         computer: undefined,

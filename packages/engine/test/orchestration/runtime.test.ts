@@ -1243,6 +1243,9 @@ describe("workflow runtime persistence and accounting", () => {
         }
       }).pipe(Effect.forkChild({ startImmediately: true }))
       yield* clock.adjust("61 seconds")
+      // A jump wakes only a runner that sleeps. One in the middle of a round sleeps after it, or has just written the
+      // checkpoint of the state before it, so the clock goes on until the next heartbeat.
+      yield* clock.adjust("1 second").pipe(Effect.andThen(Effect.sleep("10 millis")), Effect.forever, Effect.forkChild)
       yield* awaitWithTimeout(Deferred.await(waitingSeen), "Resumed same-ID child was not observed waiting")
       yield* Deferred.succeed(releaseSecond, undefined)
       yield* awaitWithTimeout(Deferred.await(secondFinished), "Second child did not persist completion")
