@@ -136,6 +136,9 @@ A working list, kept by the lead while units are joined. The wording is the owne
 - A chat begun under zero data retention offers only the models it may use. (both)
 - What works for such a chat, its planner, agents and helpers, is held as the chat is, also after a restart. (both)
 - Vector's browser opens an agent's page beside a page of yours, never over it, and no page the agent uses prints or changes your clipboard. (both)
+- The browser says in plain words why a page did not load, and that downloads, camera, microphone and location are off in it. (new design)
+- A conversation that began under zero data retention says in the launch window that separate agents and coordinated runs do not start from it. (both)
+- A letter typed right after a command was picked from the "/" list stands behind the command. (both)
 - When Vector Hands is refused midway, Vector knows which of its steps ran and repeats none. (both)
 - A question from your phone's session names the folder and the files it is about.
 - Opening a large repository no longer holds the app up while Git answers. (both)
