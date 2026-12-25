@@ -20,14 +20,24 @@ test("the docs and landing page never call it Cloud Services or send people to I
   expect(texts.filter((item) => OLD_NAMES.test(item.text)).map((item) => item.file)).toEqual([])
 })
 
-test("the Cloud docs say where Cloud opens in terms of the repository, not a project", async () => {
+test("the Cloud docs say that the screens are gone, and teach no step on them", async () => {
   const text = (await Bun.file(path.join(import.meta.dir, "../src/pages/docs/cloud-services.astro")).text()).replace(
     /\s+/g,
     " ",
   )
-  // The note on what desktop 1.99.108 and earlier still show describes the repository's own Cloud state.
-  expect(text).toContain(
-    "a Cloud button in each session that shows the repository's hosting, database and latest release.",
+  // The site can go out before the release, so what the release changes is said through its label.
+  expect(text).toContain("<strong>{release121.since}</strong> the Vector Cloud screens are gone")
+  expect(text).toContain("<strong>More</strong> in the sidebar, then <strong>Connected tools</strong>")
+  expect(text).toContain("A disconnected account cannot be connected again in Vector.")
+  expect(text).not.toMatch(/open Connections|Open Vector Cloud|Hosting settings|Vector Cloud (→|>)|Use access token/)
+})
+
+test("the Cloud docs name the place where the app has the accounts", async () => {
+  const app = path.join(import.meta.dir, "../../app/src/signature/i18n")
+  expect(await Bun.file(path.join(app, "connections.ts")).text()).toContain(
+    '"vxs.connections.title": "Connected tools"',
   )
-  expect(text).toContain("Open Vector Cloud from Home, pick the repository, then open Connections.")
+  expect(await Bun.file(path.join(app, "connections.ts")).text()).toContain(
+    '"vxs.connections.disconnect": "Disconnect"',
+  )
 })
