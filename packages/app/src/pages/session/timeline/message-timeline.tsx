@@ -45,7 +45,7 @@ import { MenuV2 } from "@vectordevai/ui/v2/menu-v2"
 import { InlineInput } from "@vectordevai/ui/inline-input"
 import { SessionRetry } from "@vectordevai/session-ui/session-retry"
 import { KnowledgeFooter } from "@vectordevai/session-ui/knowledge-footer"
-import { isScrollKeyTarget, scrollKey, scrollKeyOwner, scrollKeyTop, ScrollView } from "@vectordevai/ui/scroll-view"
+import { isScrollKeyTarget, scrollKey, scrollKeyMove, scrollKeyOwner, ScrollView } from "@vectordevai/ui/scroll-view"
 import { TextReveal } from "@vectordevai/ui/text-reveal"
 import { TextShimmer } from "@vectordevai/ui/text-shimmer"
 import type {
@@ -467,16 +467,19 @@ export function MessageTimeline(props: {
     glideTimer = setTimeout(endGlide, 1_000)
     if (glide && Math.abs(root.scrollTop - glide.top) < 1) endGlide()
   }
-  const startGlide = (root: HTMLElement, key: NonNullable<ReturnType<typeof scrollKey>>) => {
+  const startGlide = (root: HTMLElement, key: NonNullable<ReturnType<typeof scrollKey>>, event: KeyboardEvent) => {
     endGlide()
     if (key !== "page-up" && key !== "up" && key !== "home") return
-    const top = Math.max(0, scrollKeyTop(root, key))
-    if (root.scrollTop - top < 1) return
+    const move = scrollKeyMove(event)
+    if (!move) return
+    const top = Math.max(0, move.top)
+    if (move.from - top < 1) return
     // Opening the chat can still be on its way to the end, and would go back there with the next row that is measured.
     // The list has no public way to give that up, and a new goal of its own would stop the browser's scroll.
     virtualizer["scrollState"] = null
     glide = { top, home: key === "home" }
-    keepGlide(root)
+    // Without animations it is there already, which ends with the scroll that is still to be reported.
+    glideTimer = setTimeout(endGlide, 1_000)
     root.scrollTo({ top, behavior: "smooth" })
   }
   const anchorsBottom = () => !glide && props.shouldAnchorBottom()
@@ -696,7 +699,7 @@ export function MessageTimeline(props: {
     if (scrollKeyOwner(event.currentTarget, event.target, key) !== event.currentTarget) return
     if (!prependLoading) clearPrependAnchor()
     props.onMarkScrollGesture(event.currentTarget)
-    if (vxs()) startGlide(event.currentTarget, key)
+    if (vxs()) startGlide(event.currentTarget, key, event)
   }
 
   const handleListScroll = (event: Event & { currentTarget: HTMLDivElement }) => {

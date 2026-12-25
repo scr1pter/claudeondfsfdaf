@@ -34,12 +34,17 @@ export const scrollKey = (event: Pick<KeyboardEvent, "key" | "altKey" | "ctrlKey
 }
 
 /** Where the key takes the position to, from where it stands. */
-export function scrollKeyTop(element: HTMLElement, key: NonNullable<ReturnType<typeof scrollKey>>) {
+function scrollKeyTop(element: HTMLElement, key: NonNullable<ReturnType<typeof scrollKey>>) {
   if (key === "home") return 0
   if (key === "end") return element.scrollHeight
   const amount = key === "page-up" || key === "page-down" ? element.clientHeight * 0.8 : 40
   return element.scrollTop + (key === "page-up" || key === "up" ? -amount : amount)
 }
+
+const keyMoves = new WeakMap<Event, { from: number; top: number }>()
+
+/** Where a key took a view's position from, and to. Without animations it is there at once, before the next handler. */
+export const scrollKeyMove = (event: Event) => keyMoves.get(event)
 
 export function canScrollKey(element: HTMLElement, key: NonNullable<ReturnType<typeof scrollKey>>) {
   const up = key === "up" || key === "page-up" || key === "home"
@@ -226,7 +231,9 @@ export function ScrollView(props: ScrollViewProps) {
     if (scrollKeyOwner(viewportRef, e.target, next) !== viewportRef) return
 
     e.preventDefault()
-    viewportRef.scrollTo({ top: scrollKeyTop(viewportRef, next), behavior: "smooth" })
+    const top = scrollKeyTop(viewportRef, next)
+    keyMoves.set(e, { from: viewportRef.scrollTop, top })
+    viewportRef.scrollTo({ top, behavior: "smooth" })
   }
 
   return (
