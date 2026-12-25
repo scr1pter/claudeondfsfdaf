@@ -14,6 +14,7 @@ const files: Record<string, string> = {
 /** Opens the session's editor with Vector Tab on. Every text a suggestion is asked with goes into the answer. */
 async function openEditor(page: Page) {
   const asked: string[] = []
+  const disk = { ...files }
   await mockVectorServer(page, {
     directory,
     project: { id: "project-vector-tab-files", worktree: directory, vcs: "git", name: "Vector Tab files" },
@@ -48,7 +49,7 @@ async function openEditor(page: Page) {
             type: "file",
             ignored: false,
           })),
-    fileContent: (path) => ({ type: "text", content: files[path] ?? "" }),
+    fileContent: (path) => ({ type: "text", content: disk[path] ?? "" }),
   })
   await page.route(/\/session(?:\?|$)/, async (route) => {
     if (route.request().method() !== "POST") return route.fallback()
@@ -59,9 +60,13 @@ async function openEditor(page: Page) {
     asked.push(JSON.stringify(route.request().postDataJSON().parts))
     await route.fulfill({ json: { parts: [{ type: "text", text: "suggested" }] } })
   })
-  await page.route("**/file/write*", (route) =>
-    route.fulfill({ json: true, headers: { "access-control-allow-origin": "*" } }),
-  )
+  // The editor saves by itself and reads the file again: were the old text still there, it would show that.
+  await page.route("**/file/write*", async (route) => {
+    if (route.request().method() !== "POST") return route.fallback()
+    const saved = route.request().postDataJSON()
+    disk[saved.path] = saved.content
+    await route.fulfill({ json: true, headers: { "access-control-allow-origin": "*" } })
+  })
   await page.route("**/lsp/**", (route) => route.fulfill({ json: [], headers: { "access-control-allow-origin": "*" } }))
   await page.addInitScript((projectDirectory) => {
     localStorage.setItem(
