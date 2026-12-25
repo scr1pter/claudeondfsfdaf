@@ -14,7 +14,7 @@ import * as AnthropicMessages from "@vectordevai/llm/protocols/anthropic-message
 import * as OpenAICompatibleChat from "@vectordevai/llm/protocols/openai-compatible-chat"
 import * as OpenAIResponses from "@vectordevai/llm/protocols/openai-responses"
 import { Auth, type AnyRoute } from "@vectordevai/llm/route"
-import { Context, Effect, Layer, Option, Schema, Stream } from "effect"
+import { Context, Effect, Layer, Option, Predicate, Schema, Stream } from "effect"
 import { produce } from "immer"
 import { AgentV2 } from "../../agent"
 import { AgentApi } from "../../agent-api"
@@ -470,25 +470,27 @@ const spoken = (model: ModelV2.Info, options: Readonly<Record<string, unknown>>)
 }
 
 // An agent's sampling fields have a place of their own (ModelOptions.lower), and an agent names no key and no address.
-const NOT_MERGED = ["temperature", "top_p", "apiKey", "baseURL"]
+const NOT_MERGED = ["temperature", "top_p", "option_sampling", "apiKey", "baseURL"]
 
 // Each of these wins over the ones before it: what a chat says by default, the model's own options, the agent's.
-const withOptions = (model: ModelV2.Info, asked: Asked) =>
-  produce(model, (draft) => {
+const withOptions = (model: ModelV2.Info, asked: Asked) => {
+  const own = asked.agent?.request.body ?? {}
+  return produce(model, (draft) => {
     Object.assign(
       draft.request.body,
       mergeJsonRecords(
         spoken(model, asked.known?.defaults.options ?? {}),
         model.request.body,
-        spoken(
-          model,
-          Object.fromEntries(
-            Object.entries(asked.agent?.request.body ?? {}).filter(([key]) => !NOT_MERGED.includes(key)),
-          ),
-        ),
+        spoken(model, Object.fromEntries(Object.entries(own).filter(([key]) => !NOT_MERGED.includes(key)))),
+        model.api.type === "aisdk" &&
+          model.api.package === "@ai-sdk/openai-compatible" &&
+          Predicate.isObject(own.option_sampling)
+          ? own.option_sampling
+          : undefined,
       ),
     )
   })
+}
 
 const accountNames = Object.values(AgentApi.ACCOUNT_VALUES)
 
