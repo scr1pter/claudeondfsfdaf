@@ -3105,18 +3105,29 @@ const scanner = Effect.gen(function* () {
       line: root.text,
       words: list.flatMap((item, position) => {
         // `find x -exec cat {} +` goes through x as `find x` does, and `timeout 5 grep -r a` as grep does.
-        const programs = CloudCli.chain(item.tokens).map((run, index) => {
+        const programs = CloudCli.chain(item.tokens, shellKind === "bash").map((run, index) => {
           const name = path.basename(index === 0 ? (item.cmd ?? "") : run[0]).replace(/\.exe$/i, "")
           const rest = run.slice(1).map((word) => word.replace(/["']/g, ""))
+          const exec = name === "find" ? rest.findIndex((word) => CloudCli.FIND_EXEC.has(word)) : -1
           const deep = DEEP_IN.get(name) ?? DEEP_IN.get(`${ps ? "ps" : shellKind} ${name}`)
-          return { name, rest, sought: searched(run), says: rest.some((word) => DEEP.test(word) || deep?.test(word)) }
+          return {
+            name,
+            rest,
+            sought: searched(run),
+            says: rest.some((word) => DEEP.test(word) || deep?.test(word)),
+            // `find . -exec rm -Rf {} +` follows no link.
+            links:
+              THROUGH.has(name) &&
+              rest
+                .slice(0, exec === -1 ? undefined : exec)
+                .some((word) => /^(?:-\w*[LR]\w*|--follow|-follow|--dereference.*)$/.test(word)),
+          }
         })
         const whole = programs.some((program) => THROUGH.has(program.name))
         const says = programs.some((program) => program.says)
         const text = renamed ? undefined : searched(item.tokens)
         const opens = !!item.cmd && FILES.has(item.cmd)
-        const links =
-          whole && item.tokens.some((word) => /^(?:-\w*[LR]\w*|--follow|-follow|--dereference.*)$/.test(word))
+        const links = programs.some((program) => program.links)
         const program = item.cmd && path.basename(item.cmd)
         // `sed -es/a/b/ file` has its text in the option, so its first word is a file.
         const attached =
@@ -3186,7 +3197,7 @@ const scanner = Effect.gen(function* () {
         }
       }
 
-      const started = CloudCli.started(tokens)
+      const started = CloudCli.started(tokens, shellKind === "bash")
       // A file named as such a word would run in its place, so that one is asked for as a command too.
       if (tokens.length && (item.joined || !cmd || !CWD.has(cmd))) {
         scan.patterns.add(shown(source(item.node)))
@@ -3198,9 +3209,9 @@ const scanner = Effect.gen(function* () {
         if (always) scan.always.add(always)
         else asWritten(scan, shown(source(item.node)))
         // `timeout 60 git push` runs `git push`.
-        if (started) {
-          scan.patterns.add(started.join(" "))
-          asWritten(scan, started.join(" "))
+        for (const run of started) {
+          scan.patterns.add(run.join(" "))
+          asWritten(scan, run.join(" "))
         }
       }
       // Outside a git work tree, or once one of its paths lies outside the work tree, `git diff a b` is
@@ -3229,8 +3240,9 @@ const scanner = Effect.gen(function* () {
           askedWord(text, item.node),
         )
       if (shellKind === "bash")
-        yield* Effect.forEach(new Set(coded((started ?? tokens).map(bashWord))), (text) =>
-          askedWord(`'${text}'`, item.node),
+        yield* Effect.forEach(
+          new Set((started.length ? started : [tokens]).flatMap((run) => coded(run.map(bashWord)))),
+          (text) => askedWord(`'${text}'`, item.node),
         )
       const texts = [
         ...(shellKind === "bash" ? leftOut(tokens.map(bashWord)) : []),
@@ -3257,58 +3269,59 @@ const scanner = Effect.gen(function* () {
       // A file a command writes by name asks what the edit tool asks, as a redirect's does, so the edit rules and the
       // prompt guard see it, under PowerShell and cmd as under bash. A copy into a folder writes each source's name
       // inside it.
-      const behind = shellKind === "bash" ? started : undefined
-      const run = behind?.[0] ?? cmd
-      const program = run && (win ? path.win32.basename(run) : path.basename(run)).replace(/\.exe$/i, "")
-      // Unix programs read what cmd passes them themselves (see `list`), so of their two readings only that one counts.
-      const unix = shellKind === "cmd" && program && !CMD_FILES.has(program)
-      const operands = unix
-        ? unixWords(
-            parts(item.node)
-              .slice(1)
-              .map((arg) => arg.text)
-              .join(" "),
-          )
-        : (behind ?? tokens).slice(1)
-      if (program) {
-        const found = ps
-          ? psWrites(program, psArguments(item.node))
-          : shellKind === "cmd" && !unix
-            ? cmdWrites(program, args)
-            : writes(program, operands)
-        for (const write of found) {
-          // `tee >(cat) x` writes to another command there.
-          if (/^[<>]\(/.test(write.target)) continue
-          const targets = yield* placed(write.target, targetPath, item.node)
-          for (const folder of yield* spread(write.target, item.node)) scan.spread.add(folder)
-          if (targets.length === 0) scan.writes.add(write.target)
-          for (const target of targets) {
-            const into =
-              write.sources.length > 0 &&
-              (write.folder ||
-                (win ? /[\\/]$/ : /\/$/).test(targetWord(write.target, cwd, ps, shell)) ||
-                kindOf(target) === "folder")
-            const name = (source: string) =>
-              win ? path.win32.basename(shellWord(source, cwd, ps, shell)) : path.basename(bashWord(source))
-            for (const file of into ? write.sources.map((source) => path.join(target, name(source))) : [target]) {
-              scan.written.add(file)
-              scan.writes.add(path.relative(instance.worktree, file))
-              if (!containsPath(file, instance)) scan.dirs.add(path.dirname(file))
+      for (const behind of shellKind === "bash" && started.length ? started : [undefined]) {
+        const run = behind?.[0] ?? cmd
+        const program = run && (win ? path.win32.basename(run) : path.basename(run)).replace(/\.exe$/i, "")
+        // Unix programs read what cmd passes them themselves (see `list`), so of their two readings only that one counts.
+        const unix = shellKind === "cmd" && program && !CMD_FILES.has(program)
+        const operands = unix
+          ? unixWords(
+              parts(item.node)
+                .slice(1)
+                .map((arg) => arg.text)
+                .join(" "),
+            )
+          : (behind ?? tokens).slice(1)
+        if (program) {
+          const found = ps
+            ? psWrites(program, psArguments(item.node))
+            : shellKind === "cmd" && !unix
+              ? cmdWrites(program, args)
+              : writes(program, operands)
+          for (const write of found) {
+            // `tee >(cat) x` writes to another command there.
+            if (/^[<>]\(/.test(write.target)) continue
+            const targets = yield* placed(write.target, targetPath, item.node)
+            for (const folder of yield* spread(write.target, item.node)) scan.spread.add(folder)
+            if (targets.length === 0) scan.writes.add(write.target)
+            for (const target of targets) {
+              const into =
+                write.sources.length > 0 &&
+                (write.folder ||
+                  (win ? /[\\/]$/ : /\/$/).test(targetWord(write.target, cwd, ps, shell)) ||
+                  kindOf(target) === "folder")
+              const name = (source: string) =>
+                win ? path.win32.basename(shellWord(source, cwd, ps, shell)) : path.basename(bashWord(source))
+              for (const file of into ? write.sources.map((source) => path.join(target, name(source))) : [target]) {
+                scan.written.add(file)
+                scan.writes.add(path.relative(instance.worktree, file))
+                if (!containsPath(file, instance)) scan.dirs.add(path.dirname(file))
+              }
             }
           }
         }
-      }
 
-      if (program) {
-        const mutates = ps
-          ? psMutationTargets(program, psArguments(item.node))
-          : shellKind === "cmd" && !unix
-            ? cmdMutationTargets(program, args)
-            : mutationTargets(program, operands)
-        for (const target of mutates) {
-          for (const file of yield* placed(target, targetPath, item.node)) {
-            scan.mutates.add(file)
-            scan.recursive.add(file)
+        if (program) {
+          const mutates = ps
+            ? psMutationTargets(program, psArguments(item.node))
+            : shellKind === "cmd" && !unix
+              ? cmdMutationTargets(program, args)
+              : mutationTargets(program, operands)
+          for (const target of mutates) {
+            for (const file of yield* placed(target, targetPath, item.node)) {
+              scan.mutates.add(file)
+              scan.recursive.add(file)
+            }
           }
         }
       }

@@ -582,6 +582,8 @@ describe("tool.shell permissions", () => {
             ["false && eval vercel --prod", "vector_cloud_publish"],
             ["false && nice -n 5 vercel --prod", "vector_cloud_publish"],
             ["false && echo x | xargs vercel --prod", "vector_cloud_publish"],
+            ["false && echo x | xargs -0I {} vercel --prod {}", "vector_cloud_publish"],
+            ["false && sudo -nu bob supabase db push", "vector_cloud_database"],
             ["false && sh -c 'vercel --prod'", "vector_cloud_publish"],
             [`false && bash -lc "cd web && vercel deploy --prod"`, "vector_cloud_publish"],
             [`false && timeout 60 bash -c 'eval "supabase db push"'`, "vector_cloud_database"],

@@ -243,6 +243,24 @@ const LINES: Record<"bash" | "sh" | "zsh" | "pwsh" | "cmd", Record<string, Expec
     "ls | xargs -I {} rm {}": { commands: ["ls", "xargs -I {} rm {}", "rm {}"] },
     "cp <(echo x) b.txt": { commands: ["cp <(echo x) b.txt", "echo x"], writes: ["b.txt"] },
     "ls | tee >(cat) b.txt": { commands: ["ls", "tee >(cat) b.txt", "cat"], writes: ["b.txt"] },
+    "sudo -Hu www-data rm -rf build": {
+      commands: ["sudo -Hu www-data rm -rf build", "rm -rf build"],
+    },
+    "ls | xargs -0I {} rm {}": { commands: ["ls", "xargs -0I {} rm {}", "rm {}"] },
+    "ls | xargs -0n 1 rm": { commands: ["ls", "xargs -0n 1 rm", "rm"] },
+    "ls | xargs -0n1 rm": { commands: ["ls", "xargs -0n1 rm", "rm"] },
+    "sudo -udeep rm a.txt": { commands: ["sudo -udeep rm a.txt", "rm a.txt"] },
+    'sudo \\rm a.txt; timeout 5 "rm" b.txt': {
+      commands: ["sudo \\rm a.txt", "rm a.txt", 'timeout 5 "rm" b.txt', "rm b.txt"],
+    },
+    // A find starts each command that stands behind one of its options.
+    "find src -name a.ts -exec grep -q x {} \\; -exec rm {} \\;": {
+      commands: ["find src -name a.ts -exec grep -q x {} \\; -exec rm {} \\;", "grep -q x {}", "rm {}"],
+    },
+    "find src -name a.ts -exec echo {} \\; -exec sudo cp a.txt b.txt \\;": {
+      commands: ["find src -name a.ts -exec echo {} \\; -exec sudo cp a.txt b.txt \\;", "echo {}", "cp a.txt b.txt"],
+      writes: ["b.txt"],
+    },
     "nohup cp a.txt b.txt": { commands: ["nohup cp a.txt b.txt", "cp a.txt b.txt"], writes: ["b.txt"] },
     "timeout 5 sed -i s/a/b/ a.txt": {
       commands: ["timeout 5 sed -i s/a/b/ a.txt", "sed -i s/a/b/ a.txt"],
@@ -1173,6 +1191,12 @@ console.log(JSON.stringify(await Effect.runPromise(read.pipe(Effect.provide(Laye
       "rm {outside} -r",
       'rm "-rf" {outside}',
       "sudo rm -rf {outside}",
+      "sudo -Hu www-data rm -rf {outside}",
+      "sudo -udeep rm -rf {outside}",
+      "sudo \\rm -rf {outside}",
+      'ls | xargs "rm" -rf {outside}',
+      "ls | xargs -0I {} grep -r {} {outside}",
+      "ls | xargs -0n 1 rm -rf {outside}",
       "/bin/rm -rf {outside}",
       "mv {outside} {outside}2",
       "chmod -R 777 {outside}",
@@ -1262,6 +1286,8 @@ console.log(JSON.stringify(await Effect.runPromise(read.pipe(Effect.provide(Laye
     bash: [
       "find src -type f -exec cat {} +",
       "find . -name a.ts -exec rm {} \\;",
+      "find . -name node_modules -prune -exec rm -Rf {} +",
+      "find src -type f -exec chmod -R 755 {} +",
       "sudo find src -name a.ts -exec timeout 5 cat {} +",
       "rm -rf src",
       "rm -rf ./src dist",
