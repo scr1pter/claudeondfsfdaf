@@ -110,6 +110,11 @@ html[data-shell="signature"] [data-u37="sites"] [data-component="vxs-button"] {
   padding: 0 8px;
 }
 
+/* Beside Remove a choice is as wide as its words. */
+html[data-shell="signature"] [data-u37="sites"] [data-vxs-settings="select"] {
+  min-width: 0;
+}
+
 /* A local site's choice is fixed, not unavailable: it reads like the others. */
 html[data-shell="signature"] [data-u37="fixed"] > [data-vxs-settings="select"]:disabled {
   color: var(--vxs-text);

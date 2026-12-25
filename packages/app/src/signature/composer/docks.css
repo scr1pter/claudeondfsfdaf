@@ -407,6 +407,12 @@ html[data-shell="signature"] [data-vxs-composer="box"] [data-slot="context"] {
   scrollbar-width: none;
 }
 
+/* Comments on the plan are read before they are sent: they go on to a next line instead of out of sight (Plan board). */
+html[data-shell="signature"] [data-vxs-composer="box"] [data-slot="context"]:has(> [data-vxs-plan="chip"]) {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 html[data-shell="signature"] [data-vxs-composer="box"] [data-slot="chip"] {
   display: flex;
   flex: none;

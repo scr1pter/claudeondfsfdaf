@@ -237,7 +237,7 @@ html[data-shell="signature"] [data-vxs-part="live"] [data-review] [data-vxs-part
 }
 
 html[data-shell="signature"] [data-vxs-part="live"] [data-review][data-actions]:hover [data-slot="line1"],
-html[data-shell="signature"] [data-vxs-part="live"] [data-review][data-actions]:focus-within [data-slot="line1"],
+html[data-shell="signature"] [data-vxs-part="live"] [data-review][data-actions]:has(:focus-visible) [data-slot="line1"],
 html[data-shell="signature"] [data-vxs-part="live"] [data-review][data-open] [data-slot="line1"] {
   padding-right: 111px;
 }

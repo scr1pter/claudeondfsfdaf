@@ -250,6 +250,7 @@ export function SettingsSelect<T extends string>(
       </VxsMenuTrigger>
       <VxsMenuContent
         data-vxs-settings="select-menu"
+        data-values=""
         aria-label={name()}
         aria-labelledby={props["aria-labelledby"]}
         style={{ "min-width": `${props.menuWidth ?? 220}px` }}

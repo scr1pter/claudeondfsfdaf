@@ -165,7 +165,7 @@ function Loop(props: {
             <span>{label()}</span>
             <ChevronDown />
           </VxsMenuTrigger>
-          <VxsMenuContent width={168} label={props.title}>
+          <VxsMenuContent data-values="" width={168} label={props.title}>
             <VxsMenuRadioGroup value={props.value} onChange={props.onPick}>
               <For each={props.options}>
                 {(option) => (

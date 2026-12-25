@@ -38,13 +38,33 @@ import { overDialog } from "./over-dialog"
 export type VxsMenuMark = "fine"
 
 const Check = (props: { mark?: VxsMenuMark }) => (
-  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width={props.mark === "fine" ? 1.75 : 2} stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+  <svg
+    width="14"
+    height="14"
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    stroke-width={props.mark === "fine" ? 1.75 : 2}
+    stroke-linecap="round"
+    stroke-linejoin="round"
+    aria-hidden="true"
+  >
     <path d={props.mark === "fine" ? "M5.5 12.5l4 4 9-9" : "M5.5 12.5l4.2 4.2 8.8-9.4"} />
   </svg>
 )
 
 const ChevronRight = () => (
-  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+  <svg
+    width="12"
+    height="12"
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    stroke-width="1.75"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+    aria-hidden="true"
+  >
     <path d="M9.5 6l6 6-6 6" />
   </svg>
 )
@@ -123,7 +143,10 @@ function useNav(open: Accessor<boolean>, parent?: { set(next: Nav): void }) {
         true,
       ),
     focus: (event: FocusEvent) => {
-      if (!touched && event.target !== event.currentTarget) set("key")
+      if (touched || event.target === event.currentTarget) return
+      // A menu can put the focus on its checked row itself. Opened with the pointer it draws no fill there (the boards
+      // show the check alone) until a key is pressed.
+      set((event.target as Element).matches(":focus-visible") ? "key" : "rest")
     },
     pointer: () => {
       touched = true
@@ -132,7 +155,10 @@ function useNav(open: Accessor<boolean>, parent?: { set(next: Nav): void }) {
   }
 }
 
-type SurfaceProps = Pick<VxsMenuContentProps, "width" | "label" | "style" | "onFocusIn" | "onPointerMove" | "onPointerDown">
+type SurfaceProps = Pick<
+  VxsMenuContentProps,
+  "width" | "label" | "style" | "onFocusIn" | "onPointerMove" | "onPointerDown"
+>
 type SurfaceEvent<E> = E & { currentTarget: HTMLDivElement; target: Element }
 
 /** What a menu and a submenu surface share: the recipe hooks, the name, the width and what drives the rows. */
@@ -151,7 +177,10 @@ function surface(local: SurfaceProps, nav: ReturnType<typeof useNav>) {
       return local.label ? "" : undefined
     },
     get style() {
-      return { ...(typeof local.style === "object" ? local.style : {}), ...(local.width ? { width: `${local.width}px` } : {}) }
+      return {
+        ...(typeof local.style === "object" ? local.style : {}),
+        ...(local.width ? { width: `${local.width}px` } : {}),
+      }
     },
     onFocusIn: (event: SurfaceEvent<FocusEvent>) => {
       noteMenuButton(event.currentTarget)
@@ -170,7 +199,18 @@ function surface(local: SurfaceProps, nav: ReturnType<typeof useNav>) {
 }
 
 export function VxsMenuContent(props: VxsMenuContentProps) {
-  const [local, rest] = splitProps(props, ["width", "label", "portal", "style", "children", "onFocusIn", "onPointerMove", "onPointerDown", "onCloseAutoFocus", "onEscapeKeyDown"])
+  const [local, rest] = splitProps(props, [
+    "width",
+    "label",
+    "portal",
+    "style",
+    "children",
+    "onFocusIn",
+    "onPointerMove",
+    "onPointerDown",
+    "onCloseAutoFocus",
+    "onEscapeKeyDown",
+  ])
   // The surface goes when its animation ends, and Kobalte then gives the focus to the trigger whoever has it by now: a
   // dialog, a field to rename in. It is handed back in the same turn.
   const close = (event: Event) => {
@@ -258,7 +298,9 @@ type RowExtras = {
   danger?: boolean
 }
 
-function RowBody(props: ParentProps<RowExtras & { value?: JSX.Element | string; chevron?: boolean; check?: JSX.Element }>) {
+function RowBody(
+  props: ParentProps<RowExtras & { value?: JSX.Element | string; chevron?: boolean; check?: JSX.Element }>,
+) {
   return (
     <>
       <Show when={props.icon}>
@@ -292,14 +334,27 @@ const trailing = (p: RowExtras & { value?: unknown; chevron?: boolean; check?: u
 export type VxsMenuItemProps = Omit<ComponentProps<typeof DropdownMenu.Item>, "children"> & RowExtras & ParentProps
 
 export function VxsMenuItem(props: VxsMenuItemProps) {
-  const [x, rest] = splitProps(props, ["icon", "meta", "shortcut", "selected", "inset", "danger", "children", "onSelect", "ref"])
+  const [x, rest] = splitProps(props, [
+    "icon",
+    "meta",
+    "shortcut",
+    "selected",
+    "inset",
+    "danger",
+    "children",
+    "onSelect",
+    "ref",
+  ])
   const menu = useContext(OpenContext)
   let row: HTMLElement | undefined
   // An open menu holds the focus, so what a row opens would ask for it in vain: the menu shuts first. The work is
   // queued before that: without an animation the menu is gone at once, and its `onCloseAutoFocus` comes after the row.
   const select = () => {
     if (rest.closeOnSelect === false) return x.onSelect?.()
-    afterPress(() => x.onSelect?.(), () => row?.isConnected === true)
+    afterPress(
+      () => x.onSelect?.(),
+      () => row?.isConnected === true,
+    )
     menu.shut()
   }
   return (
@@ -491,7 +546,16 @@ export type VxsMenuSubContentProps = VxsMenuContentProps
 
 /** Submenu surface: same recipe, 4 px under the parent's edge (the boards overlap 4 px), z above the parent. */
 export function VxsMenuSubContent(props: VxsMenuSubContentProps) {
-  const [local, rest] = splitProps(props, ["width", "label", "portal", "style", "children", "onFocusIn", "onPointerMove", "onPointerDown"])
+  const [local, rest] = splitProps(props, [
+    "width",
+    "label",
+    "portal",
+    "style",
+    "children",
+    "onFocusIn",
+    "onPointerMove",
+    "onPointerDown",
+  ])
   const sub = useContext(SubContext)
   const parent = useContext(NavContext)
   const open = useContext(OpenContext).open
