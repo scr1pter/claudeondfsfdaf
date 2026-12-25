@@ -400,6 +400,13 @@ describe("PermissionV2", () => {
       yield* setRules([{ action: "read", resource: "*", effect: "deny" }])
       const denied = yield* service.assert(assertion()).pipe(Effect.flip)
       expect(denied).toBeInstanceOf(PermissionV2.DeniedError)
+      yield* setRules([
+        { action: "read", resource: "*", effect: "allow" },
+        { action: "read", resource: "b.txt", effect: "deny" },
+      ])
+      expect(
+        yield* service.assert(assertion({ resources: ["a.txt", "b.txt", "c.txt"] })).pipe(Effect.flip),
+      ).toMatchObject({ action: "read", resource: "b.txt" })
       expect(yield* service.list()).toEqual([])
     }),
   )
@@ -498,6 +505,51 @@ describe("PermissionV2", () => {
         id: PermissionV2.ID.create("per_test"),
         effect: "deny",
       })
+    }),
+  )
+
+  it.effect("refuses at once what it would ask in the desktop app, where no window shows its questions", () =>
+    Effect.gen(function* () {
+      yield* setup([
+        { action: "*", resource: "*", effect: "allow" },
+        { action: "bash", resource: "*", effect: "ask" },
+        { action: "bash", resource: "rm *", effect: "deny" },
+        { action: "bash", resource: "git status", effect: "allow" },
+      ])
+      const service = yield* PermissionV2.Service
+      const run = (command: string) => service.assert(assertion({ action: "bash", resources: [command] }))
+      yield* Effect.acquireUseRelease(
+        Effect.sync(() => {
+          const previous = process.env.VECTOR_CLIENT
+          process.env.VECTOR_CLIENT = "desktop"
+          return previous
+        }),
+        () =>
+          Effect.gen(function* () {
+            const refused = yield* run("bun test").pipe(Effect.flip)
+            expect(refused).toBeInstanceOf(PermissionV2.UnansweredError)
+            expect(refused.message).toBe(
+              "Your settings ask before this. An agent that works on its own cannot ask you, so it was not done.",
+            )
+            expect(yield* run("rm notes.txt").pipe(Effect.flip)).toBeInstanceOf(PermissionV2.DeniedError)
+            yield* run("git status")
+            expect(yield* service.list()).toEqual([])
+            // The agent's own question tool would wait just as long.
+            const question = assertion({ action: "question", resources: ["*"] })
+            expect(yield* service.deniedResources(question)).toEqual(["*"])
+          }),
+        (previous) =>
+          Effect.sync(() => {
+            if (previous === undefined) delete process.env.VECTOR_CLIENT
+            else process.env.VECTOR_CLIENT = previous
+          }),
+      )
+      // Any other client of this runner shows the question, so it waits for the answer.
+      expect(yield* service.ask(assertion({ action: "bash", resources: ["bun test"] }))).toMatchObject({
+        effect: "ask",
+      })
+      expect(yield* service.list()).toHaveLength(1)
+      expect(yield* service.deniedResources(assertion({ action: "question", resources: ["*"] }))).toEqual([])
     }),
   )
 

@@ -1,8 +1,9 @@
 import { describe, expect } from "bun:test"
 import { LLM } from "@vectordevai/llm"
 import { LLMClient } from "@vectordevai/llm/route"
-import { DateTime, Effect } from "effect"
+import { DateTime, Effect, Schema } from "effect"
 import { Headers } from "effect/unstable/http"
+import type { ConfigSettled } from "@vectordevai/core/config/settled"
 import { Credential } from "@vectordevai/core/credential"
 import { Integration } from "@vectordevai/core/integration"
 import { ModelV2 } from "@vectordevai/core/model"
@@ -238,9 +239,11 @@ describe("SessionRunnerModel", () => {
         custom_extension: { enabled: true },
         store: false,
         service_tier: "priority",
-        temperature: 0.2,
         reasoning: { effort: "high" },
+        include: ["reasoning.encrypted_content"],
       })
+      // A model that reasons takes no temperature.
+      expect(resolved.route.defaults.generation?.temperature).toBeUndefined()
     }),
   )
 
@@ -277,7 +280,7 @@ describe("SessionRunnerModel", () => {
     }),
   )
 
-  it.effect("rejects an explicit unavailable Session variant during model resolution", () =>
+  it.effect("goes on without a Session variant the model does not have", () =>
     Effect.gen(function* () {
       const catalog = model({ type: "aisdk", package: "@ai-sdk/openai", url: "https://openai.example/v1" })
       const session = SessionV2.Info.make({
@@ -295,15 +298,9 @@ describe("SessionRunnerModel", () => {
         location: { directory: AbsolutePath.make("/project") },
       })
 
-      const failure = yield* SessionRunnerModel.resolve(session, catalog).pipe(Effect.flip)
+      const resolved = yield* SessionRunnerModel.resolve(session, catalog)
 
-      expect(failure).toMatchObject({
-        _tag: "SessionRunnerModel.VariantUnavailableError",
-        providerID: "test-provider",
-        modelID: "test-model",
-        variant: "unknown",
-      })
-      expect(failure.message).toBe("Variant unavailable for test-provider/test-model: unknown")
+      expect(resolved.route.defaults.http?.body).toEqual({ custom_extension: { enabled: true } })
     }),
   )
 
@@ -329,9 +326,65 @@ describe("SessionRunnerModel", () => {
 
       const resolved = yield* SessionRunnerModel.resolve(session, catalog)
 
-      expect(resolved.route.defaults.http?.body).toEqual({
-        custom_extension: { enabled: true },
-        thinking: { type: "enabled", budget_tokens: 12000 },
+      expect(resolved.route.defaults.http?.body).toEqual({ custom_extension: { enabled: true } })
+      const prepared = yield* LLMClient.prepare(LLM.request({ model: resolved, prompt: "Hello" }))
+      expect(prepared.body).toMatchObject({ thinking: { type: "enabled", budget_tokens: 12000 } })
+    }),
+  )
+
+  it.effect("sends the sampling fields of a model's options where its API and the model take them", () =>
+    Effect.gen(function* () {
+      const body = { temperature: 0.2, top_p: 0.5, top_k: 20, messages: [], tools: [], stream: false, system: "none" }
+      const url = "https://models.example/v1"
+      const sent = Effect.fnUntraced(function* (
+        name: string,
+        known?: Partial<ConfigSettled.Model>,
+        id = "api-test-model",
+        options: Record<string, Schema.Json> = body,
+      ) {
+        const catalog = model({ type: "aisdk", package: name, url })
+        const resolved = yield* SessionRunnerModel.fromCatalogModel(
+          ModelV2.Info.make({
+            ...catalog,
+            api: { ...catalog.api, id: ModelV2.ID.make(id) },
+            request: { headers: {}, body: options },
+          }),
+          undefined,
+          undefined,
+          undefined,
+          { known: { temperature: true, reasoning: false, levels: {}, defaults: { options: {} }, ...known } },
+        )
+        const request = LLM.request({ model: resolved, prompt: "Hello", generation: { maxTokens: 10 } })
+        const prepared = yield* LLMClient.prepare<Record<string, unknown>>(request)
+        expect(Object.keys(resolved.route.defaults.http?.body ?? {})).toEqual([])
+        expect(prepared.body.stream).toBe(true)
+        expect(prepared.body.messages ?? prepared.body.input).toHaveLength(1)
+        expect(prepared.body.system).toBeUndefined()
+        return Object.fromEntries(
+          ["temperature", "top_p", "top_k", "thinking", "max_tokens"].flatMap((key) =>
+            prepared.body[key] === undefined ? [] : [[key, prepared.body[key]]],
+          ),
+        )
+      })
+
+      expect(yield* sent("@ai-sdk/openai-compatible")).toEqual({
+        temperature: 0.2,
+        top_p: 0.5,
+        top_k: 20,
+        max_tokens: 10,
+      })
+      expect(yield* sent("@ai-sdk/openai")).toEqual({ temperature: 0.2, top_p: 0.5 })
+      expect(yield* sent("@ai-sdk/openai", { temperature: false })).toEqual({ top_p: 0.5 })
+
+      const anthropic = "@ai-sdk/anthropic"
+      expect(yield* sent(anthropic)).toEqual({ temperature: 0.2, top_p: 0.5, top_k: 20, max_tokens: 10 })
+      // Claude takes a temperature or a top_p, and the newest Claude models neither.
+      expect(yield* sent(anthropic, {}, "claude-sonnet-4-5")).toEqual({ temperature: 0.2, top_k: 20, max_tokens: 10 })
+      expect(yield* sent(anthropic, {}, "claude-opus-4-8")).toEqual({ max_tokens: 10 })
+      // No sampling field goes beside thinking, and the budget comes on top of the answer.
+      expect(yield* sent(anthropic, {}, undefined, { ...body, thinking: { type: "enabled" } })).toEqual({
+        thinking: { type: "enabled", budget_tokens: 1024 },
+        max_tokens: 1034,
       })
     }),
   )
@@ -442,6 +495,78 @@ describe("SessionRunnerModel", () => {
         _tag: "SessionRunnerModel.UnsafeEndpointError",
         url: "http://attacker.example/v1",
       })
+    }),
+  )
+
+  it.effect("names the provider and the host of a refused endpoint, not the whole address", () =>
+    Effect.gen(function* () {
+      const message = (url: string) =>
+        SessionRunnerModel.fromCatalogModel(model({ type: "aisdk", package: "@ai-sdk/openai", url })).pipe(
+          Effect.flip,
+          Effect.map((failure) => failure.message),
+        )
+      expect(yield* message("http://someone:in-the-address@models.example:8080/v1?key=in-the-query")).toBe(
+        "The endpoint of test-provider must use HTTPS, or HTTP only on your own machine or network: models.example:8080",
+      )
+      expect(yield* message("in-the-address ${HOME}")).toBe(
+        "The endpoint of test-provider must use HTTPS, or HTTP only on your own machine or network.",
+      )
+    }),
+  )
+
+  it.effect("completes an address with the account saved beside its key, and with nothing else", () =>
+    Effect.gen(function* () {
+      const at = (url: string) => model({ type: "aisdk", package: "@ai-sdk/openai-compatible", url })
+      const workers = at("https://api.cloudflare.example/accounts/${CLOUDFLARE_ACCOUNT_ID}/ai/v1")
+      const resolved = yield* SessionRunnerModel.fromCatalogModel(
+        workers,
+        Credential.Key.make({ type: "key", key: "secret", metadata: { accountId: "a/b", tenant: "work" } }),
+      )
+      expect(resolved.route.endpoint).toMatchObject({ baseURL: "https://api.cloudflare.example/accounts/a%2Fb/ai/v1" })
+      expect(resolved.route.defaults.http?.body).not.toHaveProperty("accountId")
+      expect(resolved.route.defaults.http?.body).toHaveProperty("tenant", "work")
+      expect(SessionRunnerModel.supported(workers)).toBe(true)
+
+      const refused = (input: ModelV2.Info) =>
+        SessionRunnerModel.fromCatalogModel(input, Credential.Key.make({ type: "key", key: "must-not-send" })).pipe(
+          Effect.flip,
+          Effect.map((failure) => failure._tag),
+        )
+      expect(yield* refused(workers)).toBe("SessionRunnerModel.UnsafeEndpointError")
+      // Whatever else an address asks for is not filled in.
+      const other = at("https://api.example.test/${HOME}/v1")
+      expect(yield* refused(other)).toBe("SessionRunnerModel.UnsafeEndpointError")
+      expect(SessionRunnerModel.supported(other)).toBe(false)
+    }),
+  )
+
+  it.effect("sends an Azure key to the resource of the settings, then of the key, then of the environment", () =>
+    Effect.gen(function* () {
+      const url = "https://${AZURE_RESOURCE_NAME}.services.ai.azure.com/anthropic/v1"
+      const at = (settings?: Record<string, unknown>, metadata?: Record<string, string>) =>
+        SessionRunnerModel.fromCatalogModel(
+          model({ type: "aisdk", package: "@ai-sdk/anthropic", url, settings }),
+          Credential.Key.make({ type: "key", key: "secret", metadata }),
+        ).pipe(Effect.map((resolved) => String(resolved.route.endpoint.baseURL).split(".")[0]))
+      const saved = { resourceName: "with-the-key" }
+      yield* Effect.acquireUseRelease(
+        Effect.sync(() => {
+          const before = process.env.AZURE_RESOURCE_NAME
+          process.env.AZURE_RESOURCE_NAME = "environment"
+          return before
+        }),
+        () =>
+          Effect.gen(function* () {
+            expect(yield* at({ resourceName: "settings" }, saved)).toBe("https://settings")
+            expect(yield* at(undefined, saved)).toBe("https://with-the-key")
+            expect(yield* at()).toBe("https://environment")
+          }),
+        (before) =>
+          Effect.sync(() => {
+            if (before === undefined) delete process.env.AZURE_RESOURCE_NAME
+            else process.env.AZURE_RESOURCE_NAME = before
+          }),
+      )
     }),
   )
 

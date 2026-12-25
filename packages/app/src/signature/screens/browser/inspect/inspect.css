@@ -56,7 +56,9 @@ html[data-shell="signature"] [data-vxs-part="browser-controls"] > [data-slot="to
   color: var(--vxs-text);
 }
 
-html[data-shell="signature"] [data-vxs-part="browser-controls"] > [data-slot="tool"][data-pick][aria-pressed="true"] {
+html[data-shell="signature"]
+  [data-vxs-part="browser-controls"][data-vxs-part]
+  > [data-slot="tool"][data-pick][aria-pressed="true"] {
   background: var(--vxs-active-fill);
   color: var(--vxs-accent-text);
 }
@@ -138,7 +140,7 @@ html[data-shell="signature"] [data-vxs-part="inspect-status"] [data-slot="said"]
   color: var(--vxs-text);
 }
 
-html[data-shell="signature"] [data-vxs-part="inspect-status"] button {
+html[data-shell="signature"] [data-vxs-part="inspect-status"][data-vxs-part] button {
   position: relative;
   box-sizing: border-box;
   height: 22px;
@@ -150,27 +152,29 @@ html[data-shell="signature"] [data-vxs-part="inspect-status"] button {
   color: var(--vxs-text);
 }
 
-html[data-shell="signature"] [data-vxs-part="inspect-status"] button[data-slot="bordered"] {
+html[data-shell="signature"] [data-vxs-part="inspect-status"][data-vxs-part] button[data-slot="bordered"] {
   border: 1px solid var(--vxs-hairline-strong);
 }
 
-html[data-shell="signature"] [data-vxs-part="inspect-status"] button[data-slot="plain"] {
+html[data-shell="signature"] [data-vxs-part="inspect-status"][data-vxs-part] button[data-slot="plain"] {
   padding: 0 8px;
   color: var(--vxs-text-2);
 }
 
-html[data-shell="signature"] [data-vxs-part="inspect-status"] button[data-slot="primary"] {
+html[data-shell="signature"] [data-vxs-part="inspect-status"][data-vxs-part] button[data-slot="primary"] {
   padding: 0 10px;
   background: var(--vxs-text);
   font-weight: 600;
   color: var(--vxs-main);
 }
 
-html[data-shell="signature"] [data-vxs-part="inspect-status"] button[data-slot="primary"]:not(:disabled):hover {
+html[data-shell="signature"]
+  [data-vxs-part="inspect-status"][data-vxs-part]
+  button[data-slot="primary"]:not(:disabled):hover {
   background: #fff;
 }
 
-html[data-shell="signature"] [data-vxs-part="inspect-status"] button[data-slot="end"] {
+html[data-shell="signature"] [data-vxs-part="inspect-status"][data-vxs-part] button[data-slot="end"] {
   display: grid;
   place-items: center;
   width: 22px;
@@ -185,11 +189,11 @@ html[data-shell="signature"] [data-vxs-part="inspect-status"] [data-slot="stop"]
 }
 
 /* The page as a device. Everything here is around the page; what lies on it lies on its picture, while it is hidden. */
-html[data-shell="signature"] [data-vxs-part="browser-page"] {
+html[data-shell="signature"] [data-vxs-part="browser-page"][data-vxs-part] {
   padding-bottom: calc(2px + var(--vxs-pick-room, 0px));
 }
 
-html[data-shell="signature"] [data-vxs-part="browser-page"][data-inspect] {
+html[data-shell="signature"] [data-vxs-part="browser-page"][data-vxs-part][data-inspect] {
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -701,7 +705,10 @@ html[data-shell="signature"] [data-vxs-part="inspect-drawer"] [data-slot="act"] 
   transition: opacity 120ms;
 }
 
-html[data-shell="signature"] [data-vxs-part="inspect-drawer"] li:is(:hover, :focus-within) [data-slot="act"] {
+html[data-shell="signature"]
+  [data-vxs-part="inspect-drawer"]
+  li:is(:hover, :focus-visible, :has(:focus-visible))
+  [data-slot="act"] {
   opacity: 1;
 }
 
@@ -718,7 +725,7 @@ html[data-shell="signature"] [data-vxs-part="inspect-drawer"] [data-slot="act"] 
   color: var(--vxs-text);
 }
 
-html[data-shell="signature"] [data-vxs-part="inspect-drawer"] [data-slot="server"] {
+html[data-shell="signature"] [data-vxs-part="inspect-drawer"][data-vxs-part] [data-slot="server"] {
   display: flex;
   align-items: center;
   height: 36px;
@@ -807,7 +814,7 @@ html[data-shell="signature"] [data-vxs-menu-wraps] > [data-vxs="menu-item"] {
   padding-block: 4px;
 }
 
-html[data-shell="signature"] [data-vxs-menu-wraps] [data-part="label"] {
+html[data-shell="signature"] [data-vxs-menu-wraps] [data-vxs="menu-item"] [data-part="label"] {
   white-space: normal;
   line-height: 18px;
 }
@@ -906,7 +913,7 @@ html[data-shell="signature"] [data-vxs-browser-servers] [data-slot="never"] {
 html[data-shell="signature"]
   [data-vxs-browser][data-inspect]
   [data-vxs-part="browser-tabs"]
-  [data-slot="page"][data-selected]:not(:hover, :focus-within)
+  [data-slot="page"][data-selected]:not(:hover, :focus-visible, :has(:focus-visible))
   > [data-slot="close"] {
   opacity: 0;
 }
@@ -1044,6 +1051,16 @@ html[data-shell="signature"]
   [data-vxs-composer="box"][data-layout="inline"]:has(> [data-slot="above"] > [data-slot="picks"]:only-child)
   > [data-slot="editor"] {
   flex-basis: 80px;
+}
+
+/* Two chips and more have a line of their own over the message, level with its words. */
+html[data-shell="signature"]
+  [data-vxs-composer="box"][data-layout="inline"]
+  > [data-slot="above"]:has(> [data-slot="picks"]:only-child > :nth-child(2)) {
+  order: 0;
+  flex: 0 0 100%;
+  max-width: none;
+  padding: 3px 0 1px 34px;
 }
 
 /* Where the line has no room left for them, the buttons stand at the end of the next one. */

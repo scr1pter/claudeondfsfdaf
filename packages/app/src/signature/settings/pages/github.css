@@ -11,6 +11,11 @@ html[data-shell="signature"] [data-vxs-github] [data-part="warning"] {
   gap: 6px;
 }
 
+/* The code face sits lower than the words around it; its line must not make theirs taller. */
+html[data-shell="signature"] [data-vxs-github] code[data-part="repository"] {
+  line-height: 1;
+}
+
 html[data-shell="signature"] [data-vxs-github] [data-part="diamond"],
 html[data-shell="signature"] .vxs-github-run [data-part="diamond"] {
   flex: none;
@@ -73,6 +78,11 @@ html[data-shell="signature"] [data-vxs-github] [data-part="line"] {
   color: var(--vxs-text-2);
 }
 
+/* "Open on GitHub", right under the buttons. */
+html[data-shell="signature"] [data-vxs-github] [data-part="line"]:has(> [data-part="accent"]) {
+  padding: 4px 0 16px;
+}
+
 html[data-shell="signature"] [data-vxs-github] [data-part="none"] {
   margin: 0;
   padding: 12px 0;
@@ -131,6 +141,15 @@ html[data-shell="signature"] .vxs-github-run [data-part="field"] {
   color: var(--vxs-text);
   outline: none;
   transition: border-color 120ms;
+}
+
+/* The field's border shows its focus, as in the text field recipe; index.css outlines every input with !important. */
+@layer base {
+  html[data-shell="signature"]:not([data-vector-high-contrast="true"])
+    [data-vxs-github]
+    input[data-part="field"]:focus-visible {
+    outline: none !important;
+  }
 }
 
 html[data-shell="signature"] [data-vxs-github] input[data-part="field"] {
@@ -446,7 +465,7 @@ html[data-shell="signature"] [data-vxs-github-check] [data-part="label"] {
 }
 
 html[data-shell="signature"] [data-vxs-github-check] [data-part="label"]::after {
-  content: '';
+  content: "";
   position: absolute;
   inset: -3px 0;
 }
@@ -545,8 +564,36 @@ html[data-shell="signature"] .vxs-github-run [data-part="brain"] > [data-vxs-git
 
 html[data-shell="signature"] .vxs-github-run [data-part="sent"] {
   margin: 16px 0 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
   font: 400 13px/18px var(--vxs-font-ui);
   color: var(--vxs-text);
+}
+
+html[data-shell="signature"] .vxs-github-run [data-part="sent"] > svg {
+  color: var(--vxs-running);
+}
+
+html[data-shell="signature"] .vxs-github-run [data-vxs-orbit] {
+  transform-origin: 6px 6px;
+  animation: vxs-orbit 1.6s linear infinite;
+}
+
+html[data-shell="signature"][data-vector-animation-speed="off"] .vxs-github-run [data-vxs-orbit],
+html[data-shell="signature"][data-vector-reduce-animations="true"] .vxs-github-run [data-vxs-orbit] {
+  animation: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-shell="signature"] .vxs-github-run [data-vxs-orbit] {
+    animation: none;
+  }
+}
+
+/* Under the words, not under the ring. */
+html[data-shell="signature"] .vxs-github-run [data-part="link"][data-sent] {
+  margin: 6px 0 0 12px;
 }
 
 html[data-shell="signature"] .vxs-github-run [data-component="vxs-button"][data-kind="ghost"] {
@@ -604,7 +651,7 @@ html[data-shell="signature"] [data-vxs-github] [data-part="runs"] [data-part="mo
 }
 
 html[data-shell="signature"] [data-vxs-github] [data-part="runs"] li:hover [data-part="more"],
-html[data-shell="signature"] [data-vxs-github] [data-part="runs"] li:focus-within [data-part="more"] {
+html[data-shell="signature"] [data-vxs-github] [data-part="runs"] li:has(:focus-visible) [data-part="more"] {
   opacity: 1;
 }
 

@@ -9,6 +9,7 @@ import { useServerSync } from "@/context/server-sync"
 import { agentsApi } from "@/features/github-agents/agents-model"
 import { useAgentsStatus } from "@/features/github-agents/use-status"
 import { initial, pullRequestViews } from "@/features/pull-requests/pull-requests"
+import { isCovered } from "../../frame/covers"
 import { useFrameContext } from "../../frame/frame-context"
 import { holdsText } from "../../places/escape"
 import { createLeave } from "../../places/leave"
@@ -146,7 +147,7 @@ function Screen(props: { state: VectorscopeState }) {
     const escape = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return
       if (holdsText(event.target)) return
-      if (document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"]')) return
+      if (isCovered()) return
       if (model.menuFor()) {
         event.preventDefault()
         return void model.setMenuFor(undefined)
@@ -185,7 +186,6 @@ function Screen(props: { state: VectorscopeState }) {
         closeLabel={language.t("vxs.vectorscope.close")}
         closeTitle={language.t("vxs.vectorscope.close.tip")}
         onClose={leave.run}
-        windows={ctx.platform.desktop && ctx.platform.os === "windows"}
       >
         <Show when={busy()}>
           {(text) => (

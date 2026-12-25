@@ -37,6 +37,7 @@ import {
 import { FileIcon } from "@vectordevai/ui/file-icon"
 import { Icon } from "@vectordevai/ui/icon"
 import { IconButton } from "@vectordevai/ui/icon-button"
+import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import { Icon as IconV2 } from "@vectordevai/ui/v2/icon"
 import { IconButtonV2 } from "@vectordevai/ui/v2/icon-button-v2"
 import { DropdownMenu } from "@vectordevai/ui/dropdown-menu"
@@ -158,7 +159,13 @@ const markBoundaryGesture = (input: {
   }
 }
 
-function TimelineThinkingRow(props: { reasoningHeading?: string; showReasoningSummaries: boolean; waiting?: string }) {
+function TimelineThinkingRow(props: {
+  reasoningHeading?: string
+  showReasoningSummaries: boolean
+  waiting?: string
+  /** Nothing of the answer is there yet. */
+  first?: boolean
+}) {
   const language = useLanguage()
   const vxs = useSignatureAppearance()
 
@@ -187,6 +194,9 @@ function TimelineThinkingRow(props: { reasoningHeading?: string; showReasoningSu
         <span data-slot="vxs-thinking-verb">{props.waiting ?? language.t("ui.sessionTurn.status.thinking")}</span>
         <Show when={!props.showReasoningSummaries && !props.waiting && props.reasoningHeading}>
           <span data-slot="vxs-thinking-topic">{props.reasoningHeading}</span>
+        </Show>
+        <Show when={props.first && !props.waiting && !props.reasoningHeading}>
+          <span data-slot="vxs-thinking-topic">{language.t("vxs.work.first")}</span>
         </Show>
       </div>
     </Show>
@@ -1060,7 +1070,14 @@ export function MessageTimeline(props: {
                         }}
                       >
                         <div class="flex items-center gap-1.5 min-w-0 text-11-medium text-text-strong">
-                          <FileIcon node={{ path: comment().path, type: "file" }} class="size-3.5 shrink-0" />
+                          <Show
+                            when={comment().plan}
+                            fallback={
+                              <FileIcon node={{ path: comment().path, type: "file" }} class="size-3.5 shrink-0" />
+                            }
+                          >
+                            <VxsIcon name="checklist" size={14} />
+                          </Show>
                           <span class="truncate">{getFilename(comment().path)}</span>
                           <Show when={comment().selection}>
                             {(selection) => (
@@ -1178,6 +1195,7 @@ export function MessageTimeline(props: {
                   reasoningHeading={thinkingRow().reasoningHeading}
                   showReasoningSummaries={settings.general.showReasoningSummaries()}
                   waiting={modelWait(sync().data.session_status[sessionID() ?? ""], language.t)}
+                  first={!lastAssistantGroupKey().has(thinkingRow().userMessageID)}
                 />
               </Show>
             </div>

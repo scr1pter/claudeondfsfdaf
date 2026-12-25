@@ -125,7 +125,12 @@ export const workflowRuns = {
   "vxs.launcher.runtime.ready": "Ready",
   "vxs.launcher.runtime.off": "Off here",
   "vxs.launcher.runtime.noProvider": "No provider connected",
+  "vxs.launcher.runtime.noModel": "No model for agents",
   "vxs.launcher.runtime.noProviderTip": "Connect an AI provider. Vector agents run on your own keys.",
+  "vxs.launcher.unused.servers": "Agents in a new workspace can’t use your MCP servers yet: {{names}}.",
+  "vxs.launcher.unused.more": "{{names}} and {{count}} more",
+  "vxs.launcher.unused.plugins":
+    "Plugins made for normal sessions don’t run in a new workspace, so what they check or refuse does not apply there.",
   "vxs.launcher.runtime.host": "Host locally",
   "vxs.launcher.runtime.hostAbout": "Uses the runtime already installed on this computer",
   "vxs.launcher.runtime.hostCount": "{{ready}} of {{total}} ready to start",
@@ -157,6 +162,8 @@ export const workflowRuns = {
   "vxs.launcher.prompt": "Agent instructions",
   "vxs.launcher.prompt.hint": "What should this agent build, fix, test, or investigate?",
   "vxs.launcher.connect": "Connect a model provider to launch agents",
+  "vxs.launcher.connect.other":
+    "Your connected models can’t run agents in a new workspace yet. Connect another provider.",
   "vxs.launcher.connect.open": "Open settings",
   "vxs.launcher.run": "Run details",
   "vxs.launcher.run.name": "Run name",

@@ -1,4 +1,4 @@
-// The Signature sidebar container (FRAME 3, 3.11, 3.12): 383 expanded, 52 rail, nothing when hidden. Fixed to the
+// The Signature sidebar container (FRAME 3, 3.11, 3.12): 300 expanded, 52 rail, nothing when hidden. Fixed to the
 // window's left edge; NewLayout pads the stage by the same column (useShellSidebar().column()). The slots are filled
 // by their own files: top/index.tsx (chrome row, verbs, Live), tree/index.tsx (Pinned, host groups), footer/index.tsx
 // (account row), rail.tsx (the collapsed rail), resize-handle.tsx (the edge). They all read one `useTree()`: a session is in

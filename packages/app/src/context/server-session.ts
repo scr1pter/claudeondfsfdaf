@@ -178,6 +178,9 @@ export function createServerSession(client: VectorClient, options?: { retry?: ty
   const orphanParts = new Map<string, Set<string>>()
   const removedMessages = new Map<string, Set<string>>()
   const deltaBases = new Map<string, { base: string; sessionID: string }>()
+  // Words of a part that came before the ones in front of them, which the page on its way brings. A part keeps its place
+  // here until it is stored, so one that a page did not help is not read again and again.
+  const ahead = new Map<string, { sessionID: string; events: { type: string; properties?: unknown }[] }>()
   // Screenshot deletions in order (D23). A message page fetched before one of them applies it before it lands.
   const removals: { seq: number; removal: ComputerScreenshotHistory.Removal }[] = []
   let removalSeq = 0
@@ -444,6 +447,9 @@ export function createServerSession(client: VectorClient, options?: { retry?: ty
     for (const [partID, item] of deltaBases) {
       if (evicted.has(item.sessionID)) deltaBases.delete(partID)
     }
+    for (const [partID, item] of ahead) {
+      if (evicted.has(item.sessionID)) ahead.delete(partID)
+    }
     sessionIDs.forEach((sessionID) => {
       generations.delete(sessionID)
       clearOptimistic(sessionID)
@@ -557,6 +563,8 @@ export function createServerSession(client: VectorClient, options?: { retry?: ty
           accumulated !== part.text
         if (preserveDelta) touched.add(part.id)
         if (load?.carriedDeltaParts.get(item.id)?.has(part.id) && !preserveDelta) touched.delete(part.id)
+        // Words this copy missed are in the page.
+        if (ahead.has(part.id) && !preserveDelta) touched.delete(part.id)
       }
       for (const partID of load?.carriedDeltaParts.get(item.id) ?? []) {
         if (!fetchedIDs.has(partID)) touched.delete(partID)
@@ -692,6 +700,9 @@ export function createServerSession(client: VectorClient, options?: { retry?: ty
         }
         if (messageLoads.get(sessionID) === load) messageLoads.delete(sessionID)
         if (generations.get(sessionID) === active) setMeta("loading", sessionID, false)
+        for (const item of ahead.values()) {
+          if (item.sessionID === sessionID) item.events.splice(0).forEach(apply)
+        }
       })
   }
 
@@ -994,6 +1005,7 @@ export function createServerSession(client: VectorClient, options?: { retry?: ty
         optimistic?.delete(part.id)
         if (optimistic?.size === 0) load?.optimisticParts.delete(part.messageID)
         deltaBases.delete(part.id)
+        ahead.delete(part.id)
         trackPartChange(part.sessionID, part.messageID, part.id)
         confirmOptimisticPart(part.sessionID, part.messageID, part)
         setData(
@@ -1044,6 +1056,7 @@ export function createServerSession(client: VectorClient, options?: { retry?: ty
           produce((draft) => {
             delete draft.part_text_accum_delta[props.partID]
             deltaBases.delete(props.partID)
+            ahead.delete(props.partID)
             const parts = draft.part[props.messageID]
             if (!parts) return
             const result = Binary.search(parts, props.partID, (part) => part.id)
@@ -1060,11 +1073,26 @@ export function createServerSession(client: VectorClient, options?: { retry?: ty
           partID: string
           field: string
           delta: string
+          at?: number
         }
         const parts = data.part[props.messageID]
-        if (!parts) return
-        const result = Binary.search(parts, props.partID, (part) => part.id)
-        if (!result.found) return
+        const result = parts ? Binary.search(parts, props.partID, (part) => part.id) : { found: false, index: 0 }
+        const field = props.field as keyof Part
+        const current = result.found ? parts?.[result.index]?.[field] : undefined
+        const held = typeof current === "string" ? current.length : 0
+        // The engine says where these words stand. A page may already hold them, or not yet the ones before them.
+        if (props.at !== undefined && (!result.found || held < props.at)) {
+          const waiting = ahead.get(props.partID)
+          const loading = messageLoads.has(props.sessionID)
+          if (!loading && (!result.found || waiting)) return
+          if (waiting) waiting.events.push(event)
+          else ahead.set(props.partID, { sessionID: props.sessionID, events: [event] })
+          if (!loading) reread(props.sessionID)
+          return
+        }
+        if (!parts || !result.found) return
+        const delta = props.at === undefined ? props.delta : props.delta.slice(held - props.at)
+        if (!delta) return
         trackPartChange(props.sessionID, props.messageID, props.partID)
         const load = messageLoads.get(props.sessionID)
         if (load) {
@@ -1075,14 +1103,12 @@ export function createServerSession(client: VectorClient, options?: { retry?: ty
           carried?.delete(props.partID)
           if (carried?.size === 0) load.carriedDeltaParts.delete(props.messageID)
         }
-        const field = props.field as keyof (typeof parts)[number]
-        const current = parts[result.index]?.[field]
         if (!deltaBases.has(props.partID) && typeof current === "string")
           deltaBases.set(props.partID, { base: current, sessionID: props.sessionID })
         setData(
           "part_text_accum_delta",
           props.partID,
-          (value) => (value ?? (typeof current === "string" ? current : "")) + props.delta,
+          (value) => (value ?? (typeof current === "string" ? current : "")) + delta,
         )
         setData(
           "part",
@@ -1091,7 +1117,7 @@ export function createServerSession(client: VectorClient, options?: { retry?: ty
             if (!draft) return
             const part = draft[result.index]
             const field = props.field as keyof typeof part
-            ;(part[field] as string) = ((part[field] as string | undefined) ?? "") + props.delta
+            ;(part[field] as string) = ((part[field] as string | undefined) ?? "") + delta
           }),
         )
         return

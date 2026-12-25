@@ -22,7 +22,7 @@ export type TasksOptions = ScenarioOptions & {
   /** The folder Hands works in, when it is not the open conversation's. */
   handsFolder?: string
   empty?: boolean
-  /** The stopped helper's own session is there, so its row opens it. */
+  /** The sessions of the stopped helper and of the review's helpers are there, so their rows open them. */
   opens?: boolean
   /** The conversation is the board's: its files, and the review with one finding to act on. */
   finding?: boolean
@@ -431,7 +431,13 @@ export default function scenario(options: TasksOptions = {}): Scenario {
         : [
             ...base.mock.sessions,
             child,
-            ...(options.opens ? [{ ...child, id: "ses_worker3", slug: "worker3", title: "Swarm worker 3" }] : []),
+            ...(options.opens
+              ? [
+                  { ...child, id: "ses_worker3", slug: "worker3", title: "Swarm worker 3" },
+                  { ...child, id: "ses_scope_review", slug: "scope-review", title: "Review the changes since 9f8e7d6" },
+                  { ...child, id: "ses_scope_97", slug: "scope-97", title: "Verify review.render.ts:97" },
+                ]
+              : []),
           ],
       capabilities: {
         backgroundShells: true,
@@ -455,7 +461,12 @@ export default function scenario(options: TasksOptions = {}): Scenario {
                 const total = options.tokens?.[item.id]
                 return total === undefined
                   ? item
-                  : { ...item, billing: undefined, model: { providerID: "own", modelID: "coder" }, usage: { total, tokensOwnOnly: true } }
+                  : {
+                      ...item,
+                      billing: undefined,
+                      model: { providerID: "own", modelID: "coder" },
+                      usage: { total, tokensOwnOnly: true },
+                    }
               }),
               limits: { running: 3, queued: 1, maxRunning: 8, launched: 5, maxPerRequest: 12 },
               shells: shells(),

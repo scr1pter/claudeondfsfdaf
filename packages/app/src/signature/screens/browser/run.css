@@ -17,12 +17,22 @@ html[data-shell="signature"] [data-vxs-run] [data-vector-review-panel] {
   }
 
   html[data-shell="signature"] [data-vxs-card] [data-component="session-prompt-dock"] {
+    margin-top: -16px;
     padding: 0 12px 12px !important;
   }
 
   html[data-shell="signature"] [data-vxs-card] [data-vxs-composer="box"] {
     min-height: 44px !important;
     border-radius: 12px !important;
+  }
+
+  html[data-shell="signature"]
+    [data-vxs-card]
+    [data-vxs-composer="box"]
+    :is([data-component="prompt-input"], [data-slot="placeholder"]) {
+    padding-block: 4px !important;
+    font-size: 13px !important;
+    line-height: 20px !important;
   }
 }
 
@@ -215,7 +225,7 @@ html[data-shell="signature"] [data-vxs-part="step-pill"] > div {
   padding: 0 12px;
   border: 1px solid rgba(255, 255, 255, 0.12);
   border-radius: 14px;
-  background: rgba(22, 21, 25, 0.92);
+  background: rgba(23, 21, 30, 0.92);
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
   font-size: 12px;
   line-height: 16px;
@@ -261,6 +271,11 @@ html[data-shell="signature"] [data-vxs-part="step-pill"] [data-slot="text"] {
 }
 
 /* ---- The card ---- */
+/* The portal's own element stands between the card and its parts, which are laid out by the card. */
+html[data-shell="signature"] [data-vxs-browser-card] > div {
+  display: contents;
+}
+
 html[data-shell="signature"] [data-vxs-browser-card] {
   position: relative;
   z-index: 2;
@@ -357,6 +372,57 @@ html[data-shell="signature"] [data-vxs-card] [data-timeline-row] {
   padding-inline: 14px !important;
 }
 
+html[data-shell="signature"]
+  [data-vxs-card]
+  [data-timeline-row]:is([data-timeline-row="UserMessage"], [data-timeline-row="AssistantPart"]) {
+  padding-top: 12px;
+}
+
+html[data-shell="signature"]
+  [data-vxs-card]
+  [data-vxs-transcript]
+  :is([data-component="tool-trigger"], [data-component="context-tool-group-trigger"]) {
+  min-height: 24px;
+  padding-block: 3px;
+  font: 400 12px/18px var(--vxs-font-ui);
+}
+
+html[data-shell="signature"]
+  [data-vxs-card]
+  [data-vxs-transcript]
+  :is(
+    [data-slot="context-tool-group-title"],
+    [data-slot="context-tool-group-label"],
+    [data-slot="context-tool-group-summary"],
+    [data-slot="count"]
+  ) {
+  font-size: 12px;
+  line-height: 18px;
+}
+
+html[data-shell="signature"] [data-vxs-card] [data-vxs-transcript] [data-slot="vxs-tool-glyph"],
+html[data-shell="signature"] [data-vxs-card] [data-vxs-transcript] [data-slot="vxs-tool-glyph"] svg {
+  width: 14px;
+  height: 14px;
+}
+
+html[data-shell="signature"]
+  [data-vxs-card]
+  [data-vxs-transcript]
+  [data-component="user-message"]
+  [data-slot="user-message-body"] {
+  max-width: 85%;
+}
+
+html[data-shell="signature"] [data-vxs-card] [data-vxs-composer="work"] {
+  margin-bottom: 6px;
+  padding-bottom: 0;
+}
+
+html[data-shell="signature"] [data-vxs-card] [data-vxs-composer="box"] {
+  padding: 8px;
+}
+
 html[data-shell="signature"] [data-vxs-card] :is([data-component="markdown"], [data-component="markdown"] :is(p, li)) {
   font-size: 13px;
   line-height: 20px;
@@ -377,8 +443,22 @@ html[data-shell="signature"] [data-vxs-card] [data-component="vxs-chip-row"] [da
   margin-left: 0;
 }
 
+/* A short conversation stands at the foot, over the message box. Its last 16 px, which are empty, lie under the box. */
+html[data-shell="signature"] [data-vxs-card] [data-vxs-transcript] .scroll-view__viewport {
+  display: flex;
+  flex-direction: column;
+  mask-image: linear-gradient(180deg, transparent 0, #000 16px, #000 calc(100% - 16px), transparent calc(100% - 16px));
+}
+
+html[data-shell="signature"] [data-vxs-card] [data-timeline-virtual-content] {
+  flex: none;
+  margin-top: auto;
+}
+
 /* The card's header carries the usage, the ring and the menu, so the transcript's own row does not say them twice. */
 html[data-shell="signature"] [data-vxs-card] [data-vxs-row2] {
+  flex: none;
+  margin-bottom: -30px;
   visibility: hidden;
   pointer-events: none;
 }
@@ -503,12 +583,15 @@ html[data-shell="signature"] [data-vxs-part="card-steps"] button[data-slot="send
 
 html[data-shell="signature"]
   [data-vxs-part="card-steps"]
-  [data-shot]:is(:hover, :focus-within)
+  [data-shot]:is(:hover, :focus-visible, :has(:focus-visible))
   button[data-slot="send"] {
   opacity: 1;
 }
 
-html[data-shell="signature"] [data-vxs-part="card-steps"] [data-shot]:is(:hover, :focus-within) [data-slot="time"] {
+html[data-shell="signature"]
+  [data-vxs-part="card-steps"]
+  [data-shot]:is(:hover, :focus-visible, :has(:focus-visible))
+  [data-slot="time"] {
   opacity: 0;
 }
 

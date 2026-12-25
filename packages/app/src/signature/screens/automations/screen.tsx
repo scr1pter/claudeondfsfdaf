@@ -7,8 +7,8 @@ import { getFilename } from "@vectordevai/core/util/path"
 import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, untrack } from "solid-js"
 import { createStore } from "solid-js/store"
 import { useGlobal } from "@/context/global"
-import { ServerConnection } from "@/context/server"
-import { automationsApi } from "@/features/scheduled/automations-api"
+import { ServerConnection, useServer } from "@/context/server"
+import { automationsApi, automationsServer } from "@/features/scheduled/automations-api"
 import { SUGGESTIONS, type AutomationInput, type Suggestion } from "@/features/scheduled/schedule-model"
 import { useAutomationSources } from "@/features/scheduled/use-automation-sources"
 import { useZdrStatus } from "@/features/zdr/use-zdr"
@@ -16,6 +16,7 @@ import { homeProjectFolders, useHomeServer } from "@/pages/home-data"
 import { displayName } from "@/pages/layout/helpers"
 import { legacySessionHref, sessionHref } from "@/utils/session-route"
 import { sharedAutomations } from "../../data/automations"
+import { isCovered } from "../../frame/covers"
 import { useFrameContext } from "../../frame/frame-context"
 import { Keyed } from "../../sidebar/tree/keyed"
 import { AutomationCard } from "./card"
@@ -28,9 +29,12 @@ import { listOrder, momentWords, standing, suggestionTask } from "./model"
 export function AutomationsScreen() {
   const ctx = useFrameContext()
   const global = useGlobal()
+  const server = useServer()
   const hairline = createScrolledHairline()
   const close = createClose(ctx)
-  const home = useHomeServer()
+  // The scheduler runs on this computer's own engine, whichever server is open: its repositories are the ones offered.
+  const thisComputer = createMemo(() => automationsServer(global.servers.list()))
+  const home = useHomeServer(thisComputer)
   const sources = useAutomationSources({ home, open: () => true })
   const supported = Boolean(automationsApi())
   const left = supported ? takeDraft() : undefined
@@ -69,11 +73,6 @@ export function AutomationsScreen() {
     return ctx.t(paused ? "vxs.automations.countPaused" : "vxs.automations.count", { count: open.length, paused })
   }
 
-  // The scheduler runs on this computer's own engine, whichever server is open.
-  const thisComputer = createMemo(() => {
-    const servers = global.servers.list()
-    return servers.find(ServerConnection.builtin) ?? servers.find((server) => ServerConnection.local(server))
-  })
   const zdr = useZdrStatus({ server: thisComputer })
   const [slow, setSlow] = createSignal(false)
   const slowly = setTimeout(() => setSlow(true), 10_000)
@@ -152,8 +151,17 @@ export function AutomationsScreen() {
   /** One that has sent under zero data retention would refuse every run, so it is not offered. */
   const sessions = createMemo(() => sources.sessions().filter((session) => !session.held))
   const startIn = () => {
+    const own = thisComputer()
+    const key = own && ServerConnection.key(own)
+    // With another server in use the bridge's folders are that one's, and the same path here is another repository.
     // The recent one stands in only when no task is open: an automation never starts in a repository nobody named.
-    const open = ctx.bridge.repository() ?? (ctx.bridge.taskOpen() ? undefined : ctx.bridge.lastRepository())
+    const elsewhere = ctx.bridge.elsewhere()
+    const open =
+      key === server.key
+        ? (ctx.bridge.repository() ?? (ctx.bridge.taskOpen() ? undefined : ctx.bridge.lastRepository()))
+        : elsewhere?.server === key
+          ? elsewhere?.repository
+          : undefined
     return sources.repositories().find((repository) => repository.directory === open)?.directory
   }
 
@@ -177,8 +185,7 @@ export function AutomationsScreen() {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return
       // Anything open over the page takes Escape first.
-      if (document.querySelector('[role="dialog"], [role="alertdialog"], [data-vxs="menu"], [data-vxs="popover"]'))
-        return
+      if (isCovered()) return
       // An open form stays when Escape is pressed in the sidebar or in a panel. Without one the rule of all places
       // (places/escape.ts) closes this one from there too.
       if (document.activeElement !== document.body && !root?.contains(document.activeElement)) return
@@ -205,7 +212,6 @@ export function AutomationsScreen() {
         closeLabel={ctx.t("vxs.automations.close")}
         closeTitle={`${ctx.t("vxs.automations.close")}  Esc`}
         onClose={close.run}
-        windows={ctx.platform.desktop && ctx.platform.os === "windows"}
       >
         <Show when={supported && !state.form && !close.leaving()}>
           <VxsButton
@@ -250,6 +256,7 @@ export function AutomationsScreen() {
                   focusedRepository={startIn()}
                   draft={state.draft}
                   refused={refused()}
+                  modelIn={(directory) => list()?.modelIn(directory)}
                   fill={state.fill}
                   onWritten={(written) => setState("written", written)}
                   onCancel={closeForm}

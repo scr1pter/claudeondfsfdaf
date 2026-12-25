@@ -1,5 +1,5 @@
-// The Signature frame skeleton (U07): with the flag on, the sidebar column is 383, 52 or 0 and the stage starts at the
-// same x; header row 1 is 44 tall with left padding 20, 26 or 78. With the flag off, the old frame is untouched.
+// The Signature frame skeleton (U07): with the flag on, the sidebar column is 300, 52 or 0 and the stage starts at the
+// same x; header row 1 is 44 tall with left padding 20 or 12. With the flag off, the old frame is untouched.
 // Run: bunx playwright test e2e/signature/frame.spec.ts (CI only).
 import { expect, test, type Page } from "@playwright/test"
 import { base64Encode } from "@vectordevai/core/util/encode"
@@ -39,9 +39,9 @@ const geometry = (page: Page) =>
   })
 
 for (const [mode, width, padding] of [
-  ["expanded", 383, "20px"],
-  ["rail", 52, "26px"],
-  ["hidden", 0, "78px"],
+  ["expanded", 300, "20px"],
+  ["rail", 52, "20px"],
+  ["hidden", 0, "12px"],
 ] as const) {
   for (const route of ["session", "new-session", "home"] as const) {
     test(`flag on, ${mode} on ${route}: column ${width}, header padding ${padding}`, async ({ page }) => {
@@ -64,7 +64,7 @@ for (const [mode, width, padding] of [
 
 test("flag on: ⌘B toggles expanded and hidden, and the choice persists", async ({ page }) => {
   await open(page, { on: true })
-  expect((await geometry(page)).sidebar).toBe(383)
+  expect((await geometry(page)).sidebar).toBe(300)
   // "mod" follows the page's platform (the device preset may say Windows on a Mac host).
   const mod = await page.evaluate(() => (/(Mac|iPhone|iPad)/.test(navigator.platform) ? "Meta" : "Control"))
   await page.keyboard.press(`${mod}+b`)

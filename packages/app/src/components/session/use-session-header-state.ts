@@ -11,20 +11,35 @@ import { useTerminal } from "@/context/terminal"
 import { focusTerminalById } from "@/pages/session/helpers"
 import { sessionPermissionRequest, sessionQuestionRequest } from "@/pages/session/composer/session-request-tree"
 import { useSessionLayout } from "@/pages/session/session-layout"
+import { vcsKey } from "@/pages/session/vcs-changes"
 import { useSignature } from "@/signature/flag"
 import { decode64 } from "@/utils/base64"
+import { createObservedQuery } from "@/utils/observed-query"
 import { hasActiveVerification } from "@/utils/session-activity"
 import { planWaits } from "@/signature/screens/plan/use-plan"
 import { sessionActivity } from "./session-actions-model"
 
-/** How many files a session changed, for the header's Changes button and the Changes pane's name in the menus. */
+/**
+ * How many files Changes lists when it opens, for its button in the header and its name in the menus: those that are
+ * not committed yet, whoever changed them. The pane reads the same checkout, and what makes its list old does so here.
+ */
 export function useChangedFiles(sessionID: () => string | undefined) {
   const sync = useSync()
-  return createMemo(() => {
-    const id = sessionID()
-    // The list comes with a session's next change; until then the session itself says how many files it changed.
-    return id ? (sync().data.session_diff[id]?.length ?? sync().session.get(id)?.summary?.files ?? 0) : 0
-  })
+  const sdk = useSDK()
+  const files = createObservedQuery(() => ({
+    queryKey: [...vcsKey(sdk().directory, sync().data.vcs), "count"] as const,
+    enabled: !!sessionID() && sync().project?.vcs === "git",
+    refetchOnMount: true,
+    // A checkout that cannot be read has no list either; the pane says why.
+    queryFn: () =>
+      sdk()
+        .client.vcs.status()
+        .then(
+          (result) => result.data?.length ?? 0,
+          () => 0,
+        ),
+  }))
+  return () => files().data ?? 0
 }
 
 export function useSessionHeaderState() {

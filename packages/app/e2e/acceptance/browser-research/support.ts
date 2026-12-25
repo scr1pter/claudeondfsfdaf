@@ -250,7 +250,10 @@ export async function startDesktop() {
     /** A command from Preview's own tools (picking, errors) in the stand-in window. */
     inspect: (input: Record<string, unknown>) => control("/inspect", input),
     /** What the desktop told those tools, from index `since` on. */
-    inspected: (since = 0): Promise<{ contextId: string; type: string }[]> => control(`/inspected?since=${since}`),
+    inspected: (
+      since = 0,
+    ): Promise<{ contextId: string; type: string; target?: { label: string; width: number; secret: boolean } }[]> =>
+      control(`/inspected?since=${since}`),
     /** What Inspect reads of a tab: its console and its requests. */
     logs: (contextId: string, tabId?: string) => control("/logs", { contextId, tabId }),
     /** Developer tools on the page the Preview shows, as the app's own menu opens them. */
@@ -616,6 +619,18 @@ export function permissionDock(page: Page, pattern: string | RegExp) {
     .filter({ has: page.locator('[data-slot="permission-patterns"]').filter({ hasText: pattern }) })
 }
 
+/**
+ * The question about `pattern`, in either design. The new one asks to open a site in a sentence of its own, which names
+ * the site and nothing else.
+ */
+function askedAbout(page: Page, pattern: string) {
+  const exactly = new RegExp(`^\\s*${pattern.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*$`)
+  const sentence = page.locator('[data-slot="permission-open"] strong').filter({ hasText: exactly })
+  return permissionDock(page, exactly).or(
+    page.locator('[data-component="dock-prompt"][data-kind="permission"]').filter({ has: sentence }),
+  )
+}
+
 export type Ask = {
   id: string
   sessionID: string
@@ -629,7 +644,7 @@ export type Ask = {
  * answers it from the dock, and waits until it is gone. Returns the engine's ask.
  */
 export async function answerAsk(page: Page, directory: string, pattern: string, answer: "once" | "deny") {
-  const dock = permissionDock(page, new RegExp(`^\\s*${pattern.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*$`))
+  const dock = askedAbout(page, pattern)
   await expect(dock).toBeVisible()
   const pending = await engineJSON<Ask[]>("/permission", { directory })
   const ask = pending.find((item) => item.patterns.length === 1 && item.patterns[0] === pattern)

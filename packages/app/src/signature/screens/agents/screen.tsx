@@ -30,6 +30,7 @@ import {
 } from "@/features/agents/agent-dashboard-model"
 import { hostedErrorText } from "@/features/cloud/hosted/hosted-model"
 import { showToast } from "@/utils/toast"
+import { isCovered } from "../../frame/covers"
 import { useFrameContext } from "../../frame/frame-context"
 import { createLeave } from "../../places/leave"
 import { DashboardGlyph } from "../../sidebar/glyphs"
@@ -56,9 +57,6 @@ import {
 import { Dot, Failed } from "./parts"
 import { AgentReview } from "./review"
 import { useAgentWords } from "./words"
-
-/** Anything open over the dashboard takes Escape first. */
-const OVER = '[role="dialog"], [role="alertdialog"], [data-vxs="menu"], [data-vxs="popover"]'
 
 /** The dashboard, or the page of one agent, at either of its addresses. */
 const AGENT_PAGE = /^\/(?:place\/agent-dashboard|parallel-workspaces)(?:[/?#]|$)/
@@ -180,7 +178,7 @@ export function AgentsScreen(props: { held: Held }) {
     const timer = setInterval(() => setNow(Date.now()), 1_000)
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return
-      if (document.querySelector(OVER)) return
+      if (isCovered()) return
       // The review sheet and the runs drawer are over the dashboard: Escape leaves a field in them, then closes them. The
       // dashboard itself is closed by the rule of all places (places/escape.ts).
       const over = ctx.bridge.workspaces.reviewing()
@@ -287,7 +285,6 @@ export function AgentsScreen(props: { held: Held }) {
         closeLabel={t("vxs.agents.close")}
         closeTitle={`${t("vxs.agents.close")}  Esc`}
         onClose={close}
-        windows={ctx.platform.desktop && ctx.platform.os === "windows"}
       >
         <Show when={agents().length}>
           <span data-slot="counts" role="status">

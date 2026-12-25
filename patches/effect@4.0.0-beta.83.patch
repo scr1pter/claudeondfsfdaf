@@ -55,3 +55,79 @@ index f2920365cf0328146523ce2e2dba04d6a8809a4a..5482d635cdf01a72063ff683d244fab8
  /**
   * Creates a streaming `Uint8Array` success response schema.
   *
+diff --git a/dist/RcMap.js b/dist/RcMap.js
+index 004a6c1..981ac11 100644
+--- a/dist/RcMap.js
++++ b/dist/RcMap.js
+@@ -184,12 +184,19 @@ export const get = /*#__PURE__*/dual(2, (self, key) => Effect.uninterruptibleMas
+   const scope = Context.getUnsafe(parent.context, Scope.Scope);
+   return Scope.addFinalizer(scope, entry.finalizer).pipe(Effect.andThen(restore(Deferred.await(entry.deferred))));
+ }));
++// A key that was invalidated while its resource was in use can hold a newer resource by the time the earlier one is
++// released. The earlier one then closes, and the newer one stays.
++const holds = (self, key, entry) => {
++  if (self.state._tag === "Closed") return false;
++  const o = MutableHashMap.get(self.state.map, key);
++  return o._tag === "Some" && o.value === entry;
++};
+ const release = (self, key, entry) => Effect.withFiber(fiber => {
+   entry.refCount--;
+   if (entry.refCount > 0) {
+     return Effect.void;
+-  } else if (self.state._tag === "Closed" || !MutableHashMap.has(self.state.map, key) || Duration.isZero(entry.idleTimeToLive)) {
+-    if (self.state._tag === "Open") {
++  } else if (!holds(self, key, entry) || Duration.isZero(entry.idleTimeToLive)) {
++    if (holds(self, key, entry)) {
+       MutableHashMap.remove(self.state.map, key);
+     }
+     return Scope.close(entry.scope, Exit.void);
+@@ -203,7 +210,7 @@ const release = (self, key, entry) => Effect.withFiber(fiber => {
+     const now = clock.currentTimeMillisUnsafe();
+     const remaining = entry.expiresAt - now;
+     if (remaining <= 0) {
+-      if (self.state._tag === "Closed" || entry.refCount > 0) return Effect.void;
++      if (!holds(self, key, entry) || entry.refCount > 0) return Effect.void;
+       MutableHashMap.remove(self.state.map, key);
+       return restore(Scope.close(entry.scope, Exit.void));
+     }
+diff --git a/src/RcMap.ts b/src/RcMap.ts
+index 80b9515..41fffea 100644
+--- a/src/RcMap.ts
++++ b/src/RcMap.ts
+@@ -551,17 +551,24 @@ export const get: {
+     })
+ )
+ 
++// A key that was invalidated while its resource was in use can hold a newer resource by the time the earlier one is
++// released. The earlier one then closes, and the newer one stays.
++const holds = <K, A, E>(self: RcMap<K, A, E>, key: K, entry: State.Entry<A, E>) => {
++  if (self.state._tag === "Closed") return false
++  const o = MutableHashMap.get(self.state.map, key)
++  return o._tag === "Some" && o.value === entry
++}
++
+ const release = <K, A, E>(self: RcMap<K, A, E>, key: K, entry: State.Entry<A, E>) =>
+   Effect.withFiber((fiber) => {
+     entry.refCount--
+     if (entry.refCount > 0) {
+       return Effect.void
+     } else if (
+-      self.state._tag === "Closed"
+-      || !MutableHashMap.has(self.state.map, key)
++      !holds(self, key, entry)
+       || Duration.isZero(entry.idleTimeToLive)
+     ) {
+-      if (self.state._tag === "Open") {
++      if (self.state._tag === "Open" && holds(self, key, entry)) {
+         MutableHashMap.remove(self.state.map, key)
+       }
+       return Scope.close(entry.scope, Exit.void)
+@@ -577,7 +584,7 @@ const release = <K, A, E>(self: RcMap<K, A, E>, key: K, entry: State.Entry<A, E>
+       const now = clock.currentTimeMillisUnsafe()
+       const remaining = entry.expiresAt - now
+       if (remaining <= 0) {
+-        if (self.state._tag === "Closed" || entry.refCount > 0) return Effect.void
++        if (self.state._tag === "Closed" || !holds(self, key, entry) || entry.refCount > 0) return Effect.void
+         MutableHashMap.remove(self.state.map, key)
+         return restore(Scope.close(entry.scope, Exit.void))
+       }

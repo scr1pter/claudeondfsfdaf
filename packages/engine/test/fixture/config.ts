@@ -18,6 +18,7 @@ export function make(overrides: Partial<Config.Interface> = {}) {
     trustedPath: () => Effect.succeed(undefined),
     waitForDependencies: () => Effect.void,
     permissionCeiling: () => Effect.succeed(undefined),
+    companyPermission: () => Effect.succeed({ permission: {}, agent: {} }),
     researchDomains: () => Effect.succeed({ prefer: [], avoid: [] }),
     repositoryCommands: () => Effect.succeed(new Set<string>()),
     localPolicy: () => Effect.succeed(Config.local()),
@@ -25,6 +26,7 @@ export function make(overrides: Partial<Config.Interface> = {}) {
     approve: () => Effect.succeed(true),
     revoke: () => Effect.succeed(false),
     inheritTrust: () => Effect.succeed(false),
+    settled: () => Effect.die(new Error("This test's config settles no folder")),
     ...overrides,
   })
 }

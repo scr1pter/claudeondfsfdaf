@@ -130,10 +130,10 @@ export const prerender = true
             launch again, and your next request starts a fresh ceiling.
           </p>
           <p>
-            {release113.since} guests in a shared workspace get at most 4 running, 8 per request and $5. Agent
-            workspaces and Swarm workers started from a conversation share that conversation's limits and its spend
-            ceiling. The limits are per conversation, not per computer: several conversations each run up to 8 at once,
-            so with many at work keep an eye on your computer's load and your provider's rate limits.
+            {release113.since} agent workspaces and Swarm workers started from a conversation share that conversation's
+            limits and its spend ceiling. The limits are per conversation, not per computer: several conversations each
+            run up to 8 at once, so with many at work keep an eye on your computer's load and your provider's rate
+            limits.
           </p>
           <p>
             {release113.since} change them in Settings → Agents → Limits in the desktop app, which asks first when work
@@ -234,12 +234,12 @@ export const prerender = true
           <h2 id="forks-models-effort">Forks, models and effort</h2>
           <p>
             {release113.since} a brief may name a <code>model</code>: a "provider/model", a model ID on the agent's
-            provider, or "small". It must cost no more than the agent's own model per input and per output token, on
-            the same provider, and never be one that may train on prompts; a pricier model or another provider needs an
+            provider, or "small". It must cost no more than the agent's own model per input and per output token, on the
+            same provider, and never be one that may train on prompts; a pricier model or another provider needs an
             exact entry in your <code>sizing.subagents.models</code>. A brief may also set <code>effort</code> to
             default, low, medium or high, never above the agent's own. An agent that sets its own model keeps it, the
-            research agents take neither, the free route keeps its free model, a guest in the workspace allows only the
-            same or a cheaper model, and Vector Local allows only the agent's provider.
+            research agents take neither, the free route keeps its free model, and Vector Local allows only the agent's
+            provider.
           </p>
           <p>
             {release113.since} without a choice on the brief, a subagent runs on the agent's provider and model at its

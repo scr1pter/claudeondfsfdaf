@@ -73,25 +73,19 @@ export function createBrain() {
   // What every read is about: another server or repository never shows the last one's answer.
   const place = createMemo(() => JSON.stringify([server.key, directory() ?? ""]))
   const reads = new Set<() => boolean>()
-  /**
-   * Resolves when no read of this page is on its way, so what is shown is what the engine last said. One slow answer
-   * holds nothing up for longer than SETTLE_MS.
-   */
-  const settled = () =>
+  /** Resolves when no read of this page is on its way, so what is shown is what the engine last said. */
+  const arrived = () =>
     new Promise<void>((resolve) =>
-      createRoot((dispose) => {
-        const done = () => {
-          clearTimeout(timer)
-          resolve()
-          dispose()
-        }
-        const timer = setTimeout(done, SETTLE_MS)
+      createRoot((dispose) =>
         createEffect(() => {
           if ([...reads].some((pending) => pending())) return
-          done()
-        })
-      }),
+          resolve()
+          dispose()
+        }),
+      ),
     )
+  /** The same for the next press on a row that was changed: one slow answer holds nothing up for longer than SETTLE_MS. */
+  const settled = () => Promise.race([arrived(), new Promise<void>((resolve) => setTimeout(resolve, SETTLE_MS))])
   /** One read of this page. `question` names what else its answer depends on, `tick` asks again without a change. */
   const readFrom = <T,>(
     call: (client: VectorClient) => Promise<Answer<T>> | undefined,
@@ -158,6 +152,7 @@ export function createBrain() {
     /** Shows settings the engine just confirmed, until they are read again. */
     settle: (next: MemorySettings) => setAnswered(next),
     read: readFrom,
+    arrived,
     settled,
     vault: () => platform.vault ?? (import.meta.env.DEV ? window.__vectorBrainVault : undefined),
     /** The account's plan, when it can be read here. */

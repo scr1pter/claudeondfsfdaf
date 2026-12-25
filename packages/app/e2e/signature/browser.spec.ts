@@ -573,6 +573,31 @@ test("an address typed into a new tab opens beside the page that was there", asy
   await expect(browser(page).getByRole("tab", { name: /vectordev.ai/ })).toHaveAttribute("aria-selected", "true")
 })
 
+test("at the first and the last screenshot the keyboard stays with the arrows", async ({ page }) => {
+  await open(page, { browser: "idle" })
+  await steps(page)
+    .getByRole("button", { name: /^Step 1:/ })
+    .click()
+  const film = page.locator("[data-vxs-browser-film]")
+  const [previous, next] = ["Previous screenshot", "Next screenshot"].map((name) => film.getByRole("button", { name }))
+  await expect(film).toContainText("Step 1 of 7")
+  await expect(previous).toBeDisabled()
+  await next.focus()
+  await page.keyboard.press("Enter")
+  await expect(previous).toBeEnabled()
+  await previous.focus()
+  await page.keyboard.press("Enter")
+  await expect(film).toContainText("Step 1 of 7")
+  await expect(next).toBeFocused()
+  await expect(async () => {
+    if (await next.isEnabled()) await page.keyboard.press("ArrowRight")
+    await expect(next).toBeDisabled({ timeout: 100 })
+  }).toPass()
+  await expect(previous).toBeFocused()
+  await page.keyboard.press("ArrowLeft")
+  await expect(next).toBeEnabled()
+})
+
 test("the page steps aside for a menu and for the screenshots, and comes back", async ({ page }) => {
   await open(page, { browser: "idle" })
   await expect.poll(async () => (await view(page)).shown).toBe(true)
@@ -1009,6 +1034,64 @@ test("Tasks opens beside the page of the full view, not over it, and floats agai
   await expect
     .poll(() => page.evaluate(() => JSON.parse(localStorage.getItem("vector.backgroundTasks.pane.v2") ?? "{}")))
     .toMatchObject({ open: true, floating: true })
+})
+
+test("with Tasks open too, the chat gives way so that the browser's controls fit, or the browser lies over it", async ({
+  page,
+}) => {
+  // Opened by Changes, which leaves the chat more than the browser can.
+  await open(page, { browser: "idle", pane: "Changes" })
+  await page.locator('[data-vxs-tool="panels"]').click()
+  await page.locator("[data-vxs-panels-menu]").getByRole("menuitemradio", { name: "Browser" }).click()
+  await page.locator('[data-vxs-tool="tasks"]').click()
+  const tasks = page.locator("#vector-bg-tasks")
+  await expect(tasks).toBeVisible()
+  const chat = page.locator("[data-vector-session-conversation]")
+  // Each control of both rows is whole in the pane and is what a click there meets.
+  const covered = () =>
+    browser(page).evaluate((root) => {
+      const edge = root.getBoundingClientRect()
+      const named = [
+        "Go back",
+        "Go forward",
+        "Reload page",
+        "New tab",
+        "Dev servers",
+        "More",
+        "Expand to full view",
+        "Close browser",
+      ]
+      return named.filter((name) => {
+        const button = [...root.querySelectorAll("button")].find((node) => node.getAttribute("aria-label") === name)
+        const box = button?.getBoundingClientRect()
+        if (!button || !box?.width || box.left < edge.left || box.right > edge.right) return true
+        return !button.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2))
+      })
+    })
+  const selected = browser(page).locator('[data-slot="page"][data-selected]')
+  for (const [width, over] of [
+    [1500, false],
+    [1280, true],
+    [1024, true],
+  ] as const) {
+    await page.setViewportSize({ width, height: 900 })
+    await expect.poll(covered).toEqual([])
+    await expect.poll(async () => (await selected.boundingBox())!.width).toBeGreaterThan(70)
+    await expect(chat).toHaveJSProperty("inert", over)
+    // The page itself stands in its place, beside Tasks.
+    await expect
+      .poll(async () => {
+        const [native, pane] = [await view(page), (await tasks.boundingBox())!]
+        return native.width > 300 && native.x + native.width <= pane.x + 1 && pane.x + pane.width <= width + 1
+      })
+      .toBe(true)
+  }
+  // Without Tasks there is room for both again at 1280.
+  await page.setViewportSize({ width: 1280, height: 900 })
+  await page.locator('[data-vxs-tool="tasks"]').click()
+  await expect(chat).toHaveJSProperty("inert", false)
+  await chat.getByRole("textbox").click()
+  await expect.poll(covered).toEqual([])
 })
 
 test("another panel ends the full view", async ({ page }) => {

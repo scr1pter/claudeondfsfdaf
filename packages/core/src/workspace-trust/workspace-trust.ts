@@ -176,7 +176,8 @@ export function contentKey(current: Snapshot) {
   for (const [file, value] of Array.from(current[captured], ([file, value]) => [identity(file), value] as const).sort(
     ([left], [right]) => left.localeCompare(right),
   )) {
-    hash.update(`file\0${JSON.stringify([file, value.mode & 0o777, value.content.length])}\0`)
+    // Whether it runs is all git records of a mode, and all the approved copy keeps of it (materialize).
+    hash.update(`file\0${JSON.stringify([file, Boolean(value.mode & 0o111), value.content.length])}\0`)
     hash.update(value.content)
   }
   for (const directory of Array.from(current[executionDirectories], identity).sort()) {
@@ -203,7 +204,78 @@ export async function status(stateDirectory: string, current: Snapshot): Promise
  * its approval withdrawn, or never had one.
  */
 export async function hasApproval(stateDirectory: string, current: Snapshot) {
-  return (await readStore(stateDirectory)).workspaces[key(current.workspace)]?.path === current.workspace
+  return (await approval(stateDirectory, current)) !== undefined
+}
+
+/** Settings as they were read: the files, whether under their approval, and where those files were looked for. */
+export type Reading = {
+  readonly trust: Snapshot
+  readonly trusted: boolean
+  readonly workspace: string
+  readonly inputs: readonly string[]
+  /** The folder whose own settings files, and those of the folders above it in the workspace, were looked for. */
+  readonly directory?: string
+}
+
+/**
+ * Answers later whether the settings would be read otherwise by now: their approval was withdrawn, or the files there
+ * now are the ones approved. An approval is stored for the whole workspace, though each folder reads files of its own, so
+ * one that is neither for the files read nor for those there now was given in another folder and changes nothing here.
+ */
+export function approvalWatch(stateDirectory: string, read: Reading) {
+  const seen = { withdrawn: false }
+  return async () => {
+    const stored = await approval(stateDirectory, read.trust)
+    if (stored === undefined) {
+      seen.withdrawn = read.trusted
+      return read.trusted
+    }
+    if (read.trusted && stored === read.trust.fingerprint) {
+      seen.withdrawn = false
+      return false
+    }
+    // Another folder's approval gives nothing back that was withdrawn here.
+    if (seen.withdrawn) return true
+    const approved = (inputs: readonly string[]) =>
+      snapshot(read.workspace, inputs).then(
+        (now) => now.fingerprint === stored,
+        () => false,
+      )
+    if (await approved(read.inputs)) return true
+    const added = await newInputs(read)
+    return added.length > 0 && (await approved([...read.inputs, ...added]))
+  }
+}
+
+// Settings that are in the workspace's folders by now, and were not when these were read, as after a pull.
+async function newInputs(read: Reading) {
+  if (!read.directory) return []
+  const top = path.resolve(read.workspace)
+  const relative = path.relative(top, path.resolve(read.directory))
+  if (relative.startsWith("..") || path.isAbsolute(relative)) return []
+  const known = new Set(read.inputs.map((input) => path.resolve(input)))
+  const parts = relative.split(path.sep).filter(Boolean)
+  const candidates = [0, ...parts.map((_, index) => index + 1)]
+    .map((depth) => path.join(top, ...parts.slice(0, depth)))
+    .flatMap((folder) =>
+      ["vector.json", "vector.jsonc", "tui.json", "tui.jsonc", ".vector"].map((name) => path.join(folder, name)),
+    )
+    .filter((file) => !known.has(file))
+  const found = await Promise.all(
+    candidates.map((file) =>
+      fs
+        .lstat(file)
+        .then(() => [file])
+        .catch(() => []),
+    ),
+  )
+  return found.flat()
+}
+
+// The fingerprint the owner approved for the snapshot's workspace.
+async function approval(stateDirectory: string, current: Snapshot) {
+  const stored = (await readStore(stateDirectory)).workspaces[key(current.workspace)]
+  return stored?.path === current.workspace ? stored.fingerprint : undefined
 }
 
 export async function approve(stateDirectory: string, current: Snapshot) {
@@ -234,6 +306,9 @@ export async function inherit(stateDirectory: string, parent: Snapshot, child: S
       const approved = store.workspaces[key(parent.workspace)]
       // Approval and revocation use this same lock: a stale in-memory trusted flag grants nothing here.
       if (approved?.path !== parent.workspace || approved.fingerprint !== parent.fingerprint) return false
+      const own = store.workspaces[key(child.workspace)]
+      // The owner's own approval of the same files stands: as a copy it would go when the parent's is withdrawn.
+      if (own?.path === child.workspace && own.fingerprint === child.fingerprint && own.from === undefined) return true
       store.workspaces[key(child.workspace)] = {
         path: child.workspace,
         fingerprint: child.fingerprint,

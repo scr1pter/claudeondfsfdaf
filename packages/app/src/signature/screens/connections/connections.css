@@ -59,10 +59,6 @@ html[data-shell="signature"] [data-vxs-connections="header"][data-scrolled] {
   box-shadow: 0 1px 0 var(--vxs-hairline);
 }
 
-html[data-shell="signature"] [data-vxs-connections="header"][data-windows] {
-  padding-right: calc(12px + 100vw - env(titlebar-area-width, 100vw));
-}
-
 html[data-shell="signature"] [data-vxs-connections="header"] :is(button, input) {
   -webkit-app-region: no-drag;
 }
@@ -1281,7 +1277,7 @@ html[data-shell="signature"] [data-vxs-connections="dialog"] [data-part="late"] 
 
 html[data-shell="signature"]
   [data-vxs-connections="dialog"]
-  [data-part="card"]:is(:hover, :focus-within)
+  [data-part="card"]:is(:hover, :focus-visible, :has(:focus-visible))
   > [data-part="late"],
 html[data-shell="signature"] [data-vxs-connections="dialog"] [data-part="late"][data-kept] {
   opacity: 1;

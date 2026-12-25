@@ -198,6 +198,25 @@ test("an element picked on the page goes into the message with its note and its 
   await expect(chips(page)).toHaveCount(0)
 })
 
+test("a pick for a model that reads text alone goes as its text, and a notice says that its picture was left out", async ({
+  page,
+}) => {
+  const { prompts } = await open(page, { textOnly: true })
+  const toast = page.locator('[data-vxs="toast"]')
+  await pickPro(page)
+  await expect(chips(page).getByRole("img").or(chips(page).locator("img"))).toHaveCount(1)
+  await composer(page).click()
+  await page.keyboard.type("fix this")
+  await page.keyboard.press("Enter")
+  await expect.poll(() => prompts().length).toBe(1)
+  const files = prompts()[0]!.filter((part) => part.type === "file")
+  expect(files.map((file) => file.mime)).toEqual(["text/plain"])
+  expect(text(files[0])).toContain("Element: div.plan-card")
+  await expect(toast).toContainText("The picture was left out")
+  await expect(toast).toContainText(/reads text only, so your pick went as text\. Choose a model with image input/)
+  await expect(chips(page)).toHaveCount(0)
+})
+
 test("a note is kept as it is typed: sending from the message box takes it along and ends picking", async ({
   page,
 }) => {
@@ -967,6 +986,26 @@ test("with two servers started the log is the page's own server's, or the one as
   await expect(rows(page)).toHaveText(/docs output/)
 })
 
+test("the arrow in the address opens what is written, and Shared takes its press while one writes", async ({
+  page,
+}) => {
+  await open(page)
+  const address = browser(page).getByRole("textbox", { name: "Browser address" })
+  const go = button(page, "Open URL")
+  const shared = browser(page).locator('[data-slot="shared"]')
+  await expect(go).toBeHidden()
+  await address.click()
+  await expect(go).toBeVisible()
+  await shared.click()
+  await expect(shared).toHaveAttribute("aria-pressed", "false")
+  await shared.click()
+  await expect(shared).toHaveAttribute("aria-pressed", "true")
+  await address.fill("http://localhost:4331/")
+  await go.click()
+  await expect(go).toBeHidden()
+  await expect(address).toHaveValue(/localhost:4331/)
+})
+
 test("a server that something else started says it only answers, and has no output", async ({ page }) => {
   await open(page)
   await drawer(page).getByRole("tab", { name: "Server log" }).click()
@@ -987,6 +1026,21 @@ test("the shortcut works while the page itself has the keyboard", async ({ page 
   await expect(button(page, "Pick an element")).toHaveAttribute("aria-pressed", "false")
 })
 
+test("a field that is never read says why the click on it added nothing, and picking goes on", async ({ page }) => {
+  await open(page)
+  await button(page, "Pick an element").click()
+  await page.locator("#fake-native-view[data-picking]").waitFor()
+  await tell(page, { type: "refused" })
+  const said = page.locator('[data-vxs="toast"]').filter({ hasText: "Can’t add password, code or card fields" })
+  await expect(said).toContainText("Pick the element around it.")
+  await tell(page, { type: "refused" })
+  await expect(said).toHaveCount(1)
+  await expect(chips(page)).toHaveCount(0)
+  await expect(button(page, "Pick an element")).toHaveAttribute("aria-pressed", "true")
+  await page.locator("#fake-native-view[data-picking] .plan-card.pro").click()
+  await expect(chips(page)).toHaveCount(1)
+})
+
 test("a pick made in shell mode goes as a message", async ({ page }) => {
   const { prompts } = await open(page)
   await composer(page).click()
@@ -998,6 +1052,28 @@ test("a pick made in shell mode goes as a message", async ({ page }) => {
   await page.keyboard.press("Enter")
   await expect.poll(() => prompts().length).toBe(1)
   expect(prompts()[0]!.filter((part) => part.type === "file").length).toBeGreaterThan(0)
+})
+
+test("a note sent after the box was turned to the terminal goes as a message, and nothing runs", async ({ page }) => {
+  const { prompts } = await open(page)
+  const ran: string[] = []
+  page.on("request", (request) => {
+    if (/\/session\/[^/]+\/shell$/.test(new URL(request.url()).pathname)) ran.push(request.url())
+  })
+  await pickPro(page)
+  const field = note(page).getByRole("textbox", { name: "Note for this pick" })
+  await field.pressSequentially("The name wraps")
+  await field.press("Enter")
+  await composer(page).click()
+  await page.keyboard.type("!")
+  await expect(composer(page)).toHaveAttribute("aria-placeholder", /^Run a terminal command/)
+  await page.keyboard.type("git status")
+  await button(page, "Note for pick 1").click()
+  await field.press("Meta+Enter")
+  await expect.poll(() => prompts().length).toBe(1)
+  expect(prompts()[0]!.find((part) => part.type === "text")?.text).toContain("git status")
+  expect(text(prompts()[0]!.find((part) => part.type === "file"))).toContain("The name wraps")
+  expect(ran).toEqual([])
 })
 
 test("with the switch off there is no Inspect", async ({ page }) => {

@@ -310,6 +310,8 @@ export interface PromptInputProps {
   queueWhileBlocked?: () => boolean
   onQueue?: (draft: FollowupDraft) => boolean | void
   onAbort?: () => void
+  /** Keeps the messages a stopped run had not read. */
+  unread?: (sessionID: string) => (drafts: FollowupDraft[]) => Promise<boolean>
   onSubmit?: () => void
   toolbar?: JSX.Element
   /** Signature: the chips row's where group (host, project, branch). Left out, the composer shows its own. */
@@ -658,9 +660,11 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   let dictation: DictationHandle | undefined
   let dictationStarting = false
   let voiceDisposed = false
-  const appendTranscript = (box: ReturnType<typeof prompt.capture>, text: string) => {
+  const appendTranscript = (box: ReturnType<typeof prompt.capture>, text: string, terminal: boolean) => {
     const next = appendPromptText(box.current(), text)
     if (!next) return
+    // Said for the agent: no part of a command that was begun while the words were being read.
+    if (!terminal) box.setShell(false)
     box.set(next.prompt, next.cursor)
     if (voiceDisposed || prompt.capture() !== box) return
     requestAnimationFrame(() => {
@@ -692,6 +696,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     dictationStarting = true
     // The words are for the box they were spoken for, wherever the page is by the time they are read.
     const spoken = followBox(prompt.capture())
+    const terminal = store.mode === "shell"
     try {
       const handle = await startDictation({
         hold: () => zdr.holdNow(zdrStarted),
@@ -705,7 +710,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
         onFinal: (text) => {
           dictation = undefined
           setRecordingLevel(0)
-          appendTranscript(spoken.take(), text)
+          appendTranscript(spoken.take(), text, terminal)
         },
         onError: (message) => {
           dictation = undefined
@@ -2505,6 +2510,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       },
       plan,
       onAbort: props.onAbort,
+      unread: (sessionID) => props.unread?.(sessionID) ?? (() => Promise.resolve(false)),
       onSubmit: () => {
         tellHands()
         props.onSubmit?.()
@@ -3243,6 +3249,15 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                   <div
                     data-component="prompt-input"
                     ref={bindEditorRef}
+                    // With the Hands chip alone in the box the hint stands behind it (Commands board).
+                    data-hint={
+                      prompt.current().some((part) => part.type === "computer") &&
+                      prompt
+                        .current()
+                        .every((part) => part.type === "computer" || part.type === "image" || !part.content.trim())
+                        ? designPlaceholder()
+                        : undefined
+                    }
                     role="textbox"
                     aria-multiline="true"
                     aria-label={language.t("vxs.composer.editor")}

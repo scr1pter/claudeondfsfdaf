@@ -612,7 +612,7 @@ export function createBrowserController(input: {
     if (other) return true
     draft.set([...draft.current(), ...parts], draft.cursor())
     // Shell mode runs a line and carries no files.
-    command.trigger("prompt.mode.normal")
+    draft.setShell(false)
     return true
   }
   /** Brings the user to the message, in the copy of the app that shows the chat. */
@@ -937,8 +937,11 @@ export function createBrowserController(input: {
     /** Ends the page this far above its place's lower edge, for a toast to stand there. */
     cut: (by: number) => setState("cut", by),
     cutBy: () => state.cut,
-    /** A menu or the screenshots stand over the page. A toast does not count: Esc still stops the run under one. */
-    menuOver: () => Object.entries(state.covers).some(([what, on]) => on && what !== "toast"),
+    /**
+     * A menu or the screenshots stand over the page. A toast does not count: Esc still stops the run under one. Nor do
+     * the menus of the rest of the app, which Esc asks about by itself: here they count until they have faded out.
+     */
+    menuOver: () => Object.entries(state.covers).some(([what, on]) => on && what !== "toast" && what !== "other"),
     /** Something of the app stands over the page. */
     covered,
     /** Where the page is drawn, for what must know whether it lies over it. */

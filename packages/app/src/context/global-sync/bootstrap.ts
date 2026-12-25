@@ -330,9 +330,9 @@ export async function bootstrapDirectory(input: {
       // dispose, for example after Settings → Agents turns a subagent off,
       // and cached agents would keep the removed agent in the @ list.
       () =>
-        fetchLatest(input.queryClient, loadAgentsQuery(input.scope, key, input.sdk), restart).then((data) =>
-          input.setStore("agent", data),
-        ),
+        fetchLatest(input.queryClient, loadAgentsQuery(input.scope, key, input.sdk), restart)
+          .then((data) => input.setStore("agent", data))
+          .finally(() => input.setStore("agent_read", true)),
       () =>
         retry(() =>
           input.sdk.config.get().then((x) => input.setStore("config", reconcile(x.data!, { merge: false }))),

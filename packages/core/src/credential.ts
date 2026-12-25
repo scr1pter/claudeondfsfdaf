@@ -20,6 +20,15 @@ export type Key = Credential.Key
 export const Value = Credential.Value
 export type Value = Credential.Value
 
+const APP_KEY = "cred_app_"
+
+/**
+ * The ID of a key the person saved in the app. The key stays in the engine's own store and never enters this table, so
+ * its ID is made from the provider's and tells nothing else.
+ */
+export const appKeyID = (integrationID: Integration.ID) => ID.make(APP_KEY + integrationID)
+export const isAppKey = (id: string) => id.startsWith(APP_KEY)
+
 export class Info extends Schema.Class<Info>("Credential.Info")({
   id: ID,
   integrationID: Integration.ID,
@@ -136,3 +145,12 @@ const layer = Layer.effect(
 )
 
 export const node = makeGlobalNode({ service: Service, layer, deps: [Database.node] })
+
+/** This table alone, for a host that answers with the person's saved keys beside it. */
+export class Table extends Context.Service<Table, Interface>()("@vector/v2/CredentialTable") {}
+
+export const tableNode = makeGlobalNode({
+  service: Table,
+  layer: Layer.effect(Table, Service).pipe(Layer.provide(layer)),
+  deps: [Database.node],
+})

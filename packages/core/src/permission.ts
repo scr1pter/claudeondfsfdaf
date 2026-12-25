@@ -1,12 +1,14 @@
 export * as PermissionV2 from "./permission"
 
 import { makeLocationNode } from "./effect/app-node"
+import { LocationPending } from "./effect/location-pending"
 import { Context, Deferred, Effect as EffectRuntime, Layer, Schema } from "effect"
 import { Permission } from "@vectordevai/schema/permission"
 import { PermissionPolicy } from "@vectordevai/schema/permission-policy"
 import { EventV2 } from "./event"
 import { Location } from "./location"
 import { AgentV2 } from "./agent"
+import { Flag } from "./flag/flag"
 import { SessionV2 } from "./session"
 import { SessionStore } from "./session/store"
 import { internalSessionPermissions } from "./session/permission"
@@ -26,6 +28,16 @@ const manualPermissions: Permission.Ruleset = ["edit", "shell", "bash"].map((act
   resource: "*",
   effect: "deny",
 }))
+
+// No window of the desktop app shows this runner's questions yet: an agent in its own workspace, a scheduled run and a
+// planner all work out of sight, so an answer would never come. There a question a rule asks is refused at once, and
+// the agent's own question tool is off. Other clients of this runner, such as its TUI, show what it asks.
+const unattended = () => Flag.VECTOR_CLIENT === "desktop"
+
+/** What a session loses where nobody can answer: the question tool. Nothing elsewhere. */
+export function unattendedPermissions(): Permission.Ruleset {
+  return unattended() ? [{ action: "question", resource: "*", effect: "deny" }] : []
+}
 
 export const ID = Permission.ID
 export type ID = typeof ID.Type
@@ -91,7 +103,17 @@ export class CorrectedError extends Schema.TaggedErrorClass<CorrectedError>()("P
 
 export class DeniedError extends Schema.TaggedErrorClass<DeniedError>()("PermissionV2.DeniedError", {
   rules: Permission.Ruleset,
+  action: Schema.String.pipe(Schema.optional),
+  /** The first of the resources asked about that a rule refuses. */
+  resource: Schema.String.pipe(Schema.optional),
 }) {}
+
+/** Something a rule asks about, where nobody can be asked. The agent and the person both read the message. */
+export class UnansweredError extends Schema.TaggedErrorClass<UnansweredError>()("PermissionV2.UnansweredError", {}) {
+  override get message() {
+    return "Your settings ask before this. An agent that works on its own cannot ask you, so it was not done."
+  }
+}
 
 export class NotFoundError extends Schema.TaggedErrorClass<NotFoundError>()("PermissionV2.NotFoundError", {
   requestID: ID,
@@ -106,7 +128,7 @@ export class ConfirmationRequiredError extends Schema.TaggedErrorClass<Confirmat
   }
 }
 
-export type Error = DeniedError | RejectedError | CorrectedError
+export type Error = DeniedError | RejectedError | CorrectedError | UnansweredError
 
 export function evaluate(action: string, resource: string, ...rulesets: Permission.Ruleset[]): Permission.Rule {
   const pattern = PermissionPolicy.commandPattern(action, resource)
@@ -155,19 +177,10 @@ const layer = Layer.effect(
     const sessions = yield* SessionStore.Service
     const saved = yield* PermissionSaved.Service
     const { db } = yield* Database.Service
-    const pending = new Map<ID, Pending>()
-
-    yield* EffectRuntime.addFinalizer(() =>
-      EffectRuntime.forEach(pending.values(), (item) => Deferred.fail(item.deferred, new RejectedError()), {
-        discard: true,
-      }).pipe(
-        EffectRuntime.ensuring(
-          EffectRuntime.sync(() => {
-            pending.clear()
-          }),
-        ),
-      ),
+    const waiting = yield* LocationPending.open<ID, Pending>("permission", (item) =>
+      Deferred.fail(item.deferred, new RejectedError()),
     )
+    const pending = waiting.items
 
     const savedRules = EffectRuntime.fnUntraced(function* () {
       const items = yield* saved.list({ projectID: location.project.id })
@@ -187,8 +200,10 @@ const layer = Layer.effect(
       const agent = yield* agents.resolve(agentID ?? session.agent, session.internal !== undefined)
       const mode = yield* SessionMode.stored(db, sessionID)
       return [
+        ...(agent ? yield* agents.held(agent.id) : []),
         agent?.permissions ?? missingAgentPermissions,
         internalSessionPermissions(session.internal),
+        unattendedPermissions(),
         ...(mode?.mode === "manual" ? [manualPermissions] : []),
       ]
     })
@@ -204,6 +219,14 @@ const layer = Layer.effect(
 
     function relevant(input: AssertInput, rules: Permission.Ruleset[]) {
       return rules.flat().filter((rule) => Wildcard.match(input.action, rule.action))
+    }
+
+    function refusal(input: AssertInput, rules: Permission.Ruleset[]) {
+      return new DeniedError({
+        rules: relevant(input, rules),
+        action: input.action,
+        resource: input.resources.find((resource) => evaluate(input.action, resource, ...rules).effect === "deny"),
+      })
     }
 
     const evaluateInput = EffectRuntime.fnUntraced(function* (input: AssertInput) {
@@ -240,6 +263,7 @@ const layer = Layer.effect(
           const item = { request, agent, deferred }
           if (pending.has(request.id)) return yield* EffectRuntime.die(`Duplicate pending permission ID: ${request.id}`)
           pending.set(request.id, item)
+          waiting.own.add(item)
           yield* events
             .publish(Event.Asked, request)
             .pipe(EffectRuntime.onError(() => EffectRuntime.sync(() => pending.delete(request.id))))
@@ -258,12 +282,9 @@ const layer = Layer.effect(
       EffectRuntime.uninterruptibleMask((restore) =>
         EffectRuntime.gen(function* () {
           const result = yield* evaluateInput(input)
-          if (result.effect === "deny") {
-            return yield* new DeniedError({
-              rules: relevant(input, result.rules),
-            })
-          }
+          if (result.effect === "deny") return yield* refusal(input, result.rules)
           if (result.effect === "allow") return
+          if (unattended()) return yield* new UnansweredError()
           const item = yield* create(request(input), input.agent)
           return yield* restore(Deferred.await(item.deferred)).pipe(
             EffectRuntime.ensuring(
@@ -326,7 +347,7 @@ const layer = Layer.effect(
             EffectRuntime.catchTag("Session.NotFoundError", () => EffectRuntime.succeed([missingAgentPermissions])),
           )
           if (denied(existing.request, rules)) {
-            yield* Deferred.fail(existing.deferred, new DeniedError({ rules: relevant(existing.request, rules) }))
+            yield* Deferred.fail(existing.deferred, refusal(existing.request, rules))
             pending.delete(input.requestID)
             return
           }

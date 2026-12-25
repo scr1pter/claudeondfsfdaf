@@ -40,6 +40,8 @@ export const browserInspect = {
   "vxs.inspect.pick.failed.agent": "Vector is using the page. Take over first.",
   "vxs.inspect.pick.failed.private": "This tab is private, so Vector does not see it. Share it first.",
   "vxs.inspect.pick.failed.failed": "The page did not answer.",
+  "vxs.inspect.pick.never": "Can’t add password, code or card fields",
+  "vxs.inspect.pick.never.hint": "Pick the element around it.",
   "vxs.inspect.pick.areaTag": "area · {{width}} × {{height}}",
   "vxs.inspect.pick.tag": "{{label}} · {{width}} × {{height}}",
   "vxs.inspect.note": "Note for this pick",
@@ -88,4 +90,10 @@ export const browserInspect = {
   "vxs.inspect.chip.open": "Open the picture of {{label}}",
   "vxs.inspect.chip.openTip": "Open the picture",
   "vxs.inspect.chip.removeTip": "Remove",
+  "vxs.inspect.sent.words.title.one": "The picture was left out",
+  "vxs.inspect.sent.words.title.other": "The pictures were left out",
+  "vxs.inspect.sent.words.one":
+    "{{model}} reads text only, so your pick went as text. Choose a model with image input to send its picture too.",
+  "vxs.inspect.sent.words.other":
+    "{{model}} reads text only, so your picks went as text. Choose a model with image input to send their pictures too.",
 }

@@ -1096,10 +1096,24 @@ function Address(props: { browser: BrowserController; inspect: Inspect }) {
           aria-pressed={!props.browser.private()}
           title={t(props.browser.private() ? "vxs.browser.private.title" : "vxs.browser.shared.title")}
           disabled={!props.browser.desktop}
+          // The focus stays in the field: leaving it takes "Open URL" away, and this button would move from under the press.
+          onMouseDown={(event) => focused() && event.preventDefault()}
           onClick={() => props.browser.share(props.browser.private())}
         >
           <span aria-hidden="true" />
           <span>{t(props.browser.private() ? "vxs.browser.private" : "vxs.browser.shared")}</span>
+        </button>
+      </Show>
+      <Show when={props.inspect.framed()}>
+        {/* Pressing it must not take the focus from the field: the typed address goes with it. */}
+        <button
+          type="submit"
+          data-slot="go"
+          aria-label={t("vxs.browser.address.open")}
+          title={`${t("vxs.browser.address.open")}  ↵`}
+          onMouseDown={(event) => event.preventDefault()}
+        >
+          <GoGlyph />
         </button>
       </Show>
     </form>

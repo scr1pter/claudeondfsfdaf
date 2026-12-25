@@ -431,6 +431,25 @@ test("flag on: a command ask takes the focus when it appears and the editor has 
   await expect(page.locator('[data-vxs-composer="box"] [data-component="prompt-input"]')).toBeFocused()
 })
 
+test("flag on: the question before an edit names its file, and shows the change without the patch's own headers", async ({
+  page,
+}) => {
+  const setup = composer({ status: "busy", permission: true })
+  const ask = (setup.mock.permissions as Record<string, unknown>[]).find((item) => item.sessionID === setup.sessionID)!
+  const file = `${setup.directory}/src/total.ts`
+  const lines = "@@ -1,1 +1,1 @@\n-export const total = 1\n+export const total = 2"
+  Object.assign(ask, {
+    permission: "edit",
+    patterns: ["src/total.ts"],
+    always: ["*"],
+    metadata: { filepath: file, diff: `Index: ${file}\n=====\n--- ${file}\n+++ ${file}\n${lines}\n` },
+  })
+  await open(page, {}, setup)
+  const dock = page.getByRole("region", { name: "Permission required" })
+  await expect(dock).toContainText(/Vector wants to change src\/total\.ts in \S+\./)
+  await expect(dock.getByRole("region", { name: "Changes to apply" })).toHaveText(lines)
+})
+
 test("flag on: a message sent from the code editor while an ask is open waits in the same queue", async ({ page }) => {
   await open(page, {}, withReadme(composer({ status: "busy", permission: true })))
   await openEditor(page)
@@ -1240,6 +1259,36 @@ for (const other of ["the same folder", "another folder"])
     await go(String(own.id))
     await expect(editor).toHaveText("Fix the login test and check the dates")
   })
+
+for (const on of [true, false])
+  for (const said of ["to the agent", "to the terminal"])
+    test(`flag ${on ? "on" : "off"}: words said ${said} go there, whatever the box is for once they were read`, async ({
+      page,
+    }) => {
+      await speech(page, "and check the dates")
+      await open(page, {}, scenario(), on)
+      const sent: string[] = []
+      page.on("request", (request) => {
+        const path = new URL(request.url()).pathname
+        if (request.method() === "POST" && /\/session\/[^/]+\/(?:shell|prompt_async)$/.test(path))
+          sent.push(path.split("/").at(-1)!)
+      })
+      const editor = page.locator('[data-component="prompt-input"]')
+      const command = async () => {
+        await editor.click()
+        await page.keyboard.type("!git status")
+      }
+      if (said === "to the terminal") await command()
+      await page.getByRole("button", { name: "Dictate prompt" }).click()
+      await expect.poll(() => heard(page)).toEqual([1, 0])
+      await page.getByRole("button", { name: /^Stop / }).click()
+      await expect.poll(() => heard(page)).toEqual([1, 1])
+      if (said === "to the agent") await command()
+      await answer(page)
+      await expect(editor).toHaveText("git status and check the dates")
+      await page.locator('[data-action="prompt-submit"]').click()
+      await expect.poll(() => sent).toEqual([said === "to the agent" ? "prompt_async" : "shell"])
+    })
 
 test("flag off: a file dropped beside the open code editor stands in the message once", async ({ page }) => {
   const setup = withReadme(scenario())

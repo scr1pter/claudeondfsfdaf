@@ -91,7 +91,7 @@ export function DocumentPage(props: { documentID: string; review: boolean; onBac
           props.onBack()
         }}
       >
-        <VxsIcon name="chevron-left" size={14} stroke-width="1.75" />
+        <VxsIcon name="chevron-left" size={14} stroke={1.75} />
         {t("vxs.brain.document.back")}
       </Action>
       <Gate state={detail.state()} has={!!detail.value} retry={detail.retry} gone={t("vxs.brain.document.gone")}>
@@ -679,7 +679,7 @@ function LinkGroup(props: {
                 ).then((done) => {
                   if (!done) return
                   restoreFocus(
-                    brain.settled(),
+                    brain.arrived(),
                     () =>
                       document.querySelector<HTMLElement>('#vxs-brain-view [data-part="link"] button') ??
                       document.querySelector<HTMLElement>("#vxs-brain-view-links"),

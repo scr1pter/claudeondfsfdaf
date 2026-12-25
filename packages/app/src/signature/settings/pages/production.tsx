@@ -522,111 +522,114 @@ function Incident(props: { ops: Ops; incident: OpsIncident; refetch: () => unkno
       <Show when={props.incident.fix}>
         {(fix) => <p data-part="line">{ctx.t("vxs.settings.production.fix.line", { ago: ago(fix().at) })}</p>}
       </Show>
-      <div data-part="actions">
-        <Show when={revert()}>
-          {(undo) => (
-            <VxsButton size={24} onClick={() => platform.openLink(undo().url)}>
-              {ctx.t("vxs.settings.production.incident.revert", { number: undo().number })}
+      {/* Once it is over there is nothing left to do (Settings-More board). */}
+      <Show when={open()}>
+        <div data-part="actions">
+          <Show when={revert()}>
+            {(undo) => (
+              <VxsButton size={24} onClick={() => platform.openLink(undo().url)}>
+                {ctx.t("vxs.settings.production.incident.revert", { number: undo().number })}
+              </VxsButton>
+            )}
+          </Show>
+          <Show when={undoTarget(props.incident)}>
+            {(target) => (
+              <MergeButton
+                label={ctx.t("vxs.settings.production.incident.undo")}
+                kind="ghost"
+                busy={props.ops.busy()}
+                asking={asking()}
+                onAsk={setAsking}
+                onMerge={() => merging.merge(target(), props.refetch)}
+              />
+            )}
+          </Show>
+          <Show when={manual()?.openUrl}>
+            {(url) => (
+              <VxsButton size={24} onClick={() => platform.openLink(url())}>
+                {ctx.t("vxs.settings.production.github")}
+              </VxsButton>
+            )}
+          </Show>
+          <Show when={manual()?.rollback}>
+            {(rollback) => (
+              <VxsButton size={24} onClick={() => platform.openLink(rollback().url)}>
+                {rollbackLabel(rollback().host)}
+              </VxsButton>
+            )}
+          </Show>
+          <Show when={props.incident.fix?.url}>
+            {(url) => (
+              <VxsButton size={24} onClick={() => platform.openLink(url())}>
+                {ctx.t("vxs.settings.production.fix.follow")}
+              </VxsButton>
+            )}
+          </Show>
+          <Show when={canFix(props.incident, props.ops.parts()) && !asking()}>
+            <VxsButton
+              size={24}
+              kind="primary"
+              aria-disabled={props.ops.busy() || undefined}
+              onClick={() =>
+                void props.ops.act(
+                  { kind: "fix", id: props.incident.id },
+                  ctx.t("vxs.settings.production.fix.done"),
+                  props.refetch,
+                )
+              }
+            >
+              {ctx.t("vxs.settings.production.fix")}
             </VxsButton>
-          )}
-        </Show>
-        <Show when={undoTarget(props.incident)}>
-          {(target) => (
-            <MergeButton
-              label={ctx.t("vxs.settings.production.incident.undo")}
-              kind="ghost"
-              busy={props.ops.busy()}
-              asking={asking()}
-              onAsk={setAsking}
-              onMerge={() => merging.merge(target(), props.refetch)}
-            />
-          )}
-        </Show>
-        <Show when={manual()?.openUrl}>
-          {(url) => (
-            <VxsButton size={24} onClick={() => platform.openLink(url())}>
-              {ctx.t("vxs.settings.production.github")}
-            </VxsButton>
-          )}
-        </Show>
-        <Show when={manual()?.rollback}>
-          {(rollback) => (
-            <VxsButton size={24} onClick={() => platform.openLink(rollback().url)}>
-              {rollbackLabel(rollback().host)}
-            </VxsButton>
-          )}
-        </Show>
-        <Show when={props.incident.fix?.url}>
-          {(url) => (
-            <VxsButton size={24} onClick={() => platform.openLink(url())}>
-              {ctx.t("vxs.settings.production.fix.follow")}
-            </VxsButton>
-          )}
-        </Show>
-        <Show when={canFix(props.incident, props.ops.parts()) && !asking()}>
-          <VxsButton
-            size={24}
-            kind="primary"
-            aria-disabled={props.ops.busy() || undefined}
-            onClick={() =>
-              void props.ops.act(
-                { kind: "fix", id: props.incident.id },
-                ctx.t("vxs.settings.production.fix.done"),
-                props.refetch,
-              )
+          </Show>
+          <Show
+            when={props.incident.snoozedUntil}
+            fallback={
+              <Show when={open()}>
+                <span data-part="snooze">
+                  <For each={SNOOZE_HOURS}>
+                    {(hours) => (
+                      <VxsButton
+                        size={24}
+                        kind="ghost"
+                        aria-disabled={props.ops.busy() || undefined}
+                        onClick={() =>
+                          void props.ops.act(
+                            { kind: "snooze", id: props.incident.id, hours },
+                            ctx.t("vxs.settings.production.snooze.done", { hours }),
+                            props.refetch,
+                          )
+                        }
+                      >
+                        {ctx.t("vxs.settings.production.snooze", { hours })}
+                      </VxsButton>
+                    )}
+                  </For>
+                </span>
+              </Show>
             }
           >
-            {ctx.t("vxs.settings.production.fix")}
-          </VxsButton>
-        </Show>
-        <Show
-          when={props.incident.snoozedUntil}
-          fallback={
-            <Show when={open()}>
+            {(at) => (
               <span data-part="snooze">
-                <For each={SNOOZE_HOURS}>
-                  {(hours) => (
-                    <VxsButton
-                      size={24}
-                      kind="ghost"
-                      aria-disabled={props.ops.busy() || undefined}
-                      onClick={() =>
-                        void props.ops.act(
-                          { kind: "snooze", id: props.incident.id, hours },
-                          ctx.t("vxs.settings.production.snooze.done", { hours }),
-                          props.refetch,
-                        )
-                      }
-                    >
-                      {ctx.t("vxs.settings.production.snooze", { hours })}
-                    </VxsButton>
-                  )}
-                </For>
+                <span data-part="until">{ctx.t("vxs.settings.production.snooze.until", { time: until(at()) })}</span>
+                <VxsButton
+                  size={24}
+                  kind="ghost"
+                  aria-disabled={props.ops.busy() || undefined}
+                  onClick={() =>
+                    void props.ops.act(
+                      { kind: "unsnooze", id: props.incident.id },
+                      ctx.t("vxs.settings.production.snooze.ended"),
+                      props.refetch,
+                    )
+                  }
+                >
+                  {ctx.t("vxs.settings.production.snooze.end")}
+                </VxsButton>
               </span>
-            </Show>
-          }
-        >
-          {(at) => (
-            <span data-part="snooze">
-              <span data-part="until">{ctx.t("vxs.settings.production.snooze.until", { time: until(at()) })}</span>
-              <VxsButton
-                size={24}
-                kind="ghost"
-                aria-disabled={props.ops.busy() || undefined}
-                onClick={() =>
-                  void props.ops.act(
-                    { kind: "unsnooze", id: props.incident.id },
-                    ctx.t("vxs.settings.production.snooze.ended"),
-                    props.refetch,
-                  )
-                }
-              >
-                {ctx.t("vxs.settings.production.snooze.end")}
-              </VxsButton>
-            </span>
-          )}
-        </Show>
-      </div>
+            )}
+          </Show>
+        </div>
+      </Show>
       <Refusal text={merging.refusal()} />
     </VxsCard>
   )

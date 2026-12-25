@@ -52,7 +52,7 @@ html[data-shell="signature"] .vxs-launcher :is(input, textarea)[data-part="field
 html[data-shell="signature"] .vxs-runs {
   position: fixed;
   z-index: 70;
-  top: 0;
+  top: var(--vector-native-chrome-height, 0px);
   right: 0;
   bottom: 0;
   width: 920px;
@@ -235,13 +235,13 @@ html[data-shell="signature"] .vxs-runs [data-part="workspace-review"]:hover {
 }
 html[data-shell="signature"]
   .vxs-runs
-  [data-part="workspace"]:is(:hover, :focus-within)
+  [data-part="workspace"]:is(:hover, :focus-visible, :has(:focus-visible))
   [data-part="workspace-review"] {
   opacity: 1;
 }
 html[data-shell="signature"]
   .vxs-runs
-  [data-part="workspace"][data-review]:is(:hover, :focus-within)
+  [data-part="workspace"][data-review]:is(:hover, :focus-visible, :has(:focus-visible))
   [data-part="diff-count"] {
   opacity: 0;
 }
@@ -544,6 +544,10 @@ html[data-shell="signature"] :is(.vxs-runs, .vxs-launcher) :is([data-part="warni
   font-size: 12px;
   line-height: 16px;
   color: var(--vxs-text);
+}
+html[data-shell="signature"] .vxs-launcher [data-vxs-launcher-unused] {
+  flex: none;
+  margin: 10px 16px;
 }
 html[data-shell="signature"] .vxs-launcher [data-vxs-launcher-off] {
   flex: none;
@@ -1173,7 +1177,10 @@ html[data-shell="signature"] .vxs-launcher [data-part="host-name"] {
 html[data-shell="signature"] .vxs-launcher [data-part="options"] {
   opacity: 0;
 }
-html[data-shell="signature"] .vxs-launcher [data-part="host"]:is(:hover, :focus-within) [data-part="options"] {
+html[data-shell="signature"]
+  .vxs-launcher
+  [data-part="host"]:is(:hover, :focus-visible, :has(:focus-visible))
+  [data-part="options"] {
   opacity: 1;
 }
 @media (hover: none) {
@@ -1241,8 +1248,8 @@ html[data-shell="signature"] [data-vxs-launcher-amounts] p {
 @media (prefers-reduced-motion: reduce) {
   html[data-shell="signature"] .vxs-runs,
   html[data-shell="signature"] .vxs-runs *,
-  html[data-shell="signature"] .vxs-launcher.vxs-launcher * {
-    animation: none;
-    transition: none;
+  html[data-shell="signature"] .vxs-launcher * {
+    animation: none !important;
+    transition: none !important;
   }
 }

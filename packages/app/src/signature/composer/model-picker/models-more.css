@@ -484,6 +484,6 @@ html[data-shell="signature"] [data-action="prompt-local-pill"] [data-slot="local
 
 @media (prefers-reduced-motion: reduce) {
   html[data-shell="signature"] [data-vxs-models] * {
-    transition: none;
+    transition: none !important;
   }
 }

@@ -1441,6 +1441,7 @@ export type GlobalEvent = {
           partID: string
           field: string
           delta: string
+          at?: number
         }
       }
     | {
@@ -10530,6 +10531,7 @@ export type MessagePartDelta = {
     partID: string
     field: string
     delta: string
+    at?: number
   }
 }
 
@@ -12187,6 +12189,7 @@ export type EventMessagePartDelta = {
     partID: string
     field: string
     delta: string
+    at?: number
   }
 }
 
