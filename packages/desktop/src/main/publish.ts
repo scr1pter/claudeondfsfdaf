@@ -404,7 +404,7 @@ async function runPreflightChecks(
           status: required ? "failed" : "skipped",
           required,
           details: required
-            ? `Configure a ${label.toLowerCase()} command in Build & runtime.`
+            ? `This repository has no ${label.toLowerCase()} command. set_release_settings saves one.`
             : "No command configured.",
         }),
       )
