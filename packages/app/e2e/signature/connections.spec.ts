@@ -465,6 +465,8 @@ test("with nothing running a pick saves at once, and a refused save puts the old
   await page.getByRole("menuitemradio", { name: "Run", exact: true }).click()
   await expect.poll(() => app.saved.length).toBe(1)
   await expect(before).toHaveAccessibleName(/Run/)
+  // Nothing can be picked until the save is through.
+  await expect(before).not.toHaveAttribute("aria-disabled")
 
   await page.route(/\/global\/config(?:\?|$)/, (route) =>
     route.request().method() === "PATCH" ? route.fulfill({ status: 500, json: { message: "no" } }) : route.fallback(),
