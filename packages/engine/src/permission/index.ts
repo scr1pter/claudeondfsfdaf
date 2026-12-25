@@ -61,6 +61,8 @@ export interface Interface {
 
 interface PendingEntry {
   info: PermissionV1.Request
+  /** The line of more than one command that a rule asks about, beside its commands (counted). */
+  line?: string
   deferred: Deferred.Deferred<Answer, PermissionV1.RejectedError | PermissionV1.CorrectedError>
 }
 
@@ -118,6 +120,10 @@ function answered(
   return (pattern: string) =>
     names.has(spelled(pattern)) || evaluate(request.permission, pattern, wide).action === "allow"
 }
+
+// Whether an "always" was for this very line of more than one command. One for a command in it says nothing of the line.
+const remembered = (line: string, approved: PermissionV1.Ruleset) =>
+  approved.some((rule) => rule.permission === ShellID.ToolID && rule.pattern === line)
 
 /**
  * What a request is answered for: its patterns, and a line of more than one command where a rule is about such a line,
@@ -187,7 +193,9 @@ const layer = Layer.effect(
         const { ruleset, written, ...request } = input
         let needsAsk = PermissionPolicy.requiresApproval(request.permission, request.always, request.patterns)
         const asking: { pattern: string; named: boolean }[] = []
-        const allowed = answered(request, approved)
+        const known = answered(request, approved)
+        const allowed = (pattern: string) =>
+          request.patterns.includes(pattern) ? known(pattern) : !request.metadata?.fed && remembered(pattern, approved)
         // The rules for a file by name, which count here also where a later one asks for every file.
         const names = (written ?? ruleset).filter((rule) => rule.pattern !== "*")
 
@@ -213,6 +221,7 @@ const layer = Layer.effect(
         if (!needsAsk) return undefined
 
         const id = request.id ?? PermissionV1.ID.ascending()
+        const line = asking.find((item) => !request.patterns.includes(item.pattern))?.pattern
         const info: PermissionV1.Request = {
           id,
           sessionID: request.sessionID,
@@ -229,21 +238,27 @@ const layer = Layer.effect(
           // Where a rule asks for one of the files by name (`.env`, a folder in the user's config), "Allow always" is
           // for the files of this question and not for any file (`*`). Such a file is saved only when the question is
           // about it alone, and a name with a wildcard of its own never is.
-          always: asking.some((item) => item.named)
-            ? request.always.flatMap((item) =>
-                item === "*"
-                  ? asking
-                      .filter((file) => (asking.length === 1 || !file.named) && !/[*?]/.test(file.pattern))
-                      .map((file) => file.pattern)
-                  : [item],
-              )
-            : request.always,
+          always: [
+            ...(asking.some((item) => item.named)
+              ? request.always.flatMap((item) =>
+                  item === "*"
+                    ? asking
+                        .filter((file) => (asking.length === 1 || !file.named) && !/[*?]/.test(file.pattern))
+                        .map((file) => file.pattern)
+                    : [item],
+                )
+              : request.always),
+            // A question about a line is about that very line as well. A wildcard saved with it would be any text.
+            ...(line !== undefined && request.always.length > 0 && !request.always.includes(line) && !/[*?]/.test(line)
+              ? [line]
+              : []),
+          ],
           tool: request.tool,
         }
         yield* Effect.logInfo("asking", { id, permission: info.permission, patterns: info.patterns })
 
         const deferred = yield* Deferred.make<Answer, PermissionV1.RejectedError | PermissionV1.CorrectedError>()
-        pending.set(id, { info, deferred })
+        pending.set(id, { info, deferred, line })
         yield* events.publish(Event.Asked, info)
         return yield* Deferred.await(deferred).pipe(
           // A stopped asker withdraws its request so clients do not show a stale prompt.
@@ -324,6 +339,7 @@ const layer = Layer.effect(
         if (item.info.sessionID !== existing.info.sessionID) continue
         if (PermissionPolicy.requiresApproval(item.info.permission, item.info.always, item.info.patterns)) continue
         if (!item.info.patterns.every(answered(item.info, approved))) continue
+        if (item.line !== undefined && !remembered(item.line, approved)) continue
         pending.delete(id)
         yield* events.publish(Event.Replied, {
           sessionID: item.info.sessionID,

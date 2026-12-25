@@ -1278,6 +1278,40 @@ it.instance(
 )
 
 it.instance(
+  "ask - a line that a rule asks about is answered by an always for that line, not by one for a command in it",
+  () =>
+    Effect.gen(function* () {
+      const ruleset = Permission.fromConfig({ bash: { "*": "allow", "git status": "ask", "git status &&*": "ask" } })
+      const command = (...commands: string[]) =>
+        ask({
+          sessionID: SessionID.make("session_line"),
+          permission: "bash",
+          patterns: commands,
+          metadata: { command: commands.join(" && ") },
+          always: commands,
+          ruleset,
+        })
+      const line = "git status && git log -1"
+      const waiting = yield* command("git status", "git log -1").pipe(Effect.forkScoped)
+      expect((yield* waitForPending(1))[0].always).toEqual(["git status", "git log -1", line])
+      const one = yield* command("git status").pipe(Effect.forkScoped)
+      const [still, single] = yield* waitForPending(2)
+      yield* reply({ requestID: single.id, reply: "always" })
+      yield* Fiber.join(one)
+      expect(yield* command("git status")).toBeUndefined()
+      expect((yield* list()).map((item) => item.id)).toEqual([still.id])
+
+      yield* reply({ requestID: still.id, reply: "always" })
+      yield* Fiber.join(waiting)
+      expect(yield* command("git status", "git log -1")).toBeUndefined()
+      const other = yield* command("git status", "git log -2").pipe(Effect.forkScoped)
+      yield* reply({ requestID: (yield* waitForPending(1))[0].id, reply: "once" })
+      yield* Fiber.join(other)
+    }),
+  { git: true },
+)
+
+it.instance(
   "ask - a command line that counts as a whole is shown whole, without the mark of one after the screen was used",
   () =>
     Effect.gen(function* () {
