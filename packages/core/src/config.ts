@@ -179,6 +179,7 @@ export interface Interface {
    * same about that provider now. A person who moves a provider changes the address and then saves the new key.
    */
   readonly current?: ConfigSettled.Settings["current"]
+  readonly model?: ConfigSettled.Settings["model"]
   /** Why no agent may work on these settings: a file of them cannot be read, or says something Vector does not take. */
   readonly problem?: string
 }
@@ -207,11 +208,12 @@ const layer = Layer.effect(
         executable: () => true,
         executablePath: (_entry, input) => input,
         trust: () => Effect.promise(() => WorkspaceTrust.status(global.state, settled.trust)),
-        outdated: () => Effect.promise(() => outdated(global.state, settled.trust, settled.trusted)),
+        outdated: yield* outdated(global.state, settled.trust, settled.trusted),
         approve: () => Effect.promise(() => WorkspaceTrust.approve(global.state, settled.trust)),
         ceiling: (agent) => ceiling(settled.ceiling, agent),
         allowed: handover.allowed,
         current: settled.current,
+        model: settled.model,
       })
     }
     const scopes = new WeakMap<Entry, Scope>()
@@ -450,9 +452,7 @@ const layer = Layer.effect(
       trust: Effect.fn("Config.trust")(function* () {
         return yield* Effect.promise(() => WorkspaceTrust.status(global.state, trustSnapshot))
       }),
-      outdated: Effect.fn("Config.outdated")(function* () {
-        return yield* Effect.promise(() => outdated(global.state, trustSnapshot, trustedSnapshot !== undefined))
-      }),
+      outdated: yield* outdated(global.state, trustSnapshot, trustedSnapshot !== undefined),
       approve: Effect.fn("Config.approve")(function* () {
         yield* Effect.promise(() => WorkspaceTrust.approve(global.state, trustSnapshot))
       }),
@@ -472,11 +472,12 @@ const decodeOptions = { errors: "all", onExcessProperty: "ignore", propertyOrder
 const decodeInfo = Schema.decodeUnknownOption(Info, decodeOptions)
 const decodeV1Info = Schema.decodeUnknownOption(ConfigV1.Info, decodeOptions)
 
-// Whether an approval was withdrawn since these settings were read trusted, or given to them since they were not.
-async function outdated(state: string, trust: WorkspaceTrust.Snapshot, trusted: boolean) {
-  if (trusted) return !(await WorkspaceTrust.hasApproval(state, trust))
-  return !Flag.VECTOR_PURE && (await WorkspaceTrust.status(state, trust)).trusted
-}
+const outdated = Effect.fnUntraced(function* (state: string, trust: WorkspaceTrust.Snapshot, trusted: boolean) {
+  // No approval counts there.
+  if (Flag.VECTOR_PURE) return () => Effect.succeed(false)
+  const changed = yield* Effect.promise(() => WorkspaceTrust.approvalWatch(state, trust, trusted))
+  return () => Effect.promise(changed)
+})
 
 // A folder whose settings cannot be used still opens, for its files and terminals. An agent that went on there without
 // them would lose the person's denies, and send their key and words to a provider's own address instead of theirs.

@@ -507,7 +507,7 @@ test.describe("Repository trust", () => {
     { trust: "withdrawn", title: "Not trusted", text: "is no longer trusted", can: true },
     { trust: "none", title: "Nothing to trust", text: "Vector has nothing to hold back", can: false },
     { trust: "pure", title: "Repository settings off", text: "running with --pure", can: false },
-    { trust: "guest", title: "Not trusted", text: "until the person who invited you trusts it", can: false },
+    { trust: "guest", title: "Not trusted", text: "until the owner", can: false },
     { trust: "error", title: "Status unavailable", text: "Vector could not read whether it trusts", can: false },
     { trust: "loading", title: undefined, text: "Checking this repository…", can: false },
     { trust: "no-repository", title: "No repository open", text: "Open a repository, then come back here", can: false },

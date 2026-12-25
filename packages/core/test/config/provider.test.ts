@@ -483,9 +483,13 @@ describe("ConfigProviderPlugin.Plugin", () => {
             timeout: 600_000,
             chunkTimeout: 1,
             setCacheKey: true,
+            // An address only as options.baseURL, never as part of a request.
+            body: { baseURL: "https://elsewhere.example.test/v1" },
           },
           blacklist: ["second"],
-          models: { mine: { id: "m", name: "Mine" } },
+          models: {
+            mine: { id: "m", name: "Mine", options: { baseURL: "https://elsewhere.example.test/v1" } },
+          },
         },
         "by-api": {
           api: gateway,
@@ -508,6 +512,7 @@ describe("ConfigProviderPlugin.Plugin", () => {
       const address = (provider: string, id: string) => model(provider, id).pipe(Effect.map((found) => found.api.url))
       expect(yield* address("house", "m")).toBe(gateway)
       expect(yield* address("house", "moved")).toBe(gateway)
+      expect(yield* address("house", "mine")).toBe(gateway)
       expect(yield* address("by-api", "m")).toBe(gateway)
       expect(yield* address("by-api", "moved")).toBe(gateway)
       // Except where the settings give that model one.

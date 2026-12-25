@@ -215,7 +215,6 @@ test("memory: newer entries do not push out a row that is being edited", async (
   await elsewhere(page, "POST", "/memory", { kind: "lesson", text: "Learned meanwhile, first", scope: "repository" })
   await elsewhere(page, "POST", "/memory", { kind: "lesson", text: "Learned meanwhile, second", scope: "repository" })
   await expect(entry(page, "Learned meanwhile, second")).toBeVisible()
-  await expect(box).toHaveValue("Run the app typecheck before asking for a review, and")
   // The key keeps words that were changed; Cancel is what drops them.
   await box.press("Escape")
   await expect(box).toHaveValue("Run the app typecheck before asking for a review, and")
@@ -453,9 +452,30 @@ test("documents: the focus stays with a record that is forgotten, and with the l
   const links = brain(page).getByRole("button", { name: "Unlink" })
   const count = await links.count()
   expect(count).toBeGreaterThan(0)
+  // One slow answer: the link is gone long before the page has read everything again.
+  await page.route(/\/memory\/settings(?:\?|$)/, async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 600))
+    await route.fallback()
+  })
   await links.first().press("Enter")
   await expect(links).toHaveCount(count - 1)
   await expect(count > 1 ? links.first() : page.getByRole("tab", { name: "Code links" })).toBeFocused()
+})
+
+test("documents: a link that goes only after a slow answer still hands the focus on", async ({ page }) => {
+  await open(page, { tab: "Documents" })
+  await brain(page).getByRole("button", { name: "Codium tiers v3.pdf", exact: true }).click()
+  await page.getByRole("tab", { name: "Code links" }).click()
+  const links = brain(page).getByRole("button", { name: "Unlink" })
+  await expect(links).toHaveCount(1)
+  // Longer than a changed row waits before it takes the next press.
+  await page.route(/\/memory\/documents\/[^/?]+(\?|$)/, async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 4_000))
+    await route.fallback()
+  })
+  await links.press("Enter")
+  await expect(links).toHaveCount(0)
+  await expect(page.getByRole("tab", { name: "Code links" })).toBeFocused()
 })
 
 test("documents: by keyboard, Replace asks for a file, and a control that is used up hands the focus on", async ({
@@ -797,13 +817,27 @@ test("backup: restoring asks first, over a fake vault", async ({ page }) => {
   ).toBeFocused()
 })
 
-test("research: forgetting a source sends once, and the focus stays with the run", async ({ page }) => {
+test("research: forgetting a source asks first, sends once, and the focus stays with the run", async ({ page }) => {
   await open(page, { tab: "Documents" })
   const sent = sends(page, /\/sources\//)
   const run = brain(page).getByRole("article", { name: "What people ask about Codium" })
   const link = run.getByRole("button", { name: "What people ask about Codium" })
   await link.click()
-  await run.getByRole("listitem").getByRole("button").first().dblclick()
+  const forget = run.getByRole("button", { name: "Forget source" })
+  const question = run.getByRole("group", { name: /^Forget S\d+$/ })
+  // The second press of a double click does not answer the question the first one asks.
+  await forget.dblclick()
+  await expect(question).toContainText("Forget this source’s page? Notes that quoted it will say so.")
+  await question.getByRole("button", { name: "Cancel" }).click()
+  await expect(question).toHaveCount(0)
+  await forget.press("Enter")
+  await expect(question.getByRole("button", { name: "Cancel" })).toBeFocused()
+  await page.keyboard.press("Escape")
+  await expect(question).toHaveCount(0)
+  await expect(forget).toBeFocused()
+  expect(sent).toHaveLength(0)
+  await forget.press("Enter")
+  await question.getByRole("button", { name: "Forget", exact: true }).dblclick()
   await expect(run.getByRole("listitem")).toHaveCount(0)
   await expect(link).toBeFocused()
   expect(sent).toHaveLength(1)

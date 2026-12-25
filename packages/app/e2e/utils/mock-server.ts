@@ -300,8 +300,9 @@ export async function mockVectorServer(page: Page, config: MockServerConfig): Pr
         (typeof config.sessionStatus === "function" ? config.sessionStatus() : config.sessionStatus) ?? {},
       )
     if (path === "/vcs/diff" && config.vcsDiff) return json(route, config.vcsDiff)
-    if (path === "/vcs/status" && config.vcsStatus)
-      return json(route, typeof config.vcsStatus === "function" ? config.vcsStatus() : config.vcsStatus)
+    // Both name the same files, as an engine does: a test that gives the changes alone has them counted too.
+    const changed = config.vcsStatus ?? config.vcsDiff
+    if (path === "/vcs/status" && changed) return json(route, typeof changed === "function" ? changed() : changed)
     if (path === "/file" && config.fileList)
       return json(route, await config.fileList(url.searchParams.get("path") ?? ""))
     // Sending in a conversation first asks whether its folder is still there; an empty one is.

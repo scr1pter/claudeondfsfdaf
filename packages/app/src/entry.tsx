@@ -3,14 +3,13 @@
 import * as Sentry from "@sentry/solid"
 import { render } from "solid-js/web"
 import { AppBaseProviders, AppInterface } from "@/app"
-import { InvitedRepository } from "@/components/invited-repository"
 import { type Platform, PlatformProvider } from "@/context/platform"
 import { dict as en } from "@/i18n/en"
 import { dict as zh } from "@/i18n/zh"
 import { handleNotificationClick } from "@/utils/notification-click"
 import { observeTelemetryPreference, scrubDiagnosticEvent, telemetryEnabled } from "@/features/privacy/telemetry"
 import { openExternalUrl, safeExternalUrl, secureExternalAnchor } from "@/utils/external-url"
-import { consumeInviteCredentials } from "@/utils/server"
+import { clearAuthToken } from "@/utils/server"
 import pkg from "../package.json"
 import { normalizeServerUrl, ServerConnection } from "./context/server"
 import { VECTOR_ICON } from "./pages/layout/helpers"
@@ -154,15 +153,7 @@ const getDefaultUrl = () => {
   return getCurrentUrl()
 }
 
-const clearLegacyAuthToken = () => {
-  const params = new URLSearchParams(location.search)
-  if (!params.has("auth_token")) return
-  params.delete("auth_token")
-  history.replaceState(null, "", location.pathname + (params.size ? `?${params}` : "") + location.hash)
-}
-
-const inviteCredentials = consumeInviteCredentials(location, (url) => history.replaceState(null, "", url))
-clearLegacyAuthToken()
+clearAuthToken(location, (url) => history.replaceState(null, "", url))
 
 const platform: Platform = {
   platform: "web",
@@ -226,10 +217,7 @@ async function bootstrap() {
   if (!(root instanceof HTMLElement)) return
   const server: ServerConnection.Http = {
     type: "http",
-    http: {
-      url: getCurrentUrl(),
-      ...inviteCredentials,
-    },
+    http: { url: getCurrentUrl() },
   }
   render(
     () => (
@@ -240,9 +228,7 @@ async function bootstrap() {
             canonicalLocalServer={ServerConnection.key(server)}
             servers={[server]}
             disableHealthCheck
-          >
-            {inviteCredentials && <InvitedRepository server={server} />}
-          </AppInterface>
+          />
         </AppBaseProviders>
       </PlatformProvider>
     ),

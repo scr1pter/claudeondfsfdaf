@@ -112,6 +112,25 @@ async function openTree(
   await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
 }
 
+/**
+ * The helpers reach the app as events, a moment after the sessions, and Option Up passes them by until then. A hidden
+ * sidebar shows nothing of them: this goes up to the first one and back, until it is there.
+ */
+async function helpersThere(page: Page) {
+  await expect(async () => {
+    await page.keyboard.press("Alt+ArrowUp")
+    await expect(page).toHaveURL(/ses_sim$/)
+    await page.keyboard.press("Alt+ArrowUp")
+    await expect(page).not.toHaveURL(/ses_sim$/)
+    const reached = page.url()
+    await page.goBack()
+    await expect(page).toHaveURL(/ses_sim$/)
+    await page.goBack()
+    await expect(page).toHaveURL(new RegExp(`${WARN_ID}$`))
+    expect(reached).toContain("ses_hands_review")
+  }).toPass()
+}
+
 const names = (page: Page, selector: string) =>
   page.locator(selector).evaluateAll((list) => list.map((item) => item.getAttribute("aria-label")))
 
@@ -299,6 +318,25 @@ test("a row's menu and a repository's menu work by keyboard", async ({ page }) =
   await expect(projectMore).toBeFocused()
 })
 
+test("with less motion, a dialog opened from a row's menu gives the focus back to that row", async ({ page }) => {
+  // The menu has no fade-out then, and is gone before the dialog is there.
+  await page.emulateMedia({ reducedMotion: "reduce" })
+  await openTree(page)
+  const row = page.locator('[data-vxs-part="tree-row"][data-selected]')
+  await row.locator('[data-component="vxs-tree-row"]').focus()
+  const more = row.locator("[aria-haspopup]")
+  await more.focus()
+  await page.keyboard.press("Enter")
+  await expect(page.getByRole("menuitem", { name: "Open in new window" })).toBeFocused()
+  await page.keyboard.press("ArrowDown")
+  await page.keyboard.press("Enter")
+  const rename = page.locator('[data-vxs-session-dialog="rename"]')
+  await expect(rename.getByRole("textbox")).toBeFocused()
+  await page.keyboard.press("Escape")
+  await expect(rename).toHaveCount(0)
+  await expect(more).toBeFocused()
+})
+
 test("Save in Edit repository closes it and says so", async ({ page }) => {
   await openTree(page)
   const repository = page.locator('[data-vxs-part="tree-project"]').first()
@@ -483,7 +521,7 @@ test("the open session is highlighted in Live, and its menu opens from there", a
   const pinned = '[data-vxs-part="tree-pinned"] [data-component="vxs-tree-row"]'
   await expect.poll(() => names(page, pinned)).toEqual(["Release 1.99.114 checklist, Done"])
   await strip.getByRole("button", { name: "Collapse Live" }).click()
-  await expect.poll(() => names(page, pinned)).toEqual([RECHECK[0], "Release 1.99.114 checklist, Done"])
+  await expect.poll(() => names(page, pinned)).toEqual(["Release 1.99.114 checklist, Done", RECHECK[0]])
 })
 
 test("a row that needs you keeps Review in its place beside the hover actions", async ({ page }) => {
@@ -567,6 +605,7 @@ for (const mode of ["hidden", "rail"] as const)
     page,
   }) => {
     await openTree(page, mode)
+    await helpersThere(page)
     const open = () => page.evaluate(() => /session\/([^/?]+)/.exec(location.pathname)?.[1])
     for (const id of ["ses_sim", "ses_hands_review", "ses_swarm2"]) {
       await page.keyboard.press("Alt+ArrowUp")
@@ -605,6 +644,7 @@ for (const mode of ["rail", "hidden"] as const)
     await openTree(page, mode)
     // The header counts what the wide sidebar would list in Live.
     await expect(page.locator('[data-vxs-part="live-pill"]')).toHaveAccessibleName("Live: 1 needs you, 1 running")
+    await helpersThere(page)
     const open = () => page.evaluate(() => /session\/([^/?]+)/.exec(location.pathname)?.[1])
     const visited: (string | undefined)[] = []
     for (const key of ["ArrowUp", "ArrowUp", "ArrowUp", "ArrowUp", "ArrowUp"]) {

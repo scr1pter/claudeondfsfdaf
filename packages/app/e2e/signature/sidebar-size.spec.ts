@@ -15,7 +15,14 @@ async function open(
   const setup = treeScenario()
   await page.setViewportSize({ width: input.viewport ?? 1360, height: 860 })
   await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
-  await seedSignature(page, { on: input.on ?? true, storage: { ...setup.storage, ...input.storage } })
+  await seedSignature(page, {
+    on: input.on ?? true,
+    storage: {
+      ...setup.storage,
+      ...(input.width ? { [SIDEBAR_KEY]: JSON.stringify({ mode: "expanded", width: input.width }) } : {}),
+      ...input.storage,
+    },
+  })
   await page.goto(setup.paths.session)
   await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
 }
@@ -43,11 +50,11 @@ async function expectColumns(page: Page, width: number) {
 
 test("a drag changes the width live, between 228 and 460, and stores it on release", async ({ page }) => {
   await open(page)
-  await expectColumns(page, 383)
-  await grab(page)
-  await pull(page, 300)
   await expectColumns(page, 300)
-  expect((await stored(page)).width ?? 383).toBe(383)
+  await grab(page)
+  await pull(page, 340)
+  await expectColumns(page, 340)
+  expect((await stored(page)).width ?? 300).toBe(300)
   await pull(page, 800)
   await expectColumns(page, 460)
   await pull(page, 205)
@@ -112,7 +119,7 @@ test("released on the rail or hidden, the toggle remembers it and the last full 
   // "mod" follows the page's platform, which this sample says is a Mac.
   const mod = await page.evaluate(() => (/(Mac|iPhone|iPad)/.test(navigator.platform) ? "Meta" : "Control"))
   await page.keyboard.press(`${mod}+b`)
-  await expectColumns(page, 383)
+  await expectColumns(page, 300)
   await page.keyboard.press(`${mod}+b`)
   await expectColumns(page, 52)
 
@@ -136,7 +143,7 @@ test("a fast drag past the window's left edge hides, and a click on the edge cha
   await open(page)
   await grab(page)
   await page.mouse.up()
-  await expectColumns(page, 383)
+  await expectColumns(page, 300)
   await grab(page)
   await page.mouse.move(-300, 400)
   await page.mouse.up()
@@ -149,13 +156,13 @@ test("Esc puts the sidebar back, and rows do not stay held after a drag", async 
   await pull(page, 10)
   await expect(sidebar(page)).toHaveCount(0)
   await page.keyboard.press("Escape")
-  await expectColumns(page, 383)
+  await expectColumns(page, 300)
   await page.mouse.up()
-  await expectColumns(page, 383)
+  await expectColumns(page, 300)
   expect((await stored(page)).mode ?? "expanded").toBe("expanded")
 
   await grab(page)
-  await pull(page, 300)
+  await pull(page, 340)
   await page.mouse.up()
   // A verb still takes its click: nothing is left captured or pressed.
   await page.locator('[data-vxs-part="sidebar-verbs"] [aria-haspopup]').click()
@@ -168,10 +175,10 @@ test("Esc during a drag leaves the side panel open; the next Esc closes it", asy
   await page.locator('[data-vxs-tool="changes"]').click()
   await expect(panel).toHaveAttribute("aria-hidden", "false")
   await grab(page)
-  await pull(page, 300)
-  await expectColumns(page, 300)
+  await pull(page, 340)
+  await expectColumns(page, 340)
   await page.keyboard.press("Escape")
-  await expectColumns(page, 383)
+  await expectColumns(page, 300)
   await expect(panel).toHaveAttribute("aria-hidden", "false")
   await page.mouse.up()
   await page.keyboard.press("Escape")
@@ -181,7 +188,7 @@ test("Esc during a drag leaves the side panel open; the next Esc closes it", asy
 test("a narrow window draws the sidebar narrower, then as the rail, and the chosen width comes back", async ({
   page,
 }) => {
-  await open(page)
+  await open(page, { width: 383 })
   const wide = (width: number) => page.setViewportSize({ width, height: 860 })
   await expectColumns(page, 383)
   // The chat keeps 420 px for as long as the sidebar can give way.
@@ -209,14 +216,14 @@ test("in a very narrow window Show sidebar opens it, and hiding it is remembered
   await expectColumns(page, 52)
   await page.locator('[data-rail="show"]').click()
   await expectColumns(page, 228)
-  expect((await stored(page)).width ?? 383).toBe(383)
+  expect((await stored(page)).width ?? 300).toBe(300)
   await page.keyboard.press(`${mod}+b`)
   await expect(sidebar(page)).toHaveCount(0)
   await page.getByRole("button", { name: "Show sidebar" }).first().click()
   await expectColumns(page, 228)
   // Wide again and narrow again: it starts from the rail, as a start in a narrow window does.
   await page.setViewportSize({ width: 1360, height: 860 })
-  await expectColumns(page, 383)
+  await expectColumns(page, 300)
   await page.setViewportSize({ width: 600, height: 860 })
   await expectColumns(page, 52)
 })
@@ -224,25 +231,25 @@ test("in a very narrow window Show sidebar opens it, and hiding it is remembered
 test("in a narrow window the handle's keys go on from what shows, and a step that does nothing stores nothing", async ({
   page,
 }) => {
-  await open(page, { viewport: 800 })
+  await open(page, { viewport: 800, width: 383 })
   await expectColumns(page, 380)
   await handle(page).focus()
   await page.keyboard.press("ArrowRight")
   await expectColumns(page, 380)
-  expect((await stored(page)).width ?? 383).toBe(383)
+  expect((await stored(page)).width).toBe(383)
   await page.keyboard.press("ArrowLeft")
   await expectColumns(page, 364)
   await expect.poll(async () => (await stored(page)).width).toBe(364)
 })
 
-test("double-click goes back to 383, in the top row too", async ({ page }) => {
+test("double-click goes back to 300, in the top row too", async ({ page }) => {
   await open(page)
   await grab(page)
   await pull(page, 250)
   await page.mouse.up()
   await expectColumns(page, 250)
   await page.mouse.dblclick(249, 20)
-  await expectColumns(page, 383)
+  await expectColumns(page, 300)
 })
 
 test("the handle is a separator the keyboard works", async ({ page }) => {
@@ -251,11 +258,11 @@ test("the handle is a separator the keyboard works", async ({ page }) => {
   await expect(handle(page)).toHaveAttribute("aria-orientation", "vertical")
   await expect(handle(page)).toHaveAttribute("aria-valuemin", "52")
   await expect(handle(page)).toHaveAttribute("aria-valuemax", "460")
-  await expect(handle(page)).toHaveAttribute("aria-valuenow", "383")
+  await expect(handle(page)).toHaveAttribute("aria-valuenow", "300")
   await page.keyboard.press("ArrowLeft")
-  await expectColumns(page, 367)
+  await expectColumns(page, 284)
   await page.keyboard.press("ArrowRight")
-  await expectColumns(page, 383)
+  await expectColumns(page, 300)
   await page.keyboard.press("Home")
   await expectColumns(page, 228)
   await page.keyboard.press("ArrowLeft")
@@ -285,13 +292,13 @@ test("⌘B during a drag ends it, and what ⌘B chose stays", async ({ page }) =
   await open(page)
   const mod = await page.evaluate(() => (/(Mac|iPhone|iPad)/.test(navigator.platform) ? "Meta" : "Control"))
   await grab(page)
-  await pull(page, 300)
+  await pull(page, 340)
   await page.keyboard.press(`${mod}+b`)
   await expect(sidebar(page)).toHaveCount(0)
   await pull(page, 350)
   await page.mouse.up()
   await expect(sidebar(page)).toHaveCount(0)
-  expect(await stored(page)).toMatchObject({ mode: "hidden", width: 383 })
+  expect(await stored(page)).toMatchObject({ mode: "hidden", width: 300 })
 })
 
 test("a drag writes nothing until release, and the release rebuilds nothing", async ({ page }) => {
@@ -310,21 +317,21 @@ test("a drag writes nothing until release, and the release rebuilds nothing", as
   // Moves within one mode write nothing at all; a snap changes what the toggle's command is called, once.
   await pull(page, 260)
   await pull(page, 420)
-  await pull(page, 300)
+  await pull(page, 340)
   expect(await writes()).toEqual([])
   await pull(page, 100)
-  await pull(page, 300)
+  await pull(page, 340)
   expect((await writes()).filter((key) => key === SIDEBAR_KEY)).toEqual([])
   await sidebar(page).evaluate((node) => node.setAttribute("data-marked", ""))
   await page.mouse.up()
-  await expectColumns(page, 300)
+  await expectColumns(page, 340)
   await expect(sidebar(page)).toHaveAttribute("data-marked", "")
   expect((await writes()).filter((key) => key === SIDEBAR_KEY)).toHaveLength(1)
 })
 
 test("a second press that drags is not a double-click", async ({ page }) => {
   await open(page)
-  await page.mouse.click(382, 400)
+  await page.mouse.click(299, 400)
   await page.mouse.down({ clickCount: 2 })
   await pull(page, 280)
   await page.mouse.up({ clickCount: 2 })

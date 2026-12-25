@@ -197,10 +197,22 @@ describe("ConfigProviderOptionsV1", () => {
       body: { trace: true },
       settings: { apiKey: "secret" },
     })
-    expect(lowerer.request({ reasoningEffort: "high", serviceTier: "priority" })).toEqual({
+    expect(lowerer.request({ reasoningEffort: "high", textVerbosity: "low", serviceTier: "priority" })).toEqual({
       reasoning_effort: "high",
+      verbosity: "low",
       serviceTier: "priority",
     })
+  })
+
+  test("tells OpenAI and Anthropic only what their packages pass on, and any other server everything", () => {
+    const options = { reasoningEffort: "high", thinking: { type: "adaptive" }, topK: 4, sendReasoning: true, extra: 1 }
+
+    expect(ConfigProviderOptionsV1.told(options, "@ai-sdk/openai")).toEqual({ reasoningEffort: "high", topK: 4 })
+    expect(ConfigProviderOptionsV1.told(options, "@ai-sdk/anthropic")).toEqual({
+      thinking: { type: "adaptive" },
+      topK: 4,
+    })
+    expect(ConfigProviderOptionsV1.told({ ...options, timeout: 1 }, "@ai-sdk/openai-compatible")).toEqual(options)
   })
 
   test.each([

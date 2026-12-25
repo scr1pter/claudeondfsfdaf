@@ -1,4 +1,4 @@
-// Header row 1 (FRAME 4): 44 tall, left padding 20 / 26 / 78 by sidebar mode, the room of the frame's Show sidebar,
+// Header row 1 (FRAME 4): 44 tall, left padding by sidebar mode (frame/sidebar-store.ts), the room of the frame's Show sidebar,
 // Back and Forward while the sidebar is hidden (3.11; frame/hidden-chrome.tsx draws them), then the route's own parts.
 // A session draws its title, chips and toolbar (row1.tsx); New session and places draw a plain title. The Live pill
 // sits before the toolbar whenever the sidebar is not expanded. session.tsx, new-session.tsx and home.tsx render

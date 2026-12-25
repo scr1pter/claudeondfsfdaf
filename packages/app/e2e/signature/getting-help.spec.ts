@@ -1386,7 +1386,11 @@ test.describe("Send feedback", () => {
       () => feedback(page).getByRole("button", { name: "Cancel" }).click(),
       () => feedback(page).getByRole("button", { name: "Close Report a bug" }).click(),
       () => page.keyboard.press("Escape"),
-      () => page.mouse.click(20, 450),
+      async () => {
+        // The dialog minds a press beside it from the turn after it opened: one that opened it is not to close it.
+        await page.evaluate(() => new Promise((done) => setTimeout(done)))
+        await page.mouse.click(20, 450)
+      },
     ]) {
       await leave()
       await expect(feedback(page)).toHaveCount(0)
@@ -1548,6 +1552,41 @@ test.describe("restart to update", () => {
     await expect.poll(() => installs(page)).toBe(1)
     await wait(page)
     expect(await installs(page)).toBe(1)
+  })
+
+  test("a key pressed before the dialog has the focus is the dialog's", async ({ page }) => {
+    // Timers for the next turn wait while they are held, as they do behind the keys on a busy computer.
+    await page.addInitScript(() => {
+      const later = window.setTimeout.bind(window)
+      const clear = window.clearTimeout.bind(window)
+      const held = { on: false, runs: new Map<number, () => void>() }
+      Object.assign(window, { heldTimers: held })
+      Object.assign(window, {
+        setTimeout: (run: () => void, ms?: number, ...rest: unknown[]) =>
+          held.on && !ms && typeof run === "function"
+            ? [...held.runs.set(-1 - held.runs.size, run).keys()].at(-1)
+            : later(run, ms, ...rest),
+        clearTimeout: (id?: number) => (id !== undefined && id < 0 ? void held.runs.set(id, () => {}) : clear(id)),
+      })
+    })
+    const hold = (on: boolean) =>
+      page.evaluate((on) => {
+        const held = (window as unknown as { heldTimers: { on: boolean; runs: Map<number, () => void> } }).heldTimers
+        held.on = on
+        if (!on) held.runs.forEach((run) => run())
+      }, on)
+    await open(page, { agents: 3, before: updater })
+    const button = page.locator("[data-vector-update]")
+    const restart = update(page).getByRole("button", { name: "Restart now" })
+    await hold(true)
+    await button.click()
+    await page.keyboard.press("Tab")
+    await expect(restart).toBeFocused()
+    // What was held back leaves the focus where the key put it.
+    await hold(false)
+    await expect(restart).toBeFocused()
+    await page.keyboard.press("Enter")
+    await expect.poll(() => installs(page)).toBe(1)
   })
 
   test("asks nothing with no agent at work: it restarts at once", async ({ page }) => {

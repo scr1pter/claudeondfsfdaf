@@ -212,10 +212,6 @@ const INVENTORY = {
     stance: "url-opener",
     why: "`vector login`, or the account gate on a person's first interactive run (ensureVectorAccount, refused without a TTY), opens the approval page (browserLogin).",
   },
-  "packages/engine/src/cli/cmd/invite.ts": {
-    stance: "url-opener",
-    why: "`vector invite --open` opens the owner's page.",
-  },
   "packages/engine/src/mcp/sdk.ts": {
     stance: "re-export",
     why: "Re-exports StdioClientTransport for mcp/index.ts's instanceof check; only mcp/stdio.ts constructs it.",

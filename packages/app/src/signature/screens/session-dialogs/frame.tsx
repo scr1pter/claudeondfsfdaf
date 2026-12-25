@@ -84,7 +84,8 @@ export function SessionDialog(
   const button = () =>
     menus.map((menu) => document.getElementById(menu.id.replace(/content-.*$/, "trigger"))).find((item) => !!item) ??
     offered
-  focusBack(() => button() ?? document.querySelector<HTMLElement>(OPENER), props.opener)
+  // With less motion a menu is gone before this is here, and cannot be asked: the frame knows its button (frame-root.tsx).
+  focusBack(() => button() ?? (menus.length ? document.querySelector<HTMLElement>(OPENER) : undefined), props.opener)
   let focused: HTMLElement | undefined
   makeEventListener(document, "focusin", (event) => {
     const target = event.target

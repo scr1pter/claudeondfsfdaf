@@ -89,19 +89,17 @@ describe("the message box around a send", () => {
     ])
   })
 
-  // Typed without a pause: the draft's page had the first half, the session's the rest.
-  test("puts what the draft's box still held in front of what was typed on in the new session's", () => {
-    for (const written of ["first task", "first task, then the sec"]) {
+  test("leaves what was written in the new session's box before the draft's was emptied", () => {
+    for (const written of ["first task", "first task, quickly"]) {
       const { box, state } = sent(typed("first task"))
       const session = createPromptState()
       state.retarget(session.capture())
-      session.set(typed("ond task"), 3)
+      session.set(typed("second task"))
       box.set(typed(written))
       state.clear()
       state.carry()
       expect(text(box.current())).toBe("")
-      expect(text(session.current())).toBe(written === "first task" ? "ond task" : ", then the second task")
-      expect(session.cursor()).toBe(written === "first task" ? 3 : ", then the second".length)
+      expect(text(session.current())).toBe(written === "first task" ? "second task" : "second task\n, quickly")
     }
   })
 
@@ -226,6 +224,52 @@ describe("the message box when a message is taken back", () => {
     putBack(box, second, held)
     expect(box.current()).toEqual(second)
     expect(box.shell()).toBe(false)
+  })
+
+  test("a command that ran in the terminal comes back for the terminal, and makes room as a message does", () => {
+    const box = createPromptState()
+    const blank = typed("")
+    putBack(box, blank, [], [], { command: "npm test", before: [] })
+    expect(text(box.current())).toBe("npm test")
+    expect(box.shell()).toBe(true)
+    // The message before it, then the command again, then nothing.
+    const before = ["npm test"]
+    putBack(box, first, [first, blank], [], { before })
+    expect(box.current()).toEqual(first)
+    expect(box.shell()).toBe(false)
+    putBack(box, blank, [first, blank], [], { command: "npm test", before })
+    expect(text(box.current())).toBe("npm test")
+    expect(box.shell()).toBe(true)
+    putBack(box, undefined, [first, blank], [], { before })
+    expect(box.dirty()).toBe(false)
+    expect(box.terminal()).toBe(false)
+  })
+
+  test("a command taken back never joins words of one's own, nor takes the place of another command", () => {
+    const box = createPromptState()
+    putBack(box, first, [])
+    box.set(typed("rename the badge\nand the docs"))
+    putBack(box, typed(""), [first, typed("")], [], { command: "npm test", before: ["npm test"] })
+    expect(text(box.current())).toBe("and the docs")
+    expect(box.shell()).toBe(false)
+    box.set(typed("npm publish"))
+    box.setShell(true)
+    putBack(box, typed(""), [first, typed("")], [], { command: "npm test", before: ["npm test"] })
+    expect(text(box.current())).toBe("npm publish")
+    expect(box.shell()).toBe(true)
+  })
+
+  test("a picture of one's own waits beside a command that is taken back, and beside the message before it", () => {
+    const box = createPromptState()
+    box.set([...typed(""), image("own")])
+    putBack(box, typed(""), [], [], { command: "npm test", before: [] })
+    expect(text(box.current())).toBe("npm test")
+    expect(box.shell()).toBe(true)
+    expect(box.current().at(-1)).toMatchObject({ type: "image", id: "own" })
+    putBack(box, first, [first], [], { before: ["npm test"] })
+    expect(text(box.current())).toBe("rename the badge")
+    expect(box.shell()).toBe(false)
+    expect(box.current().at(-1)).toMatchObject({ type: "image", id: "own" })
   })
 
   test("what was pasted into the message is still marked beside words of one's own", () => {

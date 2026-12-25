@@ -83,6 +83,9 @@ let providerReady = true
 let engineAgents = [{ name: "build" }, { name: "research" }]
 let providerLoaded = true
 let providersSettled: (() => Promise<void>) | undefined
+let agentsRead = true
+let agentsSettled: (() => Promise<void>) | undefined
+let currentAgent: { name: string } | undefined
 let planEnabled = false
 // The desktop app's Vector account bridge; the web build has none.
 let vectorAccount: object | undefined = {}
@@ -258,7 +261,7 @@ beforeAll(async () => {
         variant: { current: () => variant },
       },
       agent: {
-        current: () => ({ name: "agent" }),
+        current: () => currentAgent,
         list: () => [{ name: "agent", mode: "primary" }],
       },
       session: {
@@ -341,6 +344,9 @@ beforeAll(async () => {
         get agent() {
           return engineAgents
         },
+        get agent_read() {
+          return agentsRead
+        },
         get command() {
           return commands
         },
@@ -378,6 +384,7 @@ beforeAll(async () => {
   mock.module("@/context/server-sync", () => ({
     useServerSync: () => () => ({
       providersSettled: () => providersSettled?.(),
+      agentsSettled: () => agentsSettled?.(),
       session: {
         remember: () => undefined,
         begin: () => undefined,
@@ -464,6 +471,9 @@ beforeEach(() => {
   engineAgents = [{ name: "build" }, { name: "research" }]
   providerLoaded = true
   providersSettled = undefined
+  agentsRead = true
+  agentsSettled = undefined
+  currentAgent = { name: "agent" }
   planEnabled = false
   vectorAccount = {}
   toasts.length = 0
@@ -2047,6 +2057,36 @@ describe("missing model", () => {
     params = {}
   })
 
+  for (const refused of [false, true])
+    test(`a message sent before the project's agents are read ${refused ? "says so once they could not be" : "waits for them"}`, async () => {
+      currentAgent = undefined
+      engineAgents = []
+      agentsRead = false
+      const loaded = Promise.withResolvers<void>()
+      agentsSettled = () => loaded.promise
+      params = { id: "session-agents" }
+      const before = sentPrompts.length
+      const submit = submitWith(() => undefined, "session-agents")
+      const event = { preventDefault: () => undefined } as unknown as Event
+      const sends = [submit.handleSubmit(event), submit.handleSubmit(event)]
+      await new Promise((resolve) => setTimeout(resolve, 5))
+      expect(toasts).toEqual([])
+      expect(sentPrompts).toHaveLength(before)
+
+      agentsRead = true
+      if (!refused) {
+        engineAgents = [{ name: "agent" }]
+        currentAgent = { name: "agent" }
+      }
+      loaded.resolve()
+      await Promise.all(sends)
+      await new Promise((resolve) => setTimeout(resolve, 5))
+      expect(toasts.map((toast) => toast.title)).toEqual(refused ? ["prompt.toast.modelAgentRequired.title"] : [])
+      expect(promptResetCount).toBe(refused ? 0 : 1)
+      expect(sentPrompts).toHaveLength(refused ? before : before + 1)
+      params = {}
+    })
+
   const waitsForModels = (id: string) => {
     currentModel = undefined
     availableModels = []
@@ -2842,7 +2882,8 @@ describe("the first send of a draft", () => {
       const page = createRoot((close) => ({ submit: composer({ prompt: box }), close }))
       const sending = page.submit.handleSubmit(enter)
       await until(() => settled.length === 1 && (wait.startsWith("the engine") || optimistic.length === 1))
-      expect(session.text()).toBe("")
+      // Until it leaves its box, the message is in its conversation's one too: an app that ends says no goodbye.
+      expect(session.text()).toBe(wait.startsWith("the engine") ? "fix this" : "")
       window.dispatchEvent(new Event("pagehide"))
       // No timer runs in a page that goes.
       for (const _ of Array.from({ length: 50 })) await Promise.resolve()
@@ -3287,6 +3328,22 @@ describe("the first send of a draft", () => {
     await sending
     await until(() => toasts.length > 0)
     expect(box.text()).toBe("/review")
+  })
+
+  test("a refused message never joins a terminal command written since", async () => {
+    params = { id: "session-1" }
+    promptError = new Error("The engine refused the message")
+    const gate = Promise.withResolvers<void>()
+    listing = gate.promise
+    const since = { shell: false }
+    const box = Object.assign(written("fix this"), { shell: () => since.shell })
+    const sending = composer({ prompt: box, info: () => ({ id: "session-1" }) }).handleSubmit(enter)
+    box.set(typed("git status"))
+    since.shell = true
+    gate.resolve()
+    await sending
+    await until(() => toasts.length > 0)
+    expect(box.text()).toBe("git status")
   })
 
   test("a command that waited for the models never goes out as a message", async () => {

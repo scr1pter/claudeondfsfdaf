@@ -98,11 +98,13 @@ test("never asks about a repository with no Vector settings of its own", async (
   expect(trust.approvals).toBe(0)
 })
 
-test("tells an invited guest that the host decides instead of asking a question it cannot answer", async ({ page }) => {
-  // The server refuses a guest's approval, so asking would end in "try again", which never works for a guest.
+test("tells who is not the owner that the owner decides instead of asking a question they cannot answer", async ({
+  page,
+}) => {
+  // The server refuses anybody else's approval, so asking would end in "try again", which never works for them.
   const trust = await openDraft(page, { ...ignoredSettings, approvable: false })
-  await expect(page.getByText("Only the host can trust this repository")).toBeVisible()
-  await expect(page.getByText("until the person who invited you trusts it")).toBeVisible()
+  await expect(page.getByText("Only the owner can trust this repository")).toBeVisible()
+  await expect(page.getByText("until the owner of this Vector trusts it")).toBeVisible()
   await expectNoTrustDialog(page, trust, 0)
   expect(trust.approvals).toBe(0)
   expect(await storedAnswers(page)).not.toContain("dismissed")

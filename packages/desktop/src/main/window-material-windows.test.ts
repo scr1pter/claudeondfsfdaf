@@ -51,12 +51,10 @@ class FakeWindow {
     this.on(event, fn)
   }
   isDestroyed = () => this.destroyed
-  isFullScreen = () => false
   loadURL = () => Promise.resolve()
   setBackgroundColor = (color: string) => void this.calls.push(["color", color])
   setVibrancy = (type: unknown) => void this.calls.push(["vibrancy", type])
   setBackgroundMaterial = (type: unknown) => void this.calls.push(["mica", type])
-  setWindowButtonPosition = (at: unknown) => void this.calls.push(["lights", at])
   setTitleBarOverlay = (overlay: unknown) => void this.calls.push(["overlay", overlay])
 }
 
@@ -114,7 +112,7 @@ const open = (id = "main") => main.createMainWindow(id) as unknown as FakeWindow
 const say = (win: FakeWindow, value: unknown) => main.setWindowDesign(win.webContents as never, value)
 const taken = (win: FakeWindow) => win.calls.splice(0)
 const titlebar = { color: "#00000000", symbolColor: "white", height: 40 }
-const buttons = { color: "#00000000", symbolColor: "#ECEBEF", height: 44 }
+const buttons = { color: "#00000000", symbolColor: "#ECEBEF", height: 40 }
 const base = {
   x: 10,
   y: 20,
@@ -170,7 +168,6 @@ describe("with the new design", () => {
     expect(taken(win)).toEqual([
       ["vibrancy", "sidebar"],
       ["color", "#00000000"],
-      ["lights", { x: 16, y: 16 }],
       ["send", "window-material", "vibrancy"],
     ])
     main.setBackgroundColor("#abcdef")
@@ -179,7 +176,6 @@ describe("with the new design", () => {
     expect(taken(win)).toEqual([
       ["vibrancy", null],
       ["color", "#abcdef"],
-      ["lights", { x: 12, y: 14 }],
       ["send", "window-material", "solid"],
     ])
   })
@@ -192,7 +188,7 @@ describe("with the new design", () => {
       vibrancy: "sidebar",
       visualEffectState: "followWindow",
       backgroundColor: "#00000000",
-      trafficLightPosition: { x: 16, y: 16 },
+      trafficLightPosition: { x: 12, y: 14 },
     })
     expect(options).not.toHaveProperty("transparent")
   })
@@ -209,10 +205,10 @@ describe("with the new design", () => {
     ])
     win.zoom = 1.5
     main.updateTitlebar(win as never)
-    expect(taken(win)).toEqual([["overlay", { ...buttons, height: 66 }]])
+    expect(taken(win)).toEqual([["overlay", { ...buttons, height: 60 }]])
     expect(open("next").options).toMatchObject({ backgroundMaterial: "mica", titleBarOverlay: buttons })
     machine.release = "10.0.19045"
-    expect(open("old").options).toMatchObject({ backgroundColor: "#161519", titleBarOverlay: buttons })
+    expect(open("old").options).toMatchObject({ backgroundColor: "#17151e", titleBarOverlay: buttons })
     expect(open("old").options).not.toHaveProperty("backgroundMaterial")
     machine.release = "10.0.22631"
     win.zoom = 1
@@ -227,14 +223,14 @@ describe("with the new design", () => {
     const win = open()
     // The new design is dark on a light system too: until the page has said its mode, nothing white shows.
     say(win, { signature: true, translucent: false })
-    expect(taken(win)).toContainEqual(["color", "#161519"])
-    expect(open("next").options).toMatchObject({ backgroundColor: "#161519" })
+    expect(taken(win)).toContainEqual(["color", "#17151e"])
+    expect(open("next").options).toMatchObject({ backgroundColor: "#17151e" })
     main.setTitlebar(win as never, { mode: "light" })
     expect(taken(win)).toEqual([["color", "#FFFFFF"]])
     main.setTitlebar(win as never, { mode: "dark" })
-    expect(taken(win)).toEqual([["color", "#161519"]])
+    expect(taken(win)).toEqual([["color", "#17151e"]])
     main.setBackgroundColor("#abcdef")
-    expect(taken(win)).toEqual([["color", "#161519"]])
+    expect(taken(win)).toEqual([["color", "#17151e"]])
   })
 
   test("a change of the system's look reaches every main window", () => {
@@ -250,7 +246,7 @@ describe("with the new design", () => {
     theme.listeners.forEach((listener) => listener())
     const gone = [
       ["vibrancy", null],
-      ["color", "#161519"],
+      ["color", "#17151e"],
       ["send", "window-material", "solid"],
     ]
     expect(taken(first)).toEqual(gone)
@@ -271,7 +267,7 @@ describe("with the new design", () => {
     })
     jest.advanceTimersByTime(5_000)
     jest.useRealTimers()
-    expect(shown).toEqual([["color", "#161519"], "shown"])
+    expect(shown).toEqual([["color", "#17151e"], "shown"])
   })
 })
 

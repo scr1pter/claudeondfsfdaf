@@ -37,10 +37,11 @@ html[data-shell="signature"] [data-vxs-stage] {
   background: var(--vxs-main) !important;
 }
 
-/* Sidebar column: fixed to the window's left edge, the stage is padded by the same width. */
+/* Sidebar column: fixed to the window's left edge under the strip of the window's own buttons
+   (components/native-window-chrome.css); the stage is padded by the same width. */
 html[data-shell="signature"] [data-vxs-sidebar] {
   position: fixed;
-  top: 0;
+  top: var(--vector-native-chrome-height, 0px);
   bottom: 0;
   left: 0;
   z-index: 50;
@@ -48,7 +49,7 @@ html[data-shell="signature"] [data-vxs-sidebar] {
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  background: var(--vxs-sidebar-fill);
+  background: var(--vxs-sidebar-shine) var(--vxs-sidebar-fill);
   backdrop-filter: var(--vxs-sidebar-blur);
   -webkit-backdrop-filter: var(--vxs-sidebar-blur);
   box-shadow: inset -1px 0 0 var(--vxs-edge);
@@ -103,7 +104,7 @@ html[data-shell="signature"] [data-vxs-part="sidebar-chrome"] {
   height: 44px;
   display: flex;
   align-items: center;
-  padding: 0 8px 0 calc(78px / var(--vxs-lights-zoom, 1));
+  padding: 0 8px 0 12px;
   app-region: drag;
 }
 
@@ -121,9 +122,10 @@ html[data-shell="signature"] [data-vxs-part="sidebar-footer"] {
   flex: none;
 }
 
+/* The rail's first button stands in the middle of the header's row. */
 html[data-shell="signature"] [data-vxs-part="rail-spacer"] {
   flex: none;
-  height: 44px;
+  height: 6px;
   align-self: stretch;
   app-region: drag;
 }
@@ -141,7 +143,7 @@ html[data-shell="signature"] [data-vxs-rail-button] {
   border-radius: 8px;
 }
 
-/* Header row 1 (FRAME 4): the left padding (20 / 26 / 78) is set inline from the sidebar mode. */
+/* Header row 1 (FRAME 4): the left padding (20 / 20 / 12) is set inline from the sidebar mode. */
 html[data-shell="signature"] [data-vxs-header] {
   flex: none;
   position: relative;
@@ -158,16 +160,6 @@ html[data-shell="signature"] [data-vxs-header] {
   color: var(--vxs-text);
   font-family: var(--vxs-font-ui);
   app-region: drag;
-}
-
-/* Windows draws its own minimise, maximise and close buttons over the end of the window's first row. */
-html[data-shell="signature"][data-vector-native-chrome="windows"] [data-vxs-header] {
-  padding-right: calc(12px + var(--vector-native-chrome-right, 138px));
-}
-
-/* With the session tabs shown, their strip is that row (session-tabs.css). */
-html[data-shell="signature"][data-vector-native-chrome="windows"] [data-vxs-stage][data-vxs-tabbed] [data-vxs-header] {
-  padding-right: 12px;
 }
 
 html[data-shell="signature"] [data-vxs-header] button {

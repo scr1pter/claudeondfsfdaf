@@ -243,7 +243,7 @@ html[data-shell="signature"] [data-vxs-part="pane-badge"][data-vxs-part] [data-s
 
 html[data-shell="signature"]
   [data-vxs-part="panel-chip"]
-  [data-vxs-part="pane-badge"]
+  [data-vxs-part="pane-badge"][data-vxs-part]
   [data-slot="dot"]
   ~ [data-slot="count"] {
   display: none;
@@ -251,7 +251,7 @@ html[data-shell="signature"]
 
 html[data-shell="signature"]
   [data-vxs-panels-menu]
-  [data-vxs-part="pane-badge"]
+  [data-vxs-part="pane-badge"][data-vxs-part]
   [data-slot="dot"]
   ~ [data-slot="count"] {
   color: var(--vxs-text-2);

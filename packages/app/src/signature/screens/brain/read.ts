@@ -137,8 +137,7 @@ export function useHandOver(row: () => HTMLElement | undefined, after?: () => HT
     const places = [...rows.slice(at + 1), ...rows.slice(0, at).toReversed()]
     // After the rows are drawn again, and after a closed box gave the focus to the tab.
     setTimeout(() => {
-      const active = document.activeElement
-      if (active && active !== document.body && active !== tab) return
+      if (!lost()) return
       const next = places.find((item) => item.isConnected && item.querySelector(CONTROL))
       const place = next?.querySelector<HTMLElement>(CONTROL) ?? (heading?.isConnected ? heading : tab)
       place?.focus()
@@ -179,17 +178,13 @@ export function restoreFocus(settled: Promise<unknown>, place: () => HTMLElement
 }
 
 /**
- * Whether nothing the user went to has the focus: nothing at all, a tab's own panel, the Settings page itself, which
- * takes a lost focus a frame later (settings/pages/keep-focus.ts), or what just left.
+ * Whether nothing the user went to has the focus: nothing at all, a tab's own panel, what just left, or the Settings
+ * page itself, which takes the focus of what left (settings/pages/keep-focus.ts) before a slow answer is here.
  */
 export function lost(part?: HTMLElement) {
   const active = document.activeElement
-  return (
-    !active ||
-    active === document.body ||
-    active.matches('[role="tabpanel"], [data-vxs-settings="content"]') ||
-    !!part?.contains(active)
-  )
+  if (!active || active === document.body) return true
+  return active.matches('[role="tabpanel"], [data-vxs-settings="content"]') || !!part?.contains(active)
 }
 
 /** The nearest heading before a list, made ready to take the focus. */

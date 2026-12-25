@@ -667,3 +667,32 @@ test("a chat that is quick to read never shows its page without it", async ({ pa
   await expect(question(page, LAST)).toBeVisible()
   expect(await page.evaluate(() => (window as unknown as { drawn: { place: number } }).drawn.place)).toBe(0)
 })
+
+test("with Changes open, coming back from Settings shows the chat's end, and the page never leaves the window", async ({
+  page,
+}) => {
+  const { read } = await open(page, WARN_ID)
+  read.answer.resolve()
+  await expect(question(page, LAST)).toBeInViewport()
+  await page.getByRole("button", { name: "Toggle review" }).click()
+  await expect(page.getByRole("tab", { name: /^Changes/ })).toBeVisible()
+  await page.evaluate(() => {
+    const left: string[] = []
+    Object.assign(window, { left })
+    new MutationObserver((records) => {
+      for (const record of records)
+        for (const node of record.removedNodes)
+          if (node.isConnected && node instanceof Element && node.querySelector("[data-vxs-transcript]"))
+            left.push(node.className)
+    }).observe(document, { subtree: true, childList: true })
+  })
+  for (const _ of [1, 2, 3]) {
+    await page.getByRole("button", { name: "Settings", exact: true }).click()
+    await page.getByRole("button", { name: "Back to Vector" }).click()
+    await expect(question(page, LAST)).toBeInViewport()
+    // The answer about the changes comes after the page is drawn.
+    await page.waitForTimeout(500)
+    await expect(question(page, LAST)).toBeInViewport()
+  }
+  expect(await page.evaluate(() => (window as unknown as { left: string[] }).left)).toEqual([])
+})

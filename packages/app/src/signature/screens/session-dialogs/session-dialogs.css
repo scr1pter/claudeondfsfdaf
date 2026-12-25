@@ -29,7 +29,7 @@ html[data-shell="signature"] [data-dialog-layer]:has(> [data-vxs-session-dialog]
   padding: 16px;
 }
 /* The dialog stack is at z 300; a menu opened inside a dialog has to clear it. */
-html[data-shell="signature"] [data-vxs-dialog-menu] {
+html[data-shell="signature"] [data-vxs][data-vxs-dialog-menu] {
   z-index: 410;
   max-width: calc(calc(100vw / var(--vxs-zoom, 1)) - 32px);
   max-height: min(320px, calc(60vh / var(--vxs-zoom, 1)));
@@ -836,7 +836,7 @@ html[data-shell="signature"] [data-part="hands-from"] > span {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-html[data-shell="signature"] [data-part="hands-from"] [data-component="vxs-button"] {
+html[data-shell="signature"] [data-part="hands-from"] [data-component="vxs-button"][data-size] {
   padding: 0 6px;
   border-radius: 5px;
 }
@@ -1090,7 +1090,7 @@ html[data-shell="signature"] button[data-vxs-part="header-status"][aria-expanded
   border-color: var(--vxs-hairline-strong);
   background: var(--vxs-row-pressed);
 }
-html[data-shell="signature"] [data-vxs-status-popover] {
+html[data-shell="signature"] [data-vxs="popover"][data-vxs-status-popover] {
   box-sizing: border-box;
   max-width: calc(calc(100vw / var(--vxs-zoom, 1)) - 16px);
   padding: 8px;

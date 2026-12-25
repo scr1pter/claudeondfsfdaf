@@ -7,7 +7,7 @@ import { Binary } from "@vectordevai/core/util/binary"
 import { getFilename } from "@vectordevai/core/util/path"
 import { ModelPlanStatus } from "@vectordevai/core/model-plan-status"
 import { useNavigate, useParams, useSearchParams } from "@solidjs/router"
-import { batch, createEffect, createSignal, onCleanup, type Accessor } from "solid-js"
+import { batch, createEffect, createMemo, createSignal, on, onCleanup, type Accessor } from "solid-js"
 import { sameRepository } from "@/context/draft-tab"
 import { useTabs, type DraftTab } from "@/context/tabs"
 import { useServerSync, type ServerSync } from "@/context/server-sync"
@@ -24,11 +24,20 @@ import { useSync, type DirectorySync } from "@/context/sync"
 import { Identifier } from "@/utils/id"
 import { Worktree as WorktreeState } from "@/utils/worktree"
 import { buildRequestParts, withSyntheticText } from "./build-request-parts"
-import { setCursorPosition } from "./editor-dom"
+import { getCursorPosition, setCursorPosition } from "./editor-dom"
 import { formatServerError } from "@/utils/server-errors"
 import { ScopedKey, ServerScope } from "@/utils/server-scope"
 import { stopped, stopSignal, stopWaits } from "@/utils/stop-signal"
-import { cameInFront, createPromptSubmissionState, inFront, ownWords, promptWords, same } from "./submission-state"
+import {
+  blank,
+  cameInFront,
+  createPromptSubmissionState,
+  inFront,
+  ownWords,
+  promptWords,
+  same,
+} from "./submission-state"
+import { waitingCopies, waitingKey } from "./waiting-copy"
 import { initialSessionTitle } from "./session-title"
 import {
   classifyTaskDifficulty,
@@ -44,6 +53,7 @@ import {
 import { modelDisplayName } from "@/utils/provider-brand"
 import { freeModelMayTrain, type FreeModelChoice } from "@vectordevai/core/free-model-choice"
 import { NO_VISION } from "@/features/local/local-model"
+import { followupBackend, navigatorLocks } from "@/features/followup/followup-store"
 import { cachedSpendPolicy, promptRunBudget } from "@/features/economics/spend-limits-api"
 import { AGENT as RESEARCH, requireResearch, sizeOf, type Depth } from "@/features/research/research-model"
 import type { Research } from "@vectordevai/schema/research"
@@ -61,6 +71,7 @@ import { withoutShots, withShots } from "@/features/preview-inspect/preview-insp
 import { NO_CAPABILITIES, type EngineCapabilities } from "@/features/background-tasks/engine-capabilities"
 import { NO_HELPERS, stopSession, type HelperTargets, type StopScope } from "@/features/background-tasks/stop-helpers"
 import { backgroundTasksPane } from "@/features/background-tasks/background-tasks-state"
+import { forgetSent, noteSent, takeUnread } from "@/features/followup/unread"
 import { WORKFLOW_EVENT, workflowOpen, type WorkflowOpenDetail } from "@/features/background-tasks/workflow-model"
 import { readSignatureMirror } from "@/signature/flag"
 import { messageSent } from "@/signature/frame/sent"
@@ -457,6 +468,7 @@ export async function sendFollowupDraft(input: FollowupSendInput) {
       return false
     }
     echoes.delete(messageID)
+    noteSent(input.draft, messageID, !input.optimisticBusy)
     await input.client.session.promptAsync({
       sessionID: input.draft.sessionID,
       agent,
@@ -475,6 +487,7 @@ export async function sendFollowupDraft(input: FollowupSendInput) {
     })
     return true
   } catch (err) {
+    forgetSent(input.draft.sessionID, messageID)
     takeBack()
     throw err
   }
@@ -574,30 +587,47 @@ export function movePastes(from: object, to: object) {
  * Words that were not sent stay, behind the message, which takes the place of the one an undo before put there (`held`:
  * the messages that can be). A terminal command shares the box with no message: it stays, and the message is the last
  * one in the history.
+ *
+ * `ran`: the message ran a command in the terminal (`command`), which comes back for the terminal, never as words for
+ * the agent. It takes the place of a message, or of a command, that an undo before put there (`before`), and shares
+ * the box with no words of the person's own: then it is the last command in the history.
  */
 export function putBack(
   box: ReturnType<ReturnType<typeof usePrompt>["capture"]>,
   message: Prompt | undefined,
   held: readonly Prompt[],
   parts: readonly Part[] = [],
+  ran: { command?: string; before: readonly string[] } = { before: [] },
 ) {
   const now = box.current()
   const terminal = terminalBox(box)
-  if (terminal && (!message || promptWords(now).trim())) {
-    if (message) shown.get(box)?.at(-1)?.remember(message)
+  const words = promptWords(now)
+  const composer = shown.get(box)?.at(-1)
+  const command: Prompt | undefined =
+    ran.command === undefined ? undefined : [{ type: "text", content: ran.command, start: 0, end: ran.command.length }]
+  const before = terminal && ran.before.includes(words)
+  if (terminal && !before && (words.trim() || (!message && !command))) {
+    if (command) return composer?.remember(command, "shell")
+    if (message) composer?.remember(message, "normal")
     return
   }
-  const own = terminal ? undefined : ownWords(now, held)
+  // A picture beside a command is the person's own: it waits there for the next message.
+  const pictures = now.filter((part) => part.type === "image")
+  const own = ownWords(terminal ? [{ type: "text", content: "", start: 0, end: 0 }, ...pictures] : now, held)
+  // In Plan mode what is sent goes to the agent, whatever the box is for.
+  const kept = command && ((own && promptWords(own).trim()) || composer?.planning())
+  if (command && kept) composer?.remember(command, "shell")
+  const put = command ? (kept ? undefined : command) : message
   if (!own) {
-    if (message) box.set(message)
-    if (!message) box.reset()
-    // A message, whatever the box was for.
-    return box.setShell(false)
+    if (put) box.set(put)
+    if (!put) box.reset()
+    return box.setShell(put !== undefined && put === command)
   }
-  const next = message ? inFront(message, own, promptWords(own) ? "\n" : "") : own
-  cameInFront(box, now, next)
+  const next = put ? inFront(put, own, promptWords(own) ? "\n" : "") : own
+  if (!terminal) cameInFront(box, now, next)
   box.set(next, promptWords(next).length)
-  if (!message) return
+  box.setShell(put !== undefined && put === command)
+  if (!message || command) return
   const marked = parts.flatMap((part) => (part.type === "text" ? pastedIn(part) : []))
   restorePastes(box, promptWords(message), marked)
 }
@@ -861,8 +891,8 @@ type Sending = {
   waiting: boolean
   /** It is the Plan pane's own message, whose words stand in no box. */
   prepared: boolean
-  /** Its place among the messages of its session, once it has one. */
-  slot: { key: string | undefined }
+  /** Its place among the messages of its session, once it has one, and for a first message the box of that session. */
+  slot: { key: string | undefined; box?: object }
   /** Puts what was taken from its draft back, as its words stay in their box. False: only the history has them. */
   back: () => boolean
   /** Aborted once its session is stopped. */
@@ -944,14 +974,50 @@ const sessionSendKey = (scope: Parameters<typeof ScopedKey.from>[0], sessionID: 
 const lastAsked = new Map<string, Promise<boolean>>()
 
 // The composers that show each box: a draft can be left and opened again while its message is on its way.
-type Shown = { mode: Accessor<"normal" | "shell">; remember: (message: Prompt) => void }
+type Shown = {
+  mode: Accessor<"normal" | "shell">
+  planning: Accessor<boolean>
+  remember: (words: Prompt, mode: "normal" | "shell") => void
+  /** Its editor while the person writes in it. */
+  editor: () => HTMLElement | undefined
+  /** Called before a sent message leaves the box. */
+  clearing: () => void
+}
 const shown = new WeakMap<object, readonly Shown[]>()
+/** Where the person writes in this box now. A caret moved since the last key is in no store. */
+const caretIn = (box: object) => {
+  const editor = shown.get(box)?.flatMap((composer) => composer.editor() ?? [])[0]
+  return editor?.contains(getSelection()?.anchorNode ?? null) ? getCursorPosition(editor) : undefined
+}
+/** The box was drawn again with other words in front: the person goes on where they were. */
+const goOnAt = (box: object, cursor: number) =>
+  shown.get(box)?.forEach((composer) => {
+    const editor = composer.editor()
+    if (editor) setCursorPosition(editor, cursor)
+  })
+/**
+ * A message comes back to its box; `joined`: in front of what was written there since. `writing`: the person writes in it
+ * now, and goes on where they were.
+ */
+const bringBack = (box: Box, message: Prompt, joined: boolean) => {
+  const before = box.current()
+  const caret = caretIn(box)
+  const cursor = promptWords(message).length - (joined && caret !== undefined ? promptWords(before).length - caret : 0)
+  if (joined) cameInFront(box, before, message)
+  // A word being composed (IME) keeps the editor from being drawn again, and the next key would lose the message.
+  shown.get(box)?.forEach((composer) => composer.clearing())
+  box.set(message, cursor)
+  if (caret !== undefined) goOnAt(box, cursor)
+  return { cursor, writing: caret !== undefined }
+}
 /** Whether what this box holds, or what is typed into it now, goes to the terminal. */
 export const terminalBox = (box: { shell: () => boolean }) =>
   box.shell() || !!shown.get(box)?.some((composer) => composer.mode() === "shell")
-// Boxes still shown after their first message went out, with what gives their session the words written there since.
-// `shell`: the box is a terminal's by now. Resolves false when there were no words.
-const started = new WeakMap<object, (shell: boolean) => boolean>()
+// Boxes still shown once their session is made, with what gives the session's box the words and the caret in them.
+// `shell`: the box is a terminal's by now. Returns false when the person had written nothing since.
+const started = new WeakMap<object, (shell: boolean, caret?: number) => boolean>()
+// First messages that wait in the box of the session made for them, which another composer shows by then.
+const firstWaits = new WeakMap<object, Sending>()
 
 type Box = ReturnType<ReturnType<typeof usePrompt>["capture"]>
 // What still has words to bring to a box, by the box it has now: a draft's may have become its session's by then.
@@ -1031,6 +1097,8 @@ type PromptSubmitInput = {
   /** The research plan this session waits on. Stop closes it, and the turn ends on its own with nothing searched. */
   plan?: { waiting: Accessor<boolean>; close: () => Promise<boolean> }
   onAbort?: () => void
+  /** Asked at a Stop: what keeps the messages the run had not read. True once kept; they then leave the conversation. */
+  unread?: (sessionID: string) => (drafts: FollowupDraft[]) => Promise<boolean>
   /** What Stop, Esc and Ctrl+G stop when no scope is named (Settings → General → Stop button). */
   stopScope?: Accessor<StopScope>
   /** The live background helpers under the root session, for "Stop including helpers" and the toast after a Stop. */
@@ -1147,13 +1215,23 @@ export function createPromptSubmit(input: PromptSubmitInput) {
   // This composer can stay while the page goes from one box to another.
   createEffect(() => {
     const box = prompt.capture()
-    const own: Shown = { mode: () => input.mode(), remember: (message) => input.addToHistory(message, "normal") }
+    const own: Shown = {
+      mode: () => input.mode(),
+      planning: () => planMode.enabled(),
+      remember: (words, mode) => input.addToHistory(words, mode),
+      editor: () => {
+        const editor = input.editor()
+        return editor && document.activeElement === editor ? editor : undefined
+      },
+      clearing: () => input.beforeClear?.(),
+    }
     shown.set(box, [...(shown.get(box) ?? []), own])
     onCleanup(() => {
+      const caret = caretIn(box)
       const others = shown.get(box)!.filter((item) => item !== own)
       shown.set(box, others)
       if (others.length) return
-      if (!started.get(box)?.(input.mode() === "shell")) return
+      if (!started.get(box)?.(input.mode() === "shell", caret)) return
       // The keyboard goes along: with no box focused, a Space typed next would scroll the page and be missing.
       queueMicrotask(() => {
         if (document.activeElement !== document.body) return
@@ -1198,6 +1276,46 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     onCleanup(() => drafting.get(draftID) === take && drafting.delete(draftID))
   })
 
+  /** Copies of a session's messages that wait, where this browser can tell a page that is gone from one that waits. */
+  const copies = (scope: ServerScope, sessionID: string) => {
+    const locks = navigatorLocks()
+    return locks && waitingCopies({ backend: followupBackend(platform), locks, key: waitingKey(scope, sessionID) })
+  }
+  // The conversation this box writes in, once both are read.
+  const written = createMemo(() => {
+    if (!navigatorLocks() || !params.id || !prompt.ready() || !sync().data.message?.[params.id]) return undefined
+    return params.id
+  })
+  // A message that waited when the app ended without a word stands in no box. Unless the engine got it, it comes back.
+  createEffect(
+    on(written, (sessionID) => {
+      if (!sessionID) return
+      const box = prompt.capture()
+      const client = sdk().client
+      void copies(sdk().scope, sessionID)?.left(async (message) => {
+        const answer = await client.session
+          .message({ sessionID, messageID: message.messageID }, { throwOnError: false })
+          .catch(() => undefined)
+        if (answer?.data) return true
+        if (answer?.response?.status !== 404) return false
+        const now = box.current()
+        const pictures = new Set(now.flatMap((part) => (part.type === "image" ? [part.id] : [])))
+        const there =
+          !blank(message.prompt) &&
+          promptWords(now).startsWith(promptWords(message.prompt)) &&
+          message.prompt.every((part) => part.type !== "image" || pictures.has(part.id))
+        if (!there && terminalBox(box)) {
+          input.addToHistory(message.prompt, "normal")
+          notSent(language.t("vxs.unsent.history"))
+          return true
+        }
+        message.context.forEach(box.context.add)
+        if (!there) bringBack(box, blank(now) ? message.prompt : inFront(message.prompt, now), !blank(now))
+        return true
+      })
+    }),
+  )
+
   const errorMessage = (err: unknown) => {
     if (err && typeof err === "object" && "data" in err) {
       const data = (err as { data?: { message?: string } }).data
@@ -1229,7 +1347,13 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     client: sdk().client,
     capabilities: input.capabilities?.() ?? serverSync().capabilities?.() ?? NO_CAPABILITIES,
     targets: input.helpers?.() ?? NO_HELPERS,
+    unread: input.unread?.(sessionID),
   })
+
+  // What the stopped run had not read waits above the box again.
+  const takeBackUnread = (target: ReturnType<typeof stopTarget>) => {
+    if (target.unread) void takeUnread({ client: target.client, sessionID: target.sessionID, keep: target.unread })
+  }
 
   // "Stop including helpers": the main turn and every helper this conversation started (5.I.2).
   const stopAll = async (target: ReturnType<typeof stopTarget>) => {
@@ -1242,6 +1366,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       return undefined
     })
     if (!result) return
+    takeBackUnread(target)
     if (result.failed > 0) {
       showToast({
         variant: "error",
@@ -1311,6 +1436,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
         title: language.t("prompt.toast.stopFailed.title"),
         description: language.t("prompt.toast.stopFailed.description"),
       })
+    if (stopped) takeBackUnread(target)
     const left = target.targets.count
     if (left === 0 || !stopped) return stopped
     showToast({
@@ -1525,7 +1651,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     event.preventDefault()
     // The composer's own message on its way does not hold back a plan's button.
     if (!options?.prepared && sending()) {
-      const before = onWay.get(place())
+      const before = onWay.get(place()) ?? firstWaits.get(prompt.capture())
       const mode = planMode.enabled() ? "normal" : input.mode()
       // The same words are the same send, and an emptied box asks for nothing. Others wait for this one to go.
       if (before && prompt.dirty() && !before.same(prompt.current(), mode)) notSent(language.t("vxs.unsent.before"))
@@ -1563,6 +1689,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     const key = slot.key
     if (!key) return
     slot.key = undefined
+    if (slot.box) firstWaits.delete(slot.box)
     setSessionSends((keys) => new Set([...keys].filter((item) => item !== key)))
   }
 
@@ -1744,8 +1871,11 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       own.slot.key = key
       setSessionSends((keys) => new Set([...keys, key]))
     }
+    // Right after the app has started, the project's lists can still be on their way.
+    const unlisted =
+      !waited?.models && (!sync().data.provider_ready || (!sync().data.agent_read && sync().data.agent.length === 0))
     try {
-      requireResearch(mode !== "shell" && requestedExecutionMode === "research", sync().data.agent)
+      requireResearch(!unlisted && mode !== "shell" && requestedExecutionMode === "research", sync().data.agent)
       await requireLocalEngine(destination.client)
     } catch (error) {
       showToast({ title: "This engine cannot run this request", description: errorMessage(error) })
@@ -1753,15 +1883,19 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     }
     if (!newest(own) || strayed()) return
 
-    // Nothing is sent with a model the project's own settings may have closed: its list comes first.
-    if (!waited?.models && !sync().data.provider_ready) {
+    // Nothing is sent with a model the project's own settings may have closed, or before its agents are known: the lists
+    // come first.
+    if (unlisted) {
       const waiting = own.lane
       const before = modelWaits()[waiting]
       if (before && same(before, currentPrompt)) return
       setModelWaits((current) => ({ ...current, [waiting]: currentPrompt }))
       // Here a corrected message may take the place of this one, so the session is free until the models are known.
       releaseSlot(own.slot)
-      await serverSync().providersSettled?.(destination.directory)
+      await Promise.all([
+        serverSync().providersSettled?.(destination.directory),
+        serverSync().agentsSettled?.(destination.directory),
+      ])
       if (!newest(own) || modelWaits()[waiting] !== currentPrompt) return
       endModelWait(waiting)
       if (strayed()) return
@@ -2028,7 +2162,18 @@ export function createPromptSubmit(input: PromptSubmitInput) {
         shellBox = input.mode() === "shell"
         watch(created.id)
         openSession(created, sessionDirectory, from.draft, shows, upgraded)
-        submission.retarget(prompt.capture({ dir: base64Encode(sessionDirectory), id: session.id }))
+        // A command stays where it is: the session's box is a message box, which would send it to the model.
+        const command = shellBox || mode === "shell"
+        const box = prompt.capture({ dir: base64Encode(sessionDirectory), id: session.id })
+        submission.retarget(box, !command)
+        if (!command) {
+          // The words wait in the session's box from when its page is drawn, where another composer shows them.
+          own.slot.key = sessionSendKey(destination.scope, session.id)
+          own.slot.box = box
+          setSessionSends((keys) => new Set([...keys, own.slot.key!]))
+          own.same = (words, other) => other === mode && same(words, currentPrompt)
+          firstWaits.set(box, own)
+        }
       }
     }
     if (!session) {
@@ -2084,35 +2229,42 @@ export function createPromptSubmit(input: PromptSubmitInput) {
 
     // This box has started its session: what is in it now, or written there later, belongs to that one.
     const follow = (terminal = false) => {
-      if (!first) return
-      const pass = (left: boolean) => {
+      // Its words have gone there already.
+      if (!first || submission.box() !== target) return
+      const pass = (left: boolean, caret?: number) => {
         started.delete(target)
         const shell = left || target.shell()
         const words = target.current()
         const there = submission.target()
         boxMoved(target, there)
         const command =
-          there.dirty() && (isCustomCommand(promptWords(there.current())) || isCustomCommand(promptWords(words)))
+          submission.shared() && (isCustomCommand(promptWords(there.current())) || isCustomCommand(promptWords(words)))
         // As in restoreInput: the session's box would send a terminal command as a message, and a command shares no box.
         if (target.dirty() && (terminal || shell || command || terminalBox(there))) {
           input.addToHistory(words, terminal || shell ? "shell" : "normal")
           target.reset()
         }
-        if (!submission.carry()) return false
+        const more = submission.carry(caret)
         movePastes(target, there)
-        return true
+        return more
       }
       if (!shown.get(target)?.length) return void pass(false)
       started.set(target, pass)
     }
 
+    if (first && !shellBox && mode !== "shell") follow()
+
     const clearInput = () => {
+      const box = submission.box()
       const here = prompt.capture() === target
+      const caret = caretIn(box)
       if (here && !prepared) input.beforeClear?.()
+      // In its session's box, or in a box that was left and opened again, the words are on another composer's screen.
+      if (!here || left.gone) shown.get(box)?.forEach((composer) => composer.clearing())
       // The new session's box starts as a message box, where a command would go to the model. It stays in the history.
       const command = isNewSession && shellBox
       const waiting = mode === "shell" ? target.current().filter((part) => part.type === "image") : []
-      const cleared = submission.clear({ keep: !command })
+      const cleared = submission.clear({ keep: !command, caret })
       if (waiting.length) {
         const box = submission.target()
         const there = new Set(box.current().flatMap((part) => (part.type === "image" ? [part.id] : [])))
@@ -2120,18 +2272,13 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       }
       // The box is free again: the same words in it from now on are another message.
       release(own)
-      if (cleared.left && !command) restorePastes(target, "", marks)
+      if (cleared.left && !command) restorePastes(box, "", marks)
+      if (cleared.left && !command && caret !== undefined) goOnAt(box, box.cursor() ?? 0)
       if (cleared.left && command) input.addToHistory(cleared.left, "shell")
       follow()
       // The page can show another session by now, or the new one with words in its box: that box is not this one's.
       if (prepared || (!here && (cleared.used || !submission.current(prompt.capture())))) return
-      if (cleared.left && !command) {
-        const editor = input.editor()
-        // The box was drawn again, shorter: the person goes on where they were.
-        if (editor && document.activeElement === editor)
-          setCursorPosition(editor, target.cursor() ?? input.promptLength(target.current()))
-        return
-      }
+      if (cleared.left && !command) return
       input.setMode("normal")
       input.setPopover(null)
     }
@@ -2151,8 +2298,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       if (restored.joined && command) return false
       if (mode === "shell" && !open) return false
       if (mode !== "shell" && terminal && !open) return false
-      if (restored.joined) cameInFront(restored.target, restored.target.current(), restored.prompt)
-      restored.target.set(restored.prompt, input.promptLength(restored.prompt))
+      const back = bringBack(restored.target, restored.prompt, !!restored.joined)
       restorePastes(restored.target, text)
       if (prepared) return true
       if (!open) return true
@@ -2161,8 +2307,11 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       requestAnimationFrame(() => {
         const editor = input.editor()
         if (!editor) return
-        editor.focus()
-        setCursorPosition(editor, input.promptLength(restored.prompt))
+        // Whoever writes in it already has their caret, and may be further on by now.
+        if (!back.writing) {
+          editor.focus()
+          setCursorPosition(editor, back.cursor)
+        }
         input.queueScroll()
       })
       return true
@@ -2171,7 +2320,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     const stop = stopSignal(session.id)
     // The words never left their box. Those of a first message go on to the session that was made for it.
     own.back = () => {
-      restorePastes(target, "", marks)
+      restorePastes(submission.box(), "", marks)
       follow(mode === "shell")
       return !first || mode !== "shell"
     }
@@ -2326,6 +2475,12 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       return boxed
     }
 
+    // It can wait for its worktree or its file map, which are for a conversation's start.
+    const replied =
+      draft.replied || (sync().data.message?.[session.id] ?? []).some((message) => message.role === "assistant")
+    const settled = replied
+      ? undefined
+      : copies(destination.scope, session.id)?.keep({ messageID, prompt: currentPrompt, context: commentItems })
     for (const item of commentItems) submission.target().context.remove(item.key)
     clearInput()
 
@@ -2405,6 +2560,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
         return false
       },
     )
+    void sending.finally(settled)
     // The composer is ready for the next message at once; only the Plan pane waits for this one to go out.
     return { sending }
   }

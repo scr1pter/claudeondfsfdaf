@@ -21,7 +21,12 @@ export function BrowserFilm(props: { browser: BrowserController }) {
   useLayersAbove({ panel: () => panel, open: () => !!current() })
   const move = (by: number) => {
     const next = shots()[at() + by]
-    if (next) props.browser.openFilm(next.index)
+    if (!next) return
+    const pressed = document.activeElement
+    props.browser.openFilm(next.index)
+    // At the first and the last one its arrow goes off, and the keyboard would be on nothing.
+    if (pressed instanceof HTMLButtonElement && pressed.disabled)
+      panel?.querySelector<HTMLElement>('[data-slot="turn"]:not(:disabled)')?.focus({ preventScroll: true })
   }
   // In the full view they lie over the page alone and its rows stay in reach (board Browser B).
   const run = () => !surface() && browserRuns(props.browser.sessionKey)
