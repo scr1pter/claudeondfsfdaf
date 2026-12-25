@@ -803,7 +803,8 @@ function handed(
 ) {
   const kind = ShellID.toKind(Shell.name(shell))
   // What another command prints into the line is no file of its own.
-  const words = parts(node).flatMap((item) =>
+  const own = parts(node, true)
+  const words = own.flatMap((item) =>
     item.type === "process_substitution" ? [] : [marked(item.text, kind, variables)],
   )
   const read = CloudCli.filled(words.map((word) => shellWord(word, cwd, ps, shell)))
@@ -813,17 +814,21 @@ function handed(
   const given = unix ? [read[0], ...unixWords(words.slice(1).join(" "))] : read
   const found = unix ? CloudCli.nested(given) : plain
   if (!found) return
-  const own = !found.shell || (found.shell === "powershell" && ps) || found.shell === Shell.name(shell)
+  const same = !found.shell || (found.shell === "powershell" && ps) || found.shell === Shell.name(shell)
   const line = (text: string, word = -1) => ({
     text: text.replaceAll(EXPANDED, ""),
     open: text.includes(EXPANDED),
-    shell: own ? shell : (found.shell ?? shell),
+    shell: same ? shell : (found.shell ?? shell),
     // `eval` and `iex` run it in the shell itself, so its changes of folder stay.
     stays: !found.shell || (found.shell === "powershell" && ps),
     word,
   })
-  if (found.script !== undefined)
-    return found.script.trim() ? line(found.script, given.indexOf(found.script)) : undefined
+  if (found.script !== undefined) {
+    const at = given.indexOf(found.script)
+    // Where it stands among all words of the command, each of a list counted.
+    const word = ps ? parts(node).findIndex((item) => item.text === own[at]?.text) : at
+    return found.script.trim() ? line(found.script, word) : undefined
+  }
   if (!found.input || kind !== "bash") return
   const input = inputOf(node)
   if (input?.type === "herestring_redirect")
@@ -4089,6 +4094,7 @@ const scanner = Effect.gen(function* () {
             : CloudCli.given(item.tokens).slice(1)
       return [
         ...CloudCli.chain(item.tokens, shellKind === "bash"),
+        ...(item.written.length < item.tokens.length ? CloudCli.chain(item.written).slice(1) : []),
         ...(words.length ? CloudCli.chain([bashWord(words[0]), ...words.slice(1)], true) : []),
       ].map((written, index) => {
         // `git grep --no-index` goes through a folder as `grep -r` does.
@@ -4305,7 +4311,7 @@ const scanner = Effect.gen(function* () {
     // cannot place counts as not known, and so does an option with a value joined to it or one that may read a whole
     // tree or name a file (by its first letters, as options can be cut short). A value on its own is a word.
     const inside = Effect.fnUntraced(function* (item: (typeof list)[number]) {
-      const name = BashArity.always(item.tokens, ps)?.slice(0, -2).toLowerCase()
+      const name = BashArity.always(item.written, ps)?.slice(0, -2).toLowerCase()
       // cmd runs a file of such a name in the current folder before the program, and only `echo` is its own command.
       if (shellKind === "cmd" && name && name !== "echo") return false
       if (!name || BashArity.NAMES_NO_FILE.has(name)) return true
@@ -4520,7 +4526,7 @@ const scanner = Effect.gen(function* () {
         (instance.project.vcs !== "git" ||
           ((paths.length > 0 || tokens.includes("--")) && (moved || !(yield* inWorkTree(paths, cwd)))))
       )
-        scan.patterns.add(["git", "diff", "--no-index", ...tokens.slice(2)].join(" "))
+        scan.patterns.add(["git", "diff", "--no-index", ...item.written.slice(2)].join(" "))
 
       // Neither the text a search looks for nor a line for a shell, which is read on its own, names a file.
       // `timeout 60 grep` and `sudo grep` search as grep does.
@@ -4528,7 +4534,8 @@ const scanner = Effect.gen(function* () {
       const timed =
         tokens[0] === "time"
           ? 1
-          : started.length === 1 &&
+          : shellKind === "bash" &&
+              started.length === 1 &&
               /^(?:nice|sudo|timeout)$/.test(tokens[0]) &&
               !tokens.slice(0, tokens.length - behind.length).some((word) => /xargs|parallel/.test(word))
             ? tokens.length - behind.length
@@ -4645,66 +4652,69 @@ const scanner = Effect.gen(function* () {
       const leading = item.node.children
         .filter((node): node is Node => node?.type === "variable_assignment")
         .map((node) => shellWord(node.text, cwd, ps, shell))
-      const words = [...leading, ...tokens.map((word) => shellWord(word, cwd, ps, shell))]
-      if (cmd && /^git(?:\.exe)?$/i.test(win ? path.win32.basename(cmd) : path.basename(cmd)))
-        scan.gitReads.push({
-          cwd,
-          args: tokens.map((word) => shellWord(word, cwd, ps, shell)),
-          env: Object.fromEntries(
-            leading.flatMap((word) => {
-              const match = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/s.exec(word)
-              return match ? [[match[1], match[2]]] : []
-            }),
-          ),
-        })
-      const variables = {
-        GIT_DIR: process.env.GIT_DIR,
-        GIT_WORK_TREE: process.env.GIT_WORK_TREE,
-        GIT_INDEX_FILE: process.env.GIT_INDEX_FILE,
-      }
-      const trees = [
-        ...new Set([instance.project.vcs === "git" ? instance.worktree : instance.directory, ...TaskClaims.trees()]),
-      ]
-      const options: GitMutation.Options = {
-        cwd,
-        env: variables,
-        trees,
-        canonicalize: FileLock.key,
-        gitDirectories: TaskClaims.gitDirectories(),
-      }
-      const classified = GitMutation.classify(words, options)
-      if (classified) {
-        let mutation = classified
-        if (classified.alias) {
-          const env = Object.fromEntries(
-            leading.flatMap((word) => {
-              const match = /^(GIT_DIR|GIT_WORK_TREE|GIT_INDEX_FILE)=(.*)$/s.exec(word)
-              return match ? [[match[1], match[2]]] : []
-            }),
-          )
-          const alias = yield* spawner
-            .string(
-              ChildProcess.make(
-                "git",
-                [...classified.gitArgs, "-c", "core.fsmonitor=false", "config", "--get", `alias.${classified.alias}`],
-                { cwd, env, extendEnv: true, stdin: "ignore", stderr: "ignore" },
-              ),
-            )
-            .pipe(Effect.catch(() => Effect.succeed("")))
-          mutation =
-            GitMutation.classify(words, { ...options, aliases: { [classified.alias]: alias.trim() || undefined } }) ??
-            classified
+      // A program that PowerShell starts gets a list as one word (`taskset -c 0,1 vercel`), a function each name of it.
+      for (const way of item.written.length < tokens.length ? [item.written, tokens] : [tokens]) {
+        const words = [...leading, ...way.map((word) => shellWord(word, cwd, ps, shell))]
+        if (cmd && /^git(?:\.exe)?$/i.test(win ? path.win32.basename(cmd) : path.basename(cmd)))
+          scan.gitReads.push({
+            cwd,
+            args: way.map((word) => shellWord(word, cwd, ps, shell)),
+            env: Object.fromEntries(
+              leading.flatMap((word) => {
+                const match = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/s.exec(word)
+                return match ? [[match[1], match[2]]] : []
+              }),
+            ),
+          })
+        const variables = {
+          GIT_DIR: process.env.GIT_DIR,
+          GIT_WORK_TREE: process.env.GIT_WORK_TREE,
+          GIT_INDEX_FILE: process.env.GIT_INDEX_FILE,
         }
-        scan.git.push(mutation)
-        mutation.paths.forEach((file) => scan.mutates.add(file))
-      }
+        const trees = [
+          ...new Set([instance.project.vcs === "git" ? instance.worktree : instance.directory, ...TaskClaims.trees()]),
+        ]
+        const options: GitMutation.Options = {
+          cwd,
+          env: variables,
+          trees,
+          canonicalize: FileLock.key,
+          gitDirectories: TaskClaims.gitDirectories(),
+        }
+        const classified = GitMutation.classify(words, options)
+        if (classified) {
+          let mutation = classified
+          if (classified.alias) {
+            const env = Object.fromEntries(
+              leading.flatMap((word) => {
+                const match = /^(GIT_DIR|GIT_WORK_TREE|GIT_INDEX_FILE)=(.*)$/s.exec(word)
+                return match ? [[match[1], match[2]]] : []
+              }),
+            )
+            const alias = yield* spawner
+              .string(
+                ChildProcess.make(
+                  "git",
+                  [...classified.gitArgs, "-c", "core.fsmonitor=false", "config", "--get", `alias.${classified.alias}`],
+                  { cwd, env, extendEnv: true, stdin: "ignore", stderr: "ignore" },
+                ),
+              )
+              .pipe(Effect.catch(() => Effect.succeed("")))
+            mutation =
+              GitMutation.classify(words, { ...options, aliases: { [classified.alias]: alias.trim() || undefined } }) ??
+              classified
+          }
+          scan.git.push(mutation)
+          mutation.paths.forEach((file) => scan.mutates.add(file))
+        }
 
-      for (const cloud of yield* cloudRequests(tokens, 0)) {
-        const text = source(item.node)
-        scan.cloud.set(
-          [cloud.provider.toLowerCase(), path.basename(cwd), cloud.environment, `shell ${cloud.action}`].join("/"),
-          { ...cloud, command: text.length > 200 ? `${text.slice(0, 200)}…` : text },
-        )
+        for (const cloud of yield* cloudRequests(way, 0)) {
+          const text = source(item.node)
+          scan.cloud.set(
+            [cloud.provider.toLowerCase(), path.basename(cwd), cloud.environment, `shell ${cloud.action}`].join("/"),
+            { ...cloud, command: text.length > 200 ? `${text.slice(0, 200)}…` : text },
+          )
+        }
       }
     }
 
@@ -5082,7 +5092,9 @@ export const ShellPermission = Effect.gen(function* () {
             tree.rootNode,
             ...(input.uncommented ? yield* uncommented(input.command, tree.rootNode) : []),
           ]
-          const said = readings.flatMap((root) => commands(root).map((node) => parts(node).map((item) => item.text)))
+          const said = readings.flatMap((root) =>
+            commands(root).map((node) => parts(node, true).map((item) => item.text)),
+          )
           const controlsDesktop =
             ComputerCommand.controls(input.command) || said.some((words) => ComputerCommand.controlsTokens(words))
           const checkComputer = Effect.gen(function* () {
@@ -5247,7 +5259,7 @@ export const ShellPermission = Effect.gen(function* () {
             !readings.every((root) =>
               plainOptions(
                 root,
-                commands(root).map((node) => parts(node).map((item) => item.text)),
+                commands(root).map((node) => parts(node, true).map((item) => item.text)),
               ),
             )
           const commented = readings.slice(1).some((root) => root.descendantsOfType("comment").length > 0)

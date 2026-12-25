@@ -417,6 +417,15 @@ const LINES: Record<"bash" | "sh" | "zsh" | "pwsh" | "cmd", Record<string, Expec
       writes: ["src/api/notes.txt", "src/api/a.ts"],
     },
     "sudo rm 'a.txt','b.txt'": { commands: ["sudo rm 'a.txt','b.txt'", "rm 'a.txt','b.txt'"] },
+    // A program gets such a list as one word, so what it starts is found behind it.
+    "taskset -c 0,1 vercel --prod": {
+      commands: ["taskset -c 0,1 vercel --prod", "vercel --prod"],
+      asks: [{ action: "vector_cloud_publish", resource: "vercel/{folder}/production/shell deploy" }],
+    },
+    "taskset -c '0','1' vercel --prod": {
+      commands: ["taskset -c '0','1' vercel --prod", "vercel --prod"],
+      asks: [{ action: "vector_cloud_publish", resource: "vercel/{folder}/production/shell deploy" }],
+    },
     // Text for another shell, or for this one, is a line of its own.
     "bash -c \"cat '.env'\"": { commands: ["bash -c \"cat '.env'\"", "cat '.env'"], reads: [".env"] },
     'cmd /c "type .env & del notes.txt"': {
