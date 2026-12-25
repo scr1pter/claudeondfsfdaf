@@ -1635,20 +1635,31 @@ function passedOn(
   }
 }
 
-// Where a path leads over links that are not there yet, each of at most four in one another.
-function overLinks(links: Earlier["links"], text: string, from: string, most = 4): string[] {
-  if (links.length === 0 || most === 0) return []
-  const parts = (path.isAbsolute(text) ? text : `${from}/${text}`).split(process.platform === "win32" ? /[\\/]/ : "/")
-  return parts
-    .flatMap((part, index) => {
+const MOST_LINKED = 64
+// Where a path leads over links that are not there yet, by their names: up to four in one another, and so many each time.
+function overLinks(links: ReadonlyMap<string, Earlier["links"]>, text: string, from: string) {
+  if (links.size === 0) return []
+  const step = (name: string) => {
+    const parts = (path.isAbsolute(name) ? name : `${from}/${name}`).split(process.platform === "win32" ? /[\\/]/ : "/")
+    return parts.flatMap((part, index) => {
       const open = /[*?[]/.test(part) && wildcard(part, false)
-      const named = links.filter(([link]) => (open ? open.test(path.basename(link)) : path.basename(link) === part))
+      const named = open ? [...links].flatMap(([key, all]) => (open.test(key) ? all : [])) : (links.get(part) ?? [])
       const folder = named.length > 0 && path.resolve(parts.slice(0, index).join("/") || "/")
-      return named
-        .filter(([link]) => path.dirname(link) === folder)
-        .map(([, to]) => [to, ...parts.slice(index + 1)].join("/"))
+      return named.flatMap(([link, to]) =>
+        path.dirname(link) === folder ? [[to, ...parts.slice(index + 1)].join("/")] : [],
+      )
     })
-    .flatMap((found) => [found, ...overLinks(links, found, from, most - 1)])
+  }
+  const found = new Set<string>()
+  Array.from({ length: 4 }).reduce<string[]>(
+    (names) => {
+      const next = [...new Set(names.flatMap(step))].filter((name) => !found.has(name)).slice(0, MOST_LINKED)
+      for (const name of next) found.add(name)
+      return next
+    },
+    [text],
+  )
+  return [...found]
 }
 
 // The words bash can make of one by its variables and `$( )`, at most so many of them.
@@ -2911,14 +2922,15 @@ const scanner = Effect.gen(function* () {
     }
     const absolute = [...new Set(partial(input.line))].filter((text) => path.isAbsolute(text))
     const relative = [...new Set(partial(input.loose))].filter((text) => !path.isAbsolute(text))
+    const links = Map.groupBy(input.links, ([link]) => path.basename(link))
     const moves = input.words.some((word) => word.moves && !word.beside)
     for (const [index, from] of input.places.entries()) {
       for (const word of whole)
         if (index === 0 || (!word.from && !path.isAbsolute(word.text)))
-          for (const text of [word.text, ...overLinks(input.links, word.text, word.from ?? from)])
+          for (const text of [word.text, ...overLinks(links, word.text, word.from ?? from)])
             yield* look(text, word.from ?? from, { ...word, whole: !word.beside })
       for (const name of index === 0 ? [...absolute, ...relative] : relative)
-        for (const text of [name, ...overLinks(input.links, name, from)]) {
+        for (const text of [name, ...overLinks(links, name, from)]) {
           // Some programs go up by the name as the shell does (`git add`), others as they open it.
           yield* look(text, from, { whole: false, through: false, moves: true })
           if (!moves && text.includes("/..")) yield* look(text, from, { whole: false, through: false })
@@ -3169,11 +3181,15 @@ const scanner = Effect.gen(function* () {
       )
     }
     // `cd` looks for a folder in these as well. zsh has them as a list too.
-    const cdpath = ["CDPATH", "cdpath"]
-      .flatMap((name) => [...(own.get(name) ?? []), ...(earlier.values.get(name) ?? []), process.env[name] ?? ""])
-      .flatMap((text) => complete(text))
-      .flatMap((text) => bashWord(text).split(":"))
-      .filter((text) => text !== "" && text !== ".")
+    const cdpath = [
+      ...new Set(
+        ["CDPATH", "cdpath"]
+          .flatMap((name) => [...(own.get(name) ?? []), ...(earlier.values.get(name) ?? []), process.env[name] ?? ""])
+          .flatMap((text) => complete(text))
+          .flatMap((text) => bashWord(text).split(":"))
+          .filter((text) => text !== "" && text !== "."),
+      ),
+    ]
     const links: (readonly [string, string])[] = []
     const { lands, spelled, reached } = landing()
     const real = (item: string | undefined) => item && (lands(item) ?? item)

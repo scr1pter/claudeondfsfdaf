@@ -1149,6 +1149,10 @@ console.log(JSON.stringify(await Effect.runPromise(read.pipe(Effect.provide(Laye
         [Array.from({ length: 300 }, (_, i) => `cd a${i} && cat ../b${i}/c.txt`).join("\n"), EngineCommandScan.UNREAD],
         [Array.from({ length: 60 }, (_, i) => `PATH="$PATH:/opt/${i}"`).join("; ") + "; npm test", undefined],
         ["f() { f $@ $1; cat $@$@/x; }; " + Array.from({ length: 60 }, (_, i) => `f a${i}`).join("; "), undefined],
+        [
+          Array.from({ length: 60 }, (_, i) => `ln -s l${i % 3}/x l${(i + 1) % 3}`).join("; ") + "; cat l0/a",
+          undefined,
+        ],
       ] as const) {
         // The time of this process alone, whatever else the computer does.
         const start = process.cpuUsage()
