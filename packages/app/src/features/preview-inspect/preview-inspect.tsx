@@ -73,7 +73,7 @@ function Tools(props: PreviewInspectProps & { api: PreviewInspectApi }) {
     if (other) return other.attach(part, message)
     message.set([...message.current(), part], message.cursor())
     // Shell mode runs a line and carries no attachments, so the message box goes back to writing a message.
-    command.trigger("prompt.mode.normal")
+    message.setShell(false)
     return true
   }
 

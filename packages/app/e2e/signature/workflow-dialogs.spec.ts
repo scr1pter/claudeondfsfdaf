@@ -455,6 +455,34 @@ test("in a session that works, Run asks Vector to run it", async ({ page }) => {
   expect(actions(requests)).toEqual(["validate"])
 })
 
+for (const on of [true, false])
+  test(`${on ? "Signature" : "the older design"}: that request is a message, also over a terminal command half typed`, async ({
+    page,
+  }) => {
+    await open(page, { status: "busy" }, { on })
+    const sent: string[] = []
+    page.on("request", (request) => {
+      const path = new URL(request.url()).pathname
+      if (request.method() === "POST" && /\/session\/[^/]+\/(?:shell|prompt_async)$/.test(path))
+        sent.push(path.split("/").at(-1)!)
+    })
+    await composer(page).click()
+    await page.keyboard.type("!git status")
+    await expect(composer(page)).toHaveText("git status")
+    await page.keyboard.press("Meta+k")
+    await expect(page.getByRole("dialog").getByRole(on ? "combobox" : "textbox")).toBeFocused()
+    await page.keyboard.type("Run a saved workflow")
+    await page.getByRole("dialog").getByText("Run a saved workflow", { exact: true }).click()
+    const form = page.getByRole("dialog", { name: /workflow/i })
+    await form.getByText("Dependency sweep").click()
+    await form.locator('button[type="submit"]').click()
+    await form.getByRole("button", { name: "Ask Vector to run it" }).click()
+    await expect(form).toHaveCount(0)
+    await expect(composer(page)).toHaveText(/^git status\s*Run the saved workflow .*deps/)
+    await page.locator('[data-action="prompt-submit"]').click()
+    await expect.poll(() => sent).toEqual(["prompt_async"])
+  })
+
 test("race: models come from the picker, and only a previewed race can run", async ({ page }) => {
   const requests = await open(page)
   await openRace(page)

@@ -101,6 +101,28 @@ test("ready: a comment on a step waits in the composer and Send 1 comment asks f
   await expect(chips(page)).toHaveCount(0)
 })
 
+test("ready: a comment is sent as a message also while the box waits for a terminal command", async ({ page }) => {
+  const sent = await open(page, { comments: {} })
+  const ran: string[] = []
+  page.on("request", (request) => {
+    if (/\/session\/[^/]+\/shell$/.test(new URL(request.url()).pathname)) ran.push(request.url())
+  })
+  await openPane(page)
+  await pane(page).getByRole("button", { name: "Comment on step 2", exact: true }).click()
+  await pane(page).getByRole("textbox", { name: "Comment on step 2", exact: true }).fill(COMMENT)
+  await pane(page).getByRole("button", { name: "Add comment", exact: true }).click()
+  await mode(page).click()
+  await page.getByRole("menuitemradio", { name: /^Manual/ }).click()
+  await page.locator('[data-component="prompt-input"]').click()
+  await page.keyboard.type("!git status")
+  await expect(page.locator('[data-vxs-composer="box"]')).toHaveAttribute("data-terminal", "")
+  await footer(page).getByRole("button", { name: "Send 1 comment", exact: true }).click()
+  const message = await only(sent)
+  expect(message.agent).toBe("plan")
+  expectComment(message)
+  expect(ran).toEqual([])
+})
+
 test("ready: Approve and run in Manual sends the approval with the waiting comment", async ({ page }) => {
   const sent = await open(page)
   await openPane(page)

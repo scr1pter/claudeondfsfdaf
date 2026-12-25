@@ -70,7 +70,7 @@ function takeHanded(contextId: string, to: "card" | "window") {
         const draft = prompt.capture()
         draft.set([...draft.current(), part], draft.cursor())
         // Shell mode runs a line and carries no files.
-        command.trigger("prompt.mode.normal")
+        draft.setShell(false)
       },
       write: () => command.trigger("input.focus"),
     }),

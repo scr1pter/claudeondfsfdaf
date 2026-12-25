@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "../utils/test"
-import { child, composer, directory, posts, session, sessionHref, setup } from "../utils/multiagent"
+import { child, composer, directory, posts, rootID, rootTitle, session, sessionHref, setup } from "../utils/multiagent"
 import { expectSessionTitle } from "../utils/waits"
 
 // The bar under a terminal whose last command failed, here for the session it is pressed in. What it attaches, and when
@@ -60,6 +60,37 @@ test("a helper's session has no message box, so its bar offers no Send to agent"
   expect(asked).not.toContain(`GET /pty/${ptyID}/failure`)
 })
 
+const go = (page: Page, sessionID: string) =>
+  page.evaluate((next) => {
+    history.pushState({}, "", next)
+    dispatchEvent(new PopStateEvent("popstate"))
+  }, sessionHref(sessionID))
+
+test("a report that comes while the person is elsewhere makes its own box a message box, so nothing runs", async ({
+  page,
+}) => {
+  const held = Promise.withResolvers<void>()
+  const { app, asked, bar, fail } = await engine(page, held.promise)
+  await app.open()
+  await composer(page).click()
+  await page.keyboard.type("!git status")
+  await fail()
+  await bar.getByRole("button", { name: "Send to agent" }).click()
+  await expect.poll(() => asked).toContain(`GET /pty/${ptyID}/failure`)
+  await go(page, nextID)
+  await expectSessionTitle(page, "Update the changelog")
+  held.resolve()
+  await expect(bar).toHaveCount(0)
+
+  await go(page, rootID)
+  await expectSessionTitle(page, rootTitle)
+  await expect(composer(page)).toHaveText("git status")
+  await composer(page).press("Enter")
+  await expect.poll(() => posts(app.capture.session, `/session/${rootID}/prompt_async`)).toHaveLength(1)
+  expect(JSON.stringify(posts(app.capture.session, /prompt_async$/)[0]!.body)).toContain("git status")
+  expect(posts(app.capture.session, /shell$/)).toEqual([])
+})
+
 test("a report that comes after another session was opened leaves that one's terminal command alone", async ({
   page,
 }) => {
@@ -70,10 +101,7 @@ test("a report that comes after another session was opened leaves that one's ter
   await bar.getByRole("button", { name: "Send to agent" }).click()
   await expect.poll(() => asked).toContain(`GET /pty/${ptyID}/failure`)
 
-  await page.evaluate((next) => {
-    history.pushState({}, "", next)
-    dispatchEvent(new PopStateEvent("popstate"))
-  }, sessionHref(nextID))
+  await go(page, nextID)
   await expectSessionTitle(page, "Update the changelog")
   await composer(page).click()
   await page.keyboard.type("!git status")

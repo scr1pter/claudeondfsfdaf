@@ -21,7 +21,7 @@ import { useSignature } from "@/signature/flag"
 import { findLast } from "@vectordevai/core/util/array"
 import { createSessionTabs } from "@/pages/session/helpers"
 import { putBack } from "@/components/prompt-input/submit"
-import { takenBack } from "@/utils/prompt"
+import { ranCommand, takenBack } from "@/utils/prompt"
 import { UserMessage } from "@vectordevai/sdk/v2"
 import { useSessionLayout } from "@/pages/session/session-layout"
 import { useTabs } from "@/context/tabs"
@@ -367,6 +367,9 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
   /** The messages as an undo writes them into the box: one of them can stand there. */
   const takenBefore = (messages: UserMessage[]) =>
     messages.map((item) => takenBack(sync().data.part[item.id] ?? [], { directory: sdk().directory }))
+  /** The commands among them that ran in the terminal. */
+  const ranBefore = (items: UserMessage[]) =>
+    items.flatMap((item) => ranCommand(item.id, messages(), sync().data.part) ?? [])
 
   const undo = async () => {
     const sessionID = params.id
@@ -381,6 +384,10 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
     if (!message) return
     const parts = sync().data.part[message.id]
     const held = revert ? takenBefore(messages) : []
+    const ran = {
+      command: ranCommand(message.id, sync().data.message[sessionID] ?? [], sync().data.part),
+      before: revert ? ranBefore(messages) : [],
+    }
     const working = sync().data.session_working(sessionID)
     const server = ServerConnection.key(serverSDK().server)
     const files = await askUndoFiles({ client, sessionID, messageID: message.id, pending: !!revert, undo: true })
@@ -400,7 +407,7 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
       request: () => client.session.revert({ sessionID, messageID: message.id, ...files }),
       updatePrompt: (promptSession) => {
         if (!parts) return
-        putBack(promptSession, takenBack(parts, { directory }), held, parts)
+        putBack(promptSession, takenBack(parts, { directory }), held, parts, ran)
       },
       updateViewport: () => setActiveMessage(findLast(messages, (x) => x.id < message.id)),
     })
@@ -419,6 +426,7 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
 
     const next = messages.find((x) => x.id > revertMessageID)
     const held = next ? [] : takenBefore(messages)
+    const ran = { before: next ? [] : ranBefore(messages) }
     const files = await askUndoFiles({ client, sessionID, messageID: next?.id, pending: true, undo: false })
     if (!files) return
     stopWaits(sessionID)
@@ -427,7 +435,7 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
         owner,
         prompt: promptSession,
         request: () => client.session.unrevert({ sessionID, ...files }),
-        updatePrompt: (promptSession) => putBack(promptSession, undefined, held),
+        updatePrompt: (promptSession) => putBack(promptSession, undefined, held, [], ran),
         updateViewport: () => setActiveMessage(findLast(messages, (x) => x.id >= revertMessageID)),
       })
       return
@@ -852,6 +860,8 @@ export const useSessionTaskCommands = () => {
       compose: (text: string) => {
         const target = prompt.capture()
         const next = appendWorkflowRequest(target.current(), text)
+        // For the agent, also when the box waited for a terminal command.
+        target.setShell(false)
         target.set(
           next,
           next.reduce((end, part) => (part.type === "image" ? end : Math.max(end, part.end)), 0),

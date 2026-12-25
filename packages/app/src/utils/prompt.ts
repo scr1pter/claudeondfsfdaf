@@ -1,6 +1,6 @@
 import { Schema } from "effect"
 import { Plan } from "@vectordevai/core/session/plan"
-import type { AgentPart as MessageAgentPart, FilePart, Part, TextPart } from "@vectordevai/sdk/v2"
+import type { AgentPart as MessageAgentPart, FilePart, Message, Part, TextPart } from "@vectordevai/sdk/v2"
 import { Computer } from "@vectordevai/schema/computer"
 import { Hands } from "@vectordevai/schema/hands"
 import type { AgentPart, ComputerPart, FileAttachmentPart, ImageAttachmentPart, Prompt } from "@/context/prompt"
@@ -67,6 +67,27 @@ function textPartValue(parts: Part[]) {
  */
 export const takenBack = (parts: Part[], opts?: { directory?: string; attachmentName?: string }) =>
   Plan.opOf(parts)?.op === "approve" ? extractPromptFromParts([]) : extractPromptFromParts(parts, opts)
+
+// What the engine writes for the person when they run a command line (packages/engine/src/session/prompt.ts).
+const RAN = "The following tool was executed by the user"
+export const ranPart = (part: Part) => part.type === "text" && !!part.synthetic && part.text === RAN
+
+/**
+ * The command line that a message of the person's ran in the terminal; undefined for every other message. It has no
+ * words of its own and no turn of a model: its answer is the command and nothing else.
+ */
+export function ranCommand(
+  id: string,
+  messages: readonly Message[],
+  parts: Readonly<Record<string, readonly Part[] | undefined>>,
+) {
+  if (!parts[id]?.some(ranPart)) return undefined
+  const answer = messages.find((message) => message.role === "assistant" && message.parentID === id)
+  const run = answer && parts[answer.id]
+  if (!run?.length || !run.every((part) => part.type === "tool" && part.tool === "bash")) return undefined
+  const command = run.flatMap((part) => (part.type === "tool" ? [part.state.input.command] : []))[0]
+  return typeof command === "string" ? command : undefined
+}
 
 /**
  * Extract prompt content from message parts for restoring into the prompt input.
