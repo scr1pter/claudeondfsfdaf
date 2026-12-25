@@ -92,7 +92,7 @@ const materials = createWindowMaterials({
   dark: (win) => (win && titlebarThemes.get(win)?.mode) !== "light",
   background: () => backgroundColor ?? defaultBackgroundColor(),
   updateTitlebar: (win) => updateTitlebar(win),
-  signatureByDefault: signatureByDefault(CHANNEL),
+  signatureByDefault,
   read: () => getStore().get(WINDOW_DESIGN_KEY),
   write: (design) => (design ? getStore().set(WINDOW_DESIGN_KEY, design) : getStore().delete(WINDOW_DESIGN_KEY)),
 })

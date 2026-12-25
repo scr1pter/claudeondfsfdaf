@@ -148,6 +148,7 @@ const hold = (sync: Sync, directories: string[]) =>
 const count = (sync: Sync, directory: string) => sync.child(directory, { bootstrap: false })[0].sessionCount
 
 test("with the new design off a session list is asked for and counted as it always was", async () => {
+  localStorage.setItem("vector.signature.v1", "0")
   const gone = Array.from({ length: 80 }, (_, index) => session(`ses_gone${index}`, "/repo", { archived: 2 }))
   const from = engine([session("ses_new", "/repo"), ...gone])
   const sync = await mount(from)
