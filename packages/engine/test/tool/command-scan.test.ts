@@ -1,6 +1,6 @@
 // Core's bash tool, which scheduled and parallel agents use, is told of a line what the shell tool asks about it: the
 // same commands, folders and files, under each kind of shell.
-import { describe, expect } from "bun:test"
+import { describe, expect, spyOn } from "bun:test"
 import fs from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
@@ -145,6 +145,52 @@ const LINES: Record<"bash" | "sh" | "zsh" | "pwsh" | "cmd", Record<string, Expec
       commands: ["cat {out}/none*/a {out}/*.none src/*"],
       directories: ["{out}"],
     },
+    // Text for a shell is a line of its own, read from the folder it is run in.
+    "sh -c \"cat '.env'\"": { commands: ["sh -c \"cat '.env'\"", "cat '.env'"], reads: [".env"] },
+    'cd src && bash -euo pipefail -c "echo x > b.ts; git push origin main"': {
+      commands: [
+        'bash -euo pipefail -c "echo x > b.ts; git push origin main"',
+        "echo x > b.ts",
+        "git push origin main",
+      ],
+      writes: ["src/b.ts"],
+    },
+    "env A=1 sh -c 'rm \"a b\"'": { commands: ["env A=1 sh -c 'rm \"a b\"'", 'rm "a b"'] },
+    "find src -name '*.ts' -exec sh -c 'rm \"$1\"' _ {} \\;": {
+      commands: ["find src -name '*.ts' -exec sh -c 'rm \"$1\"' _ {} \\;", 'rm "$1"'],
+    },
+    "eval \"cat '.env'\"": { commands: ["eval \"cat '.env'\"", "cat '.env'"], reads: [".env"] },
+    "cmd //c 'type .env'": { commands: ["cmd //c 'type .env'", "type .env"], reads: [".env"] },
+    "su -c 'rm notes.txt' a": { commands: ["su -c 'rm notes.txt' a", "rm notes.txt"] },
+    "eval rm notes.txt": { commands: ["eval rm notes.txt", "rm notes.txt"] },
+    "trap 'rm notes.txt' EXIT": { commands: ["trap 'rm notes.txt' EXIT", "rm notes.txt"] },
+    "$SHELL -c 'rm notes.txt'": { commands: ["$SHELL -c 'rm notes.txt'", "rm notes.txt"] },
+    "sh -c 'bash -c \"rm notes.txt\"'": {
+      commands: ["sh -c 'bash -c \"rm notes.txt\"'", 'bash -c "rm notes.txt"', "rm notes.txt"],
+    },
+    "bash <<'EOF'\nrm notes.txt\ncat .env\nEOF": {
+      commands: ["bash <<'EOF'\nrm notes.txt\ncat .env\nEOF", "rm notes.txt", "cat .env"],
+      reads: [".env"],
+    },
+    "sh -s <<< 'rm notes.txt'": { commands: ["sh -s <<< 'rm notes.txt'", "rm notes.txt"] },
+    "pwsh -NoProfile -c \"Get-Content '.env'\"": {
+      commands: ["pwsh -NoProfile -c \"Get-Content '.env'\"", "Get-Content '.env'"],
+      reads: [".env"],
+    },
+    "sh -c 'grep -rn process.env src'": {
+      commands: ["sh -c 'grep -rn process.env src'", "grep -rn process.env src"],
+    },
+    'sh -c "echo $? $$ \\$X"': { commands: ['sh -c "echo $? $$ \\$X"', "echo $? $$ $X"] },
+    "sh run.sh; bash -x run.sh a": { commands: ["sh run.sh", "bash -x run.sh a"] },
+    // What the text holds is known only once the line runs.
+    'sh -c "rm $X"': { unread: true },
+    'eval "$(cat notes.txt)"': { unread: true },
+    "bash -c 'rm '\"$X\"": { unread: true },
+    "cat run.sh | sh": { unread: true },
+    "cat <<'EOF' | sh\nrm notes.txt\nEOF": { unread: true },
+    "bash <(cat run.sh)": { unread: true },
+    "sh -c 'rm ('": { unread: true },
+    "/bin/cp notes.txt bun.lock": { commands: ["/bin/cp notes.txt bun.lock"], writes: ["bun.lock"] },
     "cd ~ && cat private/a.txt < b.txt": {
       commands: ["cat private/a.txt < b.txt"],
       directories: [home, path.join(home, "private")],
@@ -159,7 +205,13 @@ const LINES: Record<"bash" | "sh" | "zsh" | "pwsh" | "cmd", Record<string, Expec
       asks: [{ action: "vector_cloud_publish", resource: "vercel/{folder}/production/shell deploy" }],
     },
     'sh -c "supabase db push"; supabase start; supabase db reset; supabase migration new a': {
-      commands: ['sh -c "supabase db push"', "supabase start", "supabase db reset", "supabase migration new a"],
+      commands: [
+        'sh -c "supabase db push"',
+        "supabase start",
+        "supabase db reset",
+        "supabase migration new a",
+        "supabase db push",
+      ],
       asks: [{ action: "vector_cloud_database", resource: "supabase/{folder}/linked Supabase project/shell db push" }],
     },
     // What drops the mark an agent's commands carry, also in a line taken as a whole.
@@ -203,6 +255,14 @@ const LINES: Record<"bash" | "sh" | "zsh" | "pwsh" | "cmd", Record<string, Expec
     },
     "echo x > bun.lock": { commands: ["echo x > bun.lock"], writes: ["bun.lock"] },
     "Get-Content (": { unread: true },
+    // Text for another shell, or for this one, is a line of its own.
+    "bash -c \"cat '.env'\"": { commands: ["bash -c \"cat '.env'\"", "cat '.env'"], reads: [".env"] },
+    'cmd /c "type .env & del notes.txt"': {
+      commands: ['cmd /c "type .env & del notes.txt"', "type .env", "del notes.txt"],
+      reads: [".env"],
+    },
+    "iex 'Remove-Item notes.txt'": { commands: ["iex 'Remove-Item notes.txt'", "Remove-Item notes.txt"] },
+    'powershell -NoProfile -Command "rm $x"': { unread: true },
   },
   cmd: {
     "echo a # b & del notes.txt": { commands: ["echo a # b", "del notes.txt"] },
@@ -210,6 +270,25 @@ const LINES: Record<"bash" | "sh" | "zsh" | "pwsh" | "cmd", Record<string, Expec
     "copy notes.txt bun.lock": { commands: ["copy notes.txt bun.lock"], writes: ["bun.lock"] },
     "echo x > bun.lock": { commands: ["echo x > bun.lock"], writes: ["bun.lock"] },
     "for /f %a in (notes.txt) do (del %a": { unread: true },
+    // `@` only keeps a command from being shown.
+    "@del notes.txt": { commands: ["del notes.txt"] },
+    "@echo off & @type ../x.txt": { commands: ["echo off", "type ../x.txt"], directories: [".."] },
+    "@ copy notes.txt bun.lock": { commands: ["copy notes.txt bun.lock"], writes: ["bun.lock"] },
+    // The programs that come with Git write what they write in bash.
+    "cp notes.txt bun.lock": { commands: ["cp notes.txt bun.lock"], writes: ["bun.lock"] },
+    "mv.exe 'a b' bun.lock": { commands: ["mv.exe 'a b' bun.lock"], writes: ["bun.lock"] },
+    "echo x | tee bun.lock": { commands: ["echo x", "tee bun.lock"], writes: ["bun.lock"] },
+    "sed -i s/a/b/ bun.lock": { commands: ["sed -i s/a/b/ bun.lock"], writes: ["bun.lock"] },
+    "bash -c 'rm notes.txt'": { commands: ["bash -c 'rm notes.txt'", "rm notes.txt"] },
+    'bash -c "rm notes.txt && echo x > bun.lock"': {
+      commands: ['bash -c "rm notes.txt && echo x > bun.lock"', "rm notes.txt", "echo x > bun.lock"],
+      writes: ["bun.lock"],
+    },
+    'cmd /s /c "del notes.txt & copy a bun.lock"': {
+      commands: ['cmd /s /c "del notes.txt & copy a bun.lock"', "del notes.txt", "copy a bun.lock"],
+      writes: ["bun.lock"],
+    },
+    'cmd /c "del %X%"': { unread: true },
   },
 }
 
@@ -390,6 +469,11 @@ describe("the scan core's bash tool gets", () => {
     "cd src && grep -rn process.env . | head -20",
     'grep -rn "process.env" src/*.ts --include="*.ts"',
     "rg --type=ts process.env src",
+    "rg --hidden process.env",
+    "rg -.n --no-ignore-vcs --smart-case --files-with-matches process.env src",
+    "grep --recursive --line-number --ignore-case process.env src",
+    "egrep --count process.env src/a.ts",
+    "git grep --no-color --name-only process.env -- src",
     "echo $((1+2))",
     "echo $(((1 + 2) * 3))",
     "git commit -m \"$(cat <<'EOF'\nfix(core): one (or (two)) words, {a, b}\n\n- a/b (c)\nEOF\n)\"",
@@ -441,6 +525,16 @@ describe("the scan core's bash tool gets", () => {
     "rg -g '.env' KEY",
     "rg -g '.en*' KEY",
     "rg --glob .env KEY",
+    "rg --hidden KEY .env",
+    "rg --hidden --glob .env KEY",
+    "rg --files --hidden .env",
+    "rg --pre .env KEY",
+    "rg --max-count .env KEY",
+    "grep --recursive --max-count .env KEY",
+    "grep --recursive --fi .env notes.txt",
+    "grep --unknown .env KEY",
+    "git grep --max-depth .env KEY",
+    "git grep --open-files-in-pager .env",
     "rg -r .env KEY",
     "rg --files .env",
     "git grep KEY -- .env",
@@ -485,6 +579,24 @@ describe("the scan core's bash tool gets", () => {
   )
 
   // The grammars stay unusable for the rest of a process, so this one is the test's own.
+  it.live("frees what it parsed, a line within a line included", () =>
+    Effect.gen(function* () {
+      const folder = yield* tmpdirScoped()
+      const scan = yield* CommandScan.Service
+      const read = (command: string) =>
+        scan.read({ command, cwd: folder, shell: "/bin/bash", directory: folder, worktree: folder, git: false })
+      yield* read("ls")
+      const { Parser, Tree } = yield* Effect.promise(() => import("web-tree-sitter"))
+      const [parsed, freed] = yield* Effect.acquireRelease(
+        Effect.sync(() => [spyOn(Parser.prototype, "parse"), spyOn(Tree.prototype, "delete")] as const),
+        (spies) => Effect.sync(() => spies.forEach((spy) => spy.mockRestore())),
+      )
+      yield* read(`sh -c 'eval "vercel --prod"' && ls`)
+      expect(parsed.mock.calls.length).toBeGreaterThan(2)
+      expect(freed.mock.calls.length).toBe(parsed.mock.calls.length)
+    }),
+  )
+
   it.live("says to restart Vector once no line can be read any more", () =>
     Effect.gen(function* () {
       const script = path.join(yield* tmpdirScoped(), "child.ts")

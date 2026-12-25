@@ -374,6 +374,7 @@ html[data-shell="signature"] [data-vxs-card] [data-timeline-row] {
 
 html[data-shell="signature"]
   [data-vxs-card]
+  [data-vxs-transcript]
   [data-timeline-row]:is([data-timeline-row="UserMessage"], [data-timeline-row="AssistantPart"]) {
   padding-top: 12px;
 }
@@ -456,7 +457,7 @@ html[data-shell="signature"] [data-vxs-card] [data-timeline-virtual-content] {
 }
 
 /* The card's header carries the usage, the ring and the menu, so the transcript's own row does not say them twice. */
-html[data-shell="signature"] [data-vxs-card] [data-vxs-row2] {
+html[data-shell="signature"] [data-vxs-card] [data-vxs-transcript] [data-vxs-row2] {
   flex: none;
   margin-bottom: -30px;
   visibility: hidden;

@@ -2,6 +2,7 @@ import { createMemo, Show, type JSX } from "solid-js"
 import { Dynamic } from "solid-js/web"
 import type { QuestionRequest } from "@vectordevai/sdk/v2"
 import { useLanguage } from "@/context/language"
+import { isManagedAgentWorkspacePath } from "@/context/server"
 import { modelWait } from "@/pages/session/model-wait"
 import { useSync } from "@/context/sync"
 import { ResearchPlanCard } from "@/features/research/plan-card"
@@ -43,9 +44,15 @@ import {
   SignatureTodoDock,
   SignatureToolAsk,
 } from "@/signature/composer/docks-session"
-import { SignatureAgentNotice, useChatAgent } from "@/signature/composer/agent-notice"
+import {
+  SignatureAgentClosed,
+  SignatureAgentNotice,
+  useChatAgent,
+  writtenByAgent,
+} from "@/signature/composer/agent-notice"
 import { askedSite } from "@/signature/composer/asked-site"
 import { useSignature } from "@/signature/flag"
+import { useShellBridge } from "@/signature/frame/shell-bridge"
 import { SignaturePromptSourceAsk } from "@/signature/screens/brain/in-session"
 import { browserControl } from "@/signature/screens/browser/control-store"
 import { isBrowserTool, plain, rowCall } from "@/signature/screens/browser/steps"
@@ -67,6 +74,13 @@ export function SessionComposerRegion(props: {
   const session = useSessionKey()
   const controller = props.controller
   const agent = useChatAgent(controller.sessionID)
+  const bridge = useShellBridge()
+  // A chat in one of Vector's own workspaces is an agent's, and its line comes with the desktop's records. The box must
+  // not stand there first: what is typed in it would go with it.
+  const unread = () => signature() && !bridge.recordsRead() && isManagedAgentWorkspacePath(sdk().directory)
+  // An agent that has run again works in another chat. This one takes no message any more.
+  const closed = () =>
+    signature() && bridge.recordsRead() && !agent() && writtenByAgent(sync().session.get(controller.sessionID() ?? ""))
   // A research_plan question is the plan card: the plan as Vector would run it is on its running part.
   const plan = (request: QuestionRequest) => {
     const part = planPart(sync().data.part?.[request.tool?.messageID ?? ""], request.tool)
@@ -151,8 +165,11 @@ export function SessionComposerRegion(props: {
         : (planLine() ?? step() ?? running ?? language.t("ui.sessionTurn.status.thinking"))
       : undefined)
   const tasks = () => (researching() ? 0 : runningTasks())
+  // Signature keeps the box under a permission ask and under a question, a research plan's too, as the boards draw them.
+  const boxed = () => signature() && (!!controller.state.permissionRequest() || !!controller.state.questionRequest())
+  // An open ask goes first: the offer to watch stands back until it is answered.
   const watch = () => {
-    const offer = watchOffer()
+    const offer = boxed() ? undefined : watchOffer()
     return offer?.page === controller.sessionID() ? offer : undefined
   }
   const status = () => (
@@ -201,8 +218,6 @@ export function SessionComposerRegion(props: {
     [language.t("vxs.composer.question.title"), controller.state.questionRequest()?.questions[0]?.question]
       .filter(Boolean)
       .join(": ")
-  // Signature keeps the box under a permission ask and under a question, a research plan's too, as the boards draw them.
-  const boxed = () => signature() && (!!controller.state.permissionRequest() || !!controller.state.questionRequest())
   const planned = () => {
     const request = controller.state.questionRequest()
     return !!request && !!plan(request)
@@ -497,7 +512,18 @@ export function SessionComposerRegion(props: {
                 fallback={
                   <Show
                     when={signature() && agent()}
-                    fallback={<Show when={controller.state.promptAllowed() || boxed()}>{props.promptInput}</Show>}
+                    fallback={
+                      <Show
+                        when={closed()}
+                        fallback={
+                          <Show when={(controller.state.promptAllowed() || boxed()) && !unread()}>
+                            {props.promptInput}
+                          </Show>
+                        }
+                      >
+                        <SignatureAgentClosed ref={controller.setPromptRef} />
+                      </Show>
+                    }
                   >
                     {(agent) => <SignatureAgentNotice ref={controller.setPromptRef} agent={agent()} />}
                   </Show>

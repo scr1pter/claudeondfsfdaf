@@ -51,11 +51,14 @@ Memory
 - A save of the memory file that was cut short is finished the next time the desktop app starts.
 - An import says when a file is in another encoding, and the search model's download says why it failed.
 - The search model's download sends nothing but the request for the file.
+- The menu beside a document (Reindex, Replace, Forget) opens in front of Settings in the design in use today; it lay behind
+  the page.
 
 Trusting a repository
 
 - After "Stop trusting", an open conversation no longer sends the instruction files the repository's settings name, nor
   memory the repository ships.
+- After "Stop trusting", the keyboard is on the button that took its place.
 
 Conversations
 

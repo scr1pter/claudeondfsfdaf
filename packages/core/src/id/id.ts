@@ -61,4 +61,14 @@ export function timestamp(id: string, now: number = Date.now()): number {
   )
 }
 
+/**
+ * The order two ascending IDs were made in. Their time field starts over every WRAP_MS, so of two that are more than
+ * half of that apart the lower one is the later. Exact for IDs made within ~397 days of each other.
+ */
+export function compare(a: string, b: string) {
+  const time = (id: string) => parseInt(id.slice(id.indexOf("_") + 1, id.indexOf("_") + 13), 16)
+  const order = a < b ? -1 : a > b ? 1 : 0
+  return Math.abs(time(a) - time(b)) > 2 ** 47 ? -order : order
+}
+
 export * as Identifier from "./id"
