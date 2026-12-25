@@ -77,6 +77,10 @@ export const composer = {
   "vxs.composer.agent.done": "This agent is done and changed no files. For more work, start a new session or agent.",
   "vxs.composer.agent.failed": "This agent failed. Run it again, or start a new one with another task.",
   "vxs.composer.agent.stopped": "This agent was stopped. Run it again, or start a new one with another task.",
+  "vxs.composer.agent.failed.changed":
+    "This agent failed. Its changes are kept in its workspace, and running it again goes on from them.",
+  "vxs.composer.agent.stopped.changed":
+    "This agent was stopped. Its changes are kept in its workspace, and running it again goes on from them.",
   "vxs.composer.agent.merged": "This agent’s work is merged. For more work, start a new session or agent.",
   "vxs.composer.agent.discarded": "This agent’s work was discarded. For more work, start a new session or agent.",
   "vxs.composer.agent.run": "Run again",

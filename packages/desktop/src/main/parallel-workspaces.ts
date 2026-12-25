@@ -185,6 +185,8 @@ export type ParallelWorkspaceRecord = {
   costKind?: RunBudget.CostKind
   runOwnerID?: string
   stopReason?: string
+  // How the last run ended when it did not finish and left changes, which make the status "needs review".
+  cutShort?: "failed" | "stopped"
   finalSummary: string
   mergeState: "none" | "merged" | "discarded"
   // Set just before a merge starts writing into the source. With mergeState still "none" it means Vector stopped
@@ -1897,6 +1899,7 @@ export async function refreshParallelWorkspace(id: string) {
     // A refresh during a live turn must not flip the record to "needs review"
     // under the running agent: the mission path already refreshed mid-run, and
     // a follow-up refreshes mid-turn too, which made the churn visible.
+    ...(current.status === "failed" || current.status === "stopped" ? { cutShort: current.status } : {}),
     status:
       current.mergeState !== "none" || activeRuns.has(id) || queuedRuns.has(id)
         ? current.status
@@ -3188,6 +3191,7 @@ async function admitParallelWorkspace(
     status: "queued",
     runOwnerID: PROCESS_ID,
     stopReason: undefined,
+    cutShort: undefined,
     progress: 0,
     lastAction:
       activeRuns.size < maxConcurrentRuns
@@ -3254,6 +3258,7 @@ async function admitExternalFollowUp(
     status: "queued",
     runOwnerID: PROCESS_ID,
     stopReason: undefined,
+    cutShort: undefined,
     progress: 0,
     error: undefined,
     mergeFailure: undefined,
