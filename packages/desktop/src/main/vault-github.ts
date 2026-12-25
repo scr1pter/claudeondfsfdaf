@@ -2,6 +2,7 @@ import { spawn } from "node:child_process"
 import { mkdir } from "node:fs/promises"
 import { join } from "node:path"
 import { untrustedChildEnvironment } from "@vectordevai/core/child-environment"
+import { GitPrograms } from "@vectordevai/core/git-programs"
 import { Egress } from "@vectordevai/core/local-mode/egress"
 import { VaultError } from "@vectordevai/core/vault/error"
 import { VaultGitHub } from "@vectordevai/core/vault/github"
@@ -85,7 +86,7 @@ export function desktopGit(options: {
       ...(policy.enabled && policy.web === "none" ? { GIT_ALLOW_PROTOCOL: "file" } : {}),
       ...more?.env,
     }
-    const command = gitCommand(args, options.cwd, env, options.command)
+    const command = await GitPrograms.aside(() => gitCommand(args, options.cwd, env, options.command))
     if (command.refused !== undefined) return { exitCode: 128, stdout: Buffer.alloc(0), stderr: command.refused }
     if (!command.file) return { exitCode: 127, stdout: Buffer.alloc(0), stderr: MISSING }
     const file = command.file

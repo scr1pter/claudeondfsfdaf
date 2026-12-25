@@ -2,6 +2,7 @@
 // keyboard, against a fake desktop bridge that records its calls: nothing here starts an agent, merges or pushes.
 // Run: bunx playwright test e2e/signature/workflow-runs.spec.ts (CI only).
 import { expect, test, type Locator, type Page } from "@playwright/test"
+import { ZDR_STICKY_METADATA } from "@vectordevai/core/review/session-admission"
 import { LocalPolicy } from "@vectordevai/core/local-mode/policy"
 import { LocalSources } from "@vectordevai/core/local-mode/sources"
 import { base64Encode } from "@vectordevai/core/util/encode"
@@ -13,13 +14,20 @@ import scenario, {
   type WorkflowRunsOptions,
 } from "../tools/signature-scenarios/workflow-runs"
 import { HOST_FOOTNOTE } from "../../src/features/agents/host-locally-model"
+import { LAUNCH_OFF_IN_ZDR } from "../../src/features/zdr/launch-off"
 import { seedSignature } from "./flag"
 import { answerRetention } from "./retention"
 
-async function open(page: Page, options: WorkflowRunsOptions & { on?: boolean } = {}) {
+async function open(page: Page, options: WorkflowRunsOptions & { on?: boolean; zdr?: "on" | "began" } = {}) {
   const setup = scenario(options)
+  if (options.zdr) setup.mock.capabilities = { zeroDataRetention: true }
+  if (options.zdr === "began")
+    Object.assign(setup.mock.sessions.find((row) => row.id === WARN_ID)!, {
+      metadata: { [ZDR_STICKY_METADATA]: { since: 1 } },
+    })
   await page.setViewportSize({ width: 1520, height: 900 })
   await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+  if (options.zdr) await answerRetention(page, () => ({ enabled: options.zdr === "on" }))
   await seedSignature(page, { on: options.on ?? true, storage: setup.storage })
   await page.goto(setup.paths.session)
   await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
@@ -199,6 +207,28 @@ test("Merge result names the branch first, and stops when another one is checked
   expect(await calls(page, "run.merge.expected")).toEqual([{ branch: "feature" }])
   await expect(drawer.locator('[data-part="outcome"]')).toContainText("Not merged and too large to copy: data/big.db.")
   await expect(drawer.getByRole("alert")).toHaveCount(0)
+})
+
+test("Merge result asks before work that started from another branch goes into this one", async ({ page }) => {
+  // The desktop's own sentence (requireBranch in its parallel-workspaces.ts).
+  const words =
+    "This work was to go into feature, but your repository is on main now. Nothing was merged. Switch back to feature, or merge again to put it into main."
+  const drawer = await openRuns(page, { refuseRun: words, startBranch: "feature" })
+  await page.route(/\/vcs\/branches(?:\?|$)/, (route) =>
+    route.fulfill({ json: { current: "main", branches: [] }, headers: { "access-control-allow-origin": "*" } }),
+  )
+  await run(drawer, "Windows packaging limit").click()
+  await drawer.getByRole("button", { name: "Merge result" }).click()
+  await expect(drawer.getByText("Merges into main of vector, the branch checked out now.")).toBeVisible()
+  await page.waitForTimeout(500)
+  await drawer.getByRole("button", { name: "Confirm merge" }).click()
+  await expect(drawer.getByRole("alert")).toContainText(words)
+  expect(await calls(page, "run.merge.expected")).toEqual([{ branch: "feature" }])
+  // The next press is the answer.
+  await expect(drawer.getByText("Merges into main of vector, the branch checked out now.")).toBeVisible()
+  await page.waitForTimeout(500)
+  await drawer.getByRole("button", { name: "Confirm merge" }).click()
+  await expect.poll(() => calls(page, "run.merge.expected")).toEqual([{ branch: "feature" }, { branch: "main" }])
 })
 
 test("a double click or a held Enter key only asks, for Discard and for Merge result", async ({ page }) => {
@@ -943,6 +973,33 @@ for (const [rule, limit] of [
       await expect(launcher.getByRole("radio", { name: /^Vector/ })).toContainText("Ready")
       await expect(limits).toHaveCount(0)
     })
+
+for (const [name, zdr, reason] of [
+  ["a session that began under zero data retention", "began", LAUNCH_OFF_IN_ZDR.started],
+  ["any session while zero data retention is on", "on", LAUNCH_OFF_IN_ZDR.on],
+] as const)
+  test(`the launcher of ${name} says before a start that nothing starts there`, async ({ page }) => {
+    await open(page, { zdr })
+    await page.setViewportSize({ width: 1024, height: 560 })
+    await page.keyboard.press("ControlOrMeta+Shift+W")
+    const launcher = page.getByRole("dialog", { name: /^(New isolated agent|Coordinate agents)$/ })
+    await launcher.getByRole("textbox", { name: "Agent instructions" }).fill("Fix the focus order.")
+    const said = launcher.getByRole("status").filter({ hasText: reason })
+    await expect(said).toBeInViewport({ ratio: 1 })
+    await expect(launcher.getByRole("radio", { name: /^Vector/ })).not.toContainText("Ready")
+    await expect(launcher.getByRole("button", { name: "Launch agent" })).toBeDisabled()
+    // The list of installed agents: one that could start elsewhere, by its own command.
+    await launcher.getByRole("button", { name: "Change the installed runtime" }).click()
+    await expect(said).toBeInViewport({ ratio: 1 })
+    await expect(launcher.getByRole("button", { name: "Launch agent" })).toBeDisabled()
+    await launcher.getByRole("button", { name: "Back to the agent launcher" }).click()
+    await launcher.getByRole("radio", { name: "Coordinated run" }).click()
+    await expect(said).toBeInViewport({ ratio: 1 })
+    await expect(launcher.getByRole("button", { name: "Start coordinated run" })).toBeDisabled()
+    // Enter in a field sends the form past its button.
+    await launcher.getByRole("textbox", { name: "Run name" }).press("Enter")
+    expect([...(await calls(page, "workspace.create")), ...(await calls(page, "run.create"))]).toEqual([])
+  })
 
 /** This computer has the scenario's models, and the selected server, the box, one of its own. `none`: nothing here. */
 async function otherModels(page: Page, none = false) {

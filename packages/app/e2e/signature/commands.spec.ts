@@ -123,6 +123,22 @@ test("with the switch off, today's flat list is unchanged", async ({ page }) => 
   await expect(list.first()).toContainText("guided AGENTS.md setup")
 })
 
+for (const on of [true, false])
+  test(`flag ${on ? "on" : "off"}: a letter typed at once after a command was picked stands behind it`, async ({
+    page,
+  }) => {
+    await open(page, {}, { on })
+    await type(page, "/init")
+    const picked = page.locator('[data-slash-id="custom.init"]')
+    await expect(picked).toBeVisible()
+    // Before the next frame, as a quick hand or a busy computer does it.
+    await picked.evaluate((element: HTMLElement) => {
+      element.click()
+      document.execCommand("insertText", false, "v")
+    })
+    await expect(editor(page)).toHaveText(/^\/init\sv$/)
+  })
+
 const pill = (page: Page) => editor(page).locator('[data-type="computer"]')
 const box = (page: Page) => page.locator('[data-component="session-composer"]')
 const ENGINE_READY = { available: true, protocol: Computer.PROTOCOL }
@@ -460,6 +476,23 @@ test("opening another session during the Hands check sends nothing and opens no 
   // The words wait where they were written.
   await page.goBack()
   await expect(editor(page)).toHaveText(`@${Hands.MENTION} open Notes`)
+})
+
+test("words typed before the page is drawn again stand behind the pill, not in front of it", async ({ page }) => {
+  await open(page, { hands: READY, engineHands: ENGINE_READY })
+  await type(page, "/hands")
+  // A busy window: the next frame comes late, and the first words before it.
+  await page.evaluate(() => {
+    const frame = window.requestAnimationFrame.bind(window)
+    window.requestAnimationFrame = (run) => window.setTimeout(() => frame(run), 300)
+  })
+  await page.keyboard.press("Enter")
+  await expect(pill(page)).toHaveCount(1)
+  await page.keyboard.type("open Notes")
+  await expect(editor(page)).toHaveText(`@${Hands.MENTION} open Notes`)
+  await page.waitForTimeout(700)
+  await page.keyboard.type(" now")
+  await expect(editor(page)).toHaveText(`@${Hands.MENTION} open Notes now`)
 })
 
 test("the pill's × takes it out with its space, and what is typed next goes where it stood", async ({ page }) => {

@@ -207,6 +207,13 @@ html[data-shell="signature"] [data-vxs-part="tree-note"] {
   color: var(--vxs-text-3);
 }
 
+/* A repository without sessions (Onboarding 183): under its name. */
+html[data-shell="signature"] [data-vxs-part="tree-none"] {
+  padding: 2px 18px 0 42px;
+  font: var(--vxs-type-line2);
+  color: var(--vxs-text-3);
+}
+
 /* Project row. */
 html[data-shell="signature"] [data-vxs-part="tree-project"],
 html[data-shell="signature"] [data-vxs-part="tree-label"] {
@@ -743,7 +750,7 @@ html[data-shell="signature"] .vxs-sidebar-dialog label {
   color: var(--vxs-text-2);
 }
 
-html[data-shell="signature"] .vxs-sidebar-dialog input {
+html[data-shell="signature"] .vxs-sidebar-dialog :is(input, textarea) {
   display: block;
   box-sizing: border-box;
   width: 100%;
@@ -758,15 +765,22 @@ html[data-shell="signature"] .vxs-sidebar-dialog input {
   outline: none;
 }
 
-html[data-shell="signature"] .vxs-sidebar-dialog input[data-mono] {
+/* One line of it is as tall as the field above. */
+html[data-shell="signature"] .vxs-sidebar-dialog textarea {
+  height: auto;
+  padding: 4px 10px;
+  resize: none;
+}
+
+html[data-shell="signature"] .vxs-sidebar-dialog [data-mono] {
   font: 400 12px/18px var(--vxs-font-mono);
 }
 
-html[data-shell="signature"] .vxs-sidebar-dialog input::placeholder {
+html[data-shell="signature"] .vxs-sidebar-dialog :is(input, textarea)::placeholder {
   color: var(--vxs-text-3);
 }
 
-html[data-shell="signature"] .vxs-sidebar-dialog input:focus-visible {
+html[data-shell="signature"] .vxs-sidebar-dialog :is(input, textarea):focus-visible {
   border-color: var(--vxs-focus);
 }
 

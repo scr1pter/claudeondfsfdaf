@@ -29,8 +29,8 @@ const messages = [
 ]
 
 /** A conversation the agent works in, whose engine answers a mode only at `release`. `calls`: what reached it. */
-async function working(page: Page) {
-  const status: Status = { [rootID]: { type: "busy" } }
+async function working(page: Page, idle = false) {
+  const status: Status = idle ? {} : { [rootID]: { type: "busy" } }
   const app = await setup(page, {
     status: () => status,
     messages: { [rootID]: messages },
@@ -53,7 +53,7 @@ async function working(page: Page) {
     }),
   )
   await app.open()
-  await expect(submitButton(page)).toHaveAttribute("aria-label", "Stop")
+  await expect(submitButton(page)).toHaveAttribute("aria-label", idle ? "Send" : "Stop")
   return { calls, release: () => gate.open.resolve() }
 }
 
@@ -83,6 +83,24 @@ for (const design of ["old", "new"] as const)
       await expect.poll(() => calls).toEqual(["mode", "abort", "mode", "prompt_async"])
       await expect(composer(page)).toHaveText("")
     })
+
+    for (const key of ["Escape", "Control+g"])
+      test(`${key} keeps a message that still waits where nothing works`, async ({ page }) => {
+        const { calls, release } = await working(page, true)
+        await write(page, "also check the tests")
+        await page.keyboard.press("Enter")
+        await expect.poll(() => calls).toEqual(["mode"])
+        await page.keyboard.press(key)
+        await expect(toast(page, UNSENT)).toBeVisible()
+        release()
+        await page.waitForTimeout(500)
+        expect(calls).toEqual(["mode"])
+        await expect(composer(page)).toHaveText("also check the tests")
+        await composer(page).click()
+        await page.keyboard.press("Enter")
+        await expect.poll(() => calls).toEqual(["mode", "mode", "prompt_async"])
+        await expect(composer(page)).toHaveText("")
+      })
 
     test("Esc keeps a queued message that was steered, and the queue waits for Resume", async ({ page }) => {
       const { calls, release } = await working(page)

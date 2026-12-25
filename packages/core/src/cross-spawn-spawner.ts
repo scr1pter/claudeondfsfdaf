@@ -26,6 +26,7 @@ import { Duration, Semaphore } from "effect"
 import launch from "cross-spawn"
 import { untrustedChildEnvironment } from "./child-environment"
 import { GitGuard } from "./git-guard"
+import { GitPrograms } from "./git-programs"
 import { OwnedProcess } from "./owned-process"
 import { ProcessIsolation } from "./process-isolation"
 import { taskkill, taskkillArgs } from "./windows-system"
@@ -429,9 +430,18 @@ export const make = Effect.gen(function* () {
     opts: NodeChildProcess.SpawnOptions,
   ) {
     const ownership = OwnedProcess.options(command)
+    const native = ProcessIsolation.required() && ProcessIsolation.nativeBuild().enabled
+    const git =
+      native || command.command !== "git"
+        ? undefined
+        : yield* Effect.tryPromise({
+            try: (signal) => GitPrograms.aside(() => program(command, opts), signal),
+            catch: (error) => toPlatformError("spawn", toError(error), command),
+            // Nothing is started yet that would have to be stopped.
+          }).pipe(Effect.interruptible)
     const isolated = yield* Effect.try({
       try: () => {
-        if (ProcessIsolation.required() && ProcessIsolation.nativeBuild().enabled) {
+        if (native) {
           // Native lifetime signals cannot also be owned by the background-job controller. Until a qualified
           // delegated control adapter exists, refuse this combination before any process is created (section 4.4).
           if (ownership) throw new Error(ProcessIsolation.REFUSAL)
@@ -455,7 +465,7 @@ export const make = Effect.gen(function* () {
             throw new Error(ProcessIsolation.REFUSAL)
           return { ...selected, cancellation: "native-owner" as const, release: nativeStopPolicy(command.options) }
         }
-        const started = program(command, opts)
+        const started = git ?? program(command, opts)
         const selected = ProcessIsolation.launch(started.file, started.args, {
           cwd: typeof opts.cwd === "string" ? opts.cwd : undefined,
           shell: opts.shell,

@@ -272,7 +272,9 @@ desktopTest("a launched Vector agent's session shows its work in Vector's chat",
   // Its requests are not measured: the ring reads the messages, and the pop-up says there is no breakdown.
   const ring = page.getByRole("button", { name: "View context usage", exact: true }).filter({ visible: true }).first()
   await ring.hover()
-  const tooltip = page.locator('[data-component="tooltip-v2"]').filter({ hasText: "Usage" })
+  const tooltip = page
+    .locator('[data-component="tooltip-v2"], [data-vxs-part="ring-tip"]')
+    .filter({ hasText: "Usage" })
   await expect(tooltip).toContainText(/Tokens\s*[1-9]/)
   await ring.click()
   const popup = page.getByRole("dialog", { name: "Context", exact: true })

@@ -84,7 +84,8 @@ import {
   type EngineSessionResponse,
 } from "./run-usage"
 import type { RunBudget } from "@vectordevai/schema/run-budget"
-import { parallelSessionCreateRequest } from "./parallel-session-scope"
+import { parallelSessionCreateRequest, parallelSessionParent } from "./parallel-session-scope"
+import { zdrHold } from "./zdr-hold"
 import { repoRulesForPrompt } from "./repo-rules"
 import { formatRulesForPrompt } from "./repo-rules-model"
 import {
@@ -535,15 +536,19 @@ async function engineRequest<T>(
 }
 
 /**
- * Whether zero data retention is on, as the engine holds it for this computer (GET /global/zdr). Rejects when the engine does
- * not say, which keeps the user's own coding agents from starting.
+ * Whether zero data retention is on, as the engine holds it for this computer (GET /global/zdr), or whether `session`,
+ * the conversation an agent works for, began under it. Rejects when the engine does not say, which keeps the user's own
+ * coding agents from starting.
  */
-export async function engineZeroDataRetention(engine: ParallelWorkspaceEngine) {
+export async function engineZeroDataRetention(engine: ParallelWorkspaceEngine, session?: string) {
   const status = await engineRequest<{ enabled?: unknown } | undefined>(engine, "/global/zdr", {
     signal: AbortSignal.timeout(20_000),
   })
   if (typeof status?.enabled !== "boolean") throw new Error("Vector's engine did not report zero data retention.")
-  return status.enabled
+  if (status.enabled || session === undefined) return status.enabled
+  const hold = await zdrHold(async () => engine, session)
+  if (hold === "unknown") throw new Error("Vector's engine did not report the conversation.")
+  return hold === "started" ? hold : hold === "on"
 }
 
 // Aborting a run's requests does not stop the model work the engine admitted, so Stop, Discard and a failed run
@@ -2351,7 +2356,7 @@ async function runExternalWorkspacePass(input: {
     prompt: input.prompt,
     resumeSessionId: input.resumeSessionId,
     model: input.model,
-    zeroDataRetention: () => engineZeroDataRetention(input.engine),
+    zeroDataRetention: () => engineZeroDataRetention(input.engine, parallelSessionParent(input.record)),
     signal: input.controller.signal,
     // Persisted the moment it appears rather than at close: a crash or a user
     // stop mid-turn must still leave a resumable conversation behind.

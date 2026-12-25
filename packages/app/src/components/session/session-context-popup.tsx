@@ -10,6 +10,7 @@ import { useServerSync } from "@/context/server-sync"
 import { useSync } from "@/context/sync"
 import { ownerFromStatus } from "@/components/settings-v2/subagent-limits"
 import { useSessionLayout } from "@/pages/session/session-layout"
+import { useSignature } from "@/signature/flag"
 import { createObservedQuery } from "@/utils/observed-query"
 import { formatServerError } from "@/utils/server-errors"
 import { showToast } from "@/utils/toast"
@@ -58,6 +59,7 @@ function Body(props: Pick<ComponentProps<typeof SessionContextCard>, "switching"
   const command = useCommand()
   const language = useLanguage()
   const wide = createMediaQuery("(min-width: 768px)")
+  const signature = useSignature()
   const { params, tabs, view } = useSessionLayout()
 
   const running = () => (params.id ? sync().data.session_working(params.id) : false)
@@ -153,8 +155,8 @@ function Body(props: Pick<ComponentProps<typeof SessionContextCard>, "switching"
       switching={props.switching}
       onSwitch={props.onSwitch}
       limit={limit()}
-      // The side panel, where the ledger is, has no place in a narrow window.
-      onDetails={params.id && wide() ? openDetails : undefined}
+      // In today's design the side panel, where the ledger is, has no place in a narrow window.
+      onDetails={params.id && (wide() || signature()) ? openDetails : undefined}
     />
   )
 }

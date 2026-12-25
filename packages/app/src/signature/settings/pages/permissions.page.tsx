@@ -8,11 +8,12 @@ import { permissionAgent, permissionTitle, toolDefaults } from "@/components/set
 import { useGlobal } from "@/context/global"
 import { useLanguage } from "@/context/language"
 import { useServer } from "@/context/server"
+import { useServerSync } from "@/context/server-sync"
+import { oneClick, oneKey } from "@/utils/one-press"
 import { defineSettingsPage } from "../../registry/settings-pages"
 import { useSettingsFolder } from "../page-data"
 import { SettingsCard, SettingsCardRow, SettingsPage, SettingsRow, SettingsSection } from "../parts"
 import { settingsEntry } from "../search-index"
-import { onePress } from "./one-press"
 
 function PermissionsPage() {
   const global = useGlobal()
@@ -50,6 +51,13 @@ function PermissionsPage() {
 
 function FolderPermissions(props: { client: VectorClient; folder: string }) {
   const language = useLanguage()
+  const sync = useServerSync()
+  // An older server, or one the person is a guest of, knows no modes: its rules alone decide what Manual asks. Nothing
+  // is said until the server has answered.
+  const asks = (mode: "manual" | "approved.manual", rules: "manual.rules" | "approved.rules") => {
+    if (sync().capabilitiesState() === "reading" || sync().capabilitiesUnreached()) return ""
+    return language.t(`vxs.settings.permissions.${sync().capabilities().permissionMode ? mode : rules}`)
+  }
   const [agents] = createResource(() =>
     props.client.app.agents({}, { throwOnError: true }).then((result) => result.data),
   )
@@ -94,7 +102,7 @@ function FolderPermissions(props: { client: VectorClient; folder: string }) {
       title={language.t("settings.permissions.title")}
       subtitle={
         <>
-          {agent() ? language.t("settings.permissions.page.description", { agent: agent()!.name }) : undefined}
+          {agent() ? language.t("vxs.settings.permissions.about", { agent: agent()!.name }) : undefined}
           {/* An agent's own workspace has its own answers, so the page says whose these are. */}
           <span data-vxs-permissions="folder">{props.folder}</span>
         </>
@@ -102,7 +110,7 @@ function FolderPermissions(props: { client: VectorClient; folder: string }) {
     >
       <SettingsSection
         title="vxs.settings.permissions.approved"
-        description={language.t("settings.permissions.approved.description")}
+        description={`${language.t("vxs.settings.permissions.approved.text")} ${asks("approved.manual", "approved.rules")}`}
         body="plain"
       >
         <div ref={setList}>
@@ -130,7 +138,8 @@ function FolderPermissions(props: { client: VectorClient; folder: string }) {
                           permission: title(rule.permission),
                           pattern: rule.pattern,
                         })}
-                        onClick={onePress(() => void remove(rule))}
+                        onKeyDown={oneKey}
+                        onClick={oneClick(() => void remove(rule))}
                       >
                         {language.t("settings.permissions.approved.remove")}
                       </VxsButton>
@@ -151,7 +160,10 @@ function FolderPermissions(props: { client: VectorClient; folder: string }) {
         </div>
       </SettingsSection>
 
-      <SettingsSection title="vxs.settings.permissions.tools">
+      <SettingsSection
+        title="vxs.settings.permissions.tools"
+        description={`${asks("manual", "manual.rules")} ${language.t("vxs.settings.permissions.full")}`.trim()}
+      >
         <Switch>
           <Match when={agents.error}>
             <LoadFailed />

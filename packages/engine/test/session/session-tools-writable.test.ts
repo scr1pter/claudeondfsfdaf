@@ -531,6 +531,39 @@ describe("SessionTools writable context", () => {
   )
 
   it.instance(
+    "a call that is still at work when the turn is stopped asks nothing and does nothing after it",
+    () =>
+      Effect.gen(function* () {
+        const permission = yield* Permission.Service
+        const stop = new AbortController()
+        const reached = Promise.withResolvers<void>()
+        const release = Promise.withResolvers<void>()
+        const ran: string[] = []
+        const { tools } = yield* resolved((_, ctx) =>
+          Effect.promise(() => {
+            reached.resolve()
+            return release.promise
+          }).pipe(
+            Effect.andThen(ctx.ask({ permission: "bash", patterns: ["touch f"], always: [], metadata: {} })),
+            Effect.andThen(Effect.sync(() => ran.push("touch f"))),
+            Effect.as({ title: "", output: "", metadata: {} }),
+            Effect.orDie,
+          ),
+        )
+        const running = yield* Effect.tryPromise(async () =>
+          tools.probe.execute!({}, { toolCallId: "probe", messages: [], abortSignal: stop.signal }),
+        ).pipe(Effect.exit, Effect.forkChild)
+        yield* Effect.promise(() => reached.promise)
+        stop.abort()
+        release.resolve()
+        expect(Exit.isFailure(yield* Fiber.join(running).pipe(Effect.timeout("5 seconds")))).toBe(true)
+        expect(yield* permission.list()).toEqual([])
+        expect(ran).toEqual([])
+      }),
+    options,
+  )
+
+  it.instance(
     "a family that cannot be read names no other conversation, even to the owner's own",
     () =>
       Effect.gen(function* () {

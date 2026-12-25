@@ -54,7 +54,7 @@ html[data-shell="signature"] [data-vxs="toast"] {
   align-items: center;
   gap: 12px;
   box-sizing: border-box;
-  width: 360px;
+  width: 400px;
   max-width: 100%;
   padding: 10px 12px;
   border-radius: 10px;
@@ -110,6 +110,26 @@ html[data-shell="signature"] [data-vxs="toast"] [data-part="icon"] {
   color: var(--vxs-icon);
 }
 
+html[data-shell="signature"] [data-vxs="toast"][data-done] [data-part="icon"] {
+  color: var(--vxs-ready);
+}
+
+/* A card with more than a title (the notices of the Onboarding board): the mark and the × stand beside the title. In
+   :where(), so the notices with a look of their own (Codium, "Workflow started") keep it. */
+html[data-shell="signature"] [data-vxs="toast"]:where([data-described]) {
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 6px 10px 12px;
+}
+
+html[data-shell="signature"] [data-vxs="toast"]:where([data-described]) [data-part="title"] {
+  font: 500 12px/16px var(--vxs-font-ui);
+}
+
+html[data-shell="signature"] [data-vxs="toast"]:where([data-described]) [data-part="icon"] {
+  margin-top: 1px;
+}
+
 /* Two buttons, or a button with more than a title, stand under the words. */
 html[data-shell="signature"] [data-vxs="toast"][data-stacked] {
   flex-wrap: wrap;
@@ -125,6 +145,11 @@ html[data-shell="signature"] [data-vxs="toast"][data-stacked] [data-part="action
   order: 1;
   flex: 1 0 100%;
   flex-wrap: wrap;
+}
+
+/* Under the words, not under the check: its 14 px and the gap of 8. */
+html[data-shell="signature"] [data-vxs="toast"][data-done][data-described] [data-part="actions"] {
+  padding-left: 22px;
 }
 
 html[data-shell="signature"] [data-vxs="toast"] [data-part="actions"] {
@@ -162,6 +187,15 @@ html[data-shell="signature"] [data-vxs="toast-close"] {
   background: transparent;
   color: var(--vxs-icon);
   cursor: default;
+}
+
+html[data-shell="signature"] [data-vxs="toast"]:where([data-described]) [data-vxs="toast-close"] {
+  margin-top: -4px;
+}
+
+html[data-shell="signature"] [data-vxs="toast"]:where([data-described]) [data-vxs="toast-close"] [data-part="glyph"] {
+  width: 12px;
+  height: 12px;
 }
 
 html[data-shell="signature"] [data-vxs="toast-close"]:hover {

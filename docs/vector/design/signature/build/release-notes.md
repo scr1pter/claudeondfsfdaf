@@ -40,8 +40,10 @@ A working list, kept by the lead while units are joined. The wording is the owne
 - A pull request made from an agent's work is one commit with exactly the reviewed files; the repository's commit hooks do not run for it. (both)
 - Merging an agent's work asks again when the target branch moved, and refuses folders that have become links. Merged work cannot be discarded. (both)
 - While one action on an agent's work runs, every other one waits. (both)
+- Where another branch is checked out than the one an agent started from, the first Merge names both branches and waits for a second press. The same goes for approved parts and coordinated runs. (both)
 - An agent whose work was merged while its folder was kept can be removed later.
 - A turn that changed one file can be reviewed and rewound from its row.
+- Opening a repository no longer makes Vector pause while Git answers, and Stop works at once even when Git is slow. (both)
 - Vector also asks before a command that names a key, certificate or password file, not only .env. (both)
 - Buttons that delete or stop need a second, real press. (both)
 - Automations follow this computer's time zone. A one-time run that was paused past its time needs "Run now". (both)
@@ -101,13 +103,15 @@ A working list, kept by the lead while units are joined. The wording is the owne
 - Stop is no longer reported as an error. (both)
 - The number on Changes counts what is left after an undo or a restore. (both)
 - A terminal command that was typed but not sent stays a terminal command, also after a restart. (both)
+- Words that a button puts into a message box go to the agent, also when the box waited for a terminal command. (both)
+- A repository whose Git settings point to something that never answers no longer stops all of Vector; Vector says why it reads no changes there. (both)
 - Erased memory leaves the disk too. (both)
 - An open edit of a plan and unfinished comments on it survive a reload.
 - Files a helper made leave the Artifacts list with the undo of the message that started it.
 - What is forgotten or erased is left out of earlier sessions, of their summaries and of later requests. (both)
 - The Memory page keeps what you are typing when a list changes, the engine cannot be reached or the page closes. A save of the memory file that was cut short is finished at the next start. (both)
 - After "Stop trusting", an open conversation no longer sends the instruction files a repository's settings name, nor memory the repository ships. (both)
-- An invitation's link lists the repository it was made for. A conversation written by `vector export` can be imported again, also from a file of an earlier version. (both)
+- A conversation written by `vector export` can be imported again, also from a file of an earlier version. (both)
 - Code in an answer stands at once; its colours follow. (both)
 - Opening a menu, hiding the sidebar and opening Settings are faster on a full screen.
 - Enter sends a message that ends in an address, a version or a path. (both)
@@ -123,6 +127,26 @@ A working list, kept by the lead while units are joined. The wording is the owne
 - The Panels menu and the header say the same number of changed files.
 - Remove in a Settings list takes away the one row it was pressed on, also with a double click.
 - With several hosts in the sidebar, a host's + starts, opens and clones on that host, and Mark all read on one host keeps the marks of the others.
+- The Live list also holds the runs of your cloud computer; each opens its conversation or the list of jobs.
+- A finished terminal of an agent says with which code it ended.
+- A key removed right after the start is gone from the model list at once. (both)
+- A site that asks for a certificate in Vector's browser gets none of yours, and a page that goes full screen fills its own view. (both)
+- After "Stop automatic sharing", the public copies made automatically no longer follow their conversations, and one that never went through is withdrawn. (both)
+- What you type into a dialog that opens together with another page stays in that dialog.
+- Dictation leaves the keyboard in the message box.
+- A chat begun under zero data retention offers only the models it may use. (both)
+- What works for such a chat, its planner, agents and helpers, is held as the chat is, also after a restart. (both)
+- Vector's browser opens an agent's page beside a page of yours, never over it, and no page the agent uses prints or changes your clipboard. (both)
+- The browser says in plain words why a page did not load, and that downloads, camera, microphone and location are off in it. (new design)
+- A conversation that began under zero data retention says in the launch window that separate agents and coordinated runs do not start from it. (both)
+- A letter typed right after a command was picked from the "/" list stands behind the command. (both)
+- When Vector Hands is refused midway, Vector knows which of its steps ran and repeats none. (both)
+- A question from your phone's session names the folder and the files it is about.
+- Opening a large repository no longer holds the app up while Git answers. (both)
+- Relaunch in the dialog of a window that stopped asks before it ends agents at work, and an automation that comes due while Vector quits runs at the next start. (both)
+- A plan open in two windows keeps what you wrote in each, and a run approved in one keeps its mode.
+- The caret stays where you put it when a menu of the message box opens or closes. (both)
+- Notices have the width and marks of the new design, and Live is not drawn while nothing is live.
 
 ## Limits to name
 

@@ -3,7 +3,7 @@
 import { describe, expect, test } from "bun:test"
 import type { Message, Part, ToolPart, ToolState } from "@vectordevai/sdk/v2"
 import type { BrowserAgentTab } from "@/features/browser-agent/types"
-import { addressParts, applyPage, browserPhase, pages, tabTitle } from "./browser-state"
+import { addressParts, applyPage, browserPhase, failure, failureCode, pages, tabTitle } from "./browser-state"
 import { devServers, elsewhereOf, packageManager, portOf, startedOn } from "./dev-servers"
 import { browserSteps, currentTurn, rowCall, shortAddress, stepTime, typingNow, type BrowserTurn } from "./steps"
 
@@ -85,6 +85,28 @@ describe("tabs and the address", () => {
   test("the title carries the host, and a page with no title is its host", () => {
     expect(tabTitle({ title: "Codium", url: "http://localhost:4321/codium" })).toBe("Codium · localhost:4321")
     expect(tabTitle({ title: "", url: "https://vectordev.ai/docs" })).toBe("vectordev.ai")
+  })
+
+  test("a page that did not load names its site once", () => {
+    const words = "https://www.google.com/search?q=some%20words"
+    expect(tabTitle({ title: "localhost:4321/codium", url: "http://localhost:4321/codium" })).toBe("localhost:4321")
+    expect(tabTitle({ title: "google.com/search?q=some words", url: words })).toBe("www.google.com")
+    expect(tabTitle({ title: "vectordev.ai", url: "https://vectordev.ai/" })).toBe("vectordev.ai")
+    expect(tabTitle({ title: "codium", url: "http://localhost:4321/codium" })).toBe("codium · localhost:4321")
+  })
+
+  test("why a page did not load is read from Chromium's code", () => {
+    const code = failureCode("Could not open https://a.test/: ERR_NAME_NOT_RESOLVED (-105) loading 'https://a.test/'")
+    expect(failure(code!)).toBe("vxs.browser.failed.name")
+    expect([-106, -118, -102, -130, -201, -2].map(failure)).toEqual([
+      "vxs.browser.failed.offline",
+      "vxs.browser.failed.slow",
+      "vxs.browser.failed.silent",
+      "vxs.browser.failed.proxy",
+      "vxs.browser.failed.unsafe",
+      "vxs.browser.failed.other",
+    ])
+    expect(failureCode("This browser already has 8 tabs open, the most it holds. Close one first.")).toBeUndefined()
   })
 
   test("a tab with no page is not a page", () => {

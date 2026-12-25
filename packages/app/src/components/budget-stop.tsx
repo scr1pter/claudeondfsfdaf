@@ -7,6 +7,7 @@ import { useLocal } from "@/context/local"
 import { useSDK } from "@/context/sdk"
 import { usePlatform } from "@/context/platform"
 import { formatServerError } from "@/utils/server-errors"
+import { stopSignal } from "@/utils/stop-signal"
 import { useSync } from "@/context/sync"
 import { useSettleMode } from "@/context/settle-mode"
 import { cachedSpendPolicy, promptRunBudget, spendLimitsApi } from "@/features/economics/spend-limits-api"
@@ -38,6 +39,8 @@ export function BudgetStop(props: {
     setState({ busy: true, error: "" })
     // Another conversation can be open by the time the engine has the mode.
     const sessionID = props.sessionID
+    // Stopped or undone while it waits, the run does not go on after all.
+    const ended = stopSignal(sessionID)
     const stop = props.stop
     const client = sdk().client
     const configured = sync().data.config.budget?.run
@@ -50,18 +53,20 @@ export function BudgetStop(props: {
       policy: await cachedSpendPolicy(),
       capUsd,
     })
-    const sent = await askModel(local.zdr, () =>
-      client.session.promptAsync({
-        sessionID,
-        agent: stop.agent,
-        model: { providerID: stop.providerID, modelID: stop.modelID },
-        parts: [{ type: "text", text: BUDGET_STOP_CONTINUE_PROMPT }],
-        ...(budget ? { budget } : {}),
-      }),
+    const sent = await askModel(local.zdr, async () =>
+      ended.aborted
+        ? undefined
+        : client.session.promptAsync({
+            sessionID,
+            agent: stop.agent,
+            model: { providerID: stop.providerID, modelID: stop.modelID },
+            parts: [{ type: "text", text: BUDGET_STOP_CONTINUE_PROMPT }],
+            ...(budget ? { budget } : {}),
+          }),
     )
       .then((result) => {
-        if (result.error) throw result.error
-        return true
+        if (result?.error) throw result.error
+        return !!result
       })
       .catch((error: unknown) => {
         setState("error", formatServerError(error))

@@ -10,6 +10,8 @@ import { Computer } from "@vectordevai/schema/computer"
 export class ComputerError extends Schema.TaggedErrorClass<ComputerError>()("ComputerError", {
   code: Computer.ComputerErrorCode,
   message: Schema.String,
+  /** How many steps of an act had run before it ended here, as the desktop says. */
+  done: Schema.optional(Schema.Int),
 }) {}
 
 export type Response<C extends Computer.BridgeCommandName> = (typeof Computer.BridgeCommands)[C]["response"]["Type"]
@@ -109,6 +111,7 @@ export const layer = Layer.effect(
         return yield* new ComputerError({
           code: failure.value.code,
           message: Computer.clean(failure.value.error.replaceAll(bridge.token, "[redacted]"), 2000),
+          done: failure.value.done,
         })
       if (typeof value === "object" && value !== null && "ok" in value && value.ok === false)
         return yield* new ComputerError({ code: "failed", message: "The computer bridge refused the request." })

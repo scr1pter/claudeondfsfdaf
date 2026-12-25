@@ -274,6 +274,7 @@ type ParallelWorkspaceRecord = {
   provider: string
   model: string
   sourcePath: string
+  sourceBranch?: string
   isolatedPath: string
   isolation: "git-worktree" | "copy"
   gitBranch?: string

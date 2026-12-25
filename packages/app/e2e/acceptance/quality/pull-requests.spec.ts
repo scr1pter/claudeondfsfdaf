@@ -1,15 +1,18 @@
 import { writeFile } from "node:fs/promises"
 import path from "node:path"
-import type { Page } from "@playwright/test"
+import type { Locator, Page } from "@playwright/test"
+import { signature } from "../../utils/app"
 import { expect, lastUserText, newSession, openProject, test } from "../helpers"
 import { installDesktopBridge, type BridgeCall, type FakePullRequest } from "./desktop-bridge"
 import {
   CHANGED,
   git,
   openVectorscope,
+  reasons,
   reviewerHits,
   reviewerReply,
   reviewProject,
+  reviewSays,
   trustWhenAsked,
   type Finding,
 } from "./support"
@@ -118,10 +121,23 @@ async function openSignedIn(page: Page, input: Awaited<ReturnType<typeof prProje
   await newSession(page)
   await bridge.enable()
   const panel = await openVectorscope(page)
-  await expect(panel.getByText("acme/widgets · 2 open pull requests")).toBeVisible()
-  await expect(panel.getByText("@octo-tester")).toBeVisible()
+  await expect(panel.getByText(`${await repositoryName(page, input.project)} · 2 open pull requests`)).toBeVisible()
+  // The new design's page names the account in more places than its header.
+  const account = (await signature(page)) ? panel.locator('[data-vxs-part="vs-account"]') : panel
+  await expect(account.getByText("@octo-tester")).toBeVisible()
   return { panel, bridge }
 }
+
+/** What Vectorscope calls the repository: today by its name on GitHub, the new design by its folder. */
+const repositoryName = async (page: Page, project: string) =>
+  (await signature(page)) ? path.basename(project) : "acme/widgets"
+
+/** The column with the open pull requests. */
+const pulls = (panel: Locator) =>
+  panel.locator("aside").or(panel.getByRole("region", { name: "Changes, pull requests and checks", exact: true }))
+
+/** Where a review is posted from. */
+const posting = (review: Locator) => review.locator("footer").or(review.locator('[data-vxs-part="vr-post"]'))
 
 const calls = (all: BridgeCall[], method: string) => all.filter((call) => call.method === method)
 
@@ -131,7 +147,9 @@ test("the web build has no GitHub side and says it is in the desktop app", async
   const panel = await openVectorscope(page)
   await expect(panel.getByRole("alert")).toHaveText("Pull requests are available in the Vector desktop app.")
   await expect(panel.getByRole("button", { name: "New pull request" })).toHaveCount(0)
-  await expect(panel.getByRole("searchbox", { name: "Filter pull requests" })).toHaveCount(0)
+  // The new design's column keeps its search field, as its board draws it signed out.
+  if (!(await signature(page)))
+    await expect(panel.getByRole("searchbox", { name: "Filter pull requests" })).toHaveCount(0)
   await panel.getByRole("button", { name: "Close Vectorscope" }).click()
   await expect(panel).toBeHidden()
 })
@@ -144,7 +162,7 @@ test("signed in: the list and its filter, a pull request's details, Review with 
   const { panel, bridge } = await openSignedIn(page, input)
 
   // The open pull requests, newest first, and the filter over title, number, author and branch.
-  const list = panel.locator("aside")
+  const list = pulls(panel)
   const mine = list.getByRole("button", { name: /Fix last\(\) for empty arrays/ })
   const theirs = list.getByRole("button", { name: /Add a number formatter/ })
   await expect(mine).toContainText("#12")
@@ -167,7 +185,9 @@ test("signed in: the list and its filter, a pull request's details, Review with 
   await expect(panel.getByText("wants to merge into")).toBeVisible()
   await expect(panel.getByText("Reads the last item through an index.")).toBeVisible()
   await expect(panel.getByText("Can you add a test for an empty array?")).toBeVisible()
-  await expect(panel.getByRole("link", { name: "Open #12 on GitHub" })).toHaveAttribute("href", input.mine.url)
+  await expect(
+    panel.getByRole("link", { name: "Open #12 on GitHub" }).or(panel.getByTitle("Opens #12 on GitHub")),
+  ).toHaveAttribute("href", input.mine.url)
 
   // Review with Vector reads the newest head and its diff, and reviews the checkout in place: it is that commit.
   await model.queue(
@@ -176,13 +196,19 @@ test("signed in: the list and its filter, a pull request's details, Review with 
   const review = panel.getByRole("region", { name: "AI review" })
   await review.getByRole("button", { name: "Review with Vector" }).click()
   await expect(review.getByText(`Reviewed ${input.head.slice(0, 7)} · `, { exact: false })).toBeVisible()
-  await expect(review.getByText("Reviewing your checkout")).toBeVisible()
+  await reviewSays(review, "Reviewing your checkout")
   const finding = review.getByRole("article").filter({ hasText: "Off by one in last()" })
   await expect(finding).toContainText("src/list.ts:3")
   await expect(finding.getByText("Suggested change")).toBeVisible()
   // A pull request's finding is not applied or handed to the agent until a double-check confirmed it.
   await expect(finding.getByRole("button", { name: "Apply fix" })).toHaveCount(0)
-  await expect(finding.getByRole("button", { name: "Ask the agent" })).toHaveCount(0)
+  // The new design shows that there is such a button, and on it why this finding cannot go.
+  const ask = finding.getByRole("button", { name: "Ask the agent" })
+  if (await signature(page)) {
+    await expect(ask).toBeDisabled()
+    await expect(ask).toHaveAttribute("title", "Only a double-checked finding goes to the agent in your checkout.")
+  }
+  if (!(await signature(page))) await expect(ask).toHaveCount(0)
   const hits = await reviewerHits(model)
   expect(hits).toHaveLength(1)
   expect(lastUserText(hits[0].body)).toContain("Fix last() for empty arrays")
@@ -197,7 +223,7 @@ test("signed in: the list and its filter, a pull request's details, Review with 
 
   // Nothing is posted until a button says so; Comment posts the finding on its line as the signed-in account.
   expect(calls(before, "review")).toEqual([])
-  const footer = review.locator("footer")
+  const footer = posting(review)
   await expect(footer.getByText("Posting as @octo-tester")).toBeVisible()
   await expect(footer.getByRole("button", { name: "Approve" })).toBeEnabled()
   await footer.getByRole("button", { name: "Comment" }).click()
@@ -224,7 +250,7 @@ test("Request changes on someone else's pull request leaves a dismissed finding 
   const input = await prProject("pr-request-changes")
   // The checkout stays on fix-last, so #7's files are rebuilt from its diff.
   const { panel, bridge } = await openSignedIn(page, input)
-  await panel.locator("aside").getByRole("button", { name: /Add a number formatter/ }).click()
+  await pulls(panel).getByRole("button", { name: /Add a number formatter/ }).click()
   await expect(panel.getByRole("heading", { name: "Add a number formatter", level: 2 })).toBeVisible()
   await model.queue(
     reviewerReply({
@@ -261,12 +287,12 @@ test("Request changes on someone else's pull request leaves a dismissed finding 
 
   const dropped = review.getByRole("article").filter({ hasText: "No check that value is finite" })
   await dropped.getByRole("button", { name: "Dismiss", exact: true }).click()
-  const menu = panel.getByRole("menu", { name: "Dismiss with a reason" })
+  const menu = reasons(page)
   await expect(menu.getByText("Dismiss with a reason. It is left out of what you post.")).toBeVisible()
   await menu.getByRole("menuitem", { name: "Won't fix in this pull request" }).click()
   await expect(dropped).toContainText("Won't fix in this pull request")
 
-  const footer = review.locator("footer")
+  const footer = posting(review)
   await footer.getByRole("button", { name: "Request changes" }).click()
   await expect(footer.getByText("Review posted")).toBeVisible()
   const posted = calls(await bridge.calls(), "review")
@@ -281,31 +307,53 @@ test("Request changes on someone else's pull request leaves a dismissed finding 
 test("merge asks to confirm with the chosen strategy, and New pull request creates one", async ({ page }) => {
   const input = await prProject("pr-merge")
   const { panel, bridge } = await openSignedIn(page, input)
-  await panel.locator("aside").getByRole("button", { name: /Fix last\(\) for empty arrays/ }).click()
+  await pulls(panel)
+    .getByRole("button", { name: /Fix last\(\) for empty arrays/ })
+    .click()
 
-  const strategy = panel.getByRole("radiogroup", { name: "Merge strategy" })
-  await expect(strategy.getByRole("radio", { name: "Squash" })).toHaveAttribute("aria-checked", "true")
-  await strategy.getByRole("radio", { name: "Rebase" }).click()
-  await expect(strategy.getByRole("radio", { name: "Rebase" })).toHaveAttribute("aria-checked", "true")
+  const design = await signature(page)
+  const strategy = design
+    ? panel.getByRole("group", { name: "Merge", exact: true })
+    : panel.getByRole("radiogroup", { name: "Merge strategy" })
+  const way = (name: string) => strategy.getByRole(design ? "button" : "radio", { name })
+  const chosen = design ? "aria-pressed" : "aria-checked"
+  await expect(way("Squash")).toHaveAttribute(chosen, "true")
+  await way("Rebase").click()
+  await expect(way("Rebase")).toHaveAttribute(chosen, "true")
   await panel.getByRole("button", { name: "Merge…" }).click()
   await panel.getByRole("button", { name: "Cancel", exact: true }).click()
   await expect(panel.getByRole("button", { name: "Merge…" })).toBeVisible()
   expect(calls(await bridge.calls(), "merge")).toEqual([])
   await panel.getByRole("button", { name: "Merge…" }).click()
+  // In its first 0.4 seconds the new design takes a press for the second half of the one before.
+  if (design) await page.waitForTimeout(450)
   await panel.getByRole("button", { name: "Confirm rebase merge" }).click()
-  await expect(panel.getByText("Select a pull request")).toBeVisible()
-  await expect(panel.getByText("acme/widgets · 1 open pull request")).toBeVisible()
-  await expect(panel.locator("aside").getByRole("button", { name: /Fix last\(\) for empty arrays/ })).toHaveCount(0)
+  // Today's panel goes back to the list; the new design stays on the page, which says how it was merged.
+  await expect(panel.getByText(design ? "Rebased onto main and merged" : "Select a pull request")).toBeVisible()
+  await expect(panel.getByText(`${await repositoryName(page, input.project)} · 1 open pull request`)).toBeVisible()
+  await expect(pulls(panel).getByRole("button", { name: /Fix last\(\) for empty arrays/ })).toHaveCount(0)
   expect(calls(await bridge.calls(), "merge").map((call) => call.args[0])).toEqual([
     { cwd: input.project, number: 12, strategy: "rebase", head: input.head },
   ])
 
   await panel.getByRole("button", { name: "New pull request" }).click()
-  const form = panel.locator("#pull-request-create-form")
+  const form = panel.locator("#pull-request-create-form, #vectorscope-create-form")
   await expect(form.getByRole("heading", { name: "New pull request" })).toBeVisible()
-  await expect(form.getByRole("button", { name: "Create on GitHub" })).toBeDisabled()
+  // Over a pull request's page the new design's button is lit, and asks for the title instead.
+  if (design) {
+    await form.getByRole("button", { name: "Create on GitHub" }).click()
+    await expect(form.getByLabel("Title")).toBeFocused()
+    expect(calls(await bridge.calls(), "create")).toEqual([])
+  }
+  if (!design) await expect(form.getByRole("button", { name: "Create on GitHub" })).toBeDisabled()
   await form.getByLabel("Title").fill("Add a changelog")
-  await form.getByLabel("Base branch (optional)").fill("main")
+  if (design) {
+    await form.getByRole("button", { name: /^Base branch: / }).click()
+    await page.getByRole("searchbox", { name: "Find or type a branch" }).fill("main")
+    await page.keyboard.press("Enter")
+    await expect(form.getByRole("button", { name: "Base branch: main", exact: true })).toBeVisible()
+  }
+  if (!design) await form.getByLabel("Base branch (optional)").fill("main")
   await form.getByLabel("Description").fill("Notes for 1.0.")
   await form.getByLabel("Create as draft").check()
   await form.getByRole("button", { name: "Create on GitHub" }).click()
@@ -314,7 +362,7 @@ test("merge asks to confirm with the chosen strategy, and New pull request creat
     "href",
     "https://github.com/acme/widgets/pull/13",
   )
-  await expect(panel.locator("aside").getByRole("button", { name: /Add a changelog/ })).toContainText("Draft")
+  await expect(pulls(panel).getByRole("button", { name: /Add a changelog/ })).toContainText("Draft")
   expect(calls(await bridge.calls(), "create").map((call) => call.args[0])).toEqual([
     { cwd: input.project, title: "Add a changelog", body: "Notes for 1.0.", base: "main", draft: true },
   ])

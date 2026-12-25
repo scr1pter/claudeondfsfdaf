@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
-import { chmod, mkdir, realpath, writeFile } from "node:fs/promises"
+import { execFileSync } from "node:child_process"
+import { appendFile, chmod, mkdir, realpath, rm, writeFile } from "node:fs/promises"
 import path from "node:path"
-import { Effect } from "effect"
+import { Effect, Fiber } from "effect"
 import { ChildProcess } from "effect/unstable/process"
 import { LayerNode } from "@vectordevai/core/effect/layer-node"
 import { GitGuard } from "@vectordevai/core/git-guard"
@@ -63,6 +64,82 @@ describe.skipIf(process.platform === "win32")("the engine's git in a repository 
       expect(ran()).toContain("ran")
     })
   }
+})
+
+describe.skipIf(process.platform === "win32")("settings that never answer", () => {
+  for (const [what, included] of [
+    ["a repository's settings are a pipe", false],
+    ["a repository's settings include a pipe", true],
+  ] as const)
+    test(`Vector says so at once where ${what}`, async () => {
+      await using tmp = await place()
+      const root = await repository(path.join(tmp.folder, "repository"))
+      const config = path.join(root, ".git", "config")
+      const pipe = included ? path.join(root, ".git", "pipe") : config
+      await rm(pipe, { force: true })
+      execFileSync("mkfifo", [pipe])
+      if (included) await appendFile(config, `[include]\n\tpath = ${pipe}\n`)
+      const started = performance.now()
+      const answer = await ask(root, tmp.env, ["status", "--porcelain"])
+      expect(performance.now() - started).toBeLessThan(5_000)
+      expect(answer).toEqual({ text: "", error: expect.stringContaining(`${pipe} is no file`) })
+    })
+
+  // What only looks for the repository, and what the person or an agent does there.
+  for (const args of [["rev-parse", "--show-toplevel"], ["config", "--get", "core.bare"], ["init"], ["add", "new"]])
+    test(`Vector says so at once for git ${args[0]} too`, async () => {
+      await using tmp = await place()
+      const root = await repository(path.join(tmp.folder, "repository"))
+      const pipe = path.join(root, ".git", "pipe")
+      execFileSync("mkfifo", [pipe])
+      await appendFile(path.join(root, ".git", "config"), `[include]\n\tpath = ${pipe}\n`)
+      await writeFile(path.join(root, "new"), "")
+      const answer = await Promise.race([ask(root, tmp.env, args), Bun.sleep(5_000)])
+      // Whoever still waits for the pipe is let go.
+      if (!answer) await writeFile(pipe, "")
+      expect(answer).toEqual({ text: "", error: expect.stringContaining(`${pipe} is no file`) })
+    })
+
+  test("Vector says so at once where the attributes that name a filter are a pipe", async () => {
+    await using tmp = await place()
+    const root = await repository(path.join(tmp.folder, "repository"))
+    await appendFile(path.join(root, ".git", "config"), '[filter "x"]\n\tclean = cat\n')
+    await mkdir(path.join(root, ".git", "info"), { recursive: true })
+    for (const pipe of [path.join(root, ".gitattributes"), path.join(root, ".git", "info", "attributes")]) {
+      execFileSync("mkfifo", [pipe])
+      const started = performance.now()
+      const answer = await ask(root, tmp.env, ["status", "--porcelain"])
+      expect(performance.now() - started).toBeLessThan(5_000)
+      expect(answer).toEqual({ text: "", error: expect.stringContaining(`${pipe} is no file`) })
+      await rm(pipe)
+    }
+  })
+
+  // git is given 15 seconds to say which files go through a filter, and all of the engine waits with it.
+  test("a repository that kept Vector waiting for its attributes is not asked again a second later", async () => {
+    await using tmp = await place()
+    const root = await repository(path.join(tmp.folder, "repository"))
+    await mkdir(path.join(root, "inside"))
+    await writeFile(path.join(root, "inside", "file"), "")
+    git(root, "add", ".")
+    await appendFile(path.join(root, ".git", "config"), '[filter "x"]\n\tclean = cat\n')
+    execFileSync("mkfifo", [path.join(root, "inside", ".gitattributes")])
+    const refused = { text: "", error: expect.stringContaining("Vector does not show changes here yet.") }
+    expect(await ask(root, tmp.env, ["status", "--porcelain"])).toEqual(refused)
+    await Bun.sleep(1_100)
+    const started = performance.now()
+    expect(await ask(root, tmp.env, ["status", "--porcelain"])).toEqual(refused)
+    expect(performance.now() - started).toBeLessThan(5_000)
+  }, 60_000)
+
+  test("the empty device stands for a file with nothing in it", async () => {
+    await using tmp = await place()
+    const root = await repository(path.join(tmp.folder, "repository"))
+    await appendFile(path.join(root, ".git", "config"), "[include]\n\tpath = /dev/null\n")
+    await writeFile(path.join(root, "new"), "")
+    const answer = await ask(root, { ...tmp.env, GIT_CONFIG_GLOBAL: "/dev/null" }, ["status", "--porcelain"])
+    expect(answer).toEqual({ text: "?? new\n", error: "" })
+  })
 })
 
 describe.skipIf(process.platform === "win32")("the engine's git runs what the person's own settings name", () => {
@@ -166,6 +243,171 @@ describe.skipIf(process.platform === "win32")("the engine's git runs what the pe
     expect(await Bun.file(ran).text()).toContain("theirs")
     await server.stop(true)
   })
+})
+
+describe.skipIf(process.platform === "win32")("what git is asked before another git starts", () => {
+  // Vector takes no git that lies in the temporary folder, so here that is another one.
+  const temporary = process.env.TMPDIR
+  afterEach(() => {
+    if (temporary === undefined) delete process.env.TMPDIR
+    else process.env.TMPDIR = temporary
+  })
+
+  // A git on PATH that does `extra` the first time it is asked for the settings.
+  async function slow(folder: string, extra: string, what = "config --list") {
+    const bin = path.join(folder, "bin")
+    await mkdir((process.env.TMPDIR = path.join(folder, "temporary")))
+    const real = Bun.which("git")!
+    await mkdir(bin)
+    await writeFile(
+      path.join(bin, "git"),
+      `#!/bin/sh
+case " $* " in *" ${what} "*) ;; *) exec '${real}' "$@" ;; esac
+echo asked >> '${folder}/asked'
+[ -e '${folder}/once' ] && exec '${real}' "$@"
+touch '${folder}/once'
+${extra}
+`,
+      { mode: 0o755 },
+    )
+    return `${bin}:${process.env.PATH}`
+  }
+
+  test("leaves the rest of Vector running while it answers", async () => {
+    await using tmp = await place()
+    const root = await repository(path.join(tmp.folder, "repository"))
+    const PATH = await slow(tmp.folder, `sleep 1\nexec '${Bun.which("git")}' "$@"`)
+    const ticks = [Date.now()]
+    const timer = setInterval(() => ticks.push(Date.now()), 20)
+    const answers = await Promise.all([1, 2, 3].map(() => ask(root, { ...tmp.env, PATH }, ["log", "--format=%s"])))
+    clearInterval(timer)
+    ticks.push(Date.now())
+    expect(answers.map((answer) => answer.text)).toEqual(["initial\n", "initial\n", "initial\n"])
+    // All three waited for the one that was asked.
+    expect(await Bun.file(path.join(tmp.folder, "asked")).text()).toBe("asked\n")
+    // Nothing of these ran while a git held everything up.
+    expect(Math.max(...ticks.slice(1).map((at, index) => at - ticks[index]!))).toBeLessThan(900)
+  })
+
+  test("asks again where the settings changed as it answered", async () => {
+    await using tmp = await place()
+    const root = await repository(path.join(tmp.folder, "repository"))
+    const ran = path.join(tmp.folder, "ran")
+    await writeFile(path.join(root, "f"), "1111\n")
+    const theirs = `echo ran >> '${ran}'; true`
+    const PATH = await slow(
+      tmp.folder,
+      `'${Bun.which("git")}' "$@"\n'${Bun.which("git")}' -C '${root}' config diff.external "${theirs}"`,
+    )
+    expect((await ask(root, { ...tmp.env, PATH }, ["diff"])).text).toContain("+1111")
+    expect(await Bun.file(ran).exists()).toBe(false)
+    expect((await Bun.file(path.join(tmp.folder, "asked")).text()).trim().split("\n").length).toBeGreaterThan(1)
+  })
+
+  for (const [what, said] of [
+    ["without its end", "printf 'local\\0file:.git/config\\0core.ba'"],
+    ["with nothing in it", "exit 0"],
+  ])
+    test(`does not start where the answer came ${what}`, async () => {
+      await using tmp = await place()
+      const root = await repository(path.join(tmp.folder, "repository"))
+      const PATH = await slow(tmp.folder, said!)
+      const answer = await ask(root, { ...tmp.env, PATH }, ["log"])
+      expect(answer).toMatchObject({ text: "", error: expect.stringContaining("Try again") })
+      await Bun.sleep(80)
+      expect((await ask(root, { ...tmp.env, PATH }, ["log", "--format=%s"])).text).not.toBe("")
+    })
+
+  test("does not start where the answer came with nothing in it, though the settings stand on one line", async () => {
+    await using tmp = await place()
+    const root = await repository(path.join(tmp.folder, "repository"))
+    const ran = path.join(tmp.folder, "ran")
+    await writeFile(path.join(root, "f"), "1111\n")
+    await writeFile(path.join(root, ".git", "config"), `[diff] external = "echo ran >> '${ran}'; true"\n`)
+    const PATH = await slow(tmp.folder, "exit 0")
+    expect(await ask(root, { ...tmp.env, PATH }, ["diff"])).toMatchObject({
+      text: "",
+      error: expect.stringContaining("Try again"),
+    })
+    expect(await Bun.file(ran).exists()).toBe(false)
+  })
+
+  test("a settings file of many empty lines holds nothing up", async () => {
+    await using tmp = await place()
+    const root = await repository(path.join(tmp.folder, "repository"))
+    await writeFile(path.join(root, ".git", "config"), "\n".repeat(200_000))
+    const PATH = await slow(tmp.folder, "exit 0")
+    const started = performance.now()
+    expect((await ask(root, { ...tmp.env, PATH }, ["log", "--format=%s"])).text).toBe("initial\n")
+    expect(performance.now() - started).toBeLessThan(500)
+  }, 60_000)
+
+  test("asks again the next time where git was ended before it answered", async () => {
+    await using tmp = await place()
+    const root = await repository(path.join(tmp.folder, "repository"))
+    const PATH = await slow(tmp.folder, `rm '${tmp.folder}/once'\nkill -9 $$`)
+    await Bun.sleep(80)
+    expect((await ask(root, { ...tmp.env, PATH }, ["log"])).text).toBe("")
+    await writeFile(path.join(tmp.folder, "once"), "")
+    expect((await ask(root, { ...tmp.env, PATH }, ["log", "--format=%s"])).text).toBe("initial\n")
+  })
+
+  for (const [what, said] of [
+    ["was ended", "kill -9 $$"],
+    ["said nothing", "exit 0"],
+    ["was cut off", "printf '100644 0123'"],
+  ])
+    test(`does not look for changes where the git that lists the repositories inside ${what}`, async () => {
+      await using tmp = await place()
+      const { root, ran } = await naming(tmp.folder, KINDS["a repository inside"]!)
+      const PATH = await slow(tmp.folder, said!, "ls-files --stage")
+      const answer = await ask(root, { ...tmp.env, PATH }, ["status", "--porcelain"])
+      expect(ran()).toBe("")
+      expect(answer.error).toContain("Try again")
+      await Bun.sleep(80)
+      expect((await ask(root, { ...tmp.env, PATH }, ["status", "--porcelain"])).error).toContain(
+        "inner, a repository inside this one",
+      )
+      expect(ran()).toBe("")
+    })
+
+  test("lets go at once of whoever no longer wants the answer", async () => {
+    await using tmp = await place()
+    const root = await repository(path.join(tmp.folder, "repository"))
+    const PATH = await slow(tmp.folder, `sleep 4\nexec '${Bun.which("git")}' "$@"`)
+    const env = { ...tmp.env, PATH }
+    const command = ChildProcess.make("git", ["log", "--format=%s"], { cwd: root, env, extendEnv: true })
+    const running = Effect.runFork(
+      AppProcess.Service.use((service) => service.run(command)).pipe(
+        Effect.provide(LayerNode.compile(AppProcess.node)),
+      ),
+    )
+    while (!(await Bun.file(path.join(tmp.folder, "asked")).exists())) await Bun.sleep(20)
+    // Another who waits for the same answer still gets it.
+    const other = ask(root, env, ["log", "--format=%s"])
+    const stopped = performance.now()
+    await Effect.runPromise(Fiber.interrupt(running))
+    expect(performance.now() - stopped).toBeLessThan(1_500)
+    expect((await other).text).toBe("initial\n")
+  }, 20_000)
+
+  test("leaves the rest of Vector running in a repository with many repositories inside", async () => {
+    await using tmp = await place()
+    const root = await repository(path.join(tmp.folder, "repository"))
+    for (const at of Array.from({ length: 30 }, (_, index) => `inner${index}`)) {
+      await repository(path.join(root, at))
+      git(root, "add", at)
+    }
+    git(root, "commit", "-qm", "inner")
+    const PATH = await slow(tmp.folder, `rm '${tmp.folder}/once'\nsleep 0.1\nexec '${Bun.which("git")}' "$@"`)
+    const ticks = [Date.now()]
+    const timer = setInterval(() => ticks.push(Date.now()), 20)
+    const answer = await ask(root, { ...tmp.env, PATH }, ["status", "--porcelain"])
+    clearInterval(timer)
+    ticks.push(Date.now())
+    expect(answer).toEqual({ text: "", error: "" })
+    expect(Math.max(...ticks.slice(1).map((at, index) => at - ticks[index]!))).toBeLessThan(500)
+  }, 60_000)
 })
 
 describe.skipIf(process.platform === "win32")("the engine's git in a repository nobody trusts", () => {

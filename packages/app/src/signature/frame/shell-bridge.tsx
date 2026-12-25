@@ -86,6 +86,8 @@ export type RunActions = {
   discard(id: string): Promise<void>
   /** As `workspaces.branch`: where the run's merge goes. */
   branch(id: string): Promise<string | undefined>
+  /** The branch the run's work started from; undefined when the desktop has none. Rejects when it cannot be read. */
+  startBranch(id: string): Promise<string | undefined>
 }
 
 /** The agent launcher's form. `error` and `busy` are the workspaces' own. */
@@ -143,6 +145,8 @@ export type LauncherForm = {
   /** Agents at work once this launch starts, and this computer's cores (0 when unknown). */
   total: Accessor<number>
   cores: Accessor<number>
+  /** Why nothing starts for the session on screen, whatever is chosen. */
+  off: Accessor<string | undefined>
   /** The form can be sent. */
   canLaunch: Accessor<boolean>
   launch(): Promise<void>
@@ -275,6 +279,7 @@ const empty: ShellBridge = {
     select: noop,
     stopping: () => false,
     branch: async () => undefined,
+    startBranch: async () => undefined,
     stop: idle,
     resume: idle,
     merge: idle,
@@ -313,6 +318,7 @@ const empty: ShellBridge = {
     links: field<string[]>([]),
     total: () => 0,
     cores: () => 0,
+    off: () => undefined,
     canLaunch: () => false,
     launch: idle,
   },

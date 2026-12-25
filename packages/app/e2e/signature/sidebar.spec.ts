@@ -158,6 +158,9 @@ function live() {
         always: [],
         metadata: {},
       }),
+    /** The one sample question that waits, in the second repository, is answered. */
+    answered: () =>
+      send("permission.replied", { sessionID: "ses_p8", requestID: "per_ses_p8", reply: "once" }, projects[1]!),
     /** The running session starts a helper, in its own project or in another. */
     helper: (id: string, title: string, project = projects[0]!) =>
       send(
@@ -306,6 +309,49 @@ test("Save in Edit repository closes it and says so", async ({ page }) => {
   await dialog.getByRole("button", { name: "Save" }).click()
   await expect(dialog).toHaveCount(0)
   await expect(page.locator('[data-vxs="toast"][data-variant="line"]')).toHaveText("Repository settings saved")
+})
+
+test("Escape and a press beside Edit repository leave it open while its words are not saved; Cancel drops them", async ({
+  page,
+}) => {
+  await openTree(page)
+  const repository = page.locator('[data-vxs-part="tree-project"]').first()
+  const edit = async () => {
+    await repository.hover()
+    await repository.locator("[aria-haspopup]").click()
+    await page.getByRole("menuitem", { name: "Edit repository…" }).click()
+  }
+  await edit()
+  const dialog = page.getByRole("dialog", { name: "Edit repository" })
+  const script = dialog.getByLabel("Workspace startup script")
+  await script.fill("bun install && bun run setup")
+  await page.keyboard.press("Escape")
+  await page.mouse.click(1200, 40)
+  await page.waitForTimeout(400)
+  await expect(script).toHaveValue("bun install && bun run setup")
+  await dialog.getByRole("button", { name: "Cancel" }).click()
+  await expect(dialog).toHaveCount(0)
+  // Nothing typed: a press beside it closes it as before.
+  await edit()
+  await expect(script).toHaveValue("bun install")
+  await page.mouse.click(1200, 40)
+  await expect(dialog).toHaveCount(0)
+})
+
+test("Edit repository keeps the lines of a startup script, and one line is as tall as the name", async ({ page }) => {
+  await openTree(page)
+  const repository = page.locator('[data-vxs-part="tree-project"]').first()
+  await repository.hover()
+  await repository.locator("[aria-haspopup]").click()
+  await page.getByRole("menuitem", { name: "Edit repository…" }).click()
+  const dialog = page.getByRole("dialog", { name: "Edit repository" })
+  const script = dialog.getByLabel("Workspace startup script")
+  const height = (field: typeof script) => field.evaluate((node: HTMLElement) => node.offsetHeight)
+  expect(await height(script)).toBe(await height(dialog.getByLabel("Name")))
+  await script.fill("bun install\nbun run setup")
+  const sent = page.waitForRequest((request) => request.method() === "PATCH" && request.url().includes("/project/"))
+  await dialog.getByRole("button", { name: "Save" }).click()
+  expect((await sent).postDataJSON()).toMatchObject({ commands: { start: "bun install\nbun run setup" } })
 })
 
 test("a row's menu stands beside the sidebar at one place, in Live and in the list", async ({ page }) => {
@@ -730,6 +776,43 @@ test("a new helper or a second line in Live moves no row under the pointer", asy
     ])
   // A row of 28 px, and 16 more for the second line.
   await expect.poll(async () => (await row.boundingBox())!.y - rest.y).toBe(44)
+})
+
+test("Live goes with its last item, not from under the pointer, and is back with the next one", async ({ page }) => {
+  const feed = live()
+  await openTree(page, "expanded", feed.change)
+  const strip = page.locator('[data-vxs-part="live"]')
+  await expect.poll(() => names(page, LIVE_ROWS)).toEqual([P8, ...RECHECK])
+  await strip.getByRole("button", { name: "Collapse Live" }).focus()
+  await strip.getByText("Live", { exact: true }).hover()
+  feed.status("ses_recheck", "idle")
+  feed.status("ses_p8", "idle")
+  feed.answered()
+  await expect(strip.locator('[data-slot="count"]')).toHaveText("0")
+  await expect(strip.locator('[data-vxs-key="ses_p8"]')).toBeVisible()
+  await page.mouse.move(900, 400)
+  await expect(strip).toHaveCount(0)
+  // The keyboard goes on to the list, which now has what Live drew.
+  await expect(page.locator('[data-vxs-part="sidebar-scroller"] button').first()).toBeFocused()
+  await expect(page.locator(LISTED_ROWS).and(page.getByRole("button", { name: /^Fix Codium P8 CI, / }))).toHaveCount(1)
+  feed.status("ses_recheck", "busy")
+  await expect(strip.locator('[data-slot="count"]')).toHaveText("1")
+  await expect.poll(() => names(page, LIVE_ROWS)).toEqual(RECHECK)
+})
+
+test("the rail's Live goes with the last item, also while its list is open", async ({ page }) => {
+  const feed = live()
+  await openTree(page, "rail", feed.change)
+  const button = page.locator('[data-vxs-rail-button][data-rail="live"]')
+  await button.focus()
+  await page.keyboard.press("Enter")
+  await expect(page.locator("[data-vxs-rail-live]")).toBeVisible()
+  feed.status("ses_recheck", "idle")
+  feed.status("ses_p8", "idle")
+  feed.answered()
+  await expect(button).toHaveCount(0)
+  await expect(page.locator("[data-vxs-rail-live]")).toHaveCount(0)
+  await expect(page.locator('[data-vxs-rail-button][data-rail="search"]')).toBeFocused()
 })
 
 /** Archives a session by keyboard, with its row's button or from its menu. */

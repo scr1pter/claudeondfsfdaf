@@ -15,10 +15,14 @@ export type ReviewStep = "merge" | "selection" | "pullRequest" | "discard" | "re
 export type ReviewNote = ({ key: VxsKey; tone: "warning" | "failed" } | { text: string; tone: "failed" }) & {
   /** The agent could not be read: the line offers to read it again. */
   unread?: boolean
+  /** The desktop's question about another branch. The next press of the same action answers it. */
+  asked?: Question
 }
+/** Whether the work may go into `branch`, the one checked out now, instead of the one it started from. */
+type Question = { step: ReviewStep; branch?: string; at: number }
 
 type Bridge = Pick<ShellBridge, "parallelRecords" | "workspaces">
-type Runs = Pick<ShellBridge, "swarmRuns"> & { runs: Pick<RunActions, "mergeSelection" | "branch"> }
+type Runs = Pick<ShellBridge, "swarmRuns"> & { runs: Pick<RunActions, "mergeSelection" | "branch" | "startBranch"> }
 
 const [pending, setPending] = createSignal<Record<string, ReviewStep | undefined>>({})
 const [notes, setNotes] = createSignal<Record<string, ReviewNote | undefined>>({})
@@ -140,6 +144,33 @@ export async function otherTarget(
  */
 export const expectedBranch = (into?: Target): Pick<Expected, "branch"> => (into?.branch ? { branch: into.branch } : {})
 
+/** A press this soon after a question is the other half of a double click, not an answer. */
+export const SECOND_PRESS_MS = 400
+
+/** The branch a run's work started from: "" when it cannot be read, undefined when the desktop does not know one. */
+export const runStart = (runs: Pick<RunActions, "startBranch">, id: string) => runs.startBranch(id).catch(() => "")
+
+/**
+ * What a merge tells the desktop to hold to. Work that started from another branch than the one checked out now, or from
+ * one while nobody can say which that is, is sent with its own: the desktop then refuses, naming both, and merges only
+ * once the person has answered that. Without a branch it asks by itself, but takes a question it asked before for
+ * answered, also where nobody sees that one any more.
+ */
+export const heldTo = (start: string | undefined, into: Target | undefined, answered: boolean) => {
+  if (start === undefined || answered || into?.branch === start) return expectedBranch(into)
+  return start ? { branch: start } : {}
+}
+
+/** Whether the desktop refused with that question (`requireBranch`), and about the branch that was named here. */
+export const asksBranch = (text: string, into: Target | undefined) =>
+  text.includes("This work was to go into ") && (!into?.branch || text.includes(` is on ${into.branch} now.`))
+
+/** The question on screen for this action, whichever branch it is about. */
+export const branchAsked = (id: string, step: ReviewStep) => {
+  const asked = reviewNote(id)?.asked
+  return asked?.step === step ? asked : undefined
+}
+
 type Worked = (record: ParallelWorkspaceRecord) => boolean
 
 /** One failed list empties the bridge's records until the next one: an outcome is looked for that long. */
@@ -151,29 +182,38 @@ async function listed<T>(find: () => T | undefined, until = Date.now() + LIST_MS
   return listed(find, until)
 }
 
+const refused = (text: string, step: ReviewStep, into?: Target): ReviewNote => ({
+  ...failure(text, "vxs.review.failed"),
+  ...(asksBranch(text, into) ? { asked: { step, branch: into?.branch, at: Date.now() } } : {}),
+})
+
 function perform(
   bridge: Bridge,
   id: string,
   step: ReviewStep,
   holds: (changes: Changes) => boolean,
-  act: () => Promise<void>,
+  act: (held: Pick<Expected, "branch">) => Promise<void>,
   worked: Worked,
   into?: Target,
 ) {
+  // Read before the line is cleared: a question nobody sees any more is not answered by this press.
+  const question = branchAsked(id, step)
+  if (question && Date.now() - question.at < SECOND_PRESS_MS) return Promise.resolve(false)
   return exclusively(id, step, async () => {
     const stopped = await check(bridge, id, step, holds)
     if (stopped) return stopped
     const other = await otherTarget(() => bridge.workspaces.branch(id), into)
     if (other) return warning(other)
+    const start = bridge.parallelRecords().find((item) => item.id === id)?.sourceBranch
     bridge.workspaces.clearError()
-    await act()
+    await act(heldTo(start, into, !!question && question.branch === into?.branch))
     // Taken over at once: it is shared with the other surfaces and with the list, so the agent's own record comes first.
     const error = bridge.workspaces.error()
     bridge.workspaces.clearError()
     const record = await listed(() => bridge.parallelRecords().find((item) => item.id === id))
     if (record && isClosed(record)) setSettled((all) => ({ ...all, [id]: record }))
     if (record && worked(record)) return
-    return failure(error || record?.error || "", "vxs.review.failed")
+    return refused(error || record?.error || "", step, into)
   })
 }
 
@@ -184,7 +224,7 @@ export const mergeAll = (bridge: Bridge, id: string, shown: Changes, into?: Targ
     id,
     "merge",
     (current) => sameChanges(current, shown),
-    () => bridge.workspaces.merge(id, undefined, { diff: shown.diff, ...expectedBranch(into) }),
+    (held) => bridge.workspaces.merge(id, undefined, { diff: shown.diff, ...held }),
     (record) => record.mergeState === "merged",
     into,
   )
@@ -216,7 +256,7 @@ export const mergeApproved = (bridge: Bridge, id: string, selection: MergeSelect
     id,
     "selection",
     (changes) => selectionHolds(changes, keys),
-    () => bridge.workspaces.mergeSelection(id, selection, expectedBranch(into)),
+    (held) => bridge.workspaces.mergeSelection(id, selection, held),
     // A blocked one comes back as a record with its reason; one that threw leaves the record, and the parts, as is.
     (record) => isClosed(record) || (!record.error && selectionGone(record, keys)),
     into,
@@ -232,8 +272,10 @@ export const mergeRunApproved = (
   selection: MergeSelection,
   keys: string[],
   into?: Target,
-) =>
-  exclusively(id, "selection", async () => {
+) => {
+  const question = branchAsked(id, "selection")
+  if (question && Date.now() - question.at < SECOND_PRESS_MS) return Promise.resolve(false)
+  return exclusively(id, "selection", async () => {
     const run = bridge.swarmRuns().find((item) => item.id === id)
     if (!run) return warning("vxs.review.missing")
     if (run.status !== "needs review") return warning("vxs.review.runClosed")
@@ -241,13 +283,15 @@ export const mergeRunApproved = (
     const other = await otherTarget(() => bridge.runs.branch(id), into)
     if (other) return warning(other)
     bridge.workspaces.clearError()
-    await bridge.runs.mergeSelection(id, selection, expectedBranch(into))
+    const start = await runStart(bridge.runs, id)
+    await bridge.runs.mergeSelection(id, selection, heldTo(start, into, !!question && question.branch === into?.branch))
     const error = bridge.workspaces.error()
     bridge.workspaces.clearError()
     const after = await listed(() => bridge.swarmRuns().find((item) => item.id === id))
     if (after && (after.status === "merged" || (!after.error && selectionGone(after, keys)))) return
-    return failure(error || after?.error || "", "vxs.review.failed")
+    return refused(error || after?.error || "", "selection", into)
   })
+}
 
 /**
  * Takes an agent off the list: one that worked in the repository itself, whose changes stay where they are, or a closed

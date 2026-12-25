@@ -140,14 +140,15 @@ const select = (page: Page, name: string) => page.getByRole("button", { name })
 async function keyboardPick(page: Page, name: string, option: string | RegExp, shown = option) {
   await select(page, name).focus()
   await page.keyboard.press("Enter")
-  const rows = page.getByRole("menuitemradio")
+  // This row's own menu: the one of the row before can still be fading out.
+  const rows = page.getByRole("menu", { name }).getByRole("menuitemradio")
   // The menu moves the focus to a row itself once it is open; a key before that has nothing to move.
   const focused = () => rows.evaluateAll((all) => all.indexOf(document.activeElement as HTMLElement))
   await expect.poll(focused).toBeGreaterThanOrEqual(0)
   await page.keyboard.press("Home")
   await expect.poll(focused).toBe(0)
-  const wanted = page.getByRole("menuitemradio", { name: option, exact: true })
   // Of its own menu: the one before may still be fading out on the page.
+  const wanted = page.getByRole("menu", { name }).getByRole("menuitemradio", { name: option, exact: true })
   const place = await wanted.evaluate((row) =>
     [...row.closest('[role="menu"]')!.querySelectorAll('[role="menuitemradio"]')].indexOf(row),
   )
@@ -313,6 +314,33 @@ test("Appearance: every row changes the window and survive a reload", async ({ p
   await back()
   await expect(page.locator('[data-component="prompt-input"]')).toBeVisible()
   await expect(strip).toHaveCount(0)
+})
+
+test("Escape leaves Settings also while the menu of a pick is still fading out", async ({ page }) => {
+  await open(page, "appearance")
+  await page.addStyleTag({ content: '[role="menu"][data-closed] { animation-duration: 20s !important }' })
+  await select(page, "When the sidebar is hidden").press("Enter")
+  await page.getByRole("menuitemradio", { name: "Show a slim rail", exact: true }).press("Enter")
+  await expect(page.locator('[role="menu"][data-closed]')).toHaveCount(1)
+  await expect(page.locator('[role="menu"] :focus')).toHaveCount(0)
+  await page.keyboard.press("Escape")
+  await expect(page.locator('[data-vxs-settings="root"]')).toHaveCount(0)
+})
+
+test("Space on a switch counts also when the menu before it goes while the key is down", async ({ page }) => {
+  await open(page, "general")
+  await page.addStyleTag({ content: '[role="menu"][data-closed] { animation-duration: 1s !important }' })
+  await select(page, "Follow-up behavior").press("Enter")
+  await page.getByRole("menuitemradio", { name: "Queue", exact: true }).press("Enter")
+  const crash = toggle(page, "Share crash diagnostics")
+  await crash.focus()
+  await page.keyboard.down("Space")
+  await expect(page.locator('[role="menu"][data-closed]')).toHaveCount(1)
+  await expect(page.locator('[role="menu"]')).toHaveCount(0)
+  await page.waitForTimeout(100)
+  await expect(crash).toBeFocused()
+  await page.keyboard.up("Space")
+  await expect(crash).toBeChecked()
 })
 
 test("Browser: each choice is a permission rule that survives a reload", async ({ page }) => {

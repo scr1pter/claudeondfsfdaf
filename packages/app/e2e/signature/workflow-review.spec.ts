@@ -185,6 +185,47 @@ test("Merge approved stops at another checkout too, and names it before it can b
   await expect.poll(async () => (await calls(page)).length).toBe(1)
 })
 
+// The desktop's own sentence; parallel-workspaces.review.test.ts there puts the review against the real refusal.
+const OTHER_BRANCH =
+  "This work was to go into feature, but your repository is on main now. Nothing was merged. Switch back to feature, or merge again to put it into main."
+
+for (const [all, name, first, second] of [
+  [true, "merge", "Merge all", "Confirm merge"],
+  [false, "mergeSelection", "Merge approved", "Merge approved"],
+] as const)
+  test(`${first} asks before work that started from another branch goes into this one`, async ({ page }) => {
+    await open(page, { agent: { swarmRole: undefined, sourceBranch: "feature" } })
+    await page.route(/\/vcs\/branches(?:\?|$)/, (route) =>
+      route.fulfill({ json: { current: "main", branches: [] }, headers: { "access-control-allow-origin": "*" } }),
+    )
+    const sheet = await fromDrawer(page)
+    const sent = () => page.evaluate((name) => window.reviewDesk.expected[name] as { branch?: string }, name)
+    const count = async () => (await calls(page)).filter((call) => call.startsWith(`${name} `)).length
+    await page.evaluate(([name, words]) => void (window.reviewDesk.fail[name!] = words!), [name, OTHER_BRANCH])
+    if (all) await confirm(page, sheet, first, second)
+    if (!all) {
+      await sheet.locator(".vxs-rv-approve").first().click()
+      await button(sheet, first).click()
+    }
+    await expect(sheet.getByRole("alert")).toHaveText(OTHER_BRANCH)
+    expect((await sent()).branch).toBe("feature")
+    expect(await count()).toBe(1)
+    // A key that is still held is no answer.
+    const next = button(sheet, second)
+    await expect(next).not.toHaveAttribute("aria-disabled", "true")
+    await page.waitForTimeout(500)
+    await sheet.focus()
+    await page.keyboard.down("Enter")
+    await next.focus()
+    await page.keyboard.down("Enter")
+    await page.keyboard.up("Enter")
+    expect(await count()).toBe(1)
+    await expect(sheet.getByRole("alert")).toHaveText(OTHER_BRANCH)
+    await next.click()
+    await expect.poll(count).toBe(2)
+    expect((await sent()).branch).toBe("main")
+  })
+
 test("a run's selective review names the branch too, and stops at another one", async ({ page }) => {
   const checkout = { current: "main", branches: [] }
   const dialog = await openDialog(page, { run: RUN })

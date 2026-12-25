@@ -2,6 +2,7 @@ import { LayerNode } from "@vectordevai/core/effect/layer-node"
 import { AppProcess } from "@vectordevai/core/process"
 import { refusal, gitEnvironment } from "@vectordevai/core/git"
 import { GitGuard } from "@vectordevai/core/git-guard"
+import { GitPrograms } from "@vectordevai/core/git-programs"
 import { GitStage } from "@vectordevai/core/git-stage"
 import { GitSubmodule } from "@vectordevai/core/git-submodule"
 import { Global } from "@vectordevai/core/global"
@@ -185,7 +186,11 @@ const layer = Layer.effect(
           { maxOutputBytes: opts.maxOutputBytes },
         )
         const unused =
-          result.exitCode === 0 ? undefined : GitGuard.unused(args, opts.cwd, { ...process.env, ...opts.env })
+          result.exitCode === 0
+            ? undefined
+            : yield* Effect.promise((signal) =>
+                GitPrograms.aside(() => GitGuard.unused(args, opts.cwd, { ...process.env, ...opts.env }), signal),
+              )
         return {
           exitCode: result.exitCode,
           text: () => result.stdout.toString("utf8"),

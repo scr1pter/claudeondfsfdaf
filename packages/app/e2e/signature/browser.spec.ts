@@ -23,7 +23,9 @@ type FakeDesktop = {
   agent(command: FakeCommand): void
   activity(tabs: number): void
   crash(): void
+  tell(told: { failed?: { code: number; url: string }; refused?: "download" | "device" }): void
   elsewhere(url: string, busy: boolean): void
+  endPicks(): void
   inspect(event: Omit<PreviewReport.Event, "contextId">): void
   view(): { shown: boolean; x: number; y: number; width: number; height: number }
 }
@@ -341,6 +343,29 @@ test("a page that crashed is said to have", async ({ page }) => {
   await open(page, { browser: "idle" })
   await page.evaluate(() => (window as unknown as { __browser: FakeDesktop }).__browser.crash())
   await expect(page.getByText("This page stopped working", { exact: true })).toBeVisible()
+})
+
+test("a page that did not load and a stopped download are told in plain words, but not while Vector drives", async ({
+  page,
+}) => {
+  await open(page, { browser: "idle" })
+  const tell = (told: Parameters<FakeDesktop["tell"]>[0]) =>
+    page.evaluate((item) => (window as unknown as { __browser: FakeDesktop }).__browser.tell(item), told)
+  const failed = { failed: { code: -105, url: "https://shop.example/a" } }
+  await tell(failed)
+  const toast = page.locator('[data-vxs="toast"]')
+  await expect(toast).toContainText("There is no site at shop.example. Check the address.")
+  await toast.getByRole("button").click()
+  await tell({ refused: "download" })
+  await expect(toast).toContainText("Downloads are off in Vector’s browser.")
+
+  await open(page, { browser: "driving" })
+  await tell(failed)
+  await tell({ refused: "download" })
+  // The crash is told after them, so nothing of theirs is still to come.
+  await page.evaluate(() => (window as unknown as { __browser: FakeDesktop }).__browser.crash())
+  await expect(toast).toContainText("This page stopped working")
+  await expect(toast).toHaveCount(1)
 })
 
 test("an address keeps when Vector cannot be stopped, and the next try asks again", async ({ page }) => {
@@ -1151,12 +1176,17 @@ test("a link opens the browser when another pane is up, and keeps the pages that
   expect(await sent(page, "openUrl")).toEqual([])
 })
 
-test("a link opens in the default browser where the window has no side panel", async ({ page }) => {
+test("a link opens in the default browser where the window has no room for the browser beside the chat", async ({
+  page,
+}) => {
   const { link } = await withLink(page, { browser: "idle" })
   await page.setViewportSize({ width: 740, height: 900 })
+  // The browser lies over the chat there, and its links with it.
+  await browser(page).getByRole("button", { name: "Close browser", exact: true }).click()
   await expect(browser(page)).toHaveCount(0)
-  await link.evaluate((node: HTMLElement) => node.click())
+  await link.click()
   await expect.poll(() => elsewhere(page)).toEqual([LINK])
+  await expect(browser(page)).toHaveCount(0)
   expect(await sent(page, "openTab")).toEqual([])
 })
 
@@ -1856,6 +1886,17 @@ test("Esc stops picking and closes nothing; the button has the keyboard again", 
   await inspect(page, { type: "stopped", reason: "agent" })
   await expect(page.getByText("Vector is using the page. Take over first.")).toBeVisible()
   await expect(picking(page)).toHaveCount(0)
+})
+
+test("picking that the page ends while it starts is over, also when the desktop then answers that it began", async ({
+  page,
+}) => {
+  await open(page, { browser: "idle" })
+  await page.evaluate(() => (window as unknown as { __browser: FakeDesktop }).__browser.endPicks())
+  await pick(page).click()
+  await expect.poll(async () => (await sent(page, "inspect.pick")).length).toBe(1)
+  await expect(picking(page)).toHaveCount(0)
+  await expect(pick(page)).toHaveAttribute("aria-pressed", "false")
 })
 
 test("the page's errors are listed above the page, which makes room, and go into the message", async ({ page }) => {
