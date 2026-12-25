@@ -158,6 +158,89 @@ test("flag on: a comment on a line that shows only after unfolding stays in sigh
   await expect(page.locator('[data-column-number="170"]')).toBeAttached()
 })
 
+test("flag on: the keyboard alone comments on a line, and stands on that line afterwards", async ({ page }) => {
+  await open(page, true)
+  const on = (number: number) => page.getByRole("button", { name: `Comment on line ${number}`, exact: true })
+  // Down to line 142 from the fold bar above it: the diff has one stop for Tab.
+  await bar(page, 141).focus()
+  await expect
+    .poll(async () => {
+      await page.keyboard.press("Tab")
+      return page.evaluate(() => document.activeElement?.shadowRoot?.activeElement?.getAttribute("aria-label") ?? "")
+    })
+    .toMatch(/^Comment on line 14\d$/)
+  await page.keyboard.press("ArrowUp")
+  await page.keyboard.press("ArrowUp")
+  await expect(on(142)).toBeFocused()
+  await expect(on(142)).toHaveCSS("outline-style", "solid")
+  const field = page.getByPlaceholder("Add context for this change")
+  for (const key of ["Enter", "Space"]) {
+    await page.keyboard.press(key)
+    await expect(field).toBeFocused()
+    await expect(field).toHaveValue("")
+    await page.keyboard.press("Escape")
+    await expect(field).toHaveCount(0)
+    await expect(on(142)).toBeFocused()
+  }
+  await page.keyboard.press("ArrowDown")
+  await page.keyboard.press("Enter")
+  await expect(field).toBeFocused()
+  await page.keyboard.type("Say why.")
+  await page.keyboard.press("ControlOrMeta+Enter")
+  await expect(field).toHaveCount(0)
+  await expect(page.locator('[data-slot="line-comment-v2-text"]', { hasText: "Say why." })).toBeVisible()
+  await expect(on(143).first()).toBeFocused()
+  await expect(page.locator('[data-component="prompt-input"]')).toHaveText("")
+})
+
+test("flag on: the arrow keys walk on through the lines a fold bar opened, and stay in sight", async ({ page }) => {
+  await open(page, true)
+  await bar(page, 141).click()
+  await expect(bar(page, 141)).toHaveCount(0)
+  const on = (number: number) => page.getByRole("button", { name: `Comment on line ${number}`, exact: true })
+  await on(142).focus()
+  for (const number of Array.from({ length: 19 }, (_, index) => 141 - index)) {
+    await page.keyboard.press("ArrowUp")
+    await expect(on(number)).toBeFocused()
+  }
+  await expect(on(123)).toBeInViewport({ ratio: 1 })
+  // Nothing of it reaches the message box, and one line of the diff is the stop for Tab.
+  await expect(page.locator('[data-component="prompt-input"]')).toHaveText("")
+  await expect(page.locator('.vector-review-diff [data-column-number][tabindex="0"]')).toHaveCount(1)
+})
+
+test("flag on: in a split diff, left and right go to the other side, and the comment is on the side shown", async ({
+  page,
+}) => {
+  await open(page, true)
+  await page.setViewportSize({ width: 2400, height: 900 })
+  const handle = page.getByRole("separator", { name: "Resize the chat column" })
+  await handle.focus()
+  await page.keyboard.press("Home")
+  await page.getByRole("button", { name: "More actions" }).last().click()
+  await page.getByRole("menuitemcheckbox", { name: "Split view" }).click()
+  const side = (name: string, number: number) =>
+    page.locator(`.vector-review-diff [data-code][data-${name}] [data-column-number="${number}"]`)
+  await side("deletions", 143).focus()
+  await page.keyboard.press("ArrowLeft")
+  await expect(side("deletions", 143)).toBeFocused()
+  await page.keyboard.press("ArrowRight")
+  await expect(side("additions", 143)).toBeFocused()
+  await page.keyboard.press("ArrowLeft")
+  await page.keyboard.press("Enter")
+  const field = page.getByPlaceholder("Add context for this change")
+  await expect(field).toBeFocused()
+  await expect(page.locator('[slot="annotation-deletions-143"]').filter({ has: field })).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(side("deletions", 143)).toBeFocused()
+})
+
+test("flag off: today's reader keeps its line numbers as they are", async ({ page }) => {
+  await open(page, false)
+  await expect(page.locator(".vector-review-diff [data-column-number]").first()).toBeVisible()
+  await expect(page.locator(".vector-review-diff [data-column-number][role]")).toHaveCount(0)
+})
+
 test("flag on: the open file has a chip beside Changes", async ({ page }) => {
   await open(page, true)
   await expect(chip(page)).toBeVisible()
