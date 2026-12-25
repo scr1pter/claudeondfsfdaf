@@ -12,6 +12,7 @@ asWindows({
     `${project}\\src\\a.ts`,
     `${project}\\src\\locked\\a.ts`,
     "C:\\work\\other\\b.txt",
+    "C:\\work\\other\\keys\\a.txt",
     "C:\\Program Files\\Git\\bin\\bash.exe",
     "C:\\Users\\me\\a.txt",
     "C:\\Users\\me\\AppData\\Local\\x\\token",
@@ -123,6 +124,51 @@ test("a rule about a folder on another computer holds for what a line hands on, 
     "sh -c 'cat \"$1\"' x //srv/share/open/a.txt",
   ])
     expect(await read("bash", command, PRIVATE)).toEqual({ command, asked: false, unread: false })
+})
+
+test("a rule holds behind a link the line makes, in the home folder it sets, where cd looks and for what a loop does again", async () => {
+  const keys = "C:/work/other/keys/*"
+  for (const [command, held] of [
+    ["ln -s //srv/share way; cat way/private/a.txt", PRIVATE],
+    ["ln -s //srv/share way && cat WAY/private/a.txt", PRIVATE],
+    ["ln -s //srv/share /c/way/there; cat C:/way/there/private/a.txt", PRIVATE],
+    ["cd //srv/share && ln -s . way && cat way/private/a.txt", PRIVATE],
+    ["HOME=//srv/share; cat ~/private/a.txt", PRIVATE],
+    ["env HOME=//srv/share bash -c 'cd && cat private/a.txt'", PRIVATE],
+    ["exec 3<//srv/share; cat /dev/fd/3/private/a.txt", PRIVATE],
+    ["make -C //srv/share --eval 'all: ; cat private/a.txt'", PRIVATE],
+    ["CDPATH=//srv/share; cd private && cat a.txt", PRIVATE],
+    ["CDPATH=/c/work/other://srv/share; cd private && cat a.txt", PRIVATE],
+    ["cd //srv && for name in share private; do cd $name; cat a.txt; done", PRIVATE],
+    ["ln -s /c/work/other way; cat way/keys/a.txt", keys],
+    ["ln -s C:/work/other C:/way/there; cat /c/way/there/keys/a.txt", keys],
+    ["ln -s ../other way; cat Way/k*/a.txt", keys],
+    ["CDPATH=/c/work/other; cd keys && cat a.txt", keys],
+    ["CDPATH='C:\\work\\other;D:\\x'; cd keys && cat a.txt", keys],
+    ["CDPATH=/d/x:/c/work/other; cd keys && cat a.txt", keys],
+  ] as const) {
+    const line = await read("bash", command, held)
+    expect({ command, asked: line.asked }).toEqual({ command, asked: true })
+  }
+  for (const [command, held] of [
+    ["ln -s //srv/share way; cat way/open/a.txt", PRIVATE],
+    ["ln -s /c/work/other way; cat way/b.txt", keys],
+    ["CDPATH=/c/work; cd other && cat b.txt", keys],
+    ["for name in src; do cd $name; cat a.ts; cd ..; done", keys],
+  ] as const)
+    expect(await read("bash", command, held)).toEqual({ command, asked: false, unread: false })
+  // The folders of the environment, as Windows or as Git Bash writes them.
+  for (const [folders, held] of [
+    ["C:\\work\\other;D:\\x", keys],
+    ["D:\\x;C:/work/other", keys],
+    ["/d/x:/c/work/other", keys],
+    ["D:\\x;\\\\srv\\share\\private", PRIVATE],
+  ] as const) {
+    process.env.CDPATH = folders
+    const line = await read("bash", "cd keys && cat a.txt", held)
+    delete process.env.CDPATH
+    expect({ folders, asked: line.asked }).toEqual({ folders, asked: true })
+  }
 })
 
 test("no program is asked where a word lies that starts with two slashes of either kind", async () => {

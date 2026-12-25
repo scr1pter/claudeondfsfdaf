@@ -2189,7 +2189,7 @@ console.log(JSON.stringify(await Effect.runPromise(read.pipe(Effect.provide(Laye
         const outcome = (line: string) =>
           scan
             .read({
-              command: line.replaceAll("{outside}", outside),
+              command: line.replaceAll("{outside}", slashed(outside)),
               cwd: folder,
               shell: "/bin/bash",
               directory: folder,
