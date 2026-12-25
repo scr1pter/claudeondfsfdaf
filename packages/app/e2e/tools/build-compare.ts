@@ -147,8 +147,11 @@ function read() {
   // Without margins: Chrome gives an "auto" one as 0 or as its size from one reading to the next, and the place of the
   // box says the same.
   // The packer writes some values shorter: a gradient without its first and last place, 0 for 0%.
-  const plain = (value: string) =>
-    value.includes("gradient(") ? value.replace(/ (0|100)%(?=[,)])/g, "") : value.replace(/^0% 0%/, "0px 0px")
+  const plain = (written: string) => {
+    // The two apps have two addresses.
+    const value = written.replaceAll(location.origin, "")
+    return value.includes("gradient(") ? value.replace(/ (0|100)%(?=[,)])/g, "") : value.replace(/^0% 0%/, "0px 0px")
+  }
   // With reduced motion a thousandth of a second and a hundredth of that both mean that nothing moves.
   const still = (name: string, value: string) =>
     /^(animation|transition)-duration$/.test(name) && value.split(", ").every((time) => parseFloat(time) <= 0.001)
