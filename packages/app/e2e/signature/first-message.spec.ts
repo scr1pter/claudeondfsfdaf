@@ -6,6 +6,7 @@
 import { expect, test, type Page, type Route } from "@playwright/test"
 import { installScenario } from "../tools/signature-scenarios/base"
 import scenario from "../tools/signature-scenarios/new-session"
+import { planMessages } from "../tools/signature-scenarios/plan"
 import { sessionHref } from "../utils/multiagent"
 import { seedSignature } from "./flag"
 
@@ -81,6 +82,7 @@ async function open(
 ) {
   const setup = scenario({})
   const engine = { reloaded: false, told: false }
+  const news: { payload: { type: string; properties: unknown } }[] = []
   const read = { started: Promise.withResolvers<void>(), answer: Promise.withResolvers<void>() }
   const messages = Promise.withResolvers<void>()
   const made = Promise.withResolvers<void>()
@@ -98,7 +100,7 @@ async function open(
         }),
         eventRetry: 200,
         events: () => {
-          if (!engine.reloaded || engine.told) return []
+          if (!engine.reloaded || engine.told) return news.splice(0)
           engine.told = true
           return [{ payload: { type: "global.disposed", properties: {} } }]
         },
@@ -144,7 +146,9 @@ async function open(
     return route.fulfill({ status: 404, headers: cors, json: { name: "NotFoundError", data: { message: "Gone" } } })
   })
   const refused = Promise.withResolvers<void>()
+  const sent: string[] = []
   await page.route(/\/session\/[^/]+\/prompt_async(?:\?|$)/, async (route) => {
+    if (route.request().method() === "POST") sent.push(route.request().postDataJSON().messageID)
     if (!input.refuse) return route.fulfill({ status: 204, headers: cors, body: "" })
     await refused.promise
     await route.fulfill({ status: 500, headers: cors, body: "" })
@@ -154,7 +158,7 @@ async function open(
   await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
   await expect(page.locator("[data-vxs-new-session]")).toHaveCount(input.on ? 1 : 0)
   await expect(box(page)).toBeFocused()
-  return { read, messages, made, refused, answers, other: setup.paths.session }
+  return { read, messages, made, refused, answers, sent, news, other: setup.paths.session }
 }
 
 const box = (page: Page) => page.locator('[data-component="prompt-input"]')
@@ -633,6 +637,72 @@ test("a new session whose messages cannot be read yet keeps the first message on
   await expectSession(page)
   await expect(page.getByRole("textbox", { name: "Error Details" })).toHaveCount(0)
   await expect(box(page)).toBeEditable()
+})
+
+/** What the engine keeps of the first message, under the ID it came with, and of its answer, a plan. */
+const written = (messageID: string) =>
+  planMessages({ state: "ready" }).map((message) => {
+    const asked = message.info.role === "user"
+    const id = asked ? messageID : `${messageID}a`
+    const time = { created: Date.now(), ...(asked ? {} : { completed: Date.now() }) }
+    return {
+      info: { ...message.info, id, sessionID: "ses_new", time, ...(asked ? {} : { parentID: messageID }) },
+      parts: message.parts.map((part) => ({ ...part, id: `${part.id}_new`, sessionID: "ses_new", messageID: id })),
+    }
+  })
+const told = (messages: ReturnType<typeof written>) =>
+  messages.flatMap((message) => [
+    { payload: { type: "message.updated", properties: { sessionID: "ses_new", info: message.info } } },
+    ...message.parts.map((part) => ({
+      payload: { type: "message.part.updated", properties: { sessionID: "ses_new", part, time: Date.now() } },
+    })),
+  ])
+
+for (const later of ["can be read again", "still cannot be read"])
+  test(`a plan that comes to a new session whose messages could not be read is in its pane when they ${later}`, async ({
+    page,
+  }) => {
+    const { sent, news } = await open(page, { on: true, unread: true })
+    const unread = page.waitForResponse((response) => /\/session\/ses_new\/message\?/.test(response.url()))
+    await send(page)
+    await unread
+    await expectSession(page)
+    await expect.poll(() => sent.length).toBe(1)
+    const messages = written(sent[0]!)
+    if (later === "can be read again")
+      await page.route(/\/session\/ses_new\/message(?:\?|$)/, (route) =>
+        route.request().method() === "GET" ? route.fulfill(json(messages)) : route.fallback(),
+      )
+    news.push(...told(messages))
+    await page
+      .getByRole("region", { name: "Plan ready", exact: true })
+      .getByRole("button", { name: "Open plan", exact: true })
+      .click()
+    const pane = page.locator('#review-panel:not([inert]) [data-vxs-screen="plan"]')
+    await expect(pane.getByText("Find where findings are built", { exact: true })).toBeVisible()
+    await expect(pane.locator('[data-slot="steps"][aria-busy="true"]')).toHaveCount(0)
+  })
+
+test("the Plan pane of a new session whose messages cannot be read says so, and asks again", async ({ page }) => {
+  const { sent, news } = await open(page, { on: true, unread: true })
+  await send(page)
+  await expectSession(page)
+  await expect.poll(() => sent.length).toBe(1)
+  // A message that asked for no plan, and an answer in words.
+  const messages = written(sent[0]!).map((message) => ({
+    ...message,
+    parts: message.parts.flatMap((part) => (part.type === "text" ? [{ ...part, metadata: undefined }] : [])),
+  }))
+  news.push(...told(messages))
+  await page.locator('[data-vxs-tool="panels"]').click()
+  await page.locator("[data-vxs-panels-menu]").getByRole("menuitemradio", { name: "Plan" }).click()
+  const pane = page.locator('#review-panel:not([inert]) [data-vxs-screen="plan"]')
+  await expect(pane.getByRole("alert")).toHaveText("This plan could not be loaded.")
+  await page.route(/\/session\/ses_new\/message(?:\?|$)/, (route) =>
+    route.request().method() === "GET" ? route.fulfill(json(messages)) : route.fallback(),
+  )
+  await pane.getByRole("button", { name: "Try again", exact: true }).click()
+  await expect(pane.getByText("No plan yet", { exact: true })).toBeVisible()
 })
 
 test("words dictated while the first message goes out come to the session made of it", async ({ page }) => {
