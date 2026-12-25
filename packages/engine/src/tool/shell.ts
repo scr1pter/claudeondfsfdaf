@@ -2735,6 +2735,8 @@ const scanner = Effect.gen(function* () {
     line: string
     /** The line without the paths that `words` has with the folder they are surely read in. */
     loose: string
+    /** What the line says to a command, it may do in a folder that the line names. */
+    within: boolean
     /** `from`: the folder the word is surely read in. Without one it may be any of the places. */
     // `script`: text for the command itself, such as what sed and awk do, which names a file only where it is spelled out.
     // `beside`: a word that find reads where it found something, which counts only for what is there.
@@ -2923,8 +2925,9 @@ const scanner = Effect.gen(function* () {
         }
     }
     // A name can also start from a folder the line names elsewhere: `git -C ~ -C private`, `CDPATH=~ cd private`.
+    const said = input.within ? relative.map((text) => ({ text, through: false, moves: false })) : []
     for (const from of [...visited].slice(0, 16))
-      for (const word of whole)
+      for (const word of [...whole, ...said])
         if (
           !path.isAbsolute(word.text) &&
           !/^[./\\]+$/.test(word.text) &&
@@ -3739,6 +3742,13 @@ const scanner = Effect.gen(function* () {
     )
     scan.names = outside({
       line: root.text,
+      // `make -C a -f -` and `make -C a --eval ...`.
+      within: programsOf.some((programs) =>
+        programs.some(
+          (program) =>
+            /^g?make$/.test(program.name) && program.rest.some((word) => /^(?:-\w*C|--directory(?:=|$))/.test(word)),
+        ),
+      ),
       loose: settledWords.reduce(
         (text, word) =>
           word
