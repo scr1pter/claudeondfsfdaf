@@ -198,12 +198,15 @@ test("a normal start shows the board's launch screen from the first frame until 
 })
 
 for (const [name, prepare] of [
-  ["the switch is off", { signature: false }],
-  ["the saved values cannot be read", { signature: true, unreadable: true }],
+  ["the board's launch screen", { signature: true, unreadable: true }],
+  ["today's glass", { signature: false, unreadable: false }],
 ] as const) {
-  test(`today's glass from the first frame when ${name}`, async ({ page }) => {
+  // A look that was switched off stays off. Where the saved values cannot be read, the app's own look counts.
+  test(`${name} from the first frame when ${prepare.unreadable ? "the saved values cannot be read" : "the switch is off"}`, async ({
+    page,
+  }) => {
     const frames = await watchFrames(page)
-    if ("unreadable" in prepare)
+    if (prepare.unreadable)
       await page.addInitScript(() => {
         Storage.prototype.getItem = () => {
           throw new Error("unreadable")
@@ -214,7 +217,8 @@ for (const [name, prepare] of [
     await open(page, "", { signature: prepare.signature, waitUntil: "commit" })
     await expect(launching(page)).toHaveAttribute("data-state", "veiled")
     await expect.poll(async () => (await frames()).length).toBeGreaterThan(2)
-    expect((await frames()).filter((frame) => frame.board || (frame.read && !frame.glass))).toEqual([])
+    const [shown, other] = prepare.signature ? (["board", "glass"] as const) : (["glass", "board"] as const)
+    expect((await frames()).filter((frame) => frame[other] || (frame.read && !frame[shown]))).toEqual([])
   })
 }
 

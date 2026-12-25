@@ -1017,9 +1017,12 @@ function Routes() {
         <Route
           path="/cloud"
           component={() => (
-            <RouteStage>
-              <CloudHome />
-            </RouteStage>
+            // The new design has no deploy console: a window last left there, or an old link to it, opens the start.
+            <Show when={!inShell.dir()} fallback={<Navigate href="/" />}>
+              <RouteStage>
+                <CloudHome />
+              </RouteStage>
+            </Show>
           )}
         />
         <Route path="/canvas" component={() => <Navigate href="/" />} />
