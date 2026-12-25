@@ -46,6 +46,8 @@ const settings = (baseURL: string) => ({
       options: { textVerbosity: "low", extra: 2 },
     },
     spelled: { mode: "primary", options: { reasoning_effort: "low", verbosity: "high" } },
+    sampled: { mode: "primary", temperature: 0.3, top_p: 0.8, options: { temperature: 0.9, top_p: 0.6 } },
+    warmer: { mode: "primary", options: { temperature: 0.9, top_p: 0.6 } },
     signed: { mode: "primary", headers: { "x-agent": "1" }, options: { headers: { "x-agent": "2" } } },
   },
   provider: {
@@ -106,7 +108,12 @@ const settings = (baseURL: string) => ({
         own: {
           limit,
           reasoning: true,
-          variants: { high: { reasoningEffort: "medium" }, low: { disabled: true }, turbo: { extra: 1 } },
+          variants: {
+            high: { reasoningEffort: "medium" },
+            low: { disabled: true },
+            turbo: { extra: 1 },
+            cool: { temperature: 0.1 },
+          },
         },
         plain: { limit },
         warm: { limit, temperature: true },
@@ -366,6 +373,52 @@ const cases: Record<string, Case> = {
     agent: "tuned",
     sent: { max_tokens: 32_000, temperature: 0.3 },
     beta: listed,
+  },
+  ...Object.fromEntries(
+    ["sampled", "warmer"].flatMap((agent): [string, Case][] => {
+      const own = agent === "sampled" ? { temperature: 0.3, top_p: 0.8 } : {}
+      return [
+        [
+          `a temperature among the options of an agent (${agent})`,
+          { model: "compatible/warm", agent, sent: { max_tokens: 32_000, temperature: 0.9, top_p: 0.6 } },
+        ],
+        [
+          `the same on a model that takes no temperature (${agent})`,
+          { model: "compatible/plain", agent, sent: { max_tokens: 32_000, temperature: 0.9, top_p: 0.6 } },
+        ],
+        [
+          `the same below the chosen level (${agent})`,
+          {
+            model: "compatible/own",
+            agent,
+            variant: "cool",
+            sent: { max_tokens: 32_000, temperature: 0.1, top_p: 0.6 },
+          },
+        ],
+        [
+          `the same on an Anthropic model (${agent})`,
+          { model: "messages/warm", agent, sent: { max_tokens: 32_000, ...own } },
+        ],
+        [
+          `the same on an OpenAI model (${agent})`,
+          { model: "responses/warm", agent, sent: { max_output_tokens: 32_000, store: false, ...own } },
+        ],
+      ]
+    }),
+  ),
+  "a temperature among the options of an agent and of its model": {
+    model: "compatible/tuned",
+    agent: "sampled",
+    sent: {
+      max_tokens: 40_000,
+      temperature: 0.9,
+      top_p: 0.6,
+      top_k: 20,
+      seed: 3,
+      thinking: { type: "enabled", budget_tokens: 16_000 },
+      response_format: { type: "text" },
+      extra: { nested: 1 },
+    },
   },
   "options of an agent on an Anthropic model that thinks": {
     model: "messages/tuned",
