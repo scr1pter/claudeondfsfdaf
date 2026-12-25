@@ -4,7 +4,7 @@ Everything here passed with a pretend computer. Only a real one can show the res
 
 **Before you start**
 
-- Install the practice app, **Vector Beta**, and switch the new design on, as in [the owner's trial, steps 1 to 3](u60a.md#the-owners-trial-step-by-step). Quit your own Vector first: both use the same Stop shortcut.
+- Install the practice app, **Vector Beta**, as in [the owner's trial, steps 1 to 3](u60a.md#the-owners-trial-step-by-step). Quit your own Vector first: both use the same Stop shortcut.
 - Sign in, open a test repository, and choose a model that can see pictures.
 - Close everything private. What Vector Hands sees goes to the model you chose.
 - Use only things that may go wrong: a mail to yourself, a file named `test`.
@@ -40,7 +40,7 @@ Everything here passed with a pretend computer. Only a real one can show the res
     _You see:_ "Paused while your computer was locked". Nothing moved meanwhile, and it goes on only after Resume.
 13. **Two screens,** if you have them. Put Calculator on the second one and ask for a sum.
     _You see:_ it hits the right keys there. The bar stays on the main screen. Pull the cable while it works: it pauses.
-14. **The sidebar.** Put a bright picture on the desktop, then a dark one, and try light and dark in Vector. Click another app. Go to full screen and back. Open and close the Browser in Vector.
+14. **The sidebar.** Put a bright picture on the desktop, then a dark one. In System Settings, Appearance, try Light and Dark; Vector itself stays dark. Click another app. Go to full screen and back. Open and close the Browser in Vector.
     _You see:_ the desktop shines softly through the sidebar, and only there. Every word stays easy to read. It turns calmer behind another app, and solid while the Browser is open. Nothing flashes, and the three round window buttons stay in place.
 15. **Switch it off.** In System Settings, Accessibility, Display, turn on Reduce transparency. Then turn it off, and turn off "Translucent sidebar" in Vector's Settings, Appearance.
     _You see:_ the sidebar is solid both times, and see-through again when both are back.
@@ -71,7 +71,7 @@ Everything here passed with a pretend computer. Only a real one can show the res
     _You see:_ "Paused while your computer was locked". Nothing moved meanwhile. If the bar shows **Check mouse and keyboard**, do that check, then choose Resume.
 12. **Two screens,** if you have them, best with a different size of text on each. Put Calculator on the second one and ask for a sum.
     _You see:_ it hits the right keys there. The bar stays on the main screen.
-13. **The sidebar.** Put a bright picture on the desktop, then a dark one, and try light and dark in Vector. Drag the window to an edge so that it snaps, make it as large as the screen, and bring it back.
+13. **The sidebar.** Put a bright picture on the desktop, then a dark one. In Windows Settings, Personalization, Colors, try Light and Dark; Vector itself stays dark. Drag the window to an edge so that it snaps, make it as large as the screen, and bring it back.
     _You see:_ a soft tint of the desktop in the sidebar, and only there. Every word stays easy to read, also at its right edge. Nothing flashes and no corner turns black.
 14. **Switch it off.** In Windows Settings, Personalization, Colors, turn off Transparency effects. Turn it on again, then turn off "Translucent sidebar" in Vector's Settings, Appearance.
     _You see:_ the sidebar is solid both times, and tinted again when both are back.

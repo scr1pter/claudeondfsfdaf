@@ -323,7 +323,7 @@ export const brain = {
   "vxs.brain.file.entries": "{{count}} entries",
   "vxs.brain.file.entries.one": "1 entry",
   "vxs.brain.file.sent":
-    "Vector sends up to about 800 tokens of it with each request to the model provider you selected, and the rest only when it bears on the request. Never to a guest’s session or a model that may train on prompts.",
+    "Vector sends up to about 800 tokens of it with each request to the model provider you selected, and the rest only when it bears on the request. Never to a model that may train on prompts.",
   "vxs.brain.file.updated": "Updated {{date}}.",
   "vxs.brain.file.show": "Show everything",
   "vxs.brain.file.hide": "Hide it",
@@ -374,7 +374,7 @@ export const brain = {
     "This erases everything Vector learned about you, in every repository. Vector cannot restore it.",
   "vxs.brain.erase.all.text":
     "This erases everything Vector learned, in every repository and about you, and every Deep research run. Vector cannot restore it.",
-  "vxs.brain.erase.files": "Erasing never touches files you or your team wrote.",
+  "vxs.brain.erase.files": "Erasing never touches files that people wrote.",
 
   "vxs.brain.open": "Open",
   "vxs.brain.keep": "Keep",
@@ -492,6 +492,8 @@ export const brain = {
   "vxs.brain.research.forgot": "Forgot the research.",
   "vxs.brain.research.noReport": "No report saved for this run.",
   "vxs.brain.research.source.forget": "Forget source",
+  "vxs.brain.research.source.forget.label": "Forget {{source}}",
+  "vxs.brain.research.source.forget.question": "Forget this source’s page? Notes that quoted it will say so.",
   "vxs.brain.research.source.forgot": "Forgot {{source}}. Notes that quoted it say so.",
 
   "vxs.brain.search.downloading": "Downloading the search model",

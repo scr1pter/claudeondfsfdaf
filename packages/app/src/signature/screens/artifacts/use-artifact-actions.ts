@@ -98,8 +98,8 @@ export function useArtifactActions(input: {
             created: result.data.run.created_at,
             format,
           }),
-        ),
-      t("vxs.artifacts.report.exported"),
+        )
+        .then((file) => input.notify(t("vxs.artifacts.saved", { file }))),
     )
 
   const away = (item: Artifact.Info, then: SessionStep, cited?: Cited) =>

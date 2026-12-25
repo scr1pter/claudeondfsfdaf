@@ -679,7 +679,7 @@ function LinkGroup(props: {
                 ).then((done) => {
                   if (!done) return
                   restoreFocus(
-                    brain.settled(),
+                    brain.arrived(),
                     () =>
                       document.querySelector<HTMLElement>('#vxs-brain-view [data-part="link"] button') ??
                       document.querySelector<HTMLElement>("#vxs-brain-view-links"),

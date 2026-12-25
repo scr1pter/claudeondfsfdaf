@@ -46,6 +46,8 @@ export interface Settings {
   readonly trust: WorkspaceTrust.Snapshot
   /** The settings of the repository are in use, under the person's approval. */
   readonly trusted: boolean
+  /** Whether that approval was given or withdrawn since (Config.Interface.outdated). */
+  readonly outdated: () => Effect.Effect<boolean>
   /** Whether a saved key may be sent where these settings send it (Config.Interface.current). */
   readonly current: (input: {
     readonly providerID: string

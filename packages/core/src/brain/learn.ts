@@ -488,6 +488,10 @@ const FEEDBACK =
   /^(?:it|this|that|these|those|both|either|neither|yours|mine|the\s+(?:first|second|third|last|other|new|old|original|previous|earlier|current|latest)(?:\s+(?:one|ones|option|version|approach|draft|answer|suggestion|idea|plan))?|(?:option|choice|approach|plan|variant|alternative|version|draft|number)\s+(?:[a-z]|\d+|one|two|three)|go(?:ing)?\s+with|your\s+(?:(?:first|second|third|last|other|new|original|previous|earlier|latest)\s+)?(?:suggestion|idea|approach|version|answer|option|proposal|plan|draft|solution|fix|change|pick|choice)s?)\b(?!\s+when\b)/i
 const ONE_OFF =
   /\b(?:it|that|these|those|here|now|yet|today|tonight|tomorrow|again|anymore|any\s+more|as[\s-]is|this\s+(?:time|one|file|function|line|test|change|pr|branch|bug|method|class|component|part|section|task|issue|ticket|commit|week|sprint|release|version|draft|answer|plan|step)|that\s+one|for\s+now|while\s+(?:you|you're|you\s+are|we|we're|we\s+are|i'm|i\s+am)|as\s+part\s+of|(?:option|choice|approach|plan|variant|alternative)\s+(?:[a-z]|\d+|one|two|three)|the\s+(?:[\w.-]+\s+){1,2}?(?:folder|directory|dir|file|api|endpoint|route|module|controller|function|method|class|component|handler)\b(?!\s+(?:keys?|tokens?|secrets?|docs?|documentation|reference|version)\b))\b|^(?:don't|dont|do\s+not|never)\s+(?:worry|bother|know|mind|forget|think)\b/i
+// "Explain this. Don't change any files": every file left alone and nothing more said limits the task it stands in. As a
+// way of working it would hold back every later task. "Never", or a word on when or which files, says a rule.
+const HANDS_OFF =
+  /^(?:don't|dont|do\s+not)\s+(?:change|edit|modify|touch|write|make|alter|update)\s+(?:(?:any|the|my)\s+)?(?:files?|code|anything|changes|edits)$/i
 // What a first-person preference may open with that names no thing of the task: a conjunction ("I prefer that you…") or
 // "it when" ("I like it when you use tables").
 const OPENER =
@@ -594,6 +598,7 @@ function preference(masked: string) {
     return !FEEDBACK.test(said) && !step(said)
   }
   if (STOP.test(masked)) return !step(masked)
+  if (HANDS_OFF.test(masked)) return false
   const imperative = IMPERATIVE.exec(masked)
   return imperative !== null && imperative[1]!.trim().split(/\s+/).length >= 2 && !step(masked)
 }

@@ -228,7 +228,12 @@ html[data-shell="signature"]
   transform: rotate(180deg);
 }
 
-/* The filter: a small clear button, the board's violet border, and "No files match" a little lower. */
+/* The filter: a smaller magnifier, a small clear button, the board's violet border, and "No files match" a little lower. */
+html[data-shell="signature"] [data-slot="session-review-v2-filter"] [data-slot="text-input-v2-leading-icon"] svg {
+  stroke-width: 1.26;
+  transform: scale(0.833);
+}
+
 html[data-shell="signature"] [data-slot="session-review-v2-filter"] [data-component="text-input-v2"]:focus-within {
   outline-color: rgba(157, 132, 238, 0.7);
 }

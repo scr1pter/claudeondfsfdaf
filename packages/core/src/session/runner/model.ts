@@ -91,7 +91,9 @@ export class UnsafeEndpointError extends Schema.TaggedErrorClass<UnsafeEndpointE
   },
 ) {
   override get message() {
-    return `Provider endpoint must use HTTPS, or HTTP only on your own machine or network: ${this.url}`
+    // The rest of the address may hold a key.
+    const host = URL.canParse(this.url) ? new URL(this.url).host : ""
+    return `The endpoint of ${this.providerID} must use HTTPS, or HTTP only on your own machine or network${host ? `: ${host}` : "."}`
   }
 }
 

@@ -52,4 +52,10 @@ describe("the models an agent in its own workspace can run", () => {
       { id: "poe", name: "The poe", reason: "signIn", some: undefined },
     ])
   })
+
+  test("are found also where a provider names no options", () => {
+    const bare = [{ ...provider("anthropic", "api", { opus: model("@ai-sdk/anthropic") }), options: undefined }]
+    expect(agentProviders(bare).map((item) => item.id)).toEqual(["anthropic"])
+    expect(withheldProviders(bare)).toEqual([])
+  })
 })

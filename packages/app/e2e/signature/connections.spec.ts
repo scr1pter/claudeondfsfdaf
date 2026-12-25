@@ -233,6 +233,18 @@ test("opens from More, filters by place and by text, and Escape clears the text 
   await expect(page).toHaveURL(/\/session\/ses_warn/)
 })
 
+test("with the sidebar hidden the title starts beside Show sidebar, Back and Forward", async ({ page }) => {
+  await open(page)
+  await fromMore(page, /^Connected tools/)
+  await expect(screen(page)).toBeVisible()
+  await page.locator("[data-vxs-sidebar]").getByRole("button", { name: "Hide sidebar" }).click()
+  const buttons = page.locator('[data-vxs-part="hidden-chrome"]')
+  await expect(buttons).toBeVisible()
+  const over = (await buttons.boundingBox())!
+  const glyph = (await screen(page).locator('[data-vxs-connections="header"] [data-part="glyph"]').boundingBox())!
+  expect(glyph.x).toBeGreaterThanOrEqual(over.x + over.width)
+})
+
 test("Close goes back to the session however slowly the engine answers", async ({ page }) => {
   await open(page)
   const session = page.url()
@@ -1217,6 +1229,12 @@ for (const [what, waits] of WAITS)
     await page.waitForTimeout(500)
     expect(sent).toEqual([])
     expect(paths.filter((path) => /\/(question|permission|permissions)\//.test(path))).toEqual([])
+
+    // A reload loses neither the findings nor what they wait for.
+    await page.reload()
+    await expect(queued).toBeVisible()
+    await page.waitForTimeout(500)
+    expect(sent).toEqual([])
 
     app.setup.mock.questions = []
     app.setup.mock.permissions = []

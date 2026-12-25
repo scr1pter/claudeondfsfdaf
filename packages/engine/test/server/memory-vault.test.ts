@@ -9,23 +9,16 @@ import { resetDatabase } from "../fixture/db"
 import { disposeAllInstances, tmpdir } from "../fixture/fixture"
 
 // Brain Vault's memory over HTTP (WP A45): what the desktop app encrypts for a backup (GET /memory/backup) and how
-// it restores a file it opened with the vault's key (POST /memory/restore). Both are the owner's own: an invited
-// guest gets 403. A restore brings back as in use and pinned what the backup had in use and pinned.
+// it restores a file it opened with the vault's key (POST /memory/restore). Both are the owner's own: a
+// request with the mark of a guest gets 403. A restore brings back as in use and pinned what the backup had in use and pinned.
 
-const keys = [
-  "VECTOR_SERVER_USERNAME",
-  "VECTOR_SERVER_PASSWORD",
-  "VECTOR_SERVER_GUEST_USERNAME",
-  "VECTOR_SERVER_GUEST_PASSWORD",
-  "VECTOR_SERVER_GUEST_WORKSPACES",
-  "VECTOR_SERVER_GUEST_WORKSPACE_DIRECTORIES",
-  "VECTOR_DISABLE_DEFAULT_PLUGINS",
-] as const
+const keys = ["VECTOR_SERVER_USERNAME", "VECTOR_SERVER_PASSWORD", "VECTOR_DISABLE_DEFAULT_PLUGINS"] as const
 const previous = Object.fromEntries(keys.map((key) => [key, process.env[key]]))
 const previousWorkspaceID = Flag.VECTOR_WORKSPACE_ID
 const basic = (username: string, password: string) => ServerAuth.header({ username, password }) ?? ""
 const owner = { authorization: basic("vector", "owner-secret") }
-const guest = { authorization: basic("guest", "guest-secret") }
+// Owner credentials with the mark of a guest, which only ever narrows what they may do.
+const guest = { ...owner, [GUEST_REQUEST_HEADER]: "1" }
 
 let listener: Awaited<ReturnType<typeof Server.listen>>
 let shared: Awaited<ReturnType<typeof tmpdir>>
@@ -35,10 +28,6 @@ beforeAll(async () => {
   Object.assign(process.env, {
     VECTOR_SERVER_USERNAME: "vector",
     VECTOR_SERVER_PASSWORD: "owner-secret",
-    VECTOR_SERVER_GUEST_USERNAME: "guest",
-    VECTOR_SERVER_GUEST_PASSWORD: "guest-secret",
-    VECTOR_SERVER_GUEST_WORKSPACES: "wrk_allowed",
-    VECTOR_SERVER_GUEST_WORKSPACE_DIRECTORIES: JSON.stringify({ wrk_allowed: shared.path }),
     VECTOR_DISABLE_DEFAULT_PLUGINS: "1",
   })
   Flag.VECTOR_WORKSPACE_ID = "wrk_allowed"
@@ -86,31 +75,65 @@ const entry = (input: { id: string; text: string; status: string; pinned: boolea
 
 describe("Brain Vault memory routes", () => {
   test("restored skills and insight history wait for review and never restore approval or pins", async () => {
-    const skill = { ...entry({ id: "s_import", text: "Check changes", status: "active", pinned: true, kind: "skill" }),
-      scope: "repository", private: true, skill: { name: "learned-check-changes", description: "Check changes",
-        procedure: "Run the repository check.", checks: ["bun test"], commands: ["git diff"], version: 1 },
+    const skill = {
+      ...entry({ id: "s_import", text: "Check changes", status: "active", pinned: true, kind: "skill" }),
+      scope: "repository",
+      private: true,
+      skill: {
+        name: "learned-check-changes",
+        description: "Check changes",
+        procedure: "Run the repository check.",
+        checks: ["bun test"],
+        commands: ["git diff"],
+        version: 1,
+      },
     }
-    const file = { format: "vector-memory", version: 1, scope: "repository", exportedAt: Date.now(), entries: [], documents: [], skills: [skill] }
-    const restored = await call("POST", "/memory/restore", { section: "skills", text: JSON.stringify(file), repository: "" })
+    const file = {
+      format: "vector-memory",
+      version: 1,
+      scope: "repository",
+      exportedAt: Date.now(),
+      entries: [],
+      documents: [],
+      skills: [skill],
+    }
+    const restored = await call("POST", "/memory/restore", {
+      section: "skills",
+      text: JSON.stringify(file),
+      repository: "",
+    })
     expect(restored.status).toBe(200)
     expect(await restored.json()).toMatchObject({ restored: 1, active: 0, pinned: 0, waiting: 1 })
     const skills = await call("GET", "/memory/skills?filter=review")
-    const listing = await skills.json() as { entries?: Array<{ status: string; private?: boolean }> }
+    const listing = (await skills.json()) as { entries?: Array<{ status: string; private?: boolean }> }
     expect(JSON.stringify(listing)).toContain('"private":true')
-    const insights = { format: "vector-workflow-insights", version: 1, rows: [{ tier: "standard", model: "vector-plan/floor", effort: "default", split: "solo", runs: 10, passRate: 1, checkedShare: 1 }] }
-    const history = await call("POST", "/memory/restore", { section: "insights", text: JSON.stringify(insights), repository: "" })
+    const insights = {
+      format: "vector-workflow-insights",
+      version: 1,
+      rows: [
+        {
+          tier: "standard",
+          model: "vector-plan/floor",
+          effort: "default",
+          split: "solo",
+          runs: 10,
+          passRate: 1,
+          checkedShare: 1,
+        },
+      ],
+    }
+    const history = await call("POST", "/memory/restore", {
+      section: "insights",
+      text: JSON.stringify(insights),
+      repository: "",
+    })
     expect(history.status).toBe(200)
     expect(await history.json()).toMatchObject({ active: 0, pinned: 0, waiting: 1 })
   }, 30_000)
-  test("an invited guest gets 403 from the backup and the restore", async () => {
-    expect((await call("GET", "/memory/backup", undefined, guest)).status).toBe(403)
-    expect((await call("POST", "/memory/restore", { text: "{}", repository: "" }, guest)).status).toBe(403)
-  }, 30_000)
 
   test("owner credentials carrying the forwarded-guest marker get 403 from the backup and the restore", async () => {
-    const forwarded = { ...owner, [GUEST_REQUEST_HEADER]: "1" }
-    expect((await call("GET", "/memory/backup", undefined, forwarded)).status).toBe(403)
-    expect((await call("POST", "/memory/restore", { text: "{}", repository: "" }, forwarded)).status).toBe(403)
+    expect((await call("GET", "/memory/backup", undefined, guest)).status).toBe(403)
+    expect((await call("POST", "/memory/restore", { text: "{}", repository: "" }, guest)).status).toBe(403)
     expect((await call("GET", "/memory/backup")).status).toBe(200)
   }, 30_000)
 

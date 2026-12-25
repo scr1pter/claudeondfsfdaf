@@ -39,6 +39,18 @@ test("it takes the whole window, and only Restart restarts", async ({ page }) =>
   expect(await restarts(page)).toBe(1)
 })
 
+test("on Windows the strip that moves the window stays over it", async ({ page }) => {
+  await open(page, { query: "os=windows" })
+  await launched(page)
+  const strip = page.locator("[data-vector-native-window-chrome]")
+  await expect(strip).toHaveCount(1)
+  await stop(page)
+  await expect(notice(page)).toBeVisible()
+  await expect(strip).toHaveCount(1)
+  expect(await strip.boundingBox()).toEqual({ x: 0, y: 0, width: 1520, height: 40 })
+  expect(await notice(page).boundingBox()).toEqual({ x: 0, y: 40, width: 1520, height: 860 })
+})
+
 test("Restart is the first stop of the keyboard", async ({ page }) => {
   await open(page)
   await launched(page)

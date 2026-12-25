@@ -46,18 +46,23 @@ export function BackgroundTasksProvider(props: ParentProps<{ sessionID: Accessor
     const byMouse = document.activeElement?.matches("button:not(:focus-visible)")
     const target = prompt.capture({ dir: sdk().directory, id: rootID })
     const next = change(target.current())
+    // For the agent, also when the box waited for a terminal command.
+    target.setShell(false)
     target.set(
       next,
       next.reduce((end, part) => (part.type === "image" ? end : Math.max(end, part.end)), 0),
     )
-    if (props.sessionID() !== rootID) open(rootID)
-    requestAnimationFrame(() => {
+    const give = () => {
       const box = document.querySelector<HTMLElement>('[data-component="prompt-input"]')
       // A second Enter was meant for the button: here it would send the message. After a click of the mouse the first
       // Enter is for the message.
       if (!byMouse) return giveToBox(box)
       box?.focus({ preventScroll: true })
-    })
+    }
+    // Without a frame between, which on a busy computer the second Enter comes before.
+    if (props.sessionID() === rootID) return give()
+    open(rootID)
+    requestAnimationFrame(give)
   }
   const value = createBackgroundTasks({
     sessionID: props.sessionID,

@@ -14,6 +14,7 @@ import {
   parseQueue,
   pause,
   previewText,
+  putBack,
   release,
   remove,
   resume,
@@ -48,6 +49,26 @@ const image = (bytes: number) => ({
   filename: "a.png",
   mime: "image/png",
   dataUrl: "x".repeat(bytes),
+})
+
+describe("follow-up model: what a stopped run had not read", () => {
+  test("goes in front of what waited, and the queue holds until the person resumes it", () => {
+    const result = putBack({ ...queueOf("c"), resumed: "a1" }, [item("a"), item("b")], 1, 5)
+    expect(result).toMatchObject({ queue: { paused: { reason: "aborted", at: 5 } } })
+    if ("refused" in result) return
+    expect(result.queue.items.map((entry) => entry.id)).toEqual(["a", "b", "c"])
+    expect(nextToSend(result.queue, open)).toEqual({ hold: "paused" })
+    expect(nextToSend(resume(result.queue, "a2"), open)).toMatchObject({ send: { id: "a" } })
+  })
+
+  test("is refused as one, by the limits of every message that waits", () => {
+    const full = { items: Array.from({ length: SESSION_LIMIT - 1 }, (_, index) => item(`i${index}`)) }
+    expect(putBack(full, [item("a"), item("b")], SESSION_LIMIT - 1, 5)).toEqual({ refused: "session" })
+    expect(putBack(undefined, [item("a")], SERVER_LIMIT, 5)).toEqual({ refused: "server" })
+    expect(putBack(undefined, [item("a", { prompt: [image(ATTACHMENT_LIMIT + 1)] })], 0, 5)).toEqual({
+      refused: "attachments",
+    })
+  })
 })
 
 describe("follow-up model: limits", () => {

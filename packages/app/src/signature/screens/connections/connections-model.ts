@@ -747,7 +747,10 @@ function mcp(server: McpSource, input: Sources, t: Translate, taken: Set<string>
             { label: t("vxs.connections.fact.scope"), value: t("vxs.connections.scope.repository") },
             { label: t("vxs.connections.fact.managed"), value: t("vxs.connections.mcp.managed") },
           ]),
-      ...(server.error ? [{ label: t("vxs.connections.fact.error"), value: server.error }] : []),
+      // Under Vector Local the notes say why it is off.
+      ...(server.error && server.refused === undefined
+        ? [{ label: t("vxs.connections.fact.error"), value: server.error }]
+        : []),
     ],
     buttons: [],
     notes: [],

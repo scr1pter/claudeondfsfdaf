@@ -43,8 +43,8 @@ export function projectTrustAnswer(value: unknown): ProjectTrustAnswer | undefin
 /**
  * Whether opening a project asks the user to trust it. Only a project whose own Vector settings are being ignored
  * asks: never one without settings, one the engine trusts, or one the user answered "Not now" for. A project the user
- * trusted whose settings changed since then is no longer trusted by the engine, so it asks again as `changed`. An
- * invited guest is never asked, because only the server's owner may approve; see projectTrustHostDecides. A trusted
+ * trusted whose settings changed since then is no longer trusted by the engine, so it asks again as `changed`. Who is
+ * not the owner is never asked, because only the server's owner may approve; see projectTrustHostDecides. A trusted
  * project whose settings stay ignored is waiting for the work running in it to end before it loads them, and is not
  * asked either.
  */
@@ -72,8 +72,8 @@ export function projectTrustQuestion(
 }
 
 /**
- * Whether to tell an invited guest, instead of asking, that the host decides about a repository whose own settings
- * Vector ignores. The server refuses a guest's approval, so asking would only lead to an error. Nothing is left to
+ * Whether to tell who is not the owner, instead of asking, that the owner decides about a repository whose own settings
+ * Vector ignores. The server refuses their approval, so asking would only lead to an error. Nothing is left to
  * decide about a trusted repository, even while its settings wait to load.
  */
 export function projectTrustHostDecides(
@@ -89,7 +89,7 @@ export function projectTrustHostDecides(
 /**
  * Whether a status is for a Vector everywhere job's checkout, <data>/everywhere-worktree/<project>/<job>. The engine
  * refuses every approval there, the owner's own included (engine Config.jobCheckout), and its status gives no reason,
- * so the folder is what tells it apart from a guest's view of the host's repository.
+ * so the folder is what tells it apart from a repository only its owner may trust.
  */
 export function projectTrustJobCheckout(
   status: (Pick<ProjectTrustStatus, "ignored" | "approvable"> & { workspace?: string }) | undefined,

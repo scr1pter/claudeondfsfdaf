@@ -20,8 +20,6 @@ export type VxsRouteHeaderProps = ParentProps<{
   /** Native tooltip of Close, "Close  Esc". */
   closeTitle?: string
   onClose?: () => void
-  /** Windows: reserve the caption-button area on the right (`env(titlebar-area-width)`). */
-  windows?: boolean
 }>
 
 /**
@@ -29,7 +27,7 @@ export type VxsRouteHeaderProps = ParentProps<{
  * places. Without a provider the header is drawn as beside an expanded sidebar.
  */
 export const VxsRouteHeaderFrame = createContext<{
-  /** Beside a rail and over a hidden sidebar the header keeps clear of what the frame draws at the window's top left. */
+  /** Over a hidden sidebar the header keeps clear of what the frame draws at the shell's top left. */
   sidebar: () => "expanded" | "rail" | "hidden"
   /** The Live pill, first on the right. It opens under the header it is given. */
   live: (header: () => HTMLElement | undefined) => JSX.Element
@@ -50,7 +48,6 @@ export function VxsRouteHeader(props: VxsRouteHeaderProps) {
       data-vxs="route-header"
       data-sidebar={frame?.sidebar()}
       data-scrolled={props.scrolled ? "" : undefined}
-      data-windows={props.windows ? "" : undefined}
     >
       <Show when={props.glyph}>
         <span data-part="glyph" aria-hidden="true">

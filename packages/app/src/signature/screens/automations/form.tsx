@@ -341,7 +341,12 @@ export function AutomationForm(props: {
                 <span data-slot="value">{WEEKDAY_NAMES[form.weekday()]}</span>
                 <ChevronGlyph />
               </VxsMenuTrigger>
-              <VxsMenuContent data-vxs-auto="menu" width={180} label={props.ctx.t("vxs.automations.form.day")}>
+              <VxsMenuContent
+                data-vxs-auto="menu"
+                data-values=""
+                width={180}
+                label={props.ctx.t("vxs.automations.form.day")}
+              >
                 <VxsMenuRadioGroup value={String(form.weekday())} onChange={(day) => form.setWeekday(Number(day))}>
                   <For each={DAYS}>
                     {(day) => (
@@ -559,6 +564,7 @@ function RepositoryRow(props: {
           </VxsMenuTrigger>
           <VxsMenuContent
             data-vxs-auto="menu"
+            data-values=""
             width={320}
             label={props.ctx.t("vxs.automations.form.eachRun", { name: props.repository.name })}
           >

@@ -138,6 +138,9 @@ test("learned from a plan card: one thing is said in full, and Undo takes it bac
   expect(engine.asked("/memory/m4b6cz")).toEqual([
     { method: "PATCH", path: "/memory/m4b6cz", body: { action: "undo" } },
   ])
+  // The chip stays, and no longer says that it was learned.
+  await page.keyboard.press("Escape")
+  await expect(learnedChip(page)).toHaveText("Undone: “Keep the note inside the review card”")
 })
 
 test("learned about the person: says that it holds in every repository", async ({ page }) => {

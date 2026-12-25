@@ -144,6 +144,20 @@ test("Settings: pages by name, then by subject, then their sections, each with i
   expect(search("spend").some((row) => row[2] === "spend")).toBe(false)
 })
 
+test("Settings: what has the word in its name comes before what a keyword found", () => {
+  const section = "vxs.settings.general.verified" as const
+  const general: SettingsPageDefinition = {
+    ...settingsEntry("general"),
+    component: () => null,
+    search: [
+      { section, row: "vxs.settings.general.judge", keywords: ["model"] },
+      { section, row: "vxs.settings.general.routing", keywords: [] },
+    ],
+  }
+  const titles = findSettings(settingsRows([general]), [general], "model", t).map((row) => row.title)
+  expect(titles.slice(-2)).toEqual([t("vxs.settings.general.routing"), t("vxs.settings.general.judge")])
+})
+
 test("Settings: a row inside a section is found by its own name, and its way has the section", () => {
   const section = "vxs.settings.general.verified" as const
   const general: SettingsPageDefinition = {

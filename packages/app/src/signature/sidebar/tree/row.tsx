@@ -1,6 +1,7 @@
 // One session row (FRAME 3.8; More 256-281): the status glyph, the title, the meta (diff counts or age, the unread
 // dot), an optional second line, a child's connector, and the hover actions that take the meta's place. The Live strip
 // draws its items with it too (Chat 166-220): an item's own row shows its kind and time or, when it needs you, Review.
+import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import { createSignal, Match, onCleanup, Show, Switch } from "solid-js"
 import { showAsk } from "../../composer/ask-on-screen"
 import { useFrameContext } from "../../frame/frame-context"
@@ -88,6 +89,9 @@ export function SessionRow(props: { tree: Tree; row: TreeRow; strip?: boolean })
                   </Match>
                   <Match when={props.row.live?.kind === "hands"}>
                     <HandsGlyph />
+                  </Match>
+                  <Match when={props.row.live?.kind === "web"}>
+                    <VxsIcon name="globe" size={12} />
                   </Match>
                 </Switch>
                 <Show when={props.row.diff}>

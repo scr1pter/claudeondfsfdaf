@@ -63,19 +63,15 @@ export const prerender = true
             </li>
           </ul>
           <p>
-            The model picker, the terminal's model list and <code>vector models</code> show
-            “May train on your prompts” on those models. Before your first prompt to one, Vector asks you once,
-            and nothing is sent until you accept. That one acceptance covers every model with the label, including
-            ones Vector has not reviewed yet, until you withdraw it. A prompt to one of them falls back only to
-            another such model from the same provider, never to a different provider. An invited guest in a shared
-            workspace is not offered these models, since only the workspace owner can accept the notice. Once a guest
-            has worked in a session, nothing from that session goes to them, your own prompts in it included, because
-            the guest's messages are part of what each request sends. In the terminal,
-            <code>vector models --accept-training</code> accepts
-            and <code>vector models --decline-training</code> withdraws; in the desktop app, Withdraw is on the
-            Free models inside of Vector card in the Help panel. Vector itself never trains on your prompts.
-            Vector never picks one of these models for you ahead of a no-training model. Desktop 1.99.108 and
-            CLI 1.99.99 are offered no-training models only.
+            The model picker, the terminal's model list and <code>vector models</code> show “May train on your prompts”
+            on those models. Before your first prompt to one, Vector asks you once, and nothing is sent until you
+            accept. That one acceptance covers every model with the label, including ones Vector has not reviewed yet,
+            until you withdraw it. A prompt to one of them falls back only to another such model from the same provider,
+            never to a different provider. In the terminal, <code>vector models --accept-training</code> accepts and
+            <code>vector models --decline-training</code> withdraws; in the desktop app, Withdraw is on the Free models
+            inside of Vector card in the Help panel. Vector itself never trains on your prompts. Vector never picks one
+            of these models for you ahead of a no-training model. Desktop 1.99.108 and CLI 1.99.99 are offered
+            no-training models only.
           </p>
           <p>
             Free models provided by Vector have a per-minute and a daily limit for each account, and OpenRouter's own

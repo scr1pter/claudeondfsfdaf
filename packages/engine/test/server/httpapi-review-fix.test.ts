@@ -32,15 +32,11 @@ import { httpApiLayer } from "./httpapi-layer"
 const parentID = SessionID.make("ses_local_fix_http_parent")
 const auth = (user: string, password: string) => `Basic ${Buffer.from(`${user}:${password}`).toString("base64")}`
 const owner = { authorization: auth("vector", "owner-secret") }
-const guest = { authorization: auth("guest", "guest-secret") }
 const forwarded = { ...owner, [GUEST_REQUEST_HEADER]: "1" }
 const serverConfig = ConfigProvider.layer(
   ConfigProvider.fromUnknown({
     VECTOR_SERVER_USERNAME: "vector",
     VECTOR_SERVER_PASSWORD: "owner-secret",
-    VECTOR_SERVER_GUEST_USERNAME: "guest",
-    VECTOR_SERVER_GUEST_PASSWORD: "guest-secret",
-    VECTOR_SERVER_GUEST_SESSIONS: parentID,
     VECTOR_DISABLE_DEFAULT_PLUGINS: true,
   }),
 )
@@ -252,23 +248,22 @@ describe("owner local fix HTTP boundary (SF-10a)", () => {
     }),
   )
 
-  it.live("guests and forwarded guests are refused every fix route, even on a conversation the guest may use", () =>
+  it.live("requests with the mark of a guest are refused every fix route", () =>
     Effect.gen(function* () {
       const f = yield* fixture()
-      for (const headers of [guest, forwarded])
-        for (const [method, route, body] of routes(f))
-          expect((yield* f.raw(method, route, headers, body)).status).toBe(403)
+      for (const [method, route, body] of routes(f))
+        expect((yield* f.raw(method, route, forwarded, body)).status).toBe(403)
       expect(yield* worktrees(f.directory)).toBe(1)
       expect(yield* f.llm.calls).toBe(0)
     }),
   )
 
-  linuxLive("a guest cannot execute or spend the owner's offer", () =>
+  linuxLive("a request with the mark of a guest cannot execute or spend the owner's offer", () =>
     Effect.gen(function* () {
       const f = yield* fixture()
       const preview = yield* prepared(f)
       const offer = yield* offered(f, preview.fixID, { kind: "apply" })
-      for (const headers of [guest, forwarded]) expect((yield* execute(f, offer, headers)).status).toBe(403)
+      expect((yield* execute(f, offer, forwarded)).status).toBe(403)
       expect((yield* executed(f, offer)).kind).toBe("apply")
       expect(yield* f.llm.calls).toBe(0)
     }),
