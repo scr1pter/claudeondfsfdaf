@@ -424,6 +424,7 @@ describe("SubagentModel effort", () => {
       "high",
       "high",
     ])
+    expect(["claude-mythos-preview", "anthropic.claude-mythos-preview-v1:0"].map(level)).toEqual(["high", "high"])
     expect(["claude-opus-4-8", "claude-haiku-4-5"].map(level)).toEqual(["off", "off"])
   })
 
