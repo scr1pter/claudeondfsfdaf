@@ -1851,6 +1851,19 @@ describe("the settings both engines answer from", () => {
       near: { agent: { build: { permission: { "*": "ask", edit: { "src/*": "deny" } } } } },
       asked: [["edit", "docs/a", "ask"]],
     },
+    {
+      name: "a refusal and a question for one agent, beside an older mode of that name",
+      own: { mode: { build: { permission: { webfetch: "ask" } } } },
+      outer: {
+        agent: { build: { permission: { bash: "deny", edit: "allow" } } },
+        mode: { build: { permission: { edit: { "docs/*": "allow" } } } },
+      },
+      near: { agent: { build: { permission: { "*": "allow", bash: "deny", edit: "ask" } } } },
+      asked: [
+        ["bash", "ls", "deny"],
+        ["edit", "a", "ask"],
+      ],
+    },
   ] satisfies {
     name: string
     own?: Settings

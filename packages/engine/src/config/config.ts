@@ -143,19 +143,23 @@ function mergeSource(target: Info, source: Info, owner: Source["owner"], outside
  */
 function nestedRules(merged: Info, files: Info[], outside: Info): Info {
   const together = (list: Info[]) => list.reduce<Info>((all, file) => mergeSource(all, file, "repository", {}), {})
+  const named = (rules: ConfigPermissionV1.Info = {}) =>
+    mapValues(rules, (rule) => (typeof rule === "string" ? { "*": rule } : rule))
   return files.reduce<Info>((config, file, at) => {
     if (at === 0) return config
     const [earlier, nearer] = [together(files.slice(0, at)), together(files.slice(at + 1))]
-    const nested = (rulesIn: (config: Info) => ConfigPermissionV1.Info | undefined) => {
+    const nested = (rulesIn: (config: Info) => ConfigPermissionV1.Info | undefined, mode?: ConfigPermissionV1.Info) => {
       const [rules, own, before] = [rulesIn(config), rulesIn(file), rulesIn(earlier)]
       if (!rules || !own || !before) return rules
-      return ConfigCompanyRules.nested(rules, own, before, rulesIn(outside), rulesIn(nearer))
+      const kept = mergeDeep(named(rulesIn(outside)), named(mode)) as ConfigPermissionV1.Info
+      return ConfigCompanyRules.nested(rules, own, before, kept, rulesIn(nearer))
     }
     const agents = (key: "agent" | "mode") =>
       mapValues(config[key] ?? {}, (agent, name) => {
-        // An older mode goes over the agent's rules where those stand, so they keep their place beside one.
-        if (!agent?.permission || (key === "agent" && config.mode?.[name]?.permission)) return agent
-        return { ...agent, permission: nested((info) => info[key]?.[name]?.permission) }
+        if (!agent?.permission) return agent
+        // An older mode goes over the agent's rules where those stand, so what it names keeps its place, as the person's.
+        const mode = key === "agent" ? config.mode?.[name]?.permission : undefined
+        return { ...agent, permission: nested((info) => info[key]?.[name]?.permission, mode) }
       }) as Info["agent"]
     return {
       ...config,

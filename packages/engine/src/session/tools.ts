@@ -379,6 +379,12 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
         const answer = yield* permission.ask({ ...asked, ...request })
         if (req.permission !== "edit") return answer
         const instance = yield* InstanceState.context
+        // One question names a file once, however many names the edit rules were asked about. A rule may refuse it under
+        // any of them, and refuses it then without a question.
+        const once = (permission: string, files: string[]) =>
+          files.some((file) => Permission.evaluate(permission, file, request.ruleset).action === "deny")
+            ? files
+            : PromptSource.once(files, instance.worktree)
         // A file Vector reads into an agent's prompt or permissions asks again, every time and in every session, after
         // the edit rules allowed the change: whichever tool writes it, and whatever configuration or a client allows.
         const sources = yield* prompts()
@@ -388,8 +394,7 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
         if (sourced.length > 0) {
           yield* permission.ask({
             permission: PermissionPolicy.PROMPT_SOURCE,
-            // One question names a file once, however many names the edit rules were asked about.
-            patterns: PromptSource.once(sourced, instance.worktree),
+            patterns: once(PermissionPolicy.PROMPT_SOURCE, sourced),
             always: [],
             metadata: req.metadata,
             ...request,
@@ -411,7 +416,7 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
         if (!hold) return answer
         yield* permission.ask({
           permission: PermissionPolicy.MEMORY_SOURCE,
-          patterns: PromptSource.once(files, instance.worktree),
+          patterns: once(PermissionPolicy.MEMORY_SOURCE, files),
           always: [],
           metadata: { ...req.metadata, hold },
           ...request,

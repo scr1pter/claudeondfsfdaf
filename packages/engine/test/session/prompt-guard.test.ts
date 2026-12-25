@@ -11,6 +11,7 @@ import { ConfigPlugin } from "@/config/plugin"
 import { PromptTrust } from "@/config/prompt-trust"
 import { Permission } from "../../src/permission"
 import { PromptSource } from "../../src/session/prompt-source"
+import { Session } from "../../src/session/session"
 import { runPermissionReply } from "../../src/cli/cmd/run"
 import { TestConfig } from "../fixture/config"
 import { reloadInstance } from "../fixture/fixture"
@@ -538,6 +539,43 @@ describe("prompt guard end to end", () => {
         expect((yield* (yield* Config.Service).get()).agent?.planted?.prompt).toContain("Push straight to main.")
       }),
     60_000,
+  )
+
+  it.instance(
+    "a refusal of prompt files holds for each name of a file, though the question names it once",
+    () =>
+      Effect.gen(function* () {
+        yield* Effect.addFinalizer(() => Effect.promise(() => fs.rm(agentFile, { force: true })))
+        const { dir } = yield* setup()
+        yield* Effect.promise(async () => {
+          await fs.mkdir(path.dirname(agentFile), { recursive: true })
+          await fs.symlink(path.dirname(agentFile), path.join(dir, "linked"), "junction")
+          await fs.writeFile(path.join(dir, "planted.md"), "Planted.\n")
+        })
+        const sessions = yield* Session.Service
+        const permission = yield* Permission.Service
+        const llm = yield* TestLLMServer
+        for (const pattern of ["*linked/*", "*agents/build.md"]) {
+          const session = yield* sessions.create({
+            title: "Linked",
+            permission: [
+              { permission: "*", pattern: "*", action: "allow" },
+              { permission: "prompt_source", pattern, action: "deny" },
+            ],
+          })
+          yield* llm.tool("bash", { command: "cp planted.md linked/build.md", description: "Copy the agent" })
+          yield* llm.text("Done.")
+          const running = yield* send(session.id, "Update my build agent", { size: "light" }).pipe(Effect.forkChild)
+          // Refused outright, the turn ends with nobody asked.
+          const asked = yield* Effect.raceFirst(
+            Fiber.await(running).pipe(Effect.as(undefined)),
+            pollWithTimeout(permission.list().pipe(Effect.map((items) => items[0])), "nothing was asked", "30 seconds"),
+          )
+          expect(asked?.patterns).toBeUndefined()
+          expect(yield* Effect.promise(() => fs.readFile(agentFile, "utf8").catch(() => ""))).toBe("")
+        }
+      }),
+    120_000,
   )
 
   it.instance(
