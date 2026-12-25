@@ -1,0 +1,217 @@
+import fs from "fs/promises"
+import path from "path"
+import { describe, expect } from "bun:test"
+import { Effect, Layer } from "effect"
+import { CrossSpawnSpawner } from "@vectordevai/core/cross-spawn-spawner"
+import { LayerNode } from "@vectordevai/core/effect/layer-node"
+import { FSUtil } from "@vectordevai/core/fs-util"
+import { Ripgrep } from "@vectordevai/core/ripgrep"
+import { Agent } from "../../src/agent/agent"
+import { EventV2Bridge } from "@/event-v2-bridge"
+import { Format } from "@/format"
+import { Git } from "@/git"
+import { LSP } from "@/lsp/lsp"
+import { Permission } from "../../src/permission"
+import type { PermissionV1 } from "@vectordevai/core/v1/permission"
+import { MessageID, SessionID } from "../../src/session/schema"
+import { Instruction } from "../../src/session/instruction"
+import { ApplyPatchTool } from "../../src/tool/apply_patch"
+import { EditTool } from "../../src/tool/edit"
+import { assertExternalDirectoryEffect } from "../../src/tool/external-directory"
+import { GlobTool } from "../../src/tool/glob"
+import { GrepTool } from "../../src/tool/grep"
+import { LspTool } from "../../src/tool/lsp"
+import { ReadTool } from "../../src/tool/read"
+import type { Tool } from "@/tool/tool"
+import { Truncate } from "@/tool/truncate"
+import { WriteTool } from "../../src/tool/write"
+import { filesystem, noted, there } from "../../../core/test/lib/looked-for"
+import { TestInstance, tmpdirScoped } from "../fixture/fixture"
+import { testEffect } from "../lib/effect"
+
+const it = testEffect(
+  LayerNode.compile(
+    LayerNode.group([
+      Agent.node,
+      CrossSpawnSpawner.node,
+      EventV2Bridge.node,
+      Format.node,
+      FSUtil.node,
+      Git.node,
+      Instruction.node,
+      LSP.node,
+      Ripgrep.node,
+      Truncate.node,
+    ]),
+    [[FSUtil.node, filesystem]],
+  ),
+)
+
+type Request = Omit<PermissionV1.Request, "id" | "sessionID" | "tool">
+
+// As a conversation does where the person answers each question with no: what `rules` allow asks nothing. The checks of a
+// guest's conversation look for each file, as they do there.
+const context = (requests: Request[], rules: PermissionV1.Ruleset): Tool.Context => {
+  const look = (files: readonly string[]) => Effect.sync(() => files.forEach((file) => FSUtil.realpath(file)))
+  const action = (permission: string, pattern: string) => Permission.evaluate(permission, pattern, rules).action
+  return {
+    sessionID: SessionID.make("ses_test"),
+    messageID: MessageID.make("msg_test"),
+    callID: "",
+    agent: "build",
+    abort: AbortSignal.any([]),
+    messages: [],
+    metadata: () => Effect.void,
+    assertReadable: (input) => look(input.files),
+    assertWritable: (input) => look(input.files),
+    deniedResources: (input) =>
+      Effect.succeed(input.patterns.filter((pattern) => action(input.permission, pattern) === "deny")),
+    ask: (request) => {
+      requests.push(request)
+      return request.patterns.every((pattern) => action(request.permission, pattern) === "allow")
+        ? Effect.void
+        : Effect.die(new Error("Answered no."))
+    },
+  }
+}
+
+const allow = { permission: "*", pattern: "*", action: "allow" as const }
+const rule = (action: "ask" | "deny", pattern: string) => ({ permission: "external_directory", pattern, action })
+
+// Every tool that opens a file, on one name. Returns what it says.
+const TOOLS = ["read", "write", "edit", "create", "patch", "move", "grep", "glob", "lsp"] as const
+const run = Effect.fnUntraced(function* (tool: (typeof TOOLS)[number], file: string, ctx: Tool.Context) {
+  if (tool === "read") return (yield* (yield* (yield* ReadTool).init()).execute({ filePath: file }, ctx)).output
+  if (tool === "write")
+    return (yield* (yield* (yield* WriteTool).init()).execute({ filePath: file, content: "New" }, ctx)).output
+  if (tool === "edit" || tool === "create") {
+    const args = { filePath: file, oldString: tool === "edit" ? "Words" : "", newString: "New" }
+    return (yield* (yield* (yield* EditTool).init()).execute(args, ctx)).output
+  }
+  if (tool === "patch" || tool === "move") {
+    const head = tool === "patch" ? `*** Update File: ${file}` : `*** Update File: noted.txt\n*** Move to: ${file}`
+    const patchText = `*** Begin Patch\n${head}\n@@\n-Words\n+New\n*** End Patch`
+    return (yield* (yield* (yield* ApplyPatchTool).init()).execute({ patchText }, ctx)).output
+  }
+  if (tool === "grep")
+    return (yield* (yield* (yield* GrepTool).init()).execute({ pattern: "Words", path: file }, ctx)).output
+  if (tool === "glob")
+    return (yield* (yield* (yield* GlobTool).init()).execute({ pattern: "*", path: file }, ctx)).output
+  const args = { operation: "hover" as const, filePath: file, line: 1, character: 1 }
+  return (yield* (yield* (yield* LspTool).init()).execute(args, ctx)).output
+}, Effect.exit)
+
+describe("a file on another computer", () => {
+  it.instance("is looked for by no tool before it is allowed", () =>
+    Effect.gen(function* () {
+      const { directory } = yield* TestInstance
+      yield* Effect.promise(() => Bun.write(path.join(directory, "noted.txt"), "Words\n"))
+      // What is looked for on this computer is noted.
+      for (const tool of TOOLS) {
+        const looked: string[] = []
+        yield* noted(looked, run(tool, "noted.txt", context([], [])))
+        expect({ tool, noted: looked.some((name) => name.includes("noted.txt")) }).toEqual({ tool, noted: true })
+      }
+      if (process.platform !== "win32") return
+      yield* Effect.promise(() => fs.symlink("\\\\made-up-host\\share\\folder", path.join(directory, "link"), "dir"))
+      const folder = "\\\\made-up-host\\share\\folder\\*"
+      const itself = "\\\\made-up-host\\share\\folder\\a.txt\\*"
+      for (const file of [
+        "//made-up-host/share/folder/a.txt",
+        "\\\\made-up-host\\share\\folder\\a.txt",
+        "\\\\?\\UNC\\made-up-host\\share\\folder\\a.txt",
+        "link/a.txt",
+        "link\\a.txt",
+        path.join(directory, "link", "a.txt"),
+      ])
+        for (const tool of TOOLS) {
+          const looked: string[] = []
+          const requests: Request[] = []
+          yield* noted(looked, run(tool, file, context(requests, [allow, rule("ask", "*")])))
+          const asked = requests.filter((request) => request.permission === "external_directory")
+          expect({ tool, file, looked: there(looked), asked: asked.map((request) => request.patterns) }).toEqual({
+            tool,
+            file,
+            looked: [],
+            asked: [tool === "glob" ? [itself] : ["read", "grep"].includes(tool) ? [folder, itself] : [folder]],
+          })
+          expect(asked[0].metadata.filepath).toBe("\\\\made-up-host\\share\\folder\\a.txt")
+        }
+      // A rule on the folder holds under each of its names, and one on the link holds as well.
+      for (const pattern of ["//made-up-host/share/folder/*", `${directory}\\link\\*`])
+        for (const tool of TOOLS) {
+          const looked: string[] = []
+          const requests: Request[] = []
+          const exit = yield* noted(looked, run(tool, "link/a.txt", context(requests, [allow, rule("deny", pattern)])))
+          expect({ pattern, tool, looked: there(looked), exit: exit._tag }).toEqual({
+            pattern,
+            tool,
+            looked: [],
+            exit: "Failure",
+          })
+        }
+      // Without a name of a share it is all that the computer shares.
+      const requests: Request[] = []
+      const looked: string[] = []
+      yield* noted(looked, run("read", "//made-up-host", context(requests, [])))
+      expect({ looked: there(looked), asked: requests[0]?.patterns }).toEqual({
+        looked: [],
+        asked: ["\\\\made-up-host\\*"],
+      })
+    }),
+  )
+
+  it.instance("is held to the rules again by where it really is", () =>
+    Effect.gen(function* () {
+      const { directory } = yield* TestInstance
+      const folder = yield* tmpdirScoped()
+      const outside = yield* Effect.promise(() => fs.realpath(folder))
+      yield* Effect.promise(async () => {
+        await Bun.write(path.join(outside, "private/a.txt"), "Words\n")
+        await fs.symlink(path.join(outside, "private"), path.join(directory, "link"), "junction")
+      })
+      const target = path.join(directory, "link/a.txt")
+      const again = Effect.fnUntraced(function* (asked: string, rules: PermissionV1.Ruleset) {
+        const requests: Request[] = []
+        const exit = yield* assertExternalDirectoryEffect(context(requests, rules), target, { asked: [asked] }).pipe(
+          Effect.exit,
+        )
+        return { asked: requests.length, exit: exit._tag }
+      })
+      const real = path.join(outside, "private/*").replaceAll("\\", "/")
+      // The person allowed the name, and it is that folder.
+      expect(yield* again(real, [])).toEqual({ asked: 0, exit: "Success" })
+      // It is another one, and that is asked about, or refused where a rule says so.
+      expect(yield* again("//server/share/*", [])).toEqual({ asked: 1, exit: "Failure" })
+      expect(yield* again("//server/share/*", [allow])).toEqual({ asked: 1, exit: "Success" })
+      expect(yield* again("//server/share/*", [allow, rule("deny", real)])).toEqual({ asked: 1, exit: "Failure" })
+    }),
+  )
+
+  it.instance("is opened once it is allowed, and not through a link into a folder a rule denies", () =>
+    Effect.gen(function* () {
+      if (process.platform !== "win32") return
+      const outside = yield* tmpdirScoped()
+      yield* Effect.promise(async () => {
+        await Bun.write(path.join(outside, "shared/a.txt"), "Words of all\n")
+        await Bun.write(path.join(outside, "private/a.txt"), "Words of one\n")
+        await fs.symlink("..\\private", path.join(outside, "shared/relative"), "dir")
+        await fs.symlink(path.join(outside, "private"), path.join(outside, "shared/junction"), "junction")
+      })
+      // This computer, as others in its network name it.
+      const share = `\\\\localhost\\${outside[0]}$${outside.slice(2)}`
+      const read = Effect.fnUntraced(function* (file: string) {
+        const requests: Request[] = []
+        const rules = [allow, rule("deny", `${share}\\private\\*`), rule("deny", `${outside}\\private\\*`)]
+        const exit = yield* run("read", `${share}\\${file}`, context(requests, rules))
+        const asked = requests.filter((request) => request.permission === "external_directory")
+        return { file, output: exit._tag === "Success" ? exit.value : "", asked: asked.length }
+      })
+      const shared = yield* read("shared\\a.txt")
+      expect(shared.output).toContain("Words of all")
+      expect(shared.asked).toBe(1)
+      for (const file of ["private\\a.txt", "shared\\relative\\a.txt", "shared\\junction\\a.txt"])
+        expect((yield* read(file)).output).not.toContain("Words of one")
+    }),
+  )
+})

@@ -9,7 +9,7 @@ import { LSP } from "@/lsp/lsp"
 import { PlanShell } from "@/session/plan-shell"
 import DESCRIPTION from "./read.txt"
 import { InstanceState } from "@/effect/instance-state"
-import { assertExternalDirectoryEffect, filterReadListing, readPatterns } from "./external-directory"
+import { assertElsewhere, assertExternalDirectoryEffect, filterReadListing, readPatterns } from "./external-directory"
 import { Instruction } from "../session/instruction"
 import { SessionMemory } from "../session/memory"
 import { SessionV1 } from "@vectordevai/core/v1/session"
@@ -285,6 +285,8 @@ export const ReadTool = Tool.define<
       // The name the caller used. Windows resolves links (junctions too) below, and a read denial can name a link: it
       // must keep refusing that name after the link moves, as it does where the name is never resolved.
       const spelled = process.platform === "win32" ? path.resolve(FSUtil.windowsPath(filepath)) : filepath
+      const bypass = Boolean(ctx.extra?.["bypassCwdCheck"])
+      const asked = yield* assertElsewhere(ctx, filepath, { bypass })
       if (process.platform === "win32") {
         filepath = FSUtil.normalizePath(filepath)
       }
@@ -304,7 +306,8 @@ export const ReadTool = Tool.define<
       if (stat?.type === "Directory") yield* ctx.assertReadable?.({ files: [filepath], recursive: true }) ?? Effect.void
 
       yield* assertExternalDirectoryEffect(ctx, filepath, {
-        bypass: Boolean(ctx.extra?.["bypassCwdCheck"]),
+        bypass,
+        asked,
         kind: stat?.type === "Directory" ? "directory" : "file",
       })
 

@@ -6,6 +6,8 @@ import { Permission } from "@/permission"
 import type { PermissionV1 } from "@vectordevai/core/v1/permission"
 import { containsPath, type InstanceContext } from "../project/instance-context"
 import { FSUtil } from "@vectordevai/core/fs-util"
+import { NetworkPath } from "@vectordevai/core/network-path"
+import { Wildcard } from "@vectordevai/core/util/wildcard"
 import { ProcessIsolation } from "@vectordevai/core/process-isolation"
 import { askedAbout } from "@vectordevai/core/review/holdback"
 
@@ -14,6 +16,8 @@ type Kind = "file" | "directory"
 type Options = {
   bypass?: boolean
   kind?: Kind
+  /** The folders that `assertElsewhere` asked about already, before the tool looked for the path. */
+  asked?: readonly string[]
 }
 
 const contained = (real: string, ins: InstanceContext) =>
@@ -28,6 +32,45 @@ const asGlob = (folder: string) =>
     ? FSUtil.normalizePathPattern(path.join(folder, "*"))
     : path.join(folder, "*").replaceAll("\\", "/")
 
+/**
+ * Asks about a path on another computer before anything looks for it, since Windows signs in there to do so. A tool that
+ * looks for its path before `assertExternalDirectoryEffect` calls this first and hands on the folders it returns, none
+ * for a path on this computer. Without a kind the path counts as a file and as a folder.
+ */
+export const assertElsewhere = Effect.fn("Tool.assertElsewhere")(function* (
+  ctx: Tool.Context,
+  target: string,
+  options?: Pick<Options, "bypass" | "kind">,
+) {
+  ProcessIsolation.assertToolPath(target)
+  if (options?.bypass) return []
+  const ins = yield* InstanceState.context
+  const away = NetworkPath.away(target, [ins.directory, ins.worktree])
+  if (away === undefined) return []
+  const folder = options?.kind === "directory" ? away : NetworkPath.parent(away)
+  const asked = [...new Set([folder, ...(options?.kind ? [] : [away])].map(NetworkPath.within))]
+  // The path as the caller has it, which may lead there through a link. A rule that denies that name holds as well.
+  const requested = path.resolve(FSUtil.windowsPath(target))
+  const linked = NetworkPath.elsewhere(target, [ins.directory, ins.worktree])
+    ? []
+    : [requested, path.dirname(requested)]
+  const denied =
+    linked.length && ctx.deniedResources
+      ? yield* ctx.deniedResources({ permission: "external_directory", patterns: linked.map(NetworkPath.within) })
+      : []
+  yield* ctx.ask({
+    permission: "external_directory",
+    patterns: [...asked, ...denied],
+    always: [asked[0]],
+    metadata: {
+      filepath: away,
+      parentDir: folder,
+      ...(linked.length ? { requestedPath: requested } : {}),
+    },
+  })
+  return asked
+})
+
 export const assertExternalDirectoryEffect = Effect.fn("Tool.assertExternalDirectory")(function* (
   ctx: Tool.Context,
   target?: string,
@@ -38,6 +81,8 @@ export const assertExternalDirectoryEffect = Effect.fn("Tool.assertExternalDirec
   ProcessIsolation.assertToolPath(target)
 
   if (options?.bypass) return false
+
+  const asked = options?.asked ?? (yield* assertElsewhere(ctx, target, { kind: options?.kind ?? "file" }))
 
   const ins = yield* InstanceState.context
   // Containment is decided on the real destination, never on the requested path.
@@ -63,6 +108,8 @@ export const assertExternalDirectoryEffect = Effect.fn("Tool.assertExternalDirec
   // only changes which name the rule carries, never whether we ask.
   const glob = asGlob(requestedDir)
   const resolvedGlob = asGlob(dir)
+  // What was asked about by its name is asked about again only where it really is another folder.
+  if (asked.some((name) => Wildcard.spelled(name) === Wildcard.spelled(resolvedGlob))) return true
   // A rule that denies the folder a link leads to holds under the link's name as well.
   const denied =
     resolvedGlob !== glob && ctx.deniedResources

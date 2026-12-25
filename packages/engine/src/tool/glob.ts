@@ -3,7 +3,7 @@ import { Effect, Schema } from "effect"
 import { InstanceState } from "@/effect/instance-state"
 import { FSUtil } from "@vectordevai/core/fs-util"
 import { Ripgrep } from "@vectordevai/core/ripgrep"
-import { assertExternalDirectoryEffect, filterReadListing, withoutDenied } from "./external-directory"
+import { assertElsewhere, assertExternalDirectoryEffect, filterReadListing, withoutDenied } from "./external-directory"
 import { ProcessIsolation } from "@vectordevai/core/process-isolation"
 import { holdbackLines } from "@vectordevai/core/review/holdback"
 import DESCRIPTION from "./glob.txt"
@@ -30,6 +30,7 @@ export const GlobTool = Tool.define(
           let search = params.path ?? ins.directory
           search = path.isAbsolute(search) ? search : path.resolve(ins.directory, search)
           ProcessIsolation.assertToolPath(search)
+          const asked = yield* assertElsewhere(ctx, search, { kind: "directory" })
           // A guest family may not list a private task folder or a folder holding one, nor learn through a stat or an
           // ask whether one exists.
           if (ctx.assertReadable) yield* ctx.assertReadable({ files: [search], recursive: true })
@@ -50,6 +51,7 @@ export const GlobTool = Tool.define(
           yield* assertExternalDirectoryEffect(ctx, search, {
             bypass: false,
             kind: "directory",
+            asked,
           })
 
           const limit = 100

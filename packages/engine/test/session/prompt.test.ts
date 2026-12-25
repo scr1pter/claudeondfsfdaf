@@ -74,6 +74,7 @@ import { Ripgrep } from "@vectordevai/core/ripgrep"
 import { Format } from "../../src/format"
 import { reloadInstance, TestInstance, tmpdirScoped, trustWorkspace } from "../fixture/fixture"
 import { awaitWithTimeout, pollWithTimeout, testEffect } from "../lib/effect"
+import { filesystem, noted, there } from "../../../core/test/lib/looked-for"
 import { seen } from "../lib/file-state"
 import { raw, reply, TestLLMServer, type Reply } from "../lib/llm-server"
 import { SpendGuard } from "@vectordevai/core/spend-guard"
@@ -273,6 +274,7 @@ function makePrompt(input?: { mcpInstructions?: MCP.ServerInstructions[]; proces
     [LSP.node, lsp],
     [MCP.node, makeMcp({ instructions: input?.mcpInstructions })],
     [RuntimeFlags.node, runtimeFlags],
+    [FSUtil.node, filesystem],
   ] as const
   if (input?.processor === "blocking") {
     return LayerNode.compile(promptRoot, [...replacements, [SessionProcessor.node, blockingProcessor]])
@@ -5153,6 +5155,59 @@ noLLMServer.instance(
       expect(Exit.isSuccess(yield* Fiber.await(fiber))).toBe(true)
     }),
   { trusted: true, config: cfg },
+)
+
+noLLMServer.instance(
+  "a file on another computer that a brief or a client names is looked for by nothing before it is allowed",
+  () =>
+    Effect.gen(function* () {
+      const { directory } = yield* TestInstance
+      const prompt = yield* SessionPrompt.Service
+      const permission = yield* Permission.Service
+      const sessions = yield* Session.Service
+      const looked: string[] = []
+      // What is looked for on this computer is noted.
+      yield* writeText(path.join(directory, "noted.txt"), "Words\n")
+      yield* noted(looked, prompt.resolvePromptParts("Inspect @noted.txt"))
+      expect(looked.some((name) => name.includes("noted.txt"))).toBe(true)
+      if (process.platform !== "win32") return
+      const parent = yield* sessions.create({ title: "Parent" })
+      for (const part of [
+        undefined,
+        { type: "file" as const, mime: "image/png", filename: "a.png", url: "file://made-up-host/share/a.png" },
+        { type: "file" as const, mime: "text/plain", filename: "a", url: "file://made-up-host/share/a?start=2&end=2" },
+      ]) {
+        looked.length = 0
+        const child = yield* sessions.create({ title: "Child", parentID: parent.id, agent: "general" })
+        const patterns = yield* noted(
+          looked,
+          Effect.gen(function* () {
+            const parts = part
+              ? [{ id: PartID.ascending(), ...part }]
+              : yield* prompt.resolvePromptParts("Inspect @//made-up-host/share/a.txt")
+            const fiber = yield* prompt
+              .prompt({ sessionID: child.id, agent: "general", model: ref, noReply: true, parts })
+              .pipe(Effect.forkChild)
+            const request = yield* pollWithTimeout(
+              permission
+                .list()
+                .pipe(Effect.map((items) => items.find((item) => item.permission === "external_directory"))),
+              "the file did not request external-directory permission",
+              "15 seconds",
+            )
+            yield* permission.reply({ requestID: request.id, reply: "reject" })
+            expect(Exit.isSuccess(yield* Fiber.await(fiber))).toBe(true)
+            return request.patterns
+          }),
+        )
+        expect({ part, looked: there(looked), first: patterns[0] }).toEqual({
+          part,
+          looked: [],
+          first: "\\\\made-up-host\\share\\*",
+        })
+      }
+    }),
+  { trusted: true, git: true, config: cfg },
 )
 
 noLLMServer.instance(
