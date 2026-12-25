@@ -166,6 +166,8 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
   // that may be off: whoever opens one asks again, and hears of it (`open`).
   const worktrees = new Set<string>()
   const away = new Set<string>()
+  // Any other folder whose start failed since it is not there, as on a drive that is off: `open` starts it again.
+  const unstarted = new Set<string>()
   const lose = (directory: string) => {
     const key = directoryKey(directory)
     if (isManagedAgentWorkspacePath(directory)) {
@@ -185,6 +187,8 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
     const key = directoryKey(directory)
     // Before the projects are read nothing tells a worktree from another folder.
     await queryClient.ensureQueryData({ queryKey: [serverSDK.scope, "bootstrap"] }).catch(() => {})
+    // If it is still not there, its start says so.
+    if (unstarted.has(key)) return queue.push(directory)
     if (!worktrees.has(key) || isManagedAgentWorkspacePath(directory)) return
     if (!away.has(key) && children.children[key]?.[0].status === "complete") return
     // Its start asks for the agents too: at the same time, the two share the request.
@@ -360,6 +364,7 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
       watched.delete(key)
       activityRead.delete(key)
       started.delete(key)
+      unstarted.delete(key)
       setUncounted(key, undefined)
       sdkCache.delete(key)
       estimated.delete(key)
@@ -631,6 +636,7 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
 
     // One that is still away tells so again.
     away.delete(key)
+    unstarted.delete(key)
     children.pin(key)
     started.add(key)
     const promise = Promise.resolve().then(async () => {
@@ -660,7 +666,11 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
         queryClient,
         // One session that cannot be read must not cost the directory its open questions.
         session: { ...session, resolve: resolveAgain },
-        onGone: () => lose(directory),
+        onGone: () => {
+          if (lose(directory)) return true
+          unstarted.add(key)
+          return false
+        },
       })
     })
 

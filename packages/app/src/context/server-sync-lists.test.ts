@@ -630,6 +630,26 @@ test("a folder that is away is told of once each time a person opens it, and nev
   expect(said()).toEqual([RELOAD_FAILED])
 })
 
+test("a repository that was away when it was first opened is whole once it is opened again", async () => {
+  const { from, sync, asks } = await worktrees([], ["/repo"])
+  said()
+  await opened(sync, "/repo")
+  expect(sync.child("/repo", { bootstrap: false })[0].status).toBe("partial")
+  // Still away: it is asked for once more, and says so.
+  said()
+  from.asked.length = 0
+  await opened(sync, "/repo")
+  expect(asks("/repo").filter((path) => path === "/config")).toHaveLength(1)
+  expect(said()).toEqual([RELOAD_FAILED])
+  from.state.gone.length = 0
+  await opened(sync, "/repo")
+  expect(sync.child("/repo", { bootstrap: false })[0].status).toBe("complete")
+  expect(count(sync, "/repo")).toBe(1)
+  from.asked.length = 0
+  await sync.project.open("/repo")
+  expect(asks("/repo")).toEqual([])
+})
+
 test("a load that failed does not start the next one while the page of the chat stays open", async () => {
   const { sync, asks } = await worktrees(["/tree1"], ["/tree1"])
   solid.createRoot((dispose) => {
