@@ -52,10 +52,10 @@ export const lower = Effect.fn("AnthropicContext.lower")(function* (request: LLM
   }
 })
 
-/** Merge after request overrides so a caller's beta list cannot remove a required protocol beta. */
-export function withBeta(request: LLMRequest) {
-  const headers = Object.entries(request.http?.headers ?? {})
-  const betas = headers
+/** The headers with these names in anthropic-beta, after the ones it has. */
+export function withBetas(headers: Readonly<Record<string, string>>, names: readonly string[]) {
+  const entries = Object.entries(headers)
+  const betas = entries
     .filter(([key]) => key.toLowerCase() === "anthropic-beta")
     .flatMap(([, value]) =>
       value
@@ -63,13 +63,18 @@ export function withBeta(request: LLMRequest) {
         .map((beta) => beta.trim())
         .filter(Boolean),
     )
+  return {
+    ...Object.fromEntries(entries.filter(([key]) => key.toLowerCase() !== "anthropic-beta")),
+    "anthropic-beta": [...new Set([...betas, ...names])].join(","),
+  }
+}
+
+/** Merge after request overrides so a caller's beta list cannot remove a required protocol beta. */
+export function withBeta(request: LLMRequest) {
   return LLMRequest.update(request, {
     http: new HttpOptions({
       ...request.http,
-      headers: {
-        ...Object.fromEntries(headers.filter(([key]) => key.toLowerCase() !== "anthropic-beta")),
-        "anthropic-beta": [...new Set([...betas, "context-management-2025-06-27"])].join(","),
-      },
+      headers: withBetas(request.http?.headers ?? {}, ["context-management-2025-06-27"]),
     }),
   })
 }
