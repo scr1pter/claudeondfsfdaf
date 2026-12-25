@@ -16,7 +16,7 @@ const OVER = [
 ].join(", ")
 
 /** What fades out hears no key any more: counted, it would swallow this one. */
-const isOpen = (element: Element) => element.checkVisibility() && !element.closest("[data-closed]")
+export const isOpen = (element: Element) => element.checkVisibility() && !element.closest("[data-closed]")
 
 /** Longer words, which are lost for good: they count wherever the focus is. */
 const WRITING = "textarea, [contenteditable]:not([contenteditable='false'])"

@@ -1,7 +1,7 @@
 // Leaving a stage place that has addresses of its own (/place/connections/mcp): the way out of every place
 // (places/leave.ts), and an Escape that the place may use for something of its own first.
 import { onCleanup, onMount } from "solid-js"
-import { holdsText } from "../../places/escape"
+import { holdsText, isOpen } from "../../places/escape"
 import { createLeave } from "../../places/leave"
 import type { FrameContext } from "../../registry/context"
 
@@ -14,7 +14,7 @@ export function createPlaceClose(ctx: FrameContext, id: string, escape: () => bo
   onMount(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return
-      if (document.querySelector(OVER)) return
+      if ([...document.querySelectorAll(OVER)].some(isOpen)) return
       const used = escape()
       // Words the person is typing would be lost with the place, as in every other one.
       if (!used && holdsText(event.target)) return
