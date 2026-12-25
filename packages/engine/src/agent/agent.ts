@@ -1151,7 +1151,7 @@ const layer = Layer.effect(
               userId: cfg.username ?? "unknown",
             },
           },
-          temperature: 0.3,
+          temperature: ProviderTransform.takesSampling(resolved) ? 0.3 : undefined,
           messages: [
             ...(isOpenaiOauth
               ? []
