@@ -44,7 +44,12 @@ import {
   SignatureTodoDock,
   SignatureToolAsk,
 } from "@/signature/composer/docks-session"
-import { SignatureAgentNotice, useChatAgent } from "@/signature/composer/agent-notice"
+import {
+  SignatureAgentClosed,
+  SignatureAgentNotice,
+  useChatAgent,
+  writtenByAgent,
+} from "@/signature/composer/agent-notice"
 import { askedSite } from "@/signature/composer/asked-site"
 import { useSignature } from "@/signature/flag"
 import { useShellBridge } from "@/signature/frame/shell-bridge"
@@ -73,6 +78,9 @@ export function SessionComposerRegion(props: {
   // A chat in one of Vector's own workspaces is an agent's, and its line comes with the desktop's records. The box must
   // not stand there first: what is typed in it would go with it.
   const unread = () => signature() && !bridge.recordsRead() && isManagedAgentWorkspacePath(sdk().directory)
+  // An agent that has run again works in another chat. This one takes no message any more.
+  const closed = () =>
+    signature() && bridge.recordsRead() && !agent() && writtenByAgent(sync().session.get(controller.sessionID() ?? ""))
   // A research_plan question is the plan card: the plan as Vector would run it is on its running part.
   const plan = (request: QuestionRequest) => {
     const part = planPart(sync().data.part?.[request.tool?.messageID ?? ""], request.tool)
@@ -505,7 +513,16 @@ export function SessionComposerRegion(props: {
                   <Show
                     when={signature() && agent()}
                     fallback={
-                      <Show when={(controller.state.promptAllowed() || boxed()) && !unread()}>{props.promptInput}</Show>
+                      <Show
+                        when={closed()}
+                        fallback={
+                          <Show when={(controller.state.promptAllowed() || boxed()) && !unread()}>
+                            {props.promptInput}
+                          </Show>
+                        }
+                      >
+                        <SignatureAgentClosed ref={controller.setPromptRef} />
+                      </Show>
                     }
                   >
                     {(agent) => <SignatureAgentNotice ref={controller.setPromptRef} agent={agent()} />}
