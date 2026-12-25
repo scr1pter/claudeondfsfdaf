@@ -243,8 +243,13 @@ test.describe("Allow always", () => {
     await ask(page, project, "Echo")
     await expect(asked(page)).toHaveText(["bash -c 'echo fine'"])
     await answer(page, "Allow always")
-    // The same command ran without a question, twice; in another folder it asks, and so does one that says more.
-    for (const [index, line] of ["cd .git && bash -c 'echo fine'", "bash -c 'touch one.txt'"].entries()) {
+    // The same command ran without a question. A line that hands text to a shell is allowed as a whole, so one that says
+    // more asks, also where that is only `cd .`, and so does another folder.
+    for (const [index, line] of [
+      "cd . && bash -c 'echo fine'",
+      "cd .git && bash -c 'echo fine'",
+      "bash -c 'touch one.txt'",
+    ].entries()) {
       await expect(asked(page)).toHaveText([line])
       expect(await allowedAlways(project)).toEqual(["bash bash -c 'echo fine'"])
       const [request] = await waiting(project)

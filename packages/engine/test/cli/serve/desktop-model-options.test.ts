@@ -157,6 +157,8 @@ const settings = (baseURL: string) => ({
         none: { limit, options: { container: { skills: [] }, fallbacks: [], mcpServers: [] } },
         kept: { limit, options: { container: { id: "container_1", skills: [] } } },
         "claude-opus-4-8": { limit, reasoning: true },
+        "claude-opus-5": { limit, reasoning: true },
+        "claude-haiku-5-5": { limit, reasoning: true },
         "kimi-k2.5": { limit, reasoning: true, temperature: true },
         "kimi-k2.6": { limit, reasoning: true, options: { thinking: { type: "disabled" } } },
         "minimax-m2.5": { limit, temperature: true },
@@ -298,6 +300,24 @@ const cases: Record<string, Case> = {
       max_tokens: 32_000,
       thinking: { type: "adaptive", display: "summarized" },
       output_config: { effort: "high" },
+    },
+  },
+  "High on an Anthropic model whose version is one number": {
+    model: "messages/claude-opus-5",
+    variant: "high",
+    sent: {
+      max_tokens: 32_000,
+      thinking: { type: "adaptive", display: "summarized" },
+      output_config: { effort: "high" },
+    },
+  },
+  "Max on the smallest of the newest Anthropic models": {
+    model: "messages/claude-haiku-5-5",
+    variant: "max",
+    sent: {
+      max_tokens: 32_000,
+      thinking: { type: "adaptive", display: "summarized" },
+      output_config: { effort: "max" },
     },
   },
   "High on an Anthropic model with less room": {

@@ -13,6 +13,7 @@ export function SessionNotFound(props: {
   sessionID?: string
   /** The session is there, but not the folder it worked in, as after an agent was merged. */
   gone?: boolean
+  onRetry?: () => void
   onClose: () => void
 }) {
   const language = useLanguage()
@@ -34,6 +35,13 @@ export function SessionNotFound(props: {
             </div>
             <code aria-label={language.t("vxs.notFound.id")}>{id()}</code>
           </div>
+        )}
+      </Show>
+      <Show when={props.onRetry}>
+        {(again) => (
+          <VxsButton kind="secondary" size={28} onClick={() => again()()}>
+            {language.t("vxs.notFound.again")}
+          </VxsButton>
         )}
       </Show>
       <VxsButton kind="secondary" size={28} onClick={props.onClose}>

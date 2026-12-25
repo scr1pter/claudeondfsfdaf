@@ -40,7 +40,7 @@ import { ZdrState } from "@/zdr/state"
 import { disposeAllInstances, TestInstance } from "../fixture/fixture"
 import { resetDatabase } from "../fixture/db"
 import { seen } from "../lib/file-state"
-import { pollWithTimeout, testEffect } from "../lib/effect"
+import { awaitWithTimeout, pollWithTimeout, testEffect } from "../lib/effect"
 import { reply, TestLLMServer } from "../lib/llm-server"
 import { confirmZdr } from "../lib/zdr"
 
@@ -384,6 +384,27 @@ const notes = (messages: readonly SessionV1.WithParts[]) =>
     ),
   )
 
+// Listens for the review's note, before the work that leads to it. The answer waits for the note's own event: asking for
+// the whole conversation every 20 ms takes the thread the review runs on, and starved it late in a long test process.
+const noted = Effect.fn("CodeReviewFlow.noted")(function* (f: Setup, sessionID: SessionID) {
+  const arrived = yield* Deferred.make<void>()
+  const unsubscribe = yield* f.events.listen((event) =>
+    event.type === SessionV1.Event.PartUpdated.type &&
+    isRecord(event.data) &&
+    event.data.sessionID === sessionID &&
+    isRecord(event.data.part) &&
+    isRecord(event.data.part.metadata) &&
+    isRecord(event.data.part.metadata.reviewNotification)
+      ? Deferred.succeed(arrived, undefined)
+      : Effect.void,
+  )
+  yield* Effect.addFinalizer(() => unsubscribe)
+  return awaitWithTimeout(Deferred.await(arrived), "The review's note never arrived.", "20 seconds").pipe(
+    Effect.andThen(f.sessions.messages({ sessionID })),
+    Effect.map((messages) => notes(messages)[0]!),
+  )
+})
+
 describe("code review after each task", () => {
   it.instance(
     "with the judge on, the review starts only after the judge's last round",
@@ -673,6 +694,7 @@ describe("code review after each task", () => {
             ],
           }),
         )
+        const arrival = yield* noted(f, chat.id)
         yield* seen(chat.id, path.join(f.directory, "vector.json"))
         yield* f.prompt.prompt({
           sessionID: chat.id,
@@ -681,11 +703,7 @@ describe("code review after each task", () => {
           parts: [{ type: "text", text: "Change the count in visible.ts to 2" }],
           codeReview: true,
         })
-        const note = yield* pollWithTimeout(
-          f.sessions.messages({ sessionID: chat.id }).pipe(Effect.map((messages) => notes(messages)[0])),
-          "The review's note never arrived.",
-          "20 seconds",
-        )
+        const note = yield* arrival
         expect(note.metadata?.taskQuiet).toBe(true)
         const runID = isRecord(note.metadata?.reviewNotification) ? note.metadata.reviewNotification.runID : undefined
         expect(typeof runID).toBe("string")
@@ -735,15 +753,12 @@ describe("code review after each task", () => {
         // The owner turns local reviews on; the next finished task is reviewed by VectorScope's own run.
         const config = yield* Config.Service
         yield* config.updateGlobal({ experimental: { vectorscope: true } })
+        const arrival = yield* noted(f, chat.id)
         yield* task(f, chat.id, {
           file: "reviewed.ts",
           review: { summary: "Nothing to fix.", risk: "low", files: [], findings: [] },
         })
-        const note = yield* pollWithTimeout(
-          f.sessions.messages({ sessionID: chat.id }).pipe(Effect.map((messages) => notes(messages)[0])),
-          "The review's note never arrived.",
-          "20 seconds",
-        )
+        const note = yield* arrival
         expect(note.metadata?.taskQuiet).toBe(true)
         const runs = yield* f.sessions.children(chat.id)
         expect(runs.map((run) => run.title)).toEqual([expect.stringMatching(/^VectorScope · [0-9a-f]{7}$/)])

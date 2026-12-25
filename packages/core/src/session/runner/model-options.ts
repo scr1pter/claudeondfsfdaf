@@ -4,6 +4,7 @@ import type { GenerationOptionsFields } from "@vectordevai/llm"
 import { HttpTransport } from "@vectordevai/llm/route"
 import type { ConfigSettled } from "../../config/settled"
 import type { ModelV2 } from "../../model"
+import { ModelSampling } from "../../model-sampling"
 
 type Body = Readonly<Record<string, unknown>>
 
@@ -22,14 +23,19 @@ export interface Lowered {
  * temperature and top_p are read here: `body` has the others.
  */
 export function lower(model: ModelV2.Info, body: Body, known?: ConfigSettled.Model, agent: Body = {}): Lowered {
-  const own = Object.fromEntries(Object.entries(body).filter(([key]) => HttpTransport.isProtocolField(key)))
+  const sampling = ModelSampling.taken(model.id) && ModelSampling.taken(model.api.id)
+  const own = Object.fromEntries(
+    Object.entries(body).filter(([key]) => HttpTransport.isProtocolField(key) && (sampling || !SAMPLED.includes(key))),
+  )
   const rest = Object.fromEntries(Object.entries(body).filter(([key]) => !HttpTransport.isProtocolField(key)))
   const name = model.api.type === "aisdk" ? model.api.package : undefined
-  const sampled = {
-    temperature: agent.temperature ?? own.temperature ?? known?.defaults.temperature,
-    top_p: agent.top_p ?? own.top_p ?? known?.defaults.topP,
-    top_k: own.top_k ?? known?.defaults.topK,
-  }
+  const sampled: Body = sampling
+    ? {
+        temperature: agent.temperature ?? own.temperature ?? known?.defaults.temperature,
+        top_p: agent.top_p ?? own.top_p ?? known?.defaults.topP,
+        top_k: own.top_k ?? known?.defaults.topK,
+      }
+    : {}
   if (name === "@ai-sdk/anthropic")
     return {
       ...anthropic(model.api.id, { ...own, ...sampled }, known),
@@ -50,6 +56,8 @@ export function lower(model: ModelV2.Info, body: Body, known?: ConfigSettled.Mod
     body: rest,
   }
 }
+
+const SAMPLED = ["temperature", "top_p", "top_k"]
 
 // As a chat's package writes an option: an empty list is left out, and a container without skills goes as its id.
 function written(key: string, value: unknown): [string, unknown][] {
@@ -81,12 +89,11 @@ const BETAS: readonly (readonly [beta: string, asked: (body: Body) => boolean])[
 function anthropic(id: string, own: Body, known: ConfigSettled.Model | undefined): Omit<Lowered, "body" | "betas"> {
   const thinking = thinkingOf(own.thinking)
   if (thinking) return { generation: {}, providerOptions: { anthropic: { thinking } } }
-  // These take no sampling field, and the Claude models before them no top_p beside a temperature.
-  if (/claude-(?:opus-4-[78]|fable-5)/.test(id)) return { generation: {} }
   const temperature = known?.temperature === false ? undefined : number(own.temperature)
   return {
     generation: {
       temperature: temperature === undefined ? undefined : Math.min(Math.max(temperature, 0), 1),
+      // No Claude takes a top_p beside a temperature.
       topP: id.includes("claude-") && temperature !== undefined ? undefined : number(own.top_p),
       topK: number(own.top_k),
     },

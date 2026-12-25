@@ -2,7 +2,7 @@
 // and by keyboard. With the flag off, today's editor and terminal strip are untouched.
 // Run: bunx playwright test e2e/signature/session-tools.spec.ts (CI only).
 import { expect, test, type Page } from "@playwright/test"
-import scenario, { command } from "../tools/signature-scenarios/session-tools"
+import scenario, { command, editing } from "../tools/signature-scenarios/session-tools"
 import { AI_REVIEW } from "../tools/signature-scenarios/changes"
 import { installScenario, WARN_ID } from "../tools/signature-scenarios/base"
 import { seedSignature } from "./flag"
@@ -89,6 +89,21 @@ test("the editor opens on the file Vector edits, marks its changes and follows i
   await expect(page.locator("[data-vector-session-conversation]").getByRole("textbox")).toBeVisible()
   await expect(page.getByText("Vector Codespace opened")).toHaveCount(0)
   await expect(page.getByRole("button", { name: "Watch" })).toHaveCount(0)
+})
+
+test("an editor opened as an edit begins is not offered to watch what it shows", async ({ page }) => {
+  // A command runs first, so that the edit begins when the test says.
+  const events: unknown[] = []
+  await open(page, { command: () => false, events })
+  await expect(page.locator('[data-vxs-composer="work"]')).toBeVisible()
+  events.push(event("message.part.updated", { sessionID: WARN_ID, part: editing, time: Date.now() }))
+  await expect.poll(() => events.length, { intervals: [10] }).toBe(0)
+  await page.locator('[data-vxs-part="sidebar-chrome"]').getByRole("button", { name: "Editor" }).click()
+  await expect(header(page).getByText("Following Vector: editing ai-review.ts")).toBeVisible()
+  // The offer comes a moment after an edit began.
+  await page.waitForTimeout(1_000)
+  // By itself it stays for ten seconds.
+  await expect(page.getByRole("button", { name: "Watch" })).toHaveCount(0, { timeout: 1_000 })
 })
 
 test("in a narrow window the editor opens too, with the conversation in its own column", async ({ page }) => {
@@ -1078,6 +1093,21 @@ for (const how of ["Enter", "click"] as const)
     await page.keyboard.press("Enter")
     await expect(terminalTabs(page).nth(1)).toHaveText("Pin Down it")
   })
+
+test("a right click inside the menu of a terminal's tab leaves the menu where it is", async ({ page }) => {
+  await open(page, { busy: false, terminals: true })
+  await page.locator('[data-vxs-tool="terminal"]').click()
+  await settled(page)
+  await terminalTabs(page).nth(1).click({ button: "right" })
+  const menu = page.getByRole("menu")
+  // It grows as it opens.
+  await menu.evaluate((element) => Promise.all(element.getAnimations().map((animation) => animation.finished)))
+  const before = await menu.boundingBox()
+  await menu.getByRole("menuitem", { name: "Close" }).click({ button: "right" })
+  // Time enough for it to move.
+  await page.waitForTimeout(300)
+  expect(await menu.boundingBox()).toEqual(before)
+})
 
 test("a finished terminal ends with its exit code, once however often it is opened", async ({ page, context }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"])

@@ -22,3 +22,15 @@ export function containsPath(filepath: string, ctx: Pick<InstanceContext, "direc
   if (ctx.worktree === "/") return false
   return FSUtil.contains(ctx.worktree, filepath)
 }
+
+/**
+ * The boundary by where its folders really are. The "/" of a non-git project is no folder and stays as it is: Windows
+ * would make it the drive that Vector runs on, with all that is there.
+ */
+export function realBoundary<T extends Pick<InstanceContext, "directory" | "worktree">>(ctx: T): T {
+  return {
+    ...ctx,
+    directory: FSUtil.realpath(ctx.directory),
+    worktree: ctx.worktree === "/" ? ctx.worktree : FSUtil.realpath(ctx.worktree),
+  }
+}

@@ -141,12 +141,15 @@ describe("a company's rules over the others", () => {
     expect(Object.keys(rules.browser_external!).length).toBeLessThan(8000)
   })
 
+  // On Windows capitals make no difference to any rule.
   test("in a long list a rule in other capitals says nothing about a site", () => {
     const all = ConfigCompanyRules.over(
       { browser_external: { "https://*": "deny", "https://*.own.example/*": "allow" } },
       { browser_external: { "https://*": "ask", ...sites("site", 60, "allow"), "HTTPS://*": "allow" } },
     )
-    expect(says(all, { tool: "browser_external", text: "https://a.own.example/b" })).toBe("ask")
+    expect(says(all, { tool: "browser_external", text: "https://a.own.example/b" })).toBe(
+      process.platform === "win32" ? "allow" : "ask",
+    )
   })
 
   test("rules one side says nothing about stay as they are", () => {

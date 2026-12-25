@@ -57,17 +57,18 @@ export function script(tokens: readonly string[]): string | undefined {
 export function nested(words: readonly string[]) {
   const [first] = words
   // A program whose path has a space in it is no line, but `env -S` and the package runners take one so.
-  const quoted = first && ["env", "npx", "bunx", "pnpx", "npm", "pnpm", "yarn", "bun"].includes(program(first))
+  const quoted = (text: string) => ["env", "npx", "bunx", "pnpx", "npm", "pnpm", "yarn", "bun"].includes(program(text))
   if (!first || /\s/.test(first)) return
   const found = unwrap([/^\$\{?(?:SHELL|BASH)\}?$/.test(first) ? "sh" : first, ...words.slice(1)])
-  if (!found || "cli" in found || (found.quoted && !quoted)) return
+  if (!found || "cli" in found || (found.quoted && !words.some(quoted))) return
   return found
 }
 
 /**
  * The commands that a program which only starts others runs on this machine, each to its end (`sudo timeout 60 git push`
  * runs `git push`): one, or as many as a find has (`find . -exec grep -q x {} ; -exec rm {} ;`). The package runners
- * start a package of that name instead. `posix`: a line for bash, which reads `\rm` and `"rm"` as `rm`.
+ * start a package of that name instead. `posix`: a line for bash, which reads `\rm` and `"rm"` as `rm`. Each command is
+ * given as it is written, but for its name.
  */
 export function started(words: readonly string[], posix = false): readonly (readonly string[])[] {
   return starts(words, posix).flatMap((command) => {
@@ -82,26 +83,41 @@ export function chain(words: readonly string[], posix = false): readonly (readon
 }
 
 function starts(words: readonly string[], posix: boolean): readonly (readonly string[])[] {
-  const [first, ...rest] = words
+  const [first, ...rest] = posix ? words.map(word) : words
   const name = first === undefined ? "" : program(first)
   const lookup = name === "command" && /^-[pvV]*[vV]/.test(rest[0] ?? "")
   const wrapper = lookup || PACKAGE_RUNNERS.has(name) ? undefined : WRAPPERS[name]
-  const commands = wrapper
-    ? [skipOptions(rest, wrapper.values).slice(wrapper.positional ?? 0)]
-    : name === "find"
-      ? executed(rest)
-      : []
-  return commands
-    .map(([head = "", ...tail]) => [posix ? word(head) : head, ...tail])
-    .filter(([head]) => /^[\w./:@+~-]+$/.test(head))
+  const inner = wrapper ? skipOptions(rest, wrapper.values, wrapper.line).slice(wrapper.positional ?? 0) : []
+  const commands =
+    name === "find" ? executed(rest, words.slice(1)) : [[inner[0], ...words.slice(words.length - inner.length + 1)]]
+  return commands.filter((command): command is string[] => /^[\w./:@+~-]+$/.test(command[0] ?? ""))
 }
 
-// The commands of `find a -exec b {} ; -exec c {} +`, each up to its end.
-function executed(words: readonly string[]) {
+/** The words of a command, with `{}` wherever xargs puts a name for a text of its own (`xargs -I% cat ~/%`). */
+export function filled(words: readonly string[]): readonly string[] {
+  const at = words.findIndex((text) => program(word(text)) === "xargs")
+  if (at === -1) return words
+  const rest = words.slice(at + 1).map(word)
+  const command = words.length - skipOptions(rest, WRAPPERS.xargs.values).length
+  const text = words
+    .slice(at + 1, command)
+    .map(word)
+    .flatMap((option, index) => {
+      const found = /^(?:--replace(?:=|$)|-[0oprtx]*([IJi]))(.*)$/s.exec(option)
+      return found ? [found[2] || (/[IJ]/.test(found[1] ?? "") ? rest[index + 1] : "{}")] : []
+    })
+    .at(-1)
+  if (!text || text === "{}") return words
+  return words.map((item, index) => (index < command ? item : item.replaceAll(text, "{}")))
+}
+
+// The commands of `find a -exec b {} ; -exec c {} +`, each up to its end, with all but its name as it is `written`.
+function executed(words: readonly string[], written: readonly string[]) {
   const commands: string[][] = []
-  words.reduce((open, item) => {
+  words.reduce((open, item, index) => {
     if (open && [";", "\\;", "';'", '";"', "+"].includes(item)) return false
-    if (open) commands[commands.length - 1].push(item)
+    const command = commands.at(-1)
+    if (open && command) command.push(command.length ? written[index] : item)
     if (open || !FIND_EXEC.has(item)) return open
     commands.push([])
     return true
@@ -121,9 +137,13 @@ type Invocation =
   | { script?: string; shell?: string; input?: boolean; quoted?: boolean }
 
 // Programs that run the command after them, with their options that take a
-// value, and how many plain arguments come before the command (`timeout 300 vercel`).
-const WRAPPERS: Record<string, { values: Set<string>; positional?: number }> = {
-  env: { values: new Set(["-u", "--unset", "-C", "--chdir"]) },
+// value, how many plain arguments come before the command (`timeout 300 vercel`), and
+// an option that holds the command itself (`env -S'vercel --prod'`).
+const WRAPPERS: Record<string, { values: Set<string>; positional?: number; line?: RegExp }> = {
+  env: {
+    values: new Set(["-u", "--unset", "-C", "--chdir", "-a", "--argv0", "-P"]),
+    line: /^(?:--split-string=|-[0iv]*S)(.+)$/s,
+  },
   time: { values: new Set(["-f", "--format", "-o", "--output"]) },
   nohup: { values: new Set() },
   exec: { values: new Set(["-a"]) },
@@ -132,7 +152,12 @@ const WRAPPERS: Record<string, { values: Set<string>; positional?: number }> = {
   noglob: { values: new Set() },
   nocorrect: { values: new Set() },
   sudo: {
-    values: new Set(["-u", "--user", "-g", "--group", "-h", "--host", "-p", "--prompt", "-C", "-D", "--chdir"]),
+    values: new Set(
+      (
+        "-u --user -g --group -h --host -p --prompt -C --close-from -D --chdir -R --chroot -T --command-timeout " +
+        "-U --other-user -r --role -t --type"
+      ).split(" "),
+    ),
   },
   doas: { values: new Set(["-u", "-C"]) },
   timeout: { values: new Set(["-s", "--signal", "-k", "--kill-after"]), positional: 1 },
@@ -285,7 +310,7 @@ function unwrap(tokens: string[]): Invocation | undefined {
   // `command -v vercel` only looks the program up.
   if (name === "command" && (rest[0] === "-v" || rest[0] === "-V")) return
   const wrapper = WRAPPERS[name]
-  if (wrapper) return unwrap(skipOptions(rest, wrapper.values).slice(wrapper.positional ?? 0))
+  if (wrapper) return unwrap(skipOptions(rest, wrapper.values, wrapper.line).slice(wrapper.positional ?? 0))
   const runner = RUNNERS[name]
   if (runner) return run(rest, runner)
   // A command line passed as one quoted program, as `env -S`, `npx -c` and
@@ -367,14 +392,16 @@ function find(tokens: string[]) {
   }, undefined)
 }
 
-function skipOptions(tokens: string[], values: ReadonlySet<string>): string[] {
+function skipOptions(tokens: string[], values: ReadonlySet<string>, line?: RegExp): string[] {
   const [first, ...rest] = tokens
   if (first === undefined) return []
   if (first === "--") return rest
   // `env NAME=value cmd`
-  if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(first)) return skipOptions(rest, values)
+  if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(first)) return skipOptions(rest, values, line)
   if (!first.startsWith("-") || first === "-") return tokens
-  return skipOptions(values.has(first) || bundled(first, values) ? rest.slice(1) : rest, values)
+  const held = line?.exec(first)?.[1]
+  if (held) return [held, ...rest]
+  return skipOptions(values.has(first) || bundled(first, values) ? rest.slice(1) : rest, values, line)
 }
 
 // Short options in one word, of which the last takes the next word for its value: `sudo -Hu www-data`, `xargs -0I {}`.

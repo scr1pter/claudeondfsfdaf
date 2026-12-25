@@ -179,6 +179,7 @@ import {
   type ExternalAgentFollowUpDrafts,
 } from "@/features/agents/external-agent-follow-up"
 import { fileFindShown, findCovered } from "@/utils/find-shortcut"
+import { isCovered } from "@/signature/frame/covers"
 import {
   adoptCollaborationGraph,
   collaborationLinkKey,
@@ -2992,7 +2993,9 @@ export default function NewLayout(props: ParentProps) {
     }
     setParallelBusy(true)
     setParallelError("")
-    const scope = await ensureTaskWorkspaceParent(unresolvedScope, true).catch((error: unknown) => {
+    // Only one of Vector's own agents has a row in the lists. Any other is found through the session it was launched from.
+    const listed = runtimes.every((runtime) => runtime === "vector")
+    const scope = await ensureTaskWorkspaceParent(unresolvedScope, listed).catch((error: unknown) => {
       setParallelError(desktopWords(error))
       return undefined
     })
@@ -3219,7 +3222,8 @@ export default function NewLayout(props: ParentProps) {
     }
     setParallelBusy(true)
     setParallelError("")
-    const scope = await ensureTaskWorkspaceParent(unresolvedScope, true).catch((error: unknown) => {
+    // A run is shown in the session it was started from, which so stays in the lists.
+    const scope = await ensureTaskWorkspaceParent(unresolvedScope).catch((error: unknown) => {
       setParallelError(desktopWords(error))
       return undefined
     })
@@ -4839,6 +4843,9 @@ export default function NewLayout(props: ParentProps) {
       return
     }
     if (event.key === "Escape" && chatSearchOpen()) {
+      // What is open over the page, or a field that is not the find bar's, has this Escape: the bar takes the next one.
+      const at = event.target instanceof Element ? event.target : undefined
+      if (signature() && !at?.closest("[data-vxs-find]") && (isCovered() || at?.closest("input, textarea"))) return
       event.preventDefault()
       setChatSearchOpen(false)
       setChatSearchValue("")

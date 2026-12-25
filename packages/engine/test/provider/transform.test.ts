@@ -3076,6 +3076,109 @@ describe("ProviderTransform.temperature - Cohere North", () => {
   })
 })
 
+describe("a Claude's effort levels follow its version", () => {
+  const claude = (id: string, npm: string, providerID: string) => {
+    const model = {
+      id,
+      providerID,
+      api: { id, npm, url: "https://models.example" },
+      capabilities: { reasoning: true },
+      release_date: "2026-01-01",
+      limit: { output: 64_000 },
+      options: {},
+    } as any
+    return { ...model, variants: ProviderTransform.variants(model) }
+  }
+  const all = ["low", "medium", "high", "xhigh", "max"]
+  const without = ["low", "medium", "high", "max"]
+
+  // Family, version, its levels, whether it hides its thoughts unless asked, and whether it can go without thinking.
+  const models = [
+    ["opus", "4.6", without, false, true],
+    ["opus", "4.7", all, true, true],
+    ["opus", "4.8", all, true, true],
+    ["opus", "5", all, true, true],
+    ["opus", "5.5", all, true, false],
+    ["opus", "5.6", all, true, false],
+    ["sonnet", "4.6", without, false, true],
+    ["sonnet", "5", all, true, true],
+    ["sonnet", "5.5", all, true, false],
+    ["sonnet", "5.6", all, true, false],
+    ["haiku", "5.5", all, true, true],
+    ["fable", "5", all, true, false],
+    ["fable", "5.1", all, true, false],
+    ["fable", "5.2", all, true, false],
+    ["mythos", "5", all, true, false],
+    ["mythos", "5.1", all, true, false],
+    ["mythos", "5.2", all, true, false],
+    ["mythos", "preview", without, true, false],
+  ] as const
+
+  for (const [family, version, efforts, hidden, optional] of models)
+    test(`${family} ${version}`, () => {
+      const dashed = `claude-${family}-${version.replace(".", "-")}`
+      const thinking = { type: "adaptive", ...(hidden ? { display: "summarized" } : {}) }
+      const levels = (told: (effort: string) => object) =>
+        Object.fromEntries(efforts.map((effort) => [effort, told(effort)]))
+      const anthropic = levels((effort) => ({ thinking, effort }))
+
+      for (const id of [dashed, `${dashed}-20260601`, `claude-${family}-${version}`])
+        expect(claude(id, "@ai-sdk/anthropic", "anthropic").variants, id).toEqual(anthropic)
+      for (const id of [`${dashed}@default`, `${dashed}@20260601`])
+        expect(claude(id, "@ai-sdk/google-vertex/anthropic", "google-vertex-anthropic").variants, id).toEqual(anthropic)
+      expect(claude(`anthropic/claude-${family}-${version}`, "@ai-sdk/gateway", "vercel").variants).toEqual(anthropic)
+      for (const id of [`anthropic.${dashed}`, `us.anthropic.${dashed}-20260601-v1:0`])
+        expect(claude(id, "@ai-sdk/amazon-bedrock", "amazon-bedrock").variants, id).toEqual(
+          levels((effort) => ({ reasoningConfig: { ...thinking, maxReasoningEffort: effort } })),
+        )
+      for (const id of [`anthropic--${dashed}`, `anthropic--claude-${version}-${family}`].filter(
+        (id) => !id.includes("-preview-"),
+      ))
+        expect(claude(id, "@jerome-benoit/sap-ai-provider", "sap-ai-core").variants, id).toEqual(
+          levels((effort) => ({ modelParams: { thinking, output_config: { effort } } })),
+        )
+      // An inference profile's address does not name the model, but its entry in the settings does.
+      const profile = claude(dashed, "@ai-sdk/amazon-bedrock", "amazon-bedrock")
+      expect(
+        ProviderTransform.variants({
+          ...profile,
+          api: { ...profile.api, id: "arn:aws:bedrock:us-east-1:1:application-inference-profile/a1" },
+        }),
+      ).toEqual(profile.variants)
+
+      // OpenRouter puts these three into the model's own words. GitLab's package takes no level.
+      const routed = claude(`anthropic/claude-${family}-${version}`, "@openrouter/ai-sdk-provider", "openrouter")
+      expect(routed.variants).toEqual(
+        Object.fromEntries(["low", "medium", "high"].map((effort) => [effort, { reasoning: { effort } }])),
+      )
+      expect(ProviderTransform.effortOptions(routed, "off")).toEqual({
+        reasoning: { effort: optional ? "none" : "low" },
+      })
+      expect(claude(`duo-chat-${dashed.slice(7)}`, "gitlab-ai-provider", "gitlab").variants).toEqual({})
+    })
+
+  test("a Claude before 4.6 thinks against a budget", () => {
+    const budgets = {
+      high: { thinking: { type: "enabled", budgetTokens: 16_000 } },
+      max: { thinking: { type: "enabled", budgetTokens: 31_999 } },
+    }
+    for (const id of [
+      "claude-haiku-4-5",
+      "claude-haiku-4-5-20251001",
+      "claude-sonnet-4-5-20250929",
+      "claude-opus-4-20250514",
+      "claude-opus-4-1-20250805",
+      "claude-3-7-sonnet-20250219",
+    ])
+      expect(claude(id, "@ai-sdk/anthropic", "anthropic").variants, id).toEqual(budgets)
+    expect(claude("claude-opus-4-5", "@ai-sdk/anthropic", "anthropic").variants).toEqual({
+      low: { effort: "low" },
+      medium: { effort: "medium" },
+      high: { effort: "high" },
+    })
+  })
+})
+
 describe("ProviderTransform.variants", () => {
   const createMockModel = (overrides: Partial<any> = {}): any => ({
     id: "lmstudio/test-model",

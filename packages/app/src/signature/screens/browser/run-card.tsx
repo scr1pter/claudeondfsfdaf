@@ -63,9 +63,11 @@ function Full(props: Parameters<typeof RunCardParts>[0]) {
   const actions = useSessionActions()
   const platform = usePlatform()
   const drag = (event: PointerEvent & { currentTarget: HTMLElement }) => {
-    if (event.button !== 0 || (event.target instanceof Element && event.target.closest("button"))) return
-    event.preventDefault()
     const handle = event.currentTarget
+    if (event.button !== 0 || !(event.target instanceof Element) || event.target.closest("button")) return
+    // The header's own menu is drawn elsewhere in the page, but Solid hands its presses on to here.
+    if (!handle.contains(event.target)) return
+    event.preventDefault()
     // The screen's own points: the card's page moves with the pointer. UI scaling does not change them.
     const scale = platform.webviewZoom?.() ?? pageScale()
     const from = { x: event.screenX, y: event.screenY }
