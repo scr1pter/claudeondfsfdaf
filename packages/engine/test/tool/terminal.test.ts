@@ -947,6 +947,33 @@ describe("tool.terminal permissions", () => {
     ),
   )
 
+  ptyTest("what stands behind a `#` in zsh counts for the lines after it too", () =>
+    project(({ directory }) =>
+      Effect.gen(function* () {
+        const outside = FSUtil.realpath(yield* tmpdirScoped())
+        const rules = [{ permission: "external_directory", pattern: `${outside}/private/*`, action: "deny" as const }]
+        const tool = yield* init()
+        const lines = [
+          `ls # ; ln -s ${outside} p\ncat p/private/a.txt`,
+          `ls # ; P=${outside}\ncat $P/private/a.txt`,
+          `ls # ; cd ${outside}\ncat private/a.txt`,
+          `ls # ; go() { cd ${outside}; }\ncd ${outside}\ncd ${directory}\ngo; cat private/a.txt`,
+        ]
+        const denied = Effect.fnUntraced(function* (name: string, text: string) {
+          const asked: Ask[] = []
+          const id = (yield* tool.execute({ action: "open", ...shellLike(directory, RAW, name) }, context())).metadata
+            .id
+          const ctx: Tool.Context = { ...context(asked), heldRules: () => Effect.succeed(rules) }
+          yield* tool.execute({ action: "type", id, text, enter: true }, ctx)
+          yield* tool.execute({ action: "close", id }, context())
+          return asked.some((ask) => ask.patterns.some((item) => item.startsWith(`${outside}/private/`)))
+        })
+        expect(yield* Effect.forEach(lines, (text) => denied("zsh", text))).toEqual(lines.map(() => true))
+        expect(yield* denied("sh", lines[0])).toBe(false)
+      }),
+    ),
+  )
+
   ptyTest("a network command asks under Vector Local, every time", () =>
     project(({ directory }) =>
       Effect.gen(function* () {
@@ -1410,6 +1437,89 @@ describe("tool.terminal permissions", () => {
       }),
     ),
   )
+})
+
+describe("where a terminal's shell is, on a system that does not say", () => {
+  it.live("a change to a folder that is there tells it again, unless a line may still wait for input", () => {
+    const pty = syntheticPty([])
+    return withSyntheticPty(
+      pty.layer,
+      Effect.gen(function* () {
+        const outside = FSUtil.realpath(yield* tmpdirScoped())
+        const { directory } = yield* InstanceState.context
+        const tool = yield* init()
+        const rules = [{ permission: "external_directory", pattern: `${outside}/private/*`, action: "deny" as const }]
+        const home = `cd ${directory}`
+        const cases: [string, string[], boolean][] = [
+          ["/bin/bash", ["cd op^I"], true],
+          ["/bin/bash", ["cd op^I", "cd open"], true],
+          ["/bin/bash", ["cd op^I", home], false],
+          ["/bin/bash", ["cd open", "cd -", home], false],
+          ["/bin/bash", ["cd open", "popd", home], false],
+          // One that reads a line of its own may have read that change.
+          ["/bin/bash", ["cd open; read x; cd op^I", home], true],
+          ["/bin/bash", ["cd open; time IFS= command -p read -r x; cd op^I", home], true],
+          ["/bin/bash", ["cd open; \\read x; cd op^I", home], true],
+          ["/bin/bash", ["cd open; mapfile x; cd op^I", home], true],
+          ["/bin/bash", ["cd open; select x in a; do cd op^I; done", home], true],
+          ["/bin/bash", ["cd open; eval 'read x'; cd op^I", home], true],
+          ["/bin/bash", ["cd open; bash -c 'read x'; cd op^I", home], true],
+          // One that only names such a word, or gets its input from a pipe, reads none.
+          ["/bin/bash", ["cd open; echo read 'select 1'; cd op^I", home], false],
+          ["/bin/bash", ["cd open; psql -c 'select 1'; cd op^I", home], false],
+          ["/bin/bash", ["cd open; ls | while read x; do ls; done; cd op^I", home], false],
+          ["pwsh", ["cd op^I"], true],
+          ["pwsh", ["cd op^I", `Set-Location ${directory}`], false],
+          ["pwsh", ["Pop-Location", `sl "${directory}"`], false],
+        ]
+        const outcome = Effect.fnUntraced(function* (command: string, lines: string[]) {
+          const asked: Ask[] = []
+          const ctx: Tool.Context = { ...context(asked), heldRules: () => Effect.succeed(rules) }
+          const id = (yield* tool.execute({ action: "open", command, args: [] }, context())).metadata.id
+          for (const line of lines) {
+            const [before, after] = line.split("^I")
+            yield* tool.execute({ action: "type", id, text: before }, ctx)
+            if (after !== undefined) yield* tool.execute({ action: "keys", id, keys: ["tab"] }, ctx)
+            yield* tool.execute({ action: "type", id, text: after ?? "", enter: true }, ctx)
+          }
+          asked.length = 0
+          yield* tool.execute({ action: "type", id, text: "cat private/a.txt", enter: true }, ctx)
+          pty.created.splice(
+            pty.created.findIndex((info) => info.id === id),
+            1,
+          )
+          return asked.some((ask) => ask.patterns.some((item) => item.startsWith(UNREAD)))
+        })
+        expect(
+          yield* Effect.forEach(
+            cases,
+            ([command, lines]) => Effect.map(outcome(command, lines), (asks) => [command, lines, asks] as const),
+            { concurrency: 6 },
+          ),
+        ).toEqual(cases)
+      }),
+    )
+  })
+
+  it.live("a long word is looked through once", () => {
+    const pty = syntheticPty([])
+    return withSyntheticPty(
+      pty.layer,
+      Effect.gen(function* () {
+        const tool = yield* init()
+        const id = (yield* tool.execute({ action: "open", command: "/bin/bash", args: [] }, context())).metadata.id
+        const ctx: Tool.Context = {
+          ...context(),
+          heldRules: () =>
+            Effect.succeed([{ permission: "external_directory", pattern: "/o/*", action: "deny" as const }]),
+        }
+        const start = process.cpuUsage()
+        yield* tool.execute({ action: "type", id, text: `echo ${"a".repeat(50_000)}; eval ls`, enter: true }, ctx)
+        const spent = process.cpuUsage(start)
+        expect(spent.user + spent.system).toBeLessThan(2_000_000)
+      }),
+    )
+  })
 })
 
 describe("terminal computer-use boundaries", () => {
@@ -2244,7 +2354,7 @@ describe("tool.terminal input safety", () => {
         // The next line is surely that shell's.
         ...(linux ? [[[`${nested}; cd ${outside}`, cat], "typed"] satisfies [string[], string]] : []),
         [[`${nested}; cd ${outside}`, `exit\n${cat}`], "refused"],
-        [[nested, `cd ${outside}`, "exit", cat], "typed"],
+        ...(linux ? [[[nested, `cd ${outside}`, "exit", cat], "typed"] satisfies [string[], string]] : []),
         [[`exec sh -i`, `cd ${outside}`, `cd ${directory}`, cat], "typed"],
       ],
     ],
@@ -2289,12 +2399,112 @@ describe("tool.terminal input safety", () => {
         [[`cd ${outside}`, `cd ${directory}`, `cd -P -- - && ${cat}`], "refused"],
         [[`cd ${outside}`, `cd ${directory}`, "cd - && ls", `cd ${directory}`, cat], "typed"],
         [["pushd packages && ls && popd", cat], "typed"],
+        // A shell that waits in the background is in a folder of its own.
+        ...["fg", "%", "%1", "fg %bash", "ls; %+"].map((call): [string[], string] => [
+          [nested, `cd ${outside}`, "suspend", `${call}\n${cat}`],
+          "refused",
+        ]),
+        [[nested, `cd ${outside}`, "suspend", cat], "typed"],
+        [["date +%Y; printf '%s' 5 % 2", cat], "typed"],
         // What a name of the terminal's own does, and a line from its history, only a run tells.
         [[`go() { cd ${outside}; }`, `go\n${cat}`], "refused"],
         [[`function go { cd ${outside}; }`, `go && ${cat}`], "refused"],
         [[`cd ${outside}`, `cd ${directory}`, `!-2\n${cat}`], "asked as written"],
         [["show() { ls; }", "show", cat], "typed"],
         [["git log -1 -- - ; echo - | cat -", cat], "typed"],
+      ],
+    ],
+    [
+      "to no folder of a line before that the shell has done with",
+      (outside: string, directory: string): (readonly [string[], string])[] => [
+        // What a program read, or what the shell could not, leaves nothing open once the shell shows its prompt again.
+        [["cat > notes.txt", "it's here", "^C", cat], "typed"],
+        [["cat > notes.txt", "it's here", "^D", "^D", "cd open && ls", "cat ../private/a.txt"], "typed"],
+        [["cat > notes.txt", "def main():", "main()", "^D", "^D", cat], "typed"],
+        [["ls !(a)", "popd", "ls", cat], "typed"],
+        [["ls !(a)", "popd", "cd open", "cat ../private/a.txt"], "typed"],
+        [["echo 'a", "b'", cat], "typed"],
+        [[`cd ${outside}`, "cat > open/b.txt", "it's here", "^C", `cd ${directory}`, cat], "typed"],
+        [["read x; cd open", "it's here", "cat ../private/a.txt"], "typed"],
+        [[`read x; cd ${outside}`, "a", `cd ${directory}`, cat], "typed"],
+        // While it still waits for the rest, or runs a part of it, each of them counts.
+        [["sleep 3", "if true; then", `cd ${outside}`, cat], "refused"],
+        [["if true; then", `cd ${outside}`, "else", `cd ${directory}`, `fi; ${cat}`], "refused"],
+        [["for i in 1; do", `cd ${outside}`, "[ -d nosuch ] || break", `cd ${directory}`, `done; ${cat}`], "refused"],
+        [["cat <<X", "it's here", "X", `cd ${outside}`, cat], "refused"],
+        [[`read x; sleep 3; cd ${outside}`, "a", cat], "refused"],
+        // A key alone may end the shell that reads, and the one above it goes on with its line.
+        [[`${nested}; sleep 3; cd ${outside}`, "^D", cat], "refused"],
+        [[`${nested}; cd open`, "^D", "cat ../private/a.txt"], "typed"],
+      ],
+    ],
+    [
+      "to the folder that a command of it surely runs in",
+      (outside: string, directory: string): (readonly [string[], string])[] => [
+        [[`cd ${outside}`, `cd ${directory} && ${cat}`], "typed"],
+        [[`cd ${outside}`, `cd ${directory} && ls && ${cat} | sort`], "typed"],
+        [[`cd ${outside}`, `cd ${directory} && ${cat} && cd open && cat ../private/a.txt`], "typed"],
+        // A change of folder may fail, and what comes behind `&&` then does not run.
+        [[`cd ${outside}`, `cd ${directory}; ${cat}`], "refused"],
+        [[`cd ${outside}`, `cd ${directory} && ls; ${cat}`], "refused"],
+        [[`cd ${outside}`, `cd ${directory} || ${cat}`], "refused"],
+        [[`cd ${outside}`, `${cat} && cd ${directory}`], "refused"],
+        [[`cd ${outside}`, `cd ${directory} && ls && cat ${outside}/private/a.txt`], "refused"],
+        [[`cd ${outside}`, `cd ${directory} && bash -c 'cd ${outside}; ${cat}'`], "refused"],
+        [[`cd ${outside}`, `cd ${directory} && env -C ${outside} ${cat}`], "refused"],
+        [[`cd ${outside}`, `cd ${directory} && cd - && ${cat}`], "refused"],
+      ],
+    ],
+    [
+      "to the folders of a function only where it calls that",
+      (outside: string): (readonly [string[], string])[] => [
+        [["build() { ls; }", `ls build; ${cat}`], "typed"],
+        [["build() { ls; }", `npm run build && ${cat}`], "typed"],
+        [["build() { ls; }", `echo "build" build; ${cat}`], "typed"],
+        // What a line only says defines nothing. A text that it runs does, and so do lines typed one by one.
+        [["echo 'fix: cat() fails'", cat], "typed"],
+        [["echo function cat", cat], "typed"],
+        [[`eval "go() { cd ${outside}; }"`, `go\n${cat}`], "refused"],
+        [["go() {", `cd ${outside}`, "}", `go\n${cat}`], "refused"],
+        [["function go", "{", `cd ${outside}`, "}", `go\n${cat}`], "refused"],
+        ...[
+          "go",
+          '"go"',
+          "X=1 go",
+          'X="a; b" go',
+          "X=a\\ b go",
+          "! go",
+          "ls; go",
+          "if go; then ls; fi",
+          "eval 'ls && go'",
+          "{ go; }",
+          "> a go",
+        ].map((call): [string[], string] => [[`go() { cd ${outside}; }`, `${call}\n${cat}`], "refused"]),
+      ],
+    ],
+    [
+      "to the folders that the lines before it set, link and open",
+      (outside: string, directory: string): (readonly [string[], string])[] => [
+        [[`HOME=${outside}`, "cat ~/private/a.txt"], "refused"],
+        [[`HOME=${outside}`, "cat $HOME/private/a.txt"], "refused"],
+        [[`export HOME=${outside}`, "ls", `cd\n${cat}`], "refused"],
+        [[`HOME=${outside}`, `cd && ${cat}`], "refused"],
+        [[`env HOME=${outside} ${nested}`, "cat ~/private/a.txt"], "refused"],
+        [[`HOME=${outside}`, "cat ~/open/a.txt", cat], "typed"],
+        [["PWD=/nowhere", `cd ${outside}`, "cat $PWD/private/a.txt"], "refused"],
+        [["x=private", `cd ${outside}`, "cat $x/a.txt"], "refused"],
+        [["read x <<< open", "x=private; cat $x/a.txt"], "typed"],
+        [[`set -- ${outside}`, "cat $1/private/a.txt"], "refused"],
+        [["set -- open x", "cat $1/a.txt; cat private/$2.txt"], "typed"],
+        [[`CDPATH=${outside}`, "cd open > /dev/null; cat ../private/a.txt"], "refused"],
+        [[`CDPATH=${outside}`, "cd open\ncat ../private/a.txt"], "refused"],
+        [[`CDPATH=${outside}`, cat], "typed"],
+        // The link is not there yet, as the shell is busy.
+        [["sleep 20", `ln -s ${outside} later`, "cat later/private/a.txt"], "refused"],
+        [[`ln -s ${outside} away\ncat away/private/a.txt`], "refused"],
+        [[`ln -s ${directory} here\ncat here/private/a.txt`], "typed"],
+        [[`exec 3<${outside}`, "cat /dev/fd/3/private/a.txt"], "asked as written"],
+        [["exec 3<private/a.txt", "cat /dev/fd/3"], "typed"],
       ],
     ],
   ] as const)
@@ -2305,6 +2515,7 @@ describe("tool.terminal input safety", () => {
           for (const folder of [outside, directory]) {
             mkdirSync(path.join(folder, "private"))
             writeFileSync(path.join(folder, "private/a.txt"), "Nothing.\n")
+            mkdirSync(path.join(folder, "open"))
           }
           const packages = Array.from({ length: 17 }, (_, index) => `packages/p${index}`)
           for (const folder of packages) mkdirSync(path.join(directory, folder), { recursive: true })
@@ -2326,8 +2537,9 @@ describe("tool.terminal input safety", () => {
             const exits = yield* Effect.forEach(calls, (text) =>
               Effect.gen(function* () {
                 yield* tool.execute({ action: "wait", id, quiet: 600, timeout: 3_000 }, context())
-                return text === "^C"
-                  ? yield* tool.execute({ action: "keys", id, keys: ["ctrl-c"] }, ctx)
+                const key = { "^C": "ctrl-c" as const, "^D": "ctrl-d" as const }[text]
+                return key
+                  ? yield* tool.execute({ action: "keys", id, keys: [key] }, ctx)
                   : yield* tool.execute({ action: "type", id, text, enter: true }, ctx)
               }).pipe(Effect.exit),
             )
@@ -2352,6 +2564,32 @@ describe("tool.terminal input safety", () => {
         }),
       ),
     )
+
+  ptyTest("a line that a signal ends leaves nothing open for the next one", () =>
+    project(({ directory }) =>
+      Effect.gen(function* () {
+        const outside = FSUtil.realpath(yield* tmpdirScoped())
+        const rules = [{ permission: "external_directory", pattern: `${outside}/private/*`, action: "deny" as const }]
+        const tool = yield* init()
+        const asked: Ask[] = []
+        const ctx: Tool.Context = { ...context(asked), heldRules: () => Effect.succeed(rules) }
+        const { id } = (yield* tool.execute({ action: "open", command: "/bin/bash", args: [] }, context())).metadata
+        const type = Effect.fnUntraced(function* (text: string) {
+          yield* tool.execute({ action: "wait", id, quiet: 600, timeout: 3_000 }, context())
+          yield* tool.execute({ action: "type", id, text, enter: true }, ctx)
+        })
+        yield* type(`PS1='> '; cd ${directory}`)
+        yield* type("if true; then")
+        yield* type(`cd ${outside}`)
+        yield* tool.execute({ action: "wait", id, quiet: 600, timeout: 3_000 }, context())
+        yield* tool.execute({ action: "signal", id, signal: "interrupt" }, ctx)
+        asked.length = 0
+        yield* type("cat private/a.txt")
+        expect(asked.filter((ask) => ask.permission === "external_directory")).toEqual([])
+        yield* tool.execute({ action: "close", id }, context())
+      }),
+    ),
+  )
 
   ptyTest("many lines in one call take their time each, and not that of all before them", () =>
     project(({ directory }) =>
