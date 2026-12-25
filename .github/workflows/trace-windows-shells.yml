@@ -65,69 +65,57 @@ jobs:
         shell: powershell
         run: Add-Type -TypeDefinition 'public static class VectorCompilerWarmup { public static int Run() { return 0; } }' -ReferencedAssemblies System.Web.Extensions
 
-      - name: Say what one session test waits for
-        if: ${{ !cancelled() }}
-        shell: bash
+      - name: Run the scan and permission tests
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 15
         working-directory: packages/engine
-        env:
+        run: GITHUB_ACTIONS=false bun test --preload=./script/windows-holder-ci.ts --timeout 30000 ./test/tool/command-scan.test.ts ./test/tool/network-word.test.ts ./test/tool/terminal.test.ts ./test/permission/next.test.ts
+        env: &holder
           VECTOR_WINDOWS_HOLDER_BUILD_RUN: ${{ steps.build.outputs.build_run_id }}
           VECTOR_WINDOWS_HOLDER_REVISION: ${{ steps.build.outputs.source_revision }}
           VECTOR_WINDOWS_HOLDER_MANIFEST_SHA256: ${{ steps.build.outputs.manifest_digest }}
           VECTOR_EXPERIMENTAL_DISABLE_FILEWATCHER: "true"
-        run: |
-          cat > hang.mjs <<'END'
-          import { readFileSync, writeFileSync } from "node:fs"
-          let text = readFileSync("test/session/prompt.test.ts", "utf8").replaceAll("\r\n", "\n")
-          const at = text.indexOf('it.instance("work goes on after a compaction asked for in the middle of it, and the results')
-          const mark = "    go()\n    const answer = yield* Fiber.join(running)\n"
-          const i = text.indexOf(mark, at)
-          if (at < 0 || i < 0) throw new Error("not found")
-          const own = `    yield* Effect.gen(function* () {
-                for (const after of [2, 8, 12]) {
-                  yield* Effect.promise(() => Bun.sleep(after * 1000))
-                  const permission = yield* Permission.Service
-                  console.log("PENDING", JSON.stringify(yield* permission.list()).slice(0, 1500))
-                  const all = yield* sessions.messages({ sessionID: chat.id })
-                  console.log("CALLS", yield* llm.calls, JSON.stringify(all.slice(-4).map((m) => [m.info.role, m.parts.map((p) => p.type === "tool" ? [p.tool, p.state.status, JSON.stringify(p.state).slice(0, 700)] : p.type === "text" ? [p.type, p.text] : p.type)])))
-                }
-              }).pipe(Effect.forkChild)
-          `
-          text = text.slice(0, i) + "    go()\n" + own + mark.replace("    go()\n", "") + text.slice(i + mark.length)
-          writeFileSync("test/session/zz-hang.test.ts", text)
-          END
-          bun hang.mjs
-          GITHUB_ACTIONS=false bun test --preload=./script/windows-holder-ci.ts --timeout 30000 ./test/session/zz-hang.test.ts -t "work goes on after a compaction asked for in the middle of it, and"
-      - name: Say the same with the base's own code
-        if: ${{ !cancelled() }}
-        shell: bash
+
+      - name: Run core's file tools
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 10
+        working-directory: packages/core
+        run: GITHUB_ACTIONS=false bun test --timeout 30000 ./test/network-path.test.ts ./test/tool-elsewhere.test.ts ./test/tool-folder-rules.test.ts ./test/location-mutation.test.ts ./test/permission.test.ts ./test/instruction-context.test.ts ./test/filesystem ./test/tool-read.test.ts ./test/tool-write.test.ts ./test/tool-edit.test.ts ./test/tool-apply-patch.test.ts ./test/tool-glob.test.ts ./test/tool-grep.test.ts ./test/tool-bash.test.ts
+
+      - name: Run the engine's file tools
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 15
         working-directory: packages/engine
-        env:
-          VECTOR_WINDOWS_HOLDER_BUILD_RUN: ${{ steps.build.outputs.build_run_id }}
-          VECTOR_WINDOWS_HOLDER_REVISION: ${{ steps.build.outputs.source_revision }}
-          VECTOR_WINDOWS_HOLDER_MANIFEST_SHA256: ${{ steps.build.outputs.manifest_digest }}
-          VECTOR_EXPERIMENTAL_DISABLE_FILEWATCHER: "true"
+        run: GITHUB_ACTIONS=false bun test --preload=./script/windows-holder-ci.ts --timeout 30000 ./test/tool/elsewhere.test.ts ./test/tool/external-directory.test.ts ./test/tool/external-directory-symlink.test.ts ./test/tool/read.test.ts ./test/tool/write.test.ts ./test/tool/edit.test.ts ./test/tool/apply_patch.test.ts ./test/tool/glob.test.ts ./test/tool/grep.test.ts ./test/tool/lsp.test.ts ./test/tool/memory-documents.test.ts ./test/tool/task.test.ts ./test/tool/folder-rules.test.ts ./test/tool/holdback-tools.test.ts ./test/session/instruction.test.ts
+        env: *holder
+
+      - name: Run the session tests
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 25
+        working-directory: packages/engine
+        run: GITHUB_ACTIONS=false bun test --preload=./script/windows-holder-ci.ts --timeout 30000 ./test/session/prompt.test.ts
+        env: *holder
+
+      - name: Run the emulated Windows on a real one
+        if: ${{ !cancelled() }}
+        timeout-minutes: 5
         run: |
-          git fetch -q --depth=1 origin 9fbf5524e44f2d2667d357dcf21a0c65d50f3961 || git fetch -q --unshallow origin
-          git checkout -q 9fbf5524e44f2d2667d357dcf21a0c65d50f3961 -- src ../core/src
-          cat > hang.mjs <<'END'
-          import { readFileSync, writeFileSync } from "node:fs"
-          let text = readFileSync("test/session/prompt.test.ts", "utf8").replaceAll("\r\n", "\n")
-          const at = text.indexOf('it.instance("work goes on after a compaction asked for in the middle of it, and the results')
-          const mark = "    go()\n    const answer = yield* Fiber.join(running)\n"
-          const i = text.indexOf(mark, at)
-          if (at < 0 || i < 0) throw new Error("not found")
-          const own = `    yield* Effect.gen(function* () {
-                for (const after of [2, 8, 12]) {
-                  yield* Effect.promise(() => Bun.sleep(after * 1000))
-                  const permission = yield* Permission.Service
-                  console.log("PENDING", JSON.stringify(yield* permission.list()).slice(0, 1500))
-                  const all = yield* sessions.messages({ sessionID: chat.id })
-                  console.log("CALLS", yield* llm.calls, JSON.stringify(all.slice(-4).map((m) => [m.info.role, m.parts.map((p) => p.type === "tool" ? [p.tool, p.state.status, JSON.stringify(p.state).slice(0, 700)] : p.type === "text" ? [p.type, p.text] : p.type)])))
-                }
-              }).pipe(Effect.forkChild)
-          `
-          text = text.slice(0, i) + "    go()\n" + own + mark.replace("    go()\n", "") + text.slice(i + mark.length)
-          writeFileSync("test/session/zz-hang.test.ts", text)
-          END
-          bun hang.mjs
-          GITHUB_ACTIONS=false bun test --preload=./script/windows-holder-ci.ts --timeout 30000 ./test/session/zz-hang.test.ts -t "work goes on after a compaction asked for in the middle of it, and"
+          (cd packages/core && GITHUB_ACTIONS=false bun test --timeout 60000 ./test/as-windows.test.ts) || true
+          (cd packages/engine && GITHUB_ACTIONS=false bun test --timeout 60000 ./test/tool/as-windows.test.ts) || true
+
+      - name: Say what Git Bash makes of a path
+        if: ${{ !cancelled() }}
+        timeout-minutes: 5
+        run: |
+          for name in //made-up-host/share/a //made-up-host/other/../share/private/a.txt //made-up-host/share/../x/y //made-up-host/../x/y //made-up-host/./share/a '/\made-up-host/share/a' '\\made-up-host\share\a' //./made-up-host/share /./made-up-host/share ///srv/x //made-up-host // /../x a:/x a:b/x /c/x /C/x /cc/x '//?/C:/x' //made-up-host/share/ //made-up-host//share//a; do
+            printf '%s => ' "$name"; timeout 20 cygpath -w -- "$name" || echo "(none)"
+          done
+
+      # Git's own bash runs this step, and with its PATH Vector does not find Git Bash, so its place is named.
+      - name: Run the shell tests, in Git Bash as well
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 30
+        working-directory: packages/engine
+        run: VECTOR_GIT_BASH_PATH='C:\Program Files\Git\bin\bash.exe' GITHUB_ACTIONS=false bun test --preload=./script/windows-holder-ci.ts --timeout 30000 ./test/tool/shell.test.ts
+        env: *holder
+# Taken out once this branch is joined.
