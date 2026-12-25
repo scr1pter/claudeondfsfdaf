@@ -96,6 +96,24 @@ function starts(words: readonly string[], posix: boolean): readonly (readonly st
     .filter(([head]) => /^[\w./:@+~-]+$/.test(head))
 }
 
+/** The words of a command, with `{}` wherever xargs puts a name for a text of its own (`xargs -I% cat ~/%`). */
+export function filled(words: readonly string[]): readonly string[] {
+  const at = words.findIndex((text) => program(word(text)) === "xargs")
+  if (at === -1) return words
+  const rest = words.slice(at + 1).map(word)
+  const command = words.length - skipOptions(rest, WRAPPERS.xargs.values).length
+  const text = words
+    .slice(at + 1, command)
+    .map(word)
+    .flatMap((option, index) => {
+      const found = /^(?:--replace(?:=|$)|-[0oprtx]*([IJi]))(.*)$/s.exec(option)
+      return found ? [found[2] || (/[IJ]/.test(found[1] ?? "") ? rest[index + 1] : "{}")] : []
+    })
+    .at(-1)
+  if (!text || text === "{}") return words
+  return words.map((item, index) => (index < command ? item : item.replaceAll(text, "{}")))
+}
+
 // The commands of `find a -exec b {} ; -exec c {} +`, each up to its end.
 function executed(words: readonly string[]) {
   const commands: string[][] = []
