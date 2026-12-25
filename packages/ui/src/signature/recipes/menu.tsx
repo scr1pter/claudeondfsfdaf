@@ -205,9 +205,10 @@ const rowFor = (surface: HTMLElement, key: string) =>
 
 /**
  * Gives a row of a surface that was just drawn the focus, and holds it there while Kobalte gives its own first focus,
- * in timers that are set by now. A key pressed in the meantime moves the focus, and the row it moved to is held then.
+ * in timers that are set by now: to the surface, or to the row it would begin at (`own`). A key pressed in the meantime
+ * moves the focus, as the pointer does, and the row it moved to is held then.
  */
-function holdRow(surface: HTMLElement, first: HTMLElement) {
+function holdRow(surface: HTMLElement, first: HTMLElement, own?: Element) {
   const held = { row: first, key: false }
   const done = new AbortController()
   const signal = done.signal
@@ -218,7 +219,8 @@ function holdRow(surface: HTMLElement, first: HTMLElement) {
     "focusin",
     () => {
       const now = document.activeElement
-      if (held.key && now instanceof HTMLElement) return void (held.row = now)
+      const moved = held.key || (now !== surface && now !== own)
+      if (moved && now instanceof HTMLElement) return void (held.row = now)
       if (now !== held.row) held.row.focus({ preventScroll: true })
     },
     { signal },
@@ -253,12 +255,11 @@ export function VxsMenuContent(props: VxsMenuContentProps) {
         const surface = panel
         if (!surface?.isConnected || !open()) return
         const at = document.activeElement
+        const own = key && rowFor(surface, key)
         const row =
-          at !== surface && surface.contains(at)
-            ? at
-            : (local.start && surface.querySelector(CHECKED)) || (key && rowFor(surface, key))
+          at !== surface && surface.contains(at) ? at : (local.start && surface.querySelector(CHECKED)) || own
         if (!(row instanceof HTMLElement)) return
-        holdRow(surface, row)
+        holdRow(surface, row, own || undefined)
         // How long the list may be in the window is known by the next frame.
         if (!local.start) return
         requestAnimationFrame(() => {
