@@ -10,6 +10,10 @@ Add-Type @"
 using System; using System.Text; using System.Collections.Generic; using System.Runtime.InteropServices;
 public class Win {
   delegate bool Each(IntPtr h, IntPtr p);
+  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Ansi)] public struct DEVMODE { [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string N; public short a, b, Size, c; public int d, e, f, g, h; public short i, j, k, l, m; [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string F; public short o; public int Bpp, W, H, q, r, s, t, u, v, w, x, y, z; }
+  [DllImport("user32.dll")] static extern int EnumDisplaySettings(string n, int m, ref DEVMODE d);
+  [DllImport("user32.dll")] static extern int ChangeDisplaySettings(ref DEVMODE d, int f);
+  public static int Screen(int w, int h) { var d = new DEVMODE(); d.Size = (short)Marshal.SizeOf(typeof(DEVMODE)); EnumDisplaySettings(null, -1, ref d); d.W = w; d.H = h; d.g = 0; d.f = d.f; return ChangeDisplaySettings(ref d, 0); }
   [DllImport("user32.dll")] static extern bool EnumWindows(Each e, IntPtr p);
   [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
   [DllImport("user32.dll")] static extern int GetWindowThreadProcessId(IntPtr h, out int pid);
@@ -26,17 +30,25 @@ public class Win {
 }
 "@
 [Win]::SetProcessDPIAware() | Out-Null
+"screen: $([Win]::Screen(1600, 900)) (0 is changed), $([System.Windows.Forms.SystemInformation]::VirtualScreen)"
 $programs = "$env:LOCALAPPDATA\Programs"
 $names = @{ Vector = "$programs\vector-desktop"; Beta = "$programs\vector-desktop-beta" }
+$pics = New-Object System.Collections.ArrayList
 $bad = New-Object System.Collections.ArrayList
 function Check($ok, $text) { if ($ok) { "  OK   $text" } else { "  BAD  $text"; [void]$bad.Add($text) } }
 function Shot($name) {
   $b = [System.Windows.Forms.SystemInformation]::VirtualScreen
   $i = New-Object System.Drawing.Bitmap $b.Width, $b.Height
-  $g = [System.Drawing.Graphics]::FromImage($i); $g.CopyFromScreen($b.X, $b.Y, 0, 0, $i.Size); $i.Save("$Look\$name.png"); $g.Dispose(); $i.Dispose()
+  $g = [System.Drawing.Graphics]::FromImage($i); $g.CopyFromScreen($b.X, $b.Y, 0, 0, $i.Size); $i.Save("$Look\$name.png")
+  # Small, and in the log too, which is easier to reach than the artifact.
+  $w = [Math]::Min(1400, $b.Width); $small = New-Object System.Drawing.Bitmap $i, $w, ([int]($b.Height * $w / $b.Width)); $m = New-Object IO.MemoryStream; $small.Save($m, [System.Drawing.Imaging.ImageFormat]::Jpeg)
+  $t = [Convert]::ToBase64String($m.ToArray()); [void]$pics.Add("PIC $name BEGIN"); for ($k = 0; $k -lt $t.Length; $k += 4000) { [void]$pics.Add("PIC $name " + $t.Substring($k, [Math]::Min(4000, $t.Length - $k))) }
+  $g.Dispose(); $i.Dispose(); $small.Dispose()
 }
 function Procs($which) { @(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($names[$which] + "\", "CurrentCultureIgnoreCase") }) }
 function Ids($which) { (Procs $which | ForEach-Object ProcessId | Sort-Object) -join "," }
+# The app's own process: the one that none of its other processes started.
+function Main($which) { $all = @(Procs $which); $ids = @($all | ForEach-Object ProcessId); (@($all | Where-Object { $ids -notcontains $_.ParentProcessId } | Sort-Object CreationDate | ForEach-Object ProcessId) -join ",") }
 function Windows($which) { $ids = @(Procs $which | ForEach-Object ProcessId); @([Win]::All() | Where-Object { $ids -contains $_.Pid }) }
 function Exe($which) { (Get-ChildItem $names[$which] -Filter *.exe -ErrorAction SilentlyContinue | Where-Object { $_.Name -notlike "Uninstall*" -and $_.Name -ne "elevate.exe" } | Select-Object -First 1).FullName }
 function Install($which, $file) {
@@ -66,7 +78,7 @@ curl.exe -fsSL -o "$env:TEMP\published.exe" https://github.com/scr1pter/claudeon
 Install Vector "$env:TEMP\published.exe"
 Entries; Shortcuts
 Open Vector; Front Vector; Shot "1-vector"; Links
-if (-not $Beta) { "`nProbe: only the published Vector"; "  processes: $((Procs Vector).Count)"; Shut Vector; Get-ChildItem "$env:APPDATA\ai.vector.app" | ForEach-Object { "  $($_.Name)" }; Stop-Transcript | Out-Null; exit $bad.Count }
+if (-not $Beta) { "`nProbe: only the published Vector"; "  processes: $((Procs Vector).Count)"; Shut Vector; Get-ChildItem "$env:APPDATA\ai.vector.app" | ForEach-Object { "  $($_.Name)" }; Stop-Transcript | Out-Null; $pics; exit $bad.Count }
 
 "`n2. Vector Beta beside it, with Vector closed"
 Shut Vector
@@ -93,22 +105,22 @@ $diff | Select-Object -First 15 | ForEach-Object { "    $_" -replace [regex]::Es
 "`n3. Both at once"
 Open Vector; Open Beta
 Shot "3-both"
-$vec = Ids Vector; $bet = Ids Beta
+$vec = Main Vector; $bet = Main Beta
 Check ($vec -and $bet) "both run: Vector $vec; Beta $bet"
 "`n4. Vector Beta is installed again while both run"
 Install Beta $Beta; Start-Sleep 5
-Check ((Ids Vector) -and -not (Compare-Object @(($vec -split ",")[0]) @((Ids Vector) -split "," | Where-Object { $_ -eq ($vec -split ",")[0] }))) "Vector keeps running: before $vec; now $(Ids Vector)"
+Check ((Main Vector) -eq $vec) "Vector keeps running: before $vec; now $(Main Vector)"
 Check (@(Windows Vector).Count -gt 0) "Vector still shows its window"
-"  Beta now: $(Ids Beta)"
+"  Beta before $bet; now: $(Main Beta)"
 Shot "4-beta-again"
 "`n5. Vector Beta is removed while Vector runs"
 if (-not (Ids Beta)) { Open Beta }
-$vec = Ids Vector
+$vec = Main Vector
 Start-Process "$($names.Beta)\Uninstall Vector Beta.exe" -ArgumentList "/S" -Wait
 for ($i = 0; $i -lt 60 -and (Test-Path (Join-Path $names.Beta "vector-desktop-beta.exe")); $i++) { Start-Sleep 1 }; Start-Sleep 3
 Check (-not (Ids Beta)) "Beta is closed"
 Check (-not (Test-Path $names.Beta)) "its folder is gone"
-Check ((Ids Vector) -eq $vec) "Vector keeps running: before $vec; now $(Ids Vector)"
+Check ((Main Vector) -eq $vec) "Vector keeps running: before $vec; now $(Main Vector)"
 Entries; Shortcuts; Links
 "  Beta's data stay: $(Test-Path "$env:APPDATA\ai.vector.app.beta")"
 Shot "5-beta-removed"
@@ -121,8 +133,10 @@ $app = @(Changed $before (Snapshot) | Where-Object { $_ -like "$($names.Vector)\
 Open Vector; Front Vector; Shot "6-vector-after"; Links
 "`n7. For the record: the published installer of today, run again while both run (its question is the old one)"
 Install Beta $Beta; if (-not (Ids Beta)) { Open Beta }
-$bet = Ids Beta; Install Vector "$env:TEMP\published.exe"; Start-Sleep 5
-"  Beta before $bet; now $(Ids Beta)"
+$bet = Main Beta; $vec = Main Vector; Install Vector "$env:TEMP\published.exe"; Start-Sleep 5
+"  Vector before $vec; now $(Main Vector)"
+"  Beta before $bet; now $(Main Beta)"
 "`nBAD: $($bad.Count)"; $bad
 Stop-Transcript | Out-Null
+$pics
 exit $bad.Count

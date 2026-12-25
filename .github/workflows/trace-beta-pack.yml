@@ -22,6 +22,9 @@ env:
 jobs:
   prepare:
     name: Validate release metadata
+    permissions:
+      contents: read
+      actions: read
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     outputs:
@@ -116,17 +119,6 @@ jobs:
         install-flags: --frozen-lockfile --ignore-scripts
     - name: Verify exact standalone CLI required by WSL
       run: bun packages/cloud/src/verify-required-cli.ts
-    - name: Require the access re-ask caveat after a measured helper change
-      env:
-        TAG: ${{ env.RELEASE_TAG }}
-        REQUESTED_UNSIGNED: ${{ true }}
-        EVENT_REPOSITORY: ${{ github.event.repository.full_name }}
-      run: |
-        set -euo pipefail
-        changed=false
-        previous=$(git describe --tags --match 'v[0-9]*' --abbrev=0 HEAD^ 2>/dev/null || true)
-        if [ -z "$previous" ] || ! git diff --quiet "$previous" HEAD -- packages/desktop/native/computer-helper/macos/identity.lock.json; then changed=true; fi
-        bun --no-env-file packages/desktop/scripts/release-caveat.ts --tag "$TAG" --lock-changed "$changed" --hands-preview "$RELEASE_DRY_RUN"
     - name: Resolve the release signing policy
       id: release-policy
       env:
@@ -178,1027 +170,29 @@ jobs:
           echo "### Unsigned release approved for Vector $version" >> "$GITHUB_STEP_SUMMARY"
         fi
     if: ${{ contains(github.event.head_commit.message, '(pack)') }}
-  plan:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    outputs:
-      suffix: ${{ steps.plan.outputs.suffix }}
-      extended: ${{ steps.plan.outputs.extended }}
-      desktop: ${{ steps.plan.outputs.desktop }}
-      windows: ${{ steps.plan.outputs.windows }}
-      windows-protocol: ${{ steps.plan.outputs.windows-protocol }}
-    steps:
-    - name: Checkout repository
-      uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
-      with:
-        fetch-depth: 0
-        persist-credentials: false
-    - name: Resolve native coverage and safe artifact names
-      id: plan
-      shell: bash
-      env:
-        ARTIFACT_SUFFIX: ${{ 'v1.99.120' || github.sha }}
-        PRIVILEGED_REQUIRED: ${{ false || false }}
-        ISOLATED_DESKTOP: ${{ false || false }}
-        EVENT_NAME: ${{ github.event_name }}
-        FULL_DESKTOP_E2E: ${{ toJSON(false) }}
-        LINUX_ONLY: ${{ false || false }}
-        WINDOWS_ONLY: ${{ false || false }}
-        STOP_REPEAT: ${{ format('{0}', 1) }}
-        BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        HEAD_SHA: ${{ github.sha }}
-      run: |
-        set -euo pipefail
-        # HELPER_PLATFORM_GUARD_BEGIN
-        if [[ "$LINUX_ONLY" == true && "$WINDOWS_ONLY" == true ]]; then
-          echo "::error::linux-only and windows-only cannot both be selected."
-          exit 1
-        fi
-        # HELPER_PLATFORM_GUARD_END
-        if [[ "$EVENT_NAME" != workflow_dispatch && -z "$STOP_REPEAT" ]]; then STOP_REPEAT=1; fi
-        if [[ ! "$STOP_REPEAT" =~ ^([1-9]|[1-4][0-9]|50)$ ]]; then
-          echo "::error::stop_repeat must be an integer from 1 to 50."
-          exit 1
-        fi
-        if (( STOP_REPEAT > 1 )) && [[ "$EVENT_NAME" != workflow_dispatch || "$ISOLATED_DESKTOP" != true || "$LINUX_ONLY" == true || "$FULL_DESKTOP_E2E" != true ]]; then
-          echo "::error::stop_repeat requires a manual run with the full isolated Windows desktop lane."
-          exit 1
-        fi
-        # HELPER_CHANNEL_GUARD_BEGIN
-        case "$VECTOR_CHANNEL" in prod|beta|dev) ;; *) echo "::error::Choose helper-channel prod, beta or dev."; exit 1 ;; esac
-        if [[ "$VECTOR_CHANNEL" != prod ]]; then ARTIFACT_SUFFIX="$ARTIFACT_SUFFIX-$VECTOR_CHANNEL"; fi
-        # HELPER_CHANNEL_GUARD_END
-        if [[ ! "$ARTIFACT_SUFFIX" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$ ]]; then
-          echo "::error::The artifact suffix has unsupported characters."
-          exit 1
-        fi
-        if [[ "$PRIVILEGED_REQUIRED" == true && "$ISOLATED_DESKTOP" != true ]]; then
-          echo "::error::Required native scenarios need explicit isolated-desktop input."
-          exit 1
-        fi
-        extended=true
-        if [[ "$EVENT_NAME" == pull_request ]]; then
-          extended=false
-          if [[ ! "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]]; then echo "::error::The pull request base SHA is missing or malformed."; exit 1; fi
-          git diff --name-only "$BASE_SHA" "$HEAD_SHA" > "$RUNNER_TEMP/computer-changed-paths"
-          # ubuntu-24.04 has no ripgrep, and errexit ignores a command used as an `if` condition, so the earlier
-          # ripgrep check here read "command not found" as "no match" and skipped the extended jobs on every PR.
-          # grep ships with the image, and any status other than match (0) or no match (1) fails the plan.
-          status=0
-          grep -qE '(^packages/desktop/native/|^packages/desktop/(scripts/.*computer|test/(computer/|fixtures/computer-protocol/)|src/(main|preload)/computer)|^packages/(schema|core|engine|app)/.*(computer|hands)|^\.github/workflows/(computer-helper|test)\.yml$|^bun\.lock$|^package\.json$)' "$RUNNER_TEMP/computer-changed-paths" || status=$?
-          case "$status" in
-            0) extended=true ;;
-            1) ;;
-            *) echo "::error::The native changed-path filter failed (grep exit $status); refusing to choose narrow native coverage."; exit 1 ;;
-          esac
-          echo "Native PR coverage: extended=$extended ($(wc -l < "$RUNNER_TEMP/computer-changed-paths") changed paths)" | tee -a "$GITHUB_STEP_SUMMARY"
-        fi
-        windows=false
-        windows_protocol=false
-        if [[ -f packages/desktop/native/computer-helper/windows/CMakeLists.txt ]]; then windows=true; fi
-        if [[ "$windows" == true && -f packages/desktop/native/computer-helper/windows/src/protocol.cpp ]]; then windows_protocol=true; fi
-        # A reusable release caller may itself be a push: its explicit false must win.
-        # Only a direct CI-branch push has no input and defaults to the full desktop lanes.
-        desktop=false
-        if [[ "$FULL_DESKTOP_E2E" == true || ( "$EVENT_NAME" == push && "$FULL_DESKTOP_E2E" != false ) ]]; then desktop=true; fi
-        if [[ "${LINUX_ONLY:-false}" == true ]]; then desktop=true; fi
-        echo "desktop=$desktop" >> "$GITHUB_OUTPUT"
-        echo "suffix=$ARTIFACT_SUFFIX" >> "$GITHUB_OUTPUT"
-        echo "extended=$extended" >> "$GITHUB_OUTPUT"
-        echo "windows=$windows" >> "$GITHUB_OUTPUT"
-        echo "windows-protocol=$windows_protocol" >> "$GITHUB_OUTPUT"
-        if [[ "$windows" != true ]]; then
-          echo "SKIPPED: Windows native jobs await W1's CMake target." >> "$GITHUB_STEP_SUMMARY"
-        elif [[ "$windows_protocol" != true ]]; then
-          echo "Windows unit/version/probe checks run; protocol, conformance and parent-death checks remain pending W2." >> "$GITHUB_STEP_SUMMARY"
-        fi
-        echo "C4 checks helper signing; C8 runs real Electron overlay properties and actual Linux unsupported Hands behavior. Native OS Stop/capture requires isolated-desktop." >> "$GITHUB_STEP_SUMMARY"
+  computer-helper:
+    name: Build or restore the tested immutable computer helpers
+    needs: prepare
+    uses: ./.github/workflows/computer-helper.yml
+    permissions:
+      contents: read
+      actions: read
+    with:
+      artifact-suffix: ${{ 'v1.99.120' }}
+      helper-channel: ${{ true && 'beta' || 'prod' }}
+      reuse-artifacts: true
+      full-desktop-e2e: false
+      privileged-required: false
+      isolated-desktop: false
     if: ${{ contains(github.event.head_commit.message, '(pack)') }}
-    name: 'Helper: plan'
-    env:
-      VECTOR_CHANNEL: beta
-  mac-build:
-    needs: plan
-    if: ${{ contains(github.event.head_commit.message, '(pack)') && (!false && !false) }}
-    runs-on: macos-15
-    timeout-minutes: 90
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
-      VECTOR_CHANNEL: beta
-    outputs:
-      digest: ${{ steps.digest.outputs.value }}
-      native-ready: ${{ steps.native-ready.outputs.value }}
-    defaults:
-      run:
-        shell: bash
-        working-directory: packages/desktop
-    steps:
-    - name: Checkout repository
-      uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
-      with:
-        persist-credentials: false
-    - name: Require the pinned Xcode
-      timeout-minutes: 2
-      run: |
-        set -euo pipefail
-        if [[ ! -x "$DEVELOPER_DIR/usr/bin/xcodebuild" ]]; then
-          echo "::error::Xcode 16.4 is required at /Applications/Xcode_16.4.app; another toolchain is not accepted."
-          exit 1
-        fi
-        xcodebuild -version
-        xcrun --sdk macosx swiftc --version
-    - name: Setup Node for the real Electron smoke
-      if: ${{ needs.plan.outputs.desktop == 'true' }}
-      uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-      with:
-        node-version: '24'
-    - name: Setup Bun
-      uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-      with:
-        bun-version-file: package.json
-    - name: Install frozen dependencies without lifecycle scripts
-      timeout-minutes: 10
-      working-directory: .
-      run: bun install --frozen-lockfile --ignore-scripts
-    - name: Restore immutable helpers from an earlier attempt
-      id: restore
-      if: ${{ true }}
-      timeout-minutes: 5
-      env:
-        GH_TOKEN: ${{ github.token }}
-        ARTIFACT_SUFFIX: ${{ needs.plan.outputs.suffix }}
-      run: bun --no-env-file ./scripts/computer-helper-artifact.ts --mode native-darwin --suffix "$ARTIFACT_SUFFIX" --destination native/out/darwin
-      continue-on-error: true
-    - name: Verify restored macOS source and signature before native checks
-      if: ${{ steps.restore.outputs.restored == 'true' }}
-      timeout-minutes: 3
-      env:
-        VECTOR_COMPUTER_HELPER_PREBUILT: 'true'
-      run: bun --no-env-file ./scripts/build-computer-helper.ts --platform darwin --arch universal --channel "$VECTOR_CHANNEL" --out native/out/darwin
-    - name: Build the channel universal helper twice
-      id: build
-      if: ${{ steps.restore.outputs.restored != 'true' }}
-      timeout-minutes: 20
-      run: |
-        set -euo pipefail
-        bun --no-env-file ./scripts/build-computer-helper.ts --platform darwin --arch universal --channel "$VECTOR_CHANNEL" --out native/out/darwin
-        bun --no-env-file ./scripts/build-computer-helper.ts --platform darwin --arch universal --channel "$VECTOR_CHANNEL" --out native/out/darwin-repro
-    - name: Require identical shipping bytes
-      if: ${{ steps.restore.outputs.restored != 'true' }}
-      timeout-minutes: 2
-      run: |
-        set -euo pipefail
-        cmp native/out/darwin/computer-helper.json native/out/darwin-repro/computer-helper.json
-        node --input-type=module <<'NODE'
-        import { createHash } from "node:crypto"
-        import { readFileSync } from "node:fs"
-        import path from "node:path"
-        const first = "native/out/darwin"
-        const second = "native/out/darwin-repro"
-        const manifest = JSON.parse(readFileSync(path.join(first, "computer-helper.json"), "utf8"))
-        for (const [name, entry] of Object.entries(manifest.files)) {
-          const digests = [first, second].map(root => createHash("sha256").update(readFileSync(path.join(root, name))).digest("hex"))
-          if (digests[0] !== entry.sha256 || digests[1] !== entry.sha256) throw new Error("A repeated helper build changed shipping bytes.")
-        }
-        NODE
-    - name: Run required grant-free native checks
-      timeout-minutes: 8
-      run: bun --no-env-file ./scripts/computer-helper-selftest-node.ts --platform darwin --bin native/out/darwin/VectorComputer.app/Contents/MacOS/VectorComputer --tests native/out/darwin/tests --privileged off --report "$RUNNER_TEMP/computer-darwin-core.json"
-    - name: Diagnose failed build-host native units separately
-      if: failure()
-      continue-on-error: true
-      timeout-minutes: 8
-      run: bun --no-env-file ./scripts/computer-helper-unit-diagnostics.ts
-    - name: Run explicitly isolated privileged scenarios
-      id: isolated
-      if: ${{ false }}
-      timeout-minutes: 5
-      continue-on-error: ${{ !false }}
-      env:
-        PRIVILEGED_REQUIRED: ${{ false }}
-      run: |
-        set -euo pipefail
-        mode=auto
-        if [[ "$PRIVILEGED_REQUIRED" == true ]]; then mode=require; fi
-        bun --no-env-file ./scripts/computer-helper-selftest-node.ts --platform darwin --bin native/out/darwin/VectorComputer.app/Contents/MacOS/VectorComputer --tests native/out/darwin/tests --privileged "$mode" --report "$RUNNER_TEMP/computer-darwin-privileged.json"
-    - name: Diagnose failed optional native units separately
-      if: ${{ always() && steps.isolated.outcome == 'failure' }}
-      continue-on-error: true
-      timeout-minutes: 8
-      run: |
-        if node --input-type=module <<'NODE'
-        import { existsSync, readFileSync } from "node:fs"
-        import path from "node:path"
-        const file = path.join(process.env.RUNNER_TEMP, "computer-darwin-privileged.json")
-        process.exit(existsSync(file) && JSON.parse(readFileSync(file, "utf8")).checks.some(check => check.name === "unit" && check.status === "failed") ? 0 : 1)
-        NODE
-        then
-          bun --no-env-file ./scripts/computer-helper-unit-diagnostics.ts
-        fi
-    - name: Summarize native checks without payloads
-      if: ${{ always() }}
-      timeout-minutes: 2
-      run: |
-        node --input-type=module <<'NODE'
-        import { existsSync, readFileSync, appendFileSync } from "node:fs"
-        import path from "node:path"
-        for (const name of ["computer-darwin-core.json", "computer-darwin-privileged.json"]) {
-          const file = path.join(process.env.RUNNER_TEMP, name)
-          if (!existsSync(file)) continue
-          const report = JSON.parse(readFileSync(file, "utf8"))
-          const counts = ["passed", "failed", "skipped"].map(status => status + "=" + report.checks.filter(check => check.status === status).length).join(", ")
-          const summary = "\n" + name + ": " + counts + "\n" + report.checks
-            .filter(check => check.status === "skipped" || check.status === "failed")
-            .map(check => "- " + check.status.toUpperCase() + " " + check.name + ": " + check.reason + "\n").join("")
-          appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary)
-          process.stdout.write(summary)
-          const sidecar = file + ".unit-diagnostic.json"
-          if (existsSync(sidecar)) {
-            const d = JSON.parse(readFileSync(sidecar, "utf8"))
-            if (!["complete", "wall-deadline", "output-cap", "spawn-failed", "io-error"].includes(d.trigger) ||
-                typeof d.exitObserved !== "boolean" || typeof d.closeObserved !== "boolean" ||
-                ![d.stdoutBytes, d.stderrBytes].every(n => Number.isSafeInteger(n) && n >= 0)) throw new Error("Invalid unit diagnostic summary.")
-            appendFileSync(process.env.GITHUB_STEP_SUMMARY, "- Unit command: " + d.trigger + ", exit=" + d.exitObserved + ", close=" + d.closeObserved + ", stdoutBytes=" + d.stdoutBytes + ", stderrBytes=" + d.stderrBytes + "\n")
-          }
-        }
-        NODE
-    - name: Enforce the measured production identity lock
-      id: lock
-      if: ${{ success() && ('beta' || 'prod') == 'prod' }}
-      timeout-minutes: 3
-      env:
-        VECTOR_COMPUTER_HELPER_PREBUILT: 'true'
-      run: bun --no-env-file ./scripts/build-computer-helper.ts --platform darwin --arch universal --channel "$VECTOR_CHANNEL" --out native/out/darwin --check-lock
-    - name: Require the measured macOS helper version and toolchain for this channel
-      timeout-minutes: 2
-      run: |
-        node --input-type=module <<'NODE'
-        import { readFileSync } from "node:fs"
-        const lock = JSON.parse(readFileSync("native/computer-helper/macos/identity.lock.json", "utf8"))
-        const manifest = JSON.parse(readFileSync("native/out/darwin/computer-helper.json", "utf8"))
-        if (lock.enforce !== true || lock.helperVersion !== manifest.helperVersion || lock.toolchain !== manifest.toolchain)
-          throw new Error("The channel helper does not match the measured production version and toolchain.")
-        NODE
-    - name: Expose the verified source digest
-      id: digest
-      run: |
-        node --input-type=module <<'NODE'
-        import { readFileSync, appendFileSync } from "node:fs"
-        const manifest = JSON.parse(readFileSync("native/out/darwin/computer-helper.json", "utf8"))
-        appendFileSync(process.env.GITHUB_OUTPUT, "value=" + manifest.sourceDigest + "\n")
-        NODE
-    - name: Archive shipping files and native test executables separately
-      if: ${{ steps.restore.outputs.restored != 'true' }}
-      env:
-        COPYFILE_DISABLE: '1'
-      run: |
-        set -euo pipefail
-        tar -cpf "$RUNNER_TEMP/computer-helper-darwin.tar" --format=ustar --no-xattrs --no-acls --no-fflags -C native/out/darwin VectorComputer.app computer-helper.json
-        tar -cpf "$RUNNER_TEMP/computer-helper-darwin-tests.tar" --format=ustar --no-xattrs --no-acls --no-fflags -C native/out/darwin tests
-    - name: Upload shipping helper
-      id: shipping-artifact
-      if: ${{ steps.restore.outputs.restored != 'true' }}
-      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-      with:
-        name: computer-helper-darwin-${{ needs.plan.outputs.suffix }}
-        path: ${{ runner.temp }}/computer-helper-darwin.tar
-        if-no-files-found: error
-        overwrite: ${{ !true }}
-        retention-days: 1
-    - name: Upload native tests
-      id: native-tests-artifact
-      if: ${{ steps.restore.outputs.restored != 'true' }}
-      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-      with:
-        name: computer-helper-darwin-tests-${{ needs.plan.outputs.suffix }}
-        path: ${{ runner.temp }}/computer-helper-darwin-tests.tar
-        if-no-files-found: error
-        overwrite: ${{ !true }}
-        retention-days: 1
-    - name: Admit verified native artifacts for the independent macOS matrix
-      id: native-ready
-      if: ${{ success() && (steps.restore.outputs.restored == 'true' || (steps['shipping-artifact'].outcome == 'success' && steps['native-tests-artifact'].outcome == 'success')) }}
-      timeout-minutes: 1
-      run: echo "value=true" >> "$GITHUB_OUTPUT"
-    - name: Check helper signing contracts and actual Node modules
-      timeout-minutes: 3
-      run: |
-        set -euo pipefail
-        bun test --only-failures --timeout 30000 ./scripts/entitlements.test.ts
-        bun test --only-failures --timeout 30000 ./scripts/computer-helper-sign.test.ts
-        bun test --only-failures --timeout 30000 ./scripts/computer-helper-package-node.test.ts
-    - name: Install the pinned Electron runtime for the unsigned signing fixture
-      timeout-minutes: 5
-      run: node node_modules/electron/install.js
-    - name: Verify unsigned helper entitlements and final fuse signatures
-      timeout-minutes: 3
-      run: bun test --only-failures --timeout 90000 ./scripts/unsigned-mac.test.ts
-    - name: Verify certificate signing with a temporary trusted CI identity
-      timeout-minutes: 5
-      run: bash "$GITHUB_WORKSPACE/.github/scripts/computer-helper-signing-fixture.sh"
-    - name: Remove any interrupted signing fixture trust and keychain
-      if: ${{ always() }}
-      timeout-minutes: 2
-      run: |
-        set -euo pipefail
-        bash "$GITHUB_WORKSPACE/.github/scripts/computer-helper-signing-cleanup.sh"
-    - name: Install the exact pinned Electron runtime
-      if: ${{ needs.plan.outputs.desktop == 'true' }}
-      timeout-minutes: 5
-      run: node node_modules/electron/install.js
-    - name: Run real Electron overlay properties and controller lifecycle
-      id: overlay_controller
-      if: ${{ needs.plan.outputs.desktop == 'true' }}
-      timeout-minutes: 3
-      run: bun --no-env-file ./scripts/computer-overlay-smoke.ts
-    - name: Restore the immutable never-shipped overlay stage
-      id: overlay-restore
-      if: ${{ true && (needs.plan.outputs.desktop == 'true') }}
-      timeout-minutes: 5
-      env:
-        GH_TOKEN: ${{ github.token }}
-        ARTIFACT_SUFFIX: ${{ needs.plan.outputs.suffix }}
-      run: bun --no-env-file ./scripts/computer-overlay-smoke-artifact.ts --platform darwin --suffix "$ARTIFACT_SUFFIX" --destination native/out/overlay-darwin
-    - name: Build the source-bound never-shipped native overlay stage
-      if: ${{ !cancelled() && (steps.overlay_controller.outcome == 'success' || steps.overlay_controller.outcome == 'failure') && steps.overlay-restore.outputs.restored != 'true' && (needs.plan.outputs.desktop == 'true') }}
-      timeout-minutes: 20
-      run: bun --no-env-file ./scripts/diagnose-build-computer-overlay-smoke.ts --platform darwin --helper native/out/darwin --out native/out/overlay-darwin
-    - name: Run actual isolated macOS overlay Stop and capture
-      if: ${{ success() && false && (needs.plan.outputs.desktop == 'true') }}
-      timeout-minutes: 3
-      env:
-        VECTOR_COMPUTER_TEST_ISOLATED: '1'
-        PRIVILEGED_REQUIRED: ${{ false }}
-      run: |
-        set -euo pipefail
-        native_args=(--native-stage native/out/overlay-darwin)
-        if [[ "$PRIVILEGED_REQUIRED" == true ]]; then native_args+=(--require-native); fi
-        status=0
-        bun --no-env-file ./scripts/computer-overlay-smoke.ts "${native_args[@]}" || status=$?
-        if [[ "$status" == 77 && "$PRIVILEGED_REQUIRED" != true ]]; then
-          echo "SKIPPED: an actual pre-Electron native prerequisite is unavailable." >> "$GITHUB_STEP_SUMMARY"
-        elif [[ "$status" != 0 ]]; then
-          exit "$status"
-        fi
-    - name: Preserve only the small overlay manifest diagnostic
-      if: ${{ always() && (needs.plan.outputs.desktop == 'true') }}
-      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-      with:
-        name: computer-overlay-darwin-manifest-diagnostic-${{ needs.plan.outputs.suffix }}-${{ github.run_attempt }}
-        path: packages/desktop/native/out/overlay-darwin/computer-overlay-smoke.json
-        if-no-files-found: ignore
-        overwrite: false
-        retention-days: 1
-    - name: Archive the verified never-shipped overlay stage separately
-      if: ${{ success() && steps.overlay-restore.outputs.restored != 'true' && (needs.plan.outputs.desktop == 'true') }}
-      timeout-minutes: 5
-      run: bun --no-env-file ./scripts/computer-overlay-smoke-artifact.ts --platform darwin --archive native/out/overlay-darwin --output "$RUNNER_TEMP/computer-overlay-smoke-darwin.tar"
-    - name: Upload the immutable never-shipped overlay stage
-      if: ${{ success() && steps.overlay-restore.outputs.restored != 'true' && (needs.plan.outputs.desktop == 'true') }}
-      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-      with:
-        name: computer-overlay-smoke-darwin-${{ needs.plan.outputs.suffix }}
-        path: ${{ runner.temp }}/computer-overlay-smoke-darwin.tar
-        if-no-files-found: error
-        overwrite: ${{ !true }}
-        retention-days: 1
-    - name: Show the measured lock candidate in the log
-      if: ${{ always() && ('beta' || 'prod') == 'prod' && hashFiles('packages/desktop/native/out/darwin/identity.lock.computed.json') != '' }}
-      run: cat native/out/darwin/identity.lock.computed.json
-    - name: Preserve measured lock candidate
-      if: ${{ always() && ('beta' || 'prod') == 'prod' && hashFiles('packages/desktop/native/out/darwin/identity.lock.computed.json') != '' }}
-      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-      with:
-        name: computer-helper-darwin-lock-candidate-${{ needs.plan.outputs.suffix }}
-        path: packages/desktop/native/out/darwin/identity.lock.computed.json
-        if-no-files-found: error
-        overwrite: true
-        retention-days: 1
-    - name: Preserve check reports
-      if: ${{ always() }}
-      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-      with:
-        name: computer-helper-darwin-reports-${{ needs.plan.outputs.suffix }}
-        path: ${{ runner.temp }}/computer-darwin-*.json
-        if-no-files-found: ignore
-        overwrite: true
-        retention-days: 1
-    name: 'Helper: mac-build'
-  mac-test:
-    needs:
-    - plan
-    - mac-build
-    if: ${{ contains(github.event.head_commit.message, '(pack)') && (always() && !cancelled() && !false && !false && needs.plan.outputs.extended == 'true' && needs['mac-build'].outputs['native-ready'] == 'true') }}
-    strategy:
-      fail-fast: false
-      matrix:
-        host:
-        - macos-15-intel
-        - macos-26
-    runs-on: ${{ matrix.host }}
-    timeout-minutes: 30
-    defaults:
-      run:
-        shell: bash
-        working-directory: packages/desktop
-    steps:
-    - name: Checkout repository
-      uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
-      with:
-        persist-credentials: false
-    - name: Setup Bun
-      uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-      with:
-        bun-version-file: package.json
-    - name: Install frozen dependencies without lifecycle scripts
-      timeout-minutes: 10
-      working-directory: .
-      run: bun install --frozen-lockfile --ignore-scripts
-    - name: Download shipping helper
-      uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-      with:
-        name: computer-helper-darwin-${{ needs.plan.outputs.suffix }}
-        path: ${{ runner.temp }}/computer-artifacts
-    - name: Download native test executables
-      uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-      with:
-        name: computer-helper-darwin-tests-${{ needs.plan.outputs.suffix }}
-        path: ${{ runner.temp }}/computer-artifacts
-    - name: Restore executable modes and verify the native artifact
-      timeout-minutes: 4
-      env:
-        VECTOR_COMPUTER_HELPER_PREBUILT: 'true'
-      run: |
-        set -euo pipefail
-        mkdir -p native/out/darwin
-        tar -xpf "$RUNNER_TEMP/computer-artifacts/computer-helper-darwin.tar" -C native/out/darwin
-        tar -xpf "$RUNNER_TEMP/computer-artifacts/computer-helper-darwin-tests.tar" -C native/out/darwin
-        /usr/bin/codesign --verify --strict native/out/darwin/VectorComputer.app
-        helper_args=(--platform darwin --arch universal --channel "$VECTOR_CHANNEL" --out native/out/darwin)
-        if [[ "$VECTOR_CHANNEL" == prod ]]; then helper_args+=(--check-lock); fi
-        bun --no-env-file ./scripts/build-computer-helper.ts "${helper_args[@]}"
-    - name: Run required grant-free native checks
-      timeout-minutes: 8
-      run: bun --no-env-file ./scripts/computer-helper-selftest-node.ts --platform darwin --bin native/out/darwin/VectorComputer.app/Contents/MacOS/VectorComputer --tests native/out/darwin/tests --privileged off --report "$RUNNER_TEMP/computer-darwin-matrix.json"
-    - name: Diagnose failed grant-free native units separately
-      if: ${{ failure() }}
-      continue-on-error: true
-      timeout-minutes: 8
-      run: bun --no-env-file ./scripts/computer-helper-unit-diagnostics.ts
-    - name: Run explicitly isolated matrix scenarios
-      id: isolated
-      if: ${{ false }}
-      timeout-minutes: 5
-      continue-on-error: ${{ !false }}
-      env:
-        PRIVILEGED_REQUIRED: ${{ false }}
-      run: |
-        set -euo pipefail
-        mode=auto
-        if [[ "$PRIVILEGED_REQUIRED" == true ]]; then mode=require; fi
-        bun --no-env-file ./scripts/computer-helper-selftest-node.ts --platform darwin --bin native/out/darwin/VectorComputer.app/Contents/MacOS/VectorComputer --tests native/out/darwin/tests --privileged "$mode" --report "$RUNNER_TEMP/computer-darwin-matrix-privileged.json"
-    - name: Diagnose failed optional native units separately
-      if: ${{ always() && steps.isolated.outcome == 'failure' }}
-      continue-on-error: true
-      timeout-minutes: 8
-      run: |
-        if node --input-type=module <<'NODE'
-        import { existsSync, readFileSync } from "node:fs"
-        import path from "node:path"
-        const file = path.join(process.env.RUNNER_TEMP, "computer-darwin-matrix-privileged.json")
-        process.exit(existsSync(file) && JSON.parse(readFileSync(file, "utf8")).checks.some(check => check.name === "unit" && check.status === "failed") ? 0 : 1)
-        NODE
-        then
-          bun --no-env-file ./scripts/computer-helper-unit-diagnostics.ts
-        fi
-    - name: Summarize matrix checks without payloads
-      if: ${{ always() }}
-      timeout-minutes: 2
-      run: |
-        node --input-type=module <<'NODE'
-        import { existsSync, readFileSync, appendFileSync } from "node:fs"
-        import path from "node:path"
-        for (const name of ["computer-darwin-matrix.json", "computer-darwin-matrix-privileged.json"]) {
-          const file = path.join(process.env.RUNNER_TEMP, name)
-          if (!existsSync(file)) continue
-          const report = JSON.parse(readFileSync(file, "utf8"))
-          const counts = ["passed", "failed", "skipped"].map(status => status + "=" + report.checks.filter(check => check.status === status).length).join(", ")
-          const summary = "\n" + name + ": " + counts + "\n" + report.checks
-            .filter(check => check.status === "skipped" || check.status === "failed")
-            .map(check => "- " + check.status.toUpperCase() + " " + check.name + ": " + check.reason + "\n").join("")
-          appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary)
-          process.stdout.write(summary)
-          const sidecar = file + ".unit-diagnostic.json"
-          if (existsSync(sidecar)) {
-            const d = JSON.parse(readFileSync(sidecar, "utf8"))
-            if (!["complete", "wall-deadline", "output-cap", "spawn-failed", "io-error"].includes(d.trigger) ||
-                typeof d.exitObserved !== "boolean" || typeof d.closeObserved !== "boolean" ||
-                ![d.stdoutBytes, d.stderrBytes].every(n => Number.isSafeInteger(n) && n >= 0)) throw new Error("Invalid unit diagnostic summary.")
-            appendFileSync(process.env.GITHUB_STEP_SUMMARY, "- Unit command: " + d.trigger + ", exit=" + d.exitObserved + ", close=" + d.closeObserved + ", stdoutBytes=" + d.stdoutBytes + ", stderrBytes=" + d.stderrBytes + "\n")
-          }
-        }
-        NODE
-    - name: Preserve check report
-      if: ${{ always() }}
-      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-      with:
-        name: computer-helper-darwin-report-${{ matrix.host }}-${{ needs.plan.outputs.suffix }}
-        path: ${{ runner.temp }}/computer-darwin-matrix*.json
-        if-no-files-found: ignore
-        overwrite: true
-        retention-days: 1
-    name: 'Helper: mac-test'
-    env:
-      VECTOR_CHANNEL: beta
-  windows-build:
-    needs: plan
-    if: ${{ contains(github.event.head_commit.message, '(pack)') && (!false && needs.plan.outputs.windows == 'true') }}
-    runs-on: windows-2025
-    timeout-minutes: 75
-    outputs:
-      digest: ${{ steps.digest.outputs.value }}
-    defaults:
-      run:
-        shell: pwsh
-        working-directory: packages/desktop
-    steps:
-    - name: Checkout repository
-      uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
-      with:
-        persist-credentials: false
-    - name: Setup Node for the real Electron smoke
-      if: ${{ needs.plan.outputs.desktop == 'true' }}
-      uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-      with:
-        node-version: '24'
-    - name: Setup Bun
-      uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-      with:
-        bun-version-file: package.json
-    - name: Configure the MSVC environment
-      uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756
-      with:
-        arch: x64
-    - name: Install frozen dependencies without lifecycle scripts
-      timeout-minutes: 10
-      working-directory: .
-      run: |
-        bun install --frozen-lockfile --ignore-scripts
-        if ($LASTEXITCODE -ne 0) { throw "Frozen dependency installation failed." }
-    - name: Restore immutable helpers from an earlier attempt
-      id: restore
-      if: ${{ true }}
-      timeout-minutes: 5
-      env:
-        GH_TOKEN: ${{ github.token }}
-        ARTIFACT_SUFFIX: ${{ needs.plan.outputs.suffix }}
-      run: |
-        bun --no-env-file ./scripts/computer-helper-artifact.ts --mode native-win32 --suffix $env:ARTIFACT_SUFFIX --destination native/out/win32
-        if ($LASTEXITCODE -ne 0) { throw "Immutable Windows helper restore failed." }
-      continue-on-error: true
-    - name: Verify restored Windows source before native checks
-      if: ${{ steps.restore.outputs.restored == 'true' }}
-      timeout-minutes: 3
-      env:
-        VECTOR_COMPUTER_HELPER_PREBUILT: 'true'
-      run: |
-        bun --no-env-file ./scripts/build-computer-helper.ts --platform win32 --arch x64,arm64 --channel $env:VECTOR_CHANNEL --out native/out/win32
-        if ($LASTEXITCODE -ne 0) { throw "Restored Windows helper source verification failed." }
-    - name: Build both channel helper architectures
-      if: ${{ steps.restore.outputs.restored != 'true' }}
-      timeout-minutes: 20
-      env:
-        CMAKE_BUILD_PARALLEL_LEVEL: '2'
-      run: |
-        Write-Output "logical processors: $env:NUMBER_OF_PROCESSORS"
-        bun --no-env-file ./scripts/build-computer-helper.ts --platform win32 --arch x64,arm64 --channel $env:VECTOR_CHANNEL --out native/out/win32
-        if ($LASTEXITCODE -ne 0) { throw "The Windows native build failed." }
-    - name: Report the per-architecture native build window
-      if: always()
-      continue-on-error: true
-      timeout-minutes: 1
-      shell: pwsh
-      env:
-        VECTOR_HELPER_RESTORED: ${{ steps.restore.outputs.restored == 'true' }}
-      run: |
-        $seconds = { param($from, $to) if ($from -and $to) { [math]::Round(($to - $from).TotalSeconds, 1) } else { $null } }
-        foreach ($arch in "x64", "arm64") {
-          $tree = "native/build/win32-$arch"
-          $files = @(if (Test-Path -LiteralPath $tree -PathType Container) { Get-ChildItem -LiteralPath $tree -Recurse -File -ErrorAction SilentlyContinue })
-          $release = [IO.Path]::GetFullPath((Join-Path $tree "Release")) + [IO.Path]::DirectorySeparatorChar
-          $start = ($files | Sort-Object CreationTimeUtc | Select-Object -First 1).CreationTimeUtc
-          $generated = ($files | Where-Object { $_.Extension -in ".sln", ".vcxproj" } | Sort-Object LastWriteTimeUtc | Select-Object -Last 1).LastWriteTimeUtc
-          $firstObject = ($files | Where-Object { $_.Extension -eq ".obj" } | Sort-Object LastWriteTimeUtc | Select-Object -First 1).LastWriteTimeUtc
-          $lastOutput = ($files | Where-Object { $_.FullName.StartsWith($release) -and $_.Extension -in ".exe", ".lib", ".pdb" } | Sort-Object LastWriteTimeUtc | Select-Object -Last 1).LastWriteTimeUtc
-          $configure = & $seconds $start $generated
-          $build = & $seconds $generated $lastOutput
-          $window = [ordered]@{
-            arch = $arch
-            restored = $env:VECTOR_HELPER_RESTORED -eq "true"
-            files = $files.Count
-            configureStart = if ($start) { $start.ToString("o") } else { $null }
-            generated = if ($generated) { $generated.ToString("o") } else { $null }
-            firstObject = if ($firstObject) { $firstObject.ToString("o") } else { $null }
-            lastOutput = if ($lastOutput) { $lastOutput.ToString("o") } else { $null }
-            configureSeconds = $configure
-            buildSeconds = $build
-            firstObjectSeconds = & $seconds $generated $firstObject
-            buildHeadroomSeconds = if ($null -ne $build) { [math]::Round(300 - $build, 1) } else { $null }
-          }
-          Write-Output ("computer-helper-build-window " + ($window | ConvertTo-Json -Compress))
-        }
-    - name: Run Windows unit and fresh version/probe checks
-      timeout-minutes: 5
-      shell: bash
-      run: |
-        node --input-type=module <<'NODE'
-        import { readFileSync } from "node:fs"
-        import { spawnSync } from "node:child_process"
-        import path from "node:path"
-        const root = path.resolve("native/out/win32/x64")
-        const contexts = new Set()
-        const run = (file, args) => {
-          const result = spawnSync(file, args, { encoding: "utf8", timeout: 30000, maxBuffer: 65536, windowsHide: true })
-          if (result.error || result.status !== 0) {
-            if (result.stderr) process.stderr.write(result.stderr.slice(0, 8192))
-            throw new Error("A required Windows native check failed.")
-          }
-          for (const line of (result.stderr || "").split(/\r?\n/)) {
-            const match = /^vector-caller-context initial r=(serving|linked|restricted) d=(parent|owned) o=(u|x|n) a=(g|d|n) c=(s|q|o|g|m|z|i|t|r|v|p|a|e|b)$/.exec(line)
-            if (!match) continue
-            const context = `vector-caller-context initial r=${match[1]} d=${match[2]} o=${match[3]} a=${match[4]} c=${match[5]}`
-            if (contexts.has(context)) continue
-            contexts.add(context)
-            process.stderr.write(context + "\n")
-          }
-          return result.stdout
-        }
-        run(path.join(root, "tests/vector-computer-tests.exe"), [])
-        const executable = path.join(root, "vector-computer.exe")
-        const manifest = JSON.parse(readFileSync(path.join(root, "computer-helper.json"), "utf8"))
-        const version = JSON.parse(run(executable, ["--version", "--json"]))
-        if (version.sourceDigest !== manifest.sourceDigest || version.arch !== "x64") throw new Error("Windows native identity differs from its manifest.")
-        for (let attempt = 0; attempt < 2; attempt++) {
-          const probe = JSON.parse(run(executable, ["--probe", "--json"]))
-          if (probe.permissions?.screen !== "n/a" || probe.permissions?.accessibility !== "n/a" || typeof probe.captureBlocked !== "boolean" || typeof probe.elevated !== "boolean")
-            throw new Error("The Windows native probe is invalid.")
-        }
-        NODE
-    - name: Print the Windows x64 helper identity
-      timeout-minutes: 1
-      shell: bash
-      run: |
-        node --input-type=module <<'NODE'
-        import { readFileSync } from "node:fs"
-        // Logging only, after the version check above matched this manifest's digest and arch.
-        const manifest = JSON.parse(readFileSync("native/out/win32/x64/computer-helper.json", "utf8"))
-        process.stdout.write(`vector-helper-identity platform=win32 arch=x64 version=${manifest.helperVersion} sourceDigest=${manifest.sourceDigest} toolchain=${JSON.stringify(manifest.toolchain)}\n`)
-        NODE
-    - name: Run required Windows protocol and lifecycle checks
-      if: ${{ needs.plan.outputs.windows-protocol == 'true' }}
-      timeout-minutes: 8
-      run: |
-        bun --no-env-file ./scripts/computer-helper-selftest-node.ts --platform win32 --bin native/out/win32/x64/vector-computer.exe --tests native/out/win32/x64/tests --privileged off --report "$env:RUNNER_TEMP/computer-win32-core.json"
-        if ($LASTEXITCODE -ne 0) { throw "Required Windows conformance failed." }
-    - name: Run explicitly isolated Windows scenarios
-      if: ${{ false && needs.plan.outputs.windows-protocol == 'true' }}
-      timeout-minutes: 5
-      continue-on-error: ${{ !false }}
-      env:
-        PRIVILEGED_REQUIRED: ${{ false }}
-        VECTOR_COMPUTER_TEST_ISOLATED: '1'
-      run: |
-        $mode = if ($env:PRIVILEGED_REQUIRED -eq "true") { "require" } else { "auto" }
-        bun --no-env-file ./scripts/computer-helper-selftest-node.ts --platform win32 --bin native/out/win32/x64/vector-computer.exe --tests native/out/win32/x64/tests --privileged $mode --report "$env:RUNNER_TEMP/computer-win32-privileged.json"
-        if ($LASTEXITCODE -ne 0) { throw "The isolated Windows scenarios failed or were required but skipped." }
-    - name: Summarize Windows protocol readiness
-      if: ${{ always() }}
-      timeout-minutes: 2
-      shell: bash
-      env:
-        WINDOWS_PROTOCOL: ${{ needs.plan.outputs.windows-protocol }}
-      run: |
-        VECTOR_WINDOWS_NATIVE_DIAGNOSTICS="$(bun --no-env-file --eval 'import { WINDOWS_NATIVE_CHECKS, WINDOWS_NATIVE_REASONS, WINDOWS_NATIVE_STAGES, WINDOWS_NATIVE_CODES } from "./scripts/computer-helper-selftest-windows.ts"; process.stdout.write(JSON.stringify({ checks: WINDOWS_NATIVE_CHECKS.privileged, reasons: WINDOWS_NATIVE_REASONS, stages: WINDOWS_NATIVE_STAGES, codes: WINDOWS_NATIVE_CODES }))')" || VECTOR_WINDOWS_NATIVE_DIAGNOSTICS=""
-        export VECTOR_WINDOWS_NATIVE_DIAGNOSTICS
-        node --input-type=module <<'NODE'
-        import { readdirSync, readFileSync, appendFileSync } from "node:fs"
-        import path from "node:path"
-        // Stages print only from the closed native vocabulary. If it cannot load, rows and counts still print, without stages.
-        const native = (() => {
-          try {
-            const value = JSON.parse(process.env.VECTOR_WINDOWS_NATIVE_DIAGNOSTICS)
-            return { checks: new Set(value.checks.map(name => "privileged." + name)), reasons: new Set(value.reasons), stages: new Set(value.stages), codes: new Set(value.codes) }
-          } catch {
-            return undefined
-          }
-        })()
-        if (process.env.WINDOWS_PROTOCOL !== "true")
-          appendFileSync(process.env.GITHUB_STEP_SUMMARY, "\nSKIPPED: W2 has not supplied Windows protocol/conformance/parent-death behavior.\n")
-        if (!native) {
-          const unavailable = "\nStage diagnostics unavailable: the closed Windows native vocabulary did not load.\n"
-          appendFileSync(process.env.GITHUB_STEP_SUMMARY, unavailable)
-          process.stdout.write(unavailable)
-        }
-        for (const name of readdirSync(process.env.RUNNER_TEMP).filter(name => /^computer-win32-.*\.json$/.test(name))) {
-          const report = JSON.parse(readFileSync(path.join(process.env.RUNNER_TEMP, name), "utf8"))
-          const counts = ["passed", "failed", "skipped"].map(status => status + "=" + report.checks.filter(check => check.status === status).length).join(", ")
-          const summary = "\n" + name + ": " + counts + "\n" + report.checks
-            .filter(check => check.status === "skipped" || check.status === "failed")
-            .map(check => {
-              const diagnostic = native && name === "computer-win32-privileged.json" && check.status === "failed"
-                && native.checks.has(check.name) && native.reasons.has(check.reason) && native.stages.has(check.stage) && native.codes.has(check.nativeCode)
-                ? " [stage=" + check.stage + ", nativeCode=" + check.nativeCode + "]" : ""
-              return "- " + check.status.toUpperCase() + " " + check.name + ": " + check.reason + diagnostic + "\n"
-            }).join("")
-          appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary)
-          process.stdout.write(summary)
-        }
-        NODE
-    - name: Install the exact pinned Electron runtime
-      if: ${{ needs.plan.outputs.desktop == 'true' }}
-      timeout-minutes: 5
-      run: |
-        node node_modules/electron/install.js
-        if ($LASTEXITCODE -ne 0) { throw "The pinned Electron installation failed." }
-    - name: Warm the protected PowerShell 7 compiler
-      if: ${{ needs.plan.outputs.desktop == 'true' }}
-      timeout-minutes: 2
-      run: bun --no-env-file ./scripts/computer-overlay-smoke-region-warm.ts
-    - name: Run real Electron overlay properties and controller lifecycle
-      if: ${{ needs.plan.outputs.desktop == 'true' }}
-      timeout-minutes: 3
-      run: |
-        bun --no-env-file ./scripts/computer-overlay-smoke.ts
-        if ($LASTEXITCODE -ne 0) { throw "The actual Electron overlay properties or controller lifecycle failed." }
-    - name: Restore the immutable never-shipped overlay stage
-      id: overlay-restore
-      if: ${{ true && (needs.plan.outputs.desktop == 'true') }}
-      timeout-minutes: 5
-      env:
-        GH_TOKEN: ${{ github.token }}
-        ARTIFACT_SUFFIX: ${{ needs.plan.outputs.suffix }}
-      run: |
-        bun --no-env-file ./scripts/computer-overlay-smoke-artifact.ts --platform win32 --suffix $env:ARTIFACT_SUFFIX --destination native/out/overlay-win32
-        if ($LASTEXITCODE -ne 0) { throw "Immutable overlay stage restore failed." }
-    - name: Build the source-bound never-shipped native overlay stage
-      if: ${{ steps.overlay-restore.outputs.restored != 'true' && (needs.plan.outputs.desktop == 'true') }}
-      timeout-minutes: 20
-      run: |
-        bun --no-env-file ./scripts/diagnose-build-computer-overlay-smoke.ts --platform win32 --helper native/out/win32/x64 --out native/out/overlay-win32
-        if ($LASTEXITCODE -ne 0) { throw "The never-shipped Windows overlay stage build failed." }
-    - name: Run actual isolated medium-token Windows overlay Stop
-      if: ${{ false && (needs.plan.outputs.desktop == 'true') }}
-      timeout-minutes: 3
-      env:
-        VECTOR_COMPUTER_TEST_ISOLATED: '1'
-        PRIVILEGED_REQUIRED: ${{ false }}
-      run: |
-        # The native stage always enters its finite verified medium-token Electron bootstrap.
-        # A high-token process cannot become an input fallback, even on an elevated hosted runner.
-        $required = @()
-        if ($env:PRIVILEGED_REQUIRED -eq "true") { $required = @("--require-native") }
-        bun --no-env-file ./scripts/computer-overlay-smoke.ts --native-stage native/out/overlay-win32 @required
-        $status = $LASTEXITCODE
-        if ($status -eq 77 -and $env:PRIVILEGED_REQUIRED -ne "true") {
-          "SKIPPED: an actual pre-Electron native prerequisite is unavailable." >> $env:GITHUB_STEP_SUMMARY
-          exit 0
-        } elseif ($status -ne 0) {
-          throw "Actual isolated overlay Stop failed or required native evidence is unavailable."
-        }
-    - name: Measure repeated isolated Windows overlay Stop
-      if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && 1 > 1 && false && needs.plan.outputs.desktop == 'true' }}
-      continue-on-error: true
-      timeout-minutes: 35
-      env:
-        STOP_REPEAT: ${{ 1 }}
-        VECTOR_COMPUTER_TEST_ISOLATED: '1'
-        VECTOR_COMPUTER_SMOKE_MOVE_PROBE: '0'
-      run: |
-        bun --no-env-file ./scripts/computer-overlay-smoke-repeat.ts $env:STOP_REPEAT
-        if ($LASTEXITCODE -ne 0) { throw "The Stop measurement did not gather the requested usable samples." }
-    - name: Archive the verified never-shipped overlay stage separately
-      if: ${{ steps.overlay-restore.outputs.restored != 'true' && (needs.plan.outputs.desktop == 'true') }}
-      timeout-minutes: 5
-      run: |
-        bun --no-env-file ./scripts/computer-overlay-smoke-artifact.ts --platform win32 --archive native/out/overlay-win32 --output "$env:RUNNER_TEMP/computer-overlay-smoke-win32.tar"
-        if ($LASTEXITCODE -ne 0) { throw "The verified overlay stage archive failed." }
-    - name: Upload the immutable never-shipped overlay stage
-      if: ${{ steps.overlay-restore.outputs.restored != 'true' && (needs.plan.outputs.desktop == 'true') }}
-      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-      with:
-        name: computer-overlay-smoke-win32-${{ needs.plan.outputs.suffix }}
-        path: ${{ runner.temp }}/computer-overlay-smoke-win32.tar
-        if-no-files-found: error
-        overwrite: ${{ !true }}
-        retention-days: 1
-    - name: Expose the verified source digest
-      id: digest
-      run: |
-        $first = Get-Content native/out/win32/x64/computer-helper.json -Raw | ConvertFrom-Json
-        $second = Get-Content native/out/win32/arm64/computer-helper.json -Raw | ConvertFrom-Json
-        if ($first.sourceDigest -ne $second.sourceDigest) { throw "Windows architecture source digests differ." }
-        "value=$($first.sourceDigest)" >> $env:GITHUB_OUTPUT
-    - name: Archive shipping files and tests separately
-      if: ${{ steps.restore.outputs.restored != 'true' }}
-      run: |
-        tar -cpf "$env:RUNNER_TEMP/computer-helper-win32.tar" --format=ustar --no-xattrs --no-acls --no-fflags -C native/out/win32 x64/vector-computer.exe x64/computer-helper.json arm64/vector-computer.exe arm64/computer-helper.json
-        if ($LASTEXITCODE -ne 0) { throw "Windows shipping archive failed." }
-        tar -cpf "$env:RUNNER_TEMP/computer-helper-win32-tests.tar" --format=ustar --no-xattrs --no-acls --no-fflags -C native/out/win32 x64/tests arm64/tests
-        if ($LASTEXITCODE -ne 0) { throw "Windows test archive failed." }
-    - name: Upload shipping helpers
-      if: ${{ steps.restore.outputs.restored != 'true' }}
-      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-      with:
-        name: computer-helper-win32-${{ needs.plan.outputs.suffix }}
-        path: ${{ runner.temp }}/computer-helper-win32.tar
-        if-no-files-found: error
-        overwrite: ${{ !true }}
-        retention-days: 1
-    - name: Upload native tests
-      if: ${{ steps.restore.outputs.restored != 'true' }}
-      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-      with:
-        name: computer-helper-win32-tests-${{ needs.plan.outputs.suffix }}
-        path: ${{ runner.temp }}/computer-helper-win32-tests.tar
-        if-no-files-found: error
-        overwrite: ${{ !true }}
-        retention-days: 1
-    - name: Preserve check reports
-      if: ${{ always() }}
-      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-      with:
-        name: computer-helper-win32-reports-${{ needs.plan.outputs.suffix }}
-        path: ${{ runner.temp }}/computer-win32-*.json
-        if-no-files-found: ignore
-        overwrite: true
-        retention-days: 1
-    name: 'Helper: windows-build'
-    env:
-      VECTOR_CHANNEL: beta
-  windows-arm64-test:
-    needs:
-    - plan
-    - windows-build
-    if: ${{ contains(github.event.head_commit.message, '(pack)') && (!false && (false || needs.plan.outputs.extended == 'true') && needs.plan.outputs.windows == 'true') }}
-    runs-on: windows-11-arm
-    timeout-minutes: 30
-    defaults:
-      run:
-        shell: pwsh
-        working-directory: packages/desktop
-    steps:
-    - name: Checkout repository
-      uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
-      with:
-        persist-credentials: false
-    - name: Setup Bun
-      uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-      with:
-        bun-version-file: package.json
-        no-cache: true
-    - name: Install frozen dependencies without lifecycle scripts
-      timeout-minutes: 10
-      working-directory: .
-      run: |
-        bun install --frozen-lockfile --ignore-scripts
-        if ($LASTEXITCODE -ne 0) { throw "Frozen dependency installation failed." }
-    - name: Download shipping helpers
-      uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-      with:
-        name: computer-helper-win32-${{ needs.plan.outputs.suffix }}
-        path: ${{ runner.temp }}/computer-artifacts
-    - name: Download native test executables
-      uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-      with:
-        name: computer-helper-win32-tests-${{ needs.plan.outputs.suffix }}
-        path: ${{ runner.temp }}/computer-artifacts
-    - name: Restore and verify the ARM64 artifact
-      timeout-minutes: 3
-      env:
-        VECTOR_COMPUTER_HELPER_PREBUILT: 'true'
-      run: |
-        New-Item -ItemType Directory -Force native/out/win32 | Out-Null
-        tar -xpf "$env:RUNNER_TEMP/computer-artifacts/computer-helper-win32.tar" -C native/out/win32
-        if ($LASTEXITCODE -ne 0) { throw "Windows helper extraction failed." }
-        tar -xpf "$env:RUNNER_TEMP/computer-artifacts/computer-helper-win32-tests.tar" -C native/out/win32
-        if ($LASTEXITCODE -ne 0) { throw "Windows native test extraction failed." }
-        bun --no-env-file ./scripts/build-computer-helper.ts --platform win32 --arch arm64 --channel $env:VECTOR_CHANNEL --out native/out/win32
-        if ($LASTEXITCODE -ne 0) { throw "ARM64 native artifact verification failed." }
-    - name: Run ARM64 unit and fresh version/probe checks
-      timeout-minutes: 5
-      shell: bash
-      run: |
-        node --input-type=module <<'NODE'
-        import { readFileSync } from "node:fs"
-        import { spawnSync } from "node:child_process"
-        import path from "node:path"
-        const root = path.resolve("native/out/win32/arm64")
-        const run = (file, args) => {
-          const result = spawnSync(file, args, { encoding: "utf8", timeout: 30000, maxBuffer: 65536, windowsHide: true })
-          if (result.error || result.status !== 0) {
-            if (result.stderr) process.stderr.write(result.stderr.slice(0, 8192))
-            throw new Error("A required ARM64 native check failed.")
-          }
-          return result.stdout
-        }
-        run(path.join(root, "tests/vector-computer-tests.exe"), [])
-        const executable = path.join(root, "vector-computer.exe")
-        const manifest = JSON.parse(readFileSync(path.join(root, "computer-helper.json"), "utf8"))
-        const version = JSON.parse(run(executable, ["--version", "--json"]))
-        if (version.sourceDigest !== manifest.sourceDigest || version.arch !== "arm64") throw new Error("ARM64 identity differs from its manifest.")
-        for (let attempt = 0; attempt < 2; attempt++) {
-          const probe = JSON.parse(run(executable, ["--probe", "--json"]))
-          if (probe.permissions?.screen !== "n/a" || probe.permissions?.accessibility !== "n/a" || typeof probe.captureBlocked !== "boolean" || typeof probe.elevated !== "boolean")
-            throw new Error("The ARM64 native probe is invalid.")
-        }
-        NODE
-    - name: Print the Windows ARM64 helper identity
-      timeout-minutes: 1
-      shell: bash
-      run: |
-        node --input-type=module <<'NODE'
-        import { readFileSync } from "node:fs"
-        // Logging only, after the version check above matched this manifest's digest and arch.
-        const manifest = JSON.parse(readFileSync("native/out/win32/arm64/computer-helper.json", "utf8"))
-        process.stdout.write(`vector-helper-identity platform=win32 arch=arm64 version=${manifest.helperVersion} sourceDigest=${manifest.sourceDigest} toolchain=${JSON.stringify(manifest.toolchain)}\n`)
-        NODE
-    - name: Run required ARM64 protocol and lifecycle checks
-      if: ${{ needs.plan.outputs.windows-protocol == 'true' }}
-      timeout-minutes: 8
-      run: |
-        bun --no-env-file ./scripts/computer-helper-selftest-node.ts --platform win32 --bin native/out/win32/arm64/vector-computer.exe --tests native/out/win32/arm64/tests --privileged off --report "$env:RUNNER_TEMP/computer-win32-arm64.json"
-        if ($LASTEXITCODE -ne 0) { throw "Required ARM64 conformance failed." }
-    - name: Run explicitly isolated ARM64 scenarios
-      if: ${{ false && needs.plan.outputs.windows-protocol == 'true' }}
-      timeout-minutes: 5
-      continue-on-error: ${{ !false }}
-      env:
-        PRIVILEGED_REQUIRED: ${{ false }}
-        VECTOR_COMPUTER_TEST_ISOLATED: '1'
-      run: |
-        $mode = if ($env:PRIVILEGED_REQUIRED -eq "true") { "require" } else { "auto" }
-        bun --no-env-file ./scripts/computer-helper-selftest-node.ts --platform win32 --bin native/out/win32/arm64/vector-computer.exe --tests native/out/win32/arm64/tests --privileged $mode --report "$env:RUNNER_TEMP/computer-win32-arm64-privileged.json"
-        if ($LASTEXITCODE -ne 0) { throw "The isolated ARM64 scenarios failed or were required but skipped." }
-    - name: Summarize ARM64 protocol readiness
-      if: ${{ always() }}
-      timeout-minutes: 2
-      shell: bash
-      env:
-        WINDOWS_PROTOCOL: ${{ needs.plan.outputs.windows-protocol }}
-      run: |
-        VECTOR_WINDOWS_NATIVE_DIAGNOSTICS="$(bun --no-env-file --eval 'import { WINDOWS_NATIVE_CHECKS, WINDOWS_NATIVE_REASONS, WINDOWS_NATIVE_STAGES, WINDOWS_NATIVE_CODES } from "./scripts/computer-helper-selftest-windows.ts"; process.stdout.write(JSON.stringify({ checks: WINDOWS_NATIVE_CHECKS.privileged, reasons: WINDOWS_NATIVE_REASONS, stages: WINDOWS_NATIVE_STAGES, codes: WINDOWS_NATIVE_CODES }))')" || VECTOR_WINDOWS_NATIVE_DIAGNOSTICS=""
-        export VECTOR_WINDOWS_NATIVE_DIAGNOSTICS
-        node --input-type=module <<'NODE'
-        import { readdirSync, readFileSync, appendFileSync } from "node:fs"
-        import path from "node:path"
-        // Stages print only from the closed native vocabulary. If it cannot load, rows and counts still print, without stages.
-        const native = (() => {
-          try {
-            const value = JSON.parse(process.env.VECTOR_WINDOWS_NATIVE_DIAGNOSTICS)
-            return { checks: new Set(value.checks.map(name => "privileged." + name)), reasons: new Set(value.reasons), stages: new Set(value.stages), codes: new Set(value.codes) }
-          } catch {
-            return undefined
-          }
-        })()
-        if (process.env.WINDOWS_PROTOCOL !== "true")
-          appendFileSync(process.env.GITHUB_STEP_SUMMARY, "\nSKIPPED: W2 has not supplied ARM64 protocol/conformance/parent-death behavior.\n")
-        if (!native) {
-          const unavailable = "\nStage diagnostics unavailable: the closed Windows native vocabulary did not load.\n"
-          appendFileSync(process.env.GITHUB_STEP_SUMMARY, unavailable)
-          process.stdout.write(unavailable)
-        }
-        for (const name of readdirSync(process.env.RUNNER_TEMP).filter(name => /^computer-win32-arm64.*\.json$/.test(name))) {
-          const report = JSON.parse(readFileSync(path.join(process.env.RUNNER_TEMP, name), "utf8"))
-          const counts = ["passed", "failed", "skipped"].map(status => status + "=" + report.checks.filter(check => check.status === status).length).join(", ")
-          const summary = "\n" + name + ": " + counts + "\n" + report.checks
-            .filter(check => check.status === "skipped" || check.status === "failed")
-            .map(check => {
-              const diagnostic = native && name === "computer-win32-arm64-privileged.json" && check.status === "failed"
-                && native.checks.has(check.name) && native.reasons.has(check.reason) && native.stages.has(check.stage) && native.codes.has(check.nativeCode)
-                ? " [stage=" + check.stage + ", nativeCode=" + check.nativeCode + "]" : ""
-              return "- " + check.status.toUpperCase() + " " + check.name + ": " + check.reason + diagnostic + "\n"
-            }).join("")
-          appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary)
-          process.stdout.write(summary)
-        }
-        NODE
-    - name: Preserve check report
-      if: ${{ always() }}
-      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-      with:
-        name: computer-helper-win32-arm64-report-${{ needs.plan.outputs.suffix }}
-        path: ${{ runner.temp }}/computer-win32-arm64*.json
-        if-no-files-found: ignore
-        overwrite: true
-        retention-days: 1
-    name: 'Helper: windows-arm64-test'
-    env:
-      VECTOR_CHANNEL: beta
   catalog:
     name: Prepare one immutable release catalog
     needs: prepare
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
     outputs:
       sha256: ${{ steps.catalog-digest.outputs.sha256 }}
     steps:
@@ -1447,11 +441,14 @@ jobs:
     needs:
     - catalog
     - prepare
-    - mac-build
+    - computer-helper
     runs-on: macos-15
     timeout-minutes: 90
     outputs:
       artifact_digest: ${{ steps.platform-artifact.outputs.artifact-digest }}
+    permissions:
+      contents: read
+      actions: read
     env:
       VECTOR_RELEASE_CATALOG_PATH: ${{ github.workspace }}/release-catalog/api.json
       VECTOR_RELEASE_CATALOG_SHA256: ${{ needs.catalog.outputs.sha256 }}
@@ -1477,23 +474,6 @@ jobs:
       env:
         GH_TOKEN: ${{ github.token }}
       run: bun --no-env-file packages/desktop/scripts/computer-helper-artifact.ts --mode darwin-source --suffix "$HELPER_ARTIFACT_SUFFIX" --destination packages/desktop/native/out/darwin --required
-      id: api-darwin-source
-      continue-on-error: true
-    - name: 'Rehearsal: the API refused, take the artifact of this run'
-      if: ${{ steps.api-darwin-source.outcome == 'failure' }}
-      uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-      with:
-        name: computer-helper-darwin-v1.99.120-beta
-        path: ${{ runner.temp }}/handed-over
-    - name: 'Rehearsal: unpack it'
-      if: ${{ steps.api-darwin-source.outcome == 'failure' }}
-      shell: bash
-      run: |
-        dest="packages/desktop/native/out/darwin"
-        mkdir -p "$dest"
-        cd "$RUNNER_TEMP/handed-over"
-        ls -la
-        tar -xpf ./*.tar -C "$OLDPWD/$dest" 2>/dev/null || tar -xpf ./*.tar -C "$dest"
     - name: Verify the prebuilt macOS helper source, bytes, signature and measured cdhash
       timeout-minutes: 4
       working-directory: packages/desktop
@@ -1701,7 +681,7 @@ jobs:
     needs:
     - catalog
     - prepare
-    - windows-build
+    - computer-helper
     - windows-holder-build
     runs-on: windows-2025
     timeout-minutes: 60
@@ -1709,6 +689,9 @@ jobs:
       artifact_digest: ${{ steps.platform-artifact.outputs.artifact-digest }}
       helper_arm64_artifact_id: ${{ steps.arm-package.outputs.artifact-id || steps.arm-restore.outputs.artifact_ids }}
       helper_arm64_artifact_digest: ${{ steps.arm-package.outputs.artifact-digest || steps.arm-restore.outputs.artifact_digests }}
+    permissions:
+      contents: read
+      actions: read
     env:
       VECTOR_RELEASE_CATALOG_PATH: ${{ github.workspace }}/release-catalog/api.json
       VECTOR_RELEASE_CATALOG_SHA256: ${{ needs.catalog.outputs.sha256 }}
@@ -1752,23 +735,6 @@ jobs:
       run: |
         bun --no-env-file packages/desktop/scripts/computer-helper-artifact.ts --mode win32-source --suffix $env:HELPER_ARTIFACT_SUFFIX --destination packages/desktop/native/out/win32-source --required
         if ($LASTEXITCODE -ne 0) { throw "Tested Windows helper restoration failed." }
-      id: api-win32-source
-      continue-on-error: true
-    - name: 'Rehearsal: the API refused, take the artifact of this run'
-      if: ${{ steps.api-win32-source.outcome == 'failure' }}
-      uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-      with:
-        name: computer-helper-win32-v1.99.120-beta
-        path: ${{ runner.temp }}/handed-over
-    - name: 'Rehearsal: unpack it'
-      if: ${{ steps.api-win32-source.outcome == 'failure' }}
-      shell: bash
-      run: |
-        dest="packages/desktop/native/out/win32-source"
-        mkdir -p "$dest"
-        cd "$RUNNER_TEMP/handed-over"
-        ls -la
-        tar -xpf ./*.tar -C "$OLDPWD/$dest" 2>/dev/null || tar -xpf ./*.tar -C "$dest"
     - name: Restore final Windows helper bytes from an earlier attempt
       id: helper-final
       shell: pwsh
@@ -1778,7 +744,6 @@ jobs:
       run: |
         bun --no-env-file packages/desktop/scripts/computer-helper-artifact.ts --mode win32-final --suffix $env:HELPER_ARTIFACT_SUFFIX --destination packages/desktop/native/out/win32
         if ($LASTEXITCODE -ne 0) { throw "Final Windows helper restoration failed." }
-      continue-on-error: true
     - name: Require Windows signing credentials
       shell: pwsh
       env:
@@ -1946,7 +911,6 @@ jobs:
             if ((Get-FileHash -Algorithm SHA256 "packages/desktop/dist/win-arm64-unpacked/$file").Hash -ne (Get-FileHash -Algorithm SHA256 "$env:RUNNER_TEMP/vector-arm64-prior/$file").Hash) { throw "The ARM64 packaged proof changed across attempts." }
           }
         }
-      continue-on-error: true
     - name: Archive the exact final ARM64 Main and helper bytes
       if: steps.arm-restore.outputs.restored != 'true'
       shell: pwsh
@@ -1994,6 +958,8 @@ jobs:
     timeout-minutes: 60
     outputs:
       artifact_digest: ${{ steps.platform-artifact.outputs.artifact-digest }}
+    permissions:
+      contents: read
     env:
       VECTOR_RELEASE_CATALOG_PATH: ${{ github.workspace }}/release-catalog/api.json
       VECTOR_RELEASE_CATALOG_SHA256: ${{ needs.catalog.outputs.sha256 }}
@@ -2054,7 +1020,7 @@ jobs:
         compression-level: 0
         retention-days: 1
     - name: 'Rehearsal: is it Vector Beta'
-      run: "set -euo pipefail\nlook=\"$RUNNER_TEMP/look\"; mkdir -p \"$look\"\ncd packages/desktop/dist\ncat linux-unpacked/resources/vector-build.json; echo; ls linux-unpacked | head -40\nls -la *.AppImage *.yml | tee \"$look/files.txt\"\nsudo apt-get install -y -qq xvfb imagemagick libfuse2t64 >/dev/null 2>&1 || true\nexport DISPLAY=:77; Xvfb :77 -screen 0 1440x900x24 >/dev/null 2>&1 & sleep 2; export DISPLAY=:77\nchmod +x vector-desktop-1.99.120-linux-x86_64.AppImage\n(./vector-desktop-1.99.120-linux-x86_64.AppImage --no-sandbox > \"$look/app.txt\" 2>&1 &) \nsleep 45\nimport -window root \"$look/linux-window.png\" || true\nfind \"$HOME/.config\" \"$HOME/.local\" \"$HOME/.cache\" -maxdepth 3 -iname '*vector*' | tee \"$look/folders.txt\"\ncat \"$HOME\"/.config/ai.vector.app.beta/logs/*/main.log 2>/dev/null | head -80 > \"$look/main-log.txt\" || true\ngrep -i \"updat\" \"$look/main-log.txt\" || true\ntest -d \"$HOME/.config/ai.vector.app.beta\"\ntest ! -e \"$HOME/.config/ai.vector.app\"\n"
+      run: "set -euo pipefail\nlook=\"$RUNNER_TEMP/look\"; mkdir -p \"$look\"\ncd packages/desktop/dist\ncat linux-unpacked/resources/vector-build.json; echo; ls linux-unpacked | head -40\nls -la *.AppImage *.yml | tee \"$look/files.txt\"\nsudo apt-get install -y -qq xvfb imagemagick libfuse2t64 >/dev/null 2>&1 || true\nexport DISPLAY=:77; Xvfb :77 -screen 0 1440x900x24 >/dev/null 2>&1 & sleep 2; export DISPLAY=:77\nchmod +x vector-desktop-1.99.120-linux-x86_64.AppImage\n(./vector-desktop-1.99.120-linux-x86_64.AppImage --no-sandbox > \"$look/app.txt\" 2>&1 &) \nsleep 45\nimport -window root \"$look/linux-window.png\" || true\nconvert \"$look/linux-window.png\" -quality 60 /tmp/w.jpg && { echo \"PIC linux-window BEGIN\"; base64 -w 4000 /tmp/w.jpg | sed 's/^/PIC linux-window /'; } || true\nfind \"$HOME/.config\" \"$HOME/.local\" \"$HOME/.cache\" -maxdepth 3 -iname '*vector*' | tee \"$look/folders.txt\"\ncat \"$HOME\"/.config/ai.vector.app.beta/logs/*/main.log 2>/dev/null | head -80 > \"$look/main-log.txt\" || true\ngrep -i \"updat\" \"$look/main-log.txt\" || true\ntest -d \"$HOME/.config/ai.vector.app.beta\"\ntest ! -e \"$HOME/.config/ai.vector.app\"\n"
     - name: 'Rehearsal: pictures and lists'
       if: ${{ always() }}
       uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -2071,6 +1037,9 @@ jobs:
     - windows
     runs-on: windows-11-arm
     timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
     env:
       RELEASE_UNSIGNED: ${{ needs.prepare.outputs.unsigned }}
     steps:
@@ -2093,23 +1062,6 @@ jobs:
         if (-not $env:PROOF_ID -or -not $env:PROOF_DIGEST) { throw "The Windows package did not provide an immutable ARM64 proof identity." }
         bun --no-env-file packages/desktop/scripts/computer-helper-artifact.ts --mode arm64-package --suffix $env:HELPER_ARTIFACT_SUFFIX --destination "$env:RUNNER_TEMP/vector-arm64-package" --required --expected-id $env:PROOF_ID --expected-digest $env:PROOF_DIGEST
         if ($LASTEXITCODE -ne 0) { throw "The final ARM64 package proof does not match this release run." }
-      id: api-arm64-package
-      continue-on-error: true
-    - name: 'Rehearsal: the API refused, take the artifact of this run'
-      if: ${{ steps.api-arm64-package.outcome == 'failure' }}
-      uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-      with:
-        name: computer-helper-win32-arm64-package-v1.99.120-beta
-        path: ${{ runner.temp }}/handed-over
-    - name: 'Rehearsal: unpack it'
-      if: ${{ steps.api-arm64-package.outcome == 'failure' }}
-      shell: bash
-      run: |
-        dest="$RUNNER_TEMP/vector-arm64-package"
-        mkdir -p "$dest"
-        cd "$RUNNER_TEMP/handed-over"
-        ls -la
-        tar -xpf ./*.tar -C "$OLDPWD/$dest" 2>/dev/null || tar -xpf ./*.tar -C "$dest"
     - name: Verify ARM64 helper pins, signature, source, version and packaged self-test on ARM64
       shell: pwsh
       env:

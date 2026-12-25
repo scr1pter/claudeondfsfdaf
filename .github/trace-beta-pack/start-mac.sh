@@ -3,6 +3,9 @@
 look="$1"; dmg="$2"; name="$3"; id="$4"; app="/Applications/$name.app"
 mkdir -p "$look"; exec > >(tee "$look/steps.txt") 2>&1
 shot() { screencapture -x "$look/$1.png" && echo "  picture $1"; }
+# Small, and in the log too, which is easier to reach than the artifact.
+pics() { for f in "$look"/*.png; do n=$(basename "$f" .png); sips -Z 1400 -s format jpeg -s formatOptions 60 "$f" --out "/tmp/$n.jpg" >/dev/null 2>&1; echo "PIC $n BEGIN"; base64 -i "/tmp/$n.jpg" | tr -d '\n' | fold -w 4000 | sed "s/^/PIC $n /"; echo; done; }
+trap pics EXIT
 say() { echo; echo "$*"; }
 ax() { osascript -e "$1" 2>&1 | cut -c1-1500; }
 windows() { ax "tell application \"System Events\" to get {name, position, size} of every window of (every process whose visible is true)"; }
