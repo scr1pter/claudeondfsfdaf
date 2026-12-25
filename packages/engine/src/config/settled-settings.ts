@@ -84,6 +84,7 @@ const layer = Layer.effect(
           ),
           ceiling: settled.ceiling && rules(settled.ceiling.permission, settled.ceiling.agent),
           company: rules(settled.company.permission, settled.company.agent),
+          avoid: settled.config.research?.domains?.avoid?.filter((site) => !settled.research.avoid.includes(site)),
           policies: policies(settled),
           plugins: (settled.config.plugin_origins ?? []).map((origin) => ({
             package: ConfigPlugin.pluginSpecifier(origin.spec),
@@ -151,6 +152,13 @@ function info(settled: Config.Settled, directory: string) {
       settled.config.provider &&
       mapValues(settled.config.provider, (provider, id) => (unnamed.has(id) ? omit(provider, ["env"]) : provider)),
     references: references(settled, directory),
+    // Without the sites only a repository avoids, which go over beside it.
+    research: settled.config.research?.domains?.avoid
+      ? {
+          ...settled.config.research,
+          domains: { ...settled.config.research.domains, avoid: [...settled.research.avoid] },
+        }
+      : settled.config.research,
     skills: {
       ...settled.config.skills,
       paths: [
@@ -161,7 +169,9 @@ function info(settled: Config.Settled, directory: string) {
   }
 }
 
-// A repository may name no variable of the person's as a key there, trusted or not.
+// A repository the person approved may name a variable for a provider's key or a header (`{env:NAME}`), in both engines,
+// and the value goes over filled in. Only a provider's own list of variables (`env`) is left out there when it is a
+// repository's.
 function repositoryEnvironment(settled: Config.Settled) {
   const owners = new Map(
     settled.sources.flatMap((item) =>

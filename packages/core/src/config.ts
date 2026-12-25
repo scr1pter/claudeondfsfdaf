@@ -515,7 +515,12 @@ function settledDocuments(settled: ConfigSettled.Settings) {
       plugins: plugins(false),
     }),
   )
-  const project = Option.getOrUndefined(decodeInfo({ plugins: plugins(true) }))
+  const project = Option.getOrUndefined(
+    decodeInfo({
+      plugins: plugins(true),
+      ...(settled.avoid?.length && { research: { domains: { avoid: settled.avoid } } }),
+    }),
+  )
   if (!info || !project) return
   const merged = new Document({ type: "document", info, providers: providerLists(settled.info) })
   merged.older = settled.info.provider
