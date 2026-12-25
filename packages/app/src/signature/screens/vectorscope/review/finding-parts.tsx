@@ -48,12 +48,14 @@ export function Suggestion(props: { fix: NonNullable<ReviewFindingView["fix"]> }
 
 /**
  * The card changes its shape, so the button that was pressed is gone: the keyboard goes on from the one in its place,
- * or from `gone` when the whole card went. A person who has gone on to something else by then stays there.
+ * or from `gone` when the whole card went. A person who has gone on to something else by then stays there. The screen's
+ * own pane is no such place: it takes a keyboard that has nowhere to go, and can be a moment sooner.
  */
 export function followFinding(card: () => HTMLElement | undefined, part: string, gone?: () => HTMLElement | null) {
   requestAnimationFrame(() => {
     const at = document.activeElement
-    if (at && at !== document.body && !card()?.contains(at) && !at.closest('[role="menu"]')) return
+    const kept = at && at !== document.body && !at.matches('[data-vxs-part="vs-pane"]') && !at.closest('[role="menu"]')
+    if (kept && !card()?.contains(at)) return
     const next = card()?.isConnected ? card()!.querySelector<HTMLElement>(`[data-vxs-part="${part}"]`) : gone?.()
     next?.focus({ preventScroll: true })
   })
