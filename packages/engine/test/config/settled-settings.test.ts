@@ -1555,6 +1555,22 @@ describe("the settings both engines answer from", () => {
         ["mcp_delete", "*", "deny"],
       ],
     },
+    {
+      name: "a company's refusal of files in capitals, beside what a repository allows one agent of commands",
+      own: {},
+      repository: { agent: { build: { permission: { bash: "allow" } } } },
+      trusted: true,
+      company: {
+        permission: { bash: "ask", read: { "*": "ask", "Secrets/*": "deny" } },
+        agent: { build: { permission: { "*": { "secrets/*": "allow" } } } },
+      },
+      asked: [
+        ["read", "Secrets/a", "deny"],
+        ["read", "secrets/a", "allow"],
+        ["read", "docs/a", "ask"],
+        ["bash", "ls", "ask"],
+      ],
+    },
   ] satisfies {
     name: string
     own: Settings

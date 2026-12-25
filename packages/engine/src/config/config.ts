@@ -3143,10 +3143,11 @@ const layer = Layer.effect(
           ...result.agent,
           ...mapValues(
             pickBy(theirs, (rules) => Object.keys(rules).length > 0),
-            (_, name) => ({
+            (rules, name) => ({
               ...result.agent?.[name],
               permission: ConfigCompanyRules.asked(
                 result.agent?.[name]?.permission ?? {},
+                rules,
                 company.permission,
                 outsideAgents[name] ?? {},
               ),
