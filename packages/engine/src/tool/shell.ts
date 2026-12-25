@@ -678,6 +678,7 @@ function handed(
     shell: own ? shell : (found.shell ?? shell),
     // `eval` and `iex` run it in the shell itself, so its changes of folder stay.
     stays: !found.shell || (found.shell === "powershell" && ps),
+    folders: CloudCli.folders(given),
     word,
   })
   if (found.script !== undefined)
@@ -3677,7 +3678,16 @@ const scanner = Effect.gen(function* () {
       const line = handed(node, cwd, ps, shell, settings, input.behind)
       if (!line) continue
       scan.reaches = true
-      const folders = scan.from ? yield* scan.from(node) : [cwd]
+      const from = scan.from ? yield* scan.from(node) : [cwd]
+      const moved = yield* Effect.forEach(from, (folder) =>
+        line.folders.reduce<Effect.Effect<string | undefined>>(
+          (at, to) => Effect.flatMap(at, (at) => (at ? wordPath(to, at, ps, shell) : Effect.succeed(undefined))),
+          Effect.succeed(folder),
+        ),
+      )
+      // Where only a run tells which folder it is, the line may name any.
+      if (moved.includes(undefined)) scan.names = both(scan.names, Effect.succeed({ names: [], unknown: true }))
+      const folders = [...new Set(moved.map((folder, index) => folder ?? from[index]))]
       left.lines -= folders.length
       if (line.open || left.lines < 0) unread(scan, source(node))
       if (!line.text.trim() || left.lines < 0) continue

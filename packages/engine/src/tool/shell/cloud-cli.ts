@@ -96,6 +96,15 @@ function starts(words: readonly string[], posix: boolean): readonly (readonly st
   return commands.filter((command): command is string[] => /^[\w./:@+~][\w./:@+~-]*$/.test(command[0] ?? ""))
 }
 
+/** The folders that programs which only start others change to before they do, in order: `env -C a sudo -D b sh -c c`. */
+export function folders(words: readonly string[]): readonly string[] {
+  const [first, ...rest] = words
+  const wrapper = first === undefined ? undefined : WRAPPERS[program(first)]
+  if (!wrapper) return []
+  const found = opened(rest, wrapper)
+  return [...found.folders, ...folders(found.command)]
+}
+
 /** The words of a command, with `{}` wherever xargs puts a name for a text of its own (`xargs -I% cat ~/%`). */
 export function filled(words: readonly string[]): readonly string[] {
   const at = words.findIndex((text) => program(word(text)) === "xargs")
@@ -142,11 +151,13 @@ type Invocation =
 // Programs that run the command after them, with their options that take a
 // value, how many plain arguments come before the command (`timeout 300 vercel`), and
 // an option whose value holds words of its own for it (`env -S'-i vercel --prod'`).
-type Wrapper = { values: Set<string>; positional?: number; words?: RegExp }
+// `folders`: those of its options that name the folder the command runs in.
+type Wrapper = { values: Set<string>; positional?: number; words?: RegExp; folders?: readonly string[] }
 const WRAPPERS: Record<string, Wrapper> = {
   env: {
     values: new Set(["-u", "--unset", "-C", "--chdir", "-a", "--argv0", "-P"]),
     words: /^(?:--s[a-z-]*(?:=|$)|-[0iv]*S)(.*)$/s,
+    folders: ["-C", "--chdir"],
   },
   time: { values: new Set(["-f", "--format", "-o", "--output"]) },
   nohup: { values: new Set() },
@@ -162,6 +173,7 @@ const WRAPPERS: Record<string, Wrapper> = {
         "-U --other-user -r --role -t --type"
       ).split(" "),
     ),
+    folders: ["-D", "--chdir"],
   },
   doas: { values: new Set(["-u", "-C"]) },
   timeout: { values: new Set(["-s", "--signal", "-k", "--kill-after"]), positional: 1 },
@@ -212,6 +224,7 @@ const WRAPPERS: Record<string, Wrapper> = {
         "--map-users --map-groups --monotonic --boottime"
       ).split(" "),
     ),
+    folders: ["-w", "--wd"],
   },
   nsenter: { values: new Set(["-t", "--target", "-S", "--setuid", "-G", "--setgid"]) },
   // Command Prompt's `call vercel --prod`.
@@ -418,26 +431,46 @@ function find(tokens: string[]) {
 }
 
 // What a wrapper starts, from the words behind its name.
-function inside(tokens: string[], wrapper: Wrapper): string[] {
-  const read = (tokens: string[]): string[] => {
+function inside(tokens: string[], wrapper: Wrapper) {
+  return opened(tokens, wrapper).command
+}
+
+function opened(tokens: string[], wrapper: Wrapper): { command: string[]; folders: string[] } {
+  const read = (tokens: string[], folders: string[]): { command: string[]; folders: string[] } => {
     const [first, ...rest] = tokens
-    if (first === undefined) return []
+    if (first === undefined) return { command: [], folders }
     // `env NAME=value cmd`
-    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(first)) return read(rest)
-    if (first === "--") return rest.slice(rest.findIndex((item) => !/^[A-Za-z_][A-Za-z0-9_]*=/.test(item)))
+    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(first)) return read(rest, folders)
+    if (first === "--")
+      return { command: rest.slice(rest.findIndex((item) => !/^[A-Za-z_][A-Za-z0-9_]*=/.test(item))), folders }
     // `env - cmd`
-    if (first === "-" && wrapper.words) return read(rest)
-    if (!first.startsWith("-") || first === "-") return tokens
+    if (first === "-" && wrapper.words) return read(rest, folders)
+    if (!first.startsWith("-") || first === "-") return { command: tokens, folders }
     const held = wrapper.words?.exec(first)
-    if (held) return read([...split(held[1] || (rest[0] ?? "")), ...rest.slice(held[1] ? 0 : 1)])
-    // A long option may be cut short.
-    const takes =
-      wrapper.values.has(first) ||
-      bundled(first, wrapper.values) ||
-      (/^--\w/.test(first) && [...wrapper.values].some((option) => option.startsWith(first)))
-    return read(takes ? rest.slice(1) : rest)
+    if (held) return read([...split(held[1] || (rest[0] ?? "")), ...rest.slice(held[1] ? 0 : 1)], folders)
+    const option = valued(first, wrapper.values)
+    const value = option?.value ?? rest[0]
+    return read(
+      option && option.value === undefined ? rest.slice(1) : rest,
+      option && value !== undefined && wrapper.folders?.includes(option.name) ? [...folders, value] : folders,
+    )
   }
-  return read(tokens).slice(wrapper.positional ?? 0)
+  const found = read(tokens, [])
+  return { ...found, command: found.command.slice(wrapper.positional ?? 0) }
+}
+
+// The option of a word that takes a value, and that value where it stands in the same word (`--chdir=a`, `-Ca`). A long
+// one may be cut short.
+function valued(token: string, values: ReadonlySet<string>) {
+  const [, long, value] = /^(--\w[\w-]*)(?:=(.*))?$/s.exec(token) ?? []
+  if (long) {
+    const name = values.has(long) ? long : [...values].find((option) => option.startsWith(long))
+    return name ? { name, value } : undefined
+  }
+  if (values.has(token)) return { name: token }
+  // `arch -arm64e` is one name.
+  const at = token === "-arm64e" ? -1 : [...token.slice(1)].findIndex((letter) => values.has(`-${letter}`))
+  return at === -1 ? undefined : { name: `-${token[at + 1]}`, value: token.slice(at + 2) || undefined }
 }
 
 // Where the words end with those of a command, or nothing where they stand in one word (`env -S 'rm a'`).

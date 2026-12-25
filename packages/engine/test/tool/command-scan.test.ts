@@ -1227,6 +1227,16 @@ console.log(JSON.stringify(await Effect.runPromise(read.pipe(Effect.provide(Laye
       "cd {outside} && find -name b.txt",
       "cd {outside} && du -sh",
       "cd {outside} && rg x",
+      // The program that starts a shell can give it a folder of its own.
+      "env -C {outside} sh -c 'cat private/b.txt'",
+      "env -C{outside} bash -c 'cat pri*/b.txt'",
+      "env --chdir={outside} sh -c 'grep -r x'",
+      "env -iC {outside}/open sh -c 'cat ../private/b.txt'",
+      "env -S '-C {outside} cat private/b.txt'",
+      "env -S '-C {outside} sh -c \"cat private/b.txt\"'",
+      "sudo -D {outside} sh -c 'cat private/b.txt'",
+      "sudo --chd {outside} env -C open sh -c 'cat ../private/b.txt'",
+      "unshare -r --wd={outside} sh -c 'cat private/b.txt'",
       // `-execdir` starts its command beside what was found.
       "find {outside}/open -maxdepth 0 -execdir cat private/b.txt \\;",
       "find {outside}/open -maxdepth 0 -okdir cat ./private/b.txt \\;",
@@ -1320,6 +1330,10 @@ console.log(JSON.stringify(await Effect.runPromise(read.pipe(Effect.provide(Laye
       "cd {outside} && ls | rg x",
       "cd {outside} && cat a.txt | less -R",
       "cd {outside} && rg x a.txt",
+      "env -C {outside} sh -c 'cat a.txt'",
+      "env -C {outside}/open sh -c 'grep -r x'",
+      "env -C src sh -c 'cat private/b.txt'",
+      "sudo -C 5 -u bob sh -c 'cat private/b.txt'",
       "find {outside}/open -execdir cat a.txt \\;",
       "find {outside}/open -exec cat private/b.txt \\;",
       "find {outside}/open -exec cat {}/a.txt {} \\;",
@@ -1429,6 +1443,8 @@ console.log(JSON.stringify(await Effect.runPromise(read.pipe(Effect.provide(Laye
         "timeout --kill-after=1 5 rm a",
         "sudo --us root rm a",
         "sudo --user=root rm a",
+        "env -C \"$(somewhere)\" sh -c 'rm a'",
+        "env -C src sh -c 'rm a'",
       ]) {
         const commands = yield* commandsOf(command)
         expect({ command, named: commands.includes("rm a") }).toEqual({ command, named: true })
