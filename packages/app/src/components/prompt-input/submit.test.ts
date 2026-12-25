@@ -4842,7 +4842,10 @@ describe("computer mention send gate", () => {
         serverSync: { session: { set: () => undefined } } as unknown as SendInput["serverSync"],
         sync: {
           data: { agent: [{ name: "build" }], command: [{ name: "review" }], message: {}, config: {} },
-          session: { optimistic: { add: () => void known.push(["echo", sentHere.has(id)]), remove: () => undefined } },
+          session: {
+            get: () => undefined,
+            optimistic: { add: () => void known.push(["echo", sentHere.has(id)]), remove: () => undefined },
+          },
         } as unknown as SendInput["sync"],
         computer: undefined,
         messageID: id,
