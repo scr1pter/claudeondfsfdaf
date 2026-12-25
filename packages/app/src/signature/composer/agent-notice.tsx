@@ -22,11 +22,13 @@ export function useChatAgent(sessionID: () => string | undefined) {
   }
 }
 
-export function agentState(record: Pick<ParallelWorkspaceRecord, "status" | "mergeState" | "changedFilesCount">) {
+export function agentState(
+  record: Pick<ParallelWorkspaceRecord, "status" | "mergeState" | "changedFilesCount" | "cutShort">,
+) {
   if (record.mergeState !== "none") return record.mergeState
   if (WORKING.includes(record.status)) return "working"
-  if (record.status === "failed") return "failed"
-  if (record.status === "stopped") return "stopped"
+  if (record.status === "failed" || record.status === "stopped") return record.status
+  if (record.cutShort) return record.cutShort
   return record.changedFilesCount ? "review" : "done"
 }
 
@@ -39,6 +41,12 @@ export function SignatureAgentNotice(props: {
   const [busy, setBusy] = createSignal(false)
   const id = () => props.agent.record.id
   const state = () => props.agent.state
+  // The record counts what the agent had changed only when it is read again.
+  const stop = async () => {
+    const agent = id()
+    await bridge.workspaces.stop(agent)
+    if (!bridge.workspaces.error()) await bridge.workspaces.refresh(agent)
+  }
   const act = async (work: () => Promise<void>) => {
     if (busy()) return
     setBusy(true)
@@ -58,15 +66,16 @@ export function SignatureAgentNotice(props: {
       data-vxs-composer="child"
       data-agent-state={state()}
     >
-      <span data-slot="text">{language.t(`vxs.composer.agent.${state()}`)}</span>
+      <span data-slot="text">
+        {language.t(
+          props.agent.record.changedFilesCount && (state() === "failed" || state() === "stopped")
+            ? `vxs.composer.agent.${state() as "failed" | "stopped"}.changed`
+            : `vxs.composer.agent.${state()}`,
+        )}
+      </span>
       <Switch>
         <Match when={state() === "working"}>
-          <VxsButton
-            kind="secondary"
-            size={24}
-            disabled={busy()}
-            onClick={() => void act(() => bridge.workspaces.stop(id()))}
-          >
+          <VxsButton kind="secondary" size={24} disabled={busy()} onClick={() => void act(stop)}>
             {language.t("vxs.composer.agent.stop")}
           </VxsButton>
         </Match>
