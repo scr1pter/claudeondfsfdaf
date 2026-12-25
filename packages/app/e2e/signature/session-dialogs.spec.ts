@@ -1005,17 +1005,26 @@ for (const [how, motion] of [
     await expect(page.locator('[data-component="prompt-input"]').first()).toHaveText("")
   })
 
-test("a row acts once, and a menu on its way out opens no other row", async ({ page }) => {
-  await open(page)
-  await trigger(page).click()
-  await page.getByRole("menuitem", { name: "Pin", exact: true }).hover()
-  await Promise.all([page.keyboard.press("Enter"), page.keyboard.press("d"), page.keyboard.press("Enter")])
-  await expect(page.getByRole("menu")).toHaveCount(0)
-  await expect(page.getByRole("dialog")).toHaveCount(0)
-  await expect(page.getByRole("alertdialog")).toHaveCount(0)
-  await trigger(page).click()
-  await expect(page.getByRole("menuitem", { name: "Unpin", exact: true })).toBeVisible()
-})
+for (const motion of ["no-preference", "reduce"] as const)
+  test(`a row acts once, and a menu on its way out opens no other row, motion: ${motion}`, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: motion })
+    await open(page)
+    const requests = sent(page, ["PATCH", "POST", "DELETE"], /\/session\/ses_warn(\/|$)/)
+    await trigger(page).click()
+    await page.getByRole("menuitem", { name: "Pin", exact: true }).hover()
+    await Promise.all([page.keyboard.press("Enter"), page.keyboard.press("d"), page.keyboard.press("Enter")])
+    // The second Enter is for the menu's button, which has the focus again: it opens the menu anew, at its first row.
+    await expect(page.getByRole("menuitem", { name: "Unpin", exact: true })).toBeVisible()
+    await expect(page.getByRole("menu")).toHaveCount(1)
+    await page.keyboard.press("Escape")
+    await expect(page.getByRole("menu")).toHaveCount(0)
+    await expect(trigger(page)).toBeFocused()
+    await expect(page.getByRole("dialog")).toHaveCount(0)
+    await expect(page.getByRole("alertdialog")).toHaveCount(0)
+    expect(requests).toEqual([])
+    await trigger(page).click()
+    await expect(page.getByRole("menuitem", { name: "Unpin", exact: true })).toBeVisible()
+  })
 
 test("watch: the run's steps, its picture over the window, and the controls", async ({ page }) => {
   await open(page, { hands: "working", own: true })

@@ -1007,7 +1007,8 @@ for (const { repository, speed } of [
         expect(box.right, `chip ${index}`).toBeLessThanOrEqual((boxes[index + 1]?.left ?? end) + 0.5)
       })
     }
-    await apart()
+    // The chips find their places in the first frames beside the pane.
+    await expect(apart).toPass({ timeout: 5_000 })
     // A chevron that shows on hover takes its room from the names.
     for (const chip of ["model", "mode", "effort", "speed"]) {
       await page.locator(`[data-chip="${chip}"]`).hover()

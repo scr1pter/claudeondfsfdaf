@@ -345,7 +345,8 @@ test("skills: the menus in the rows open, choose and give the focus back", async
   await page.keyboard.press("Enter")
   await expect(learning).toHaveAccessibleName("How Vector learns skills, Review first")
   await expect(learning).toBeFocused()
-  expect(sent.map((item) => item.body)).toEqual([{ skills: "off" }, { skills: "review" }])
+  // The row shows the choice before it is sent.
+  await expect.poll(() => sent.map((item) => item.body)).toEqual([{ skills: "off" }, { skills: "review" }])
 })
 
 test("memory: what Vector may learn is saved, with the mouse and with the keyboard", async ({ page }) => {
