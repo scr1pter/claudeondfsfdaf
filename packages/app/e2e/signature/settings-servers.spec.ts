@@ -1035,7 +1035,12 @@ test.describe("what the review found", () => {
     await expect(field(page, "Server name (optional)")).toHaveValue("Renamed")
     await expect(field(page, "Server name (optional)")).toBeFocused()
     await expect(page.getByRole("dialog")).toHaveCount(0)
+    // A save takes an answer that is on its way or just came, so the server is down once the app has asked again.
+    const down = page.waitForResponse(
+      (response) => /build-box\.local.*\/global\/health/.test(response.url()) && response.status() === 503,
+    )
     await page.route(/-box\.local.*\/global\/health/, (route) => route.fulfill({ status: 503, body: "{}" }))
+    await down
     await pick(page, "Renamed", "Edit")
     await field(page, "Server name (optional)").fill("Again")
     await save(page, "Edit server").click()
