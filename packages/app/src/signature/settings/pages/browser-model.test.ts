@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test"
+import { SiteRules } from "@vectordevai/core/permission/site-rules"
 import { Wildcard } from "@vectordevai/core/util/wildcard"
 import { siteAddresses } from "@/features/browser-agent/import-signins"
 import {
@@ -91,6 +92,23 @@ describe("browser permission rules", () => {
     expect(browserWritable({ "*": "deny" })).toBe(true)
     expect(browserWritable({ browser: "allow", "*": "deny" })).toBe(false)
     expect(sitesWritable({ browser_external: { "*": "ask" }, "browser_*": "deny" })).toBe(false)
+  })
+
+  test("the older tools count, before the permission", () => {
+    const off = SiteRules.said({ tools: { browser: false } })
+    expect(browserOn(off)).toBe(false)
+    expect(browserWritable(off)).toBe(true)
+    // A later rule for every tool turns it on again, and a choice made here comes after that one.
+    const on = SiteRules.said({ tools: { browser: false }, permission: { "*": "allow" } })
+    expect(browserOn(on)).toBe(true)
+    expect(browserWritable(on)).toBe(true)
+    // Other sites stay refused when one is chosen.
+    const none = SiteRules.said({ tools: { "*": false } })
+    expect(newSites(none)).toBe("block")
+    expect(sitePatch(none, "https://a.example", "use").browser_external).toEqual({
+      "*": "deny",
+      "https://a.example": "allow",
+    })
   })
 
   test("a star after the sites wins, as in the engine", () => {
