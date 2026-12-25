@@ -33,11 +33,21 @@ async function goesWithout(page: Page, launcher: Locator, names: string[]) {
   await expect(launcher).toBeVisible()
   await expect(launcher).not.toContainText("switched-off")
   if (names.length === 0) return expect(launcher).not.toContainText("in a new workspace")
-  await expect(launcher).toContainText(
-    `Agents in a new workspace can’t use your MCP servers yet: ${names.join(", ")}. Plugins made for normal sessions don’t run in a new workspace, so what they check or refuse does not apply there.`,
+  const shown = names.length > 3 ? `${names.slice(0, 3).join(", ")} and ${names.length - 3} more` : names.join(", ")
+  const line = launcher.getByText(
+    `Plugins made for normal sessions don’t run in a new workspace, so what they check or refuse does not apply there. Agents in a new workspace can’t use your MCP servers yet: ${shown}.`,
   )
-  expect(await launcher.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true)
-  await expect(launcher.getByRole("button", { name: "Launch agent" })).toBeInViewport({ ratio: 1 })
+  // Seen as the launcher opens, in a small window too, with the button it is about.
+  for (const size of [
+    { width: 1280, height: 800 },
+    { width: 960, height: 640 },
+  ]) {
+    await page.setViewportSize(size)
+    await expect(line).toBeInViewport({ ratio: 1 })
+    await expect(launcher.getByRole("button", { name: "Launch agent" })).toBeInViewport({ ratio: 1 })
+    expect(await launcher.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true)
+    await launcher.screenshot({ path: test.info().outputPath(`goes-without-${size.width}.png`) })
+  }
 }
 
 test.describe("the old design", () => {

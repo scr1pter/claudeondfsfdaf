@@ -545,6 +545,10 @@ html[data-shell="signature"] :is(.vxs-runs, .vxs-launcher) :is([data-part="warni
   line-height: 16px;
   color: var(--vxs-text);
 }
+html[data-shell="signature"] .vxs-launcher [data-vxs-launcher-unused] {
+  flex: none;
+  margin: 10px 16px;
+}
 html[data-shell="signature"] .vxs-launcher [data-vxs-launcher-off] {
   flex: none;
   margin: 8px 16px 12px;
