@@ -2,6 +2,7 @@ import { expect, test } from "bun:test"
 import { Effect } from "effect"
 import { createDeviceOAuth } from "../../src/oauth/device"
 import { copilotFetch, copilotHeaders } from "../../src/oauth/copilot"
+import { MAX_STEPS_PROMPT } from "../../src/session/runner/max-steps"
 import {
   copilotOAuthConfiguration,
   COPILOT_CLIENT_ID,
@@ -181,4 +182,31 @@ test("Copilot requests bind bearer tokens to the API host and cannot force a bil
   ).toBe("true")
   await expect(send("https://attacker.example/chat", {})).rejects.toThrow("another API origin")
   expect(requests).toHaveLength(1)
+})
+
+test("the words behind an agent's last step do not make it a request of the user's", () => {
+  const initiator = (body: unknown) => copilotHeaders(JSON.stringify(body))["x-initiator"]
+  const text = { type: "text", text: MAX_STEPS_PROMPT }
+  const asked = { role: "user", content: "manual request" }
+  const call = { role: "assistant", tool_calls: [{ id: "call" }] }
+  // A step of a tool loop, as Chat Completions, Messages and Responses send it.
+  expect(
+    initiator({ messages: [asked, call, { role: "tool", content: "done" }, { role: "user", content: text.text }] }),
+  ).toBe("agent")
+  expect(initiator({ messages: [asked, { role: "user", content: [{ type: "tool_result" }, text] }] })).toBe("agent")
+  expect(
+    initiator({
+      messages: [asked, { role: "user", content: [{ type: "tool_result" }] }, { role: "user", content: [text] }],
+    }),
+  ).toBe("agent")
+  const input = { role: "user", content: [{ type: "input_text", text: MAX_STEPS_PROMPT }] }
+  expect(initiator({ input: [asked, { type: "function_call_output", output: "done" }, input] })).toBe("agent")
+  // An agent with one step answers the person's own words.
+  expect(initiator({ messages: [asked, { role: "user", content: text.text }] })).toBe("user")
+  expect(initiator({ messages: [{ role: "user", content: [{ type: "text", text: "manual request" }, text] }] })).toBe(
+    "user",
+  )
+  expect(
+    initiator({ input: [{ role: "user", content: [{ type: "input_text", text: "manual request" }] }, input] }),
+  ).toBe("user")
 })

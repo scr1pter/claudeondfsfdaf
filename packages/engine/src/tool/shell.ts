@@ -1159,7 +1159,9 @@ function examples(glob: string) {
 // A word as a path, and what follows an option, a revision or a command in it (`--netrc-file=.netrc`, `HEAD:id_rsa`,
 // `sh -c "cat id_rsa"`, `-i.netrc`).
 function spellings(word: string) {
-  return [...new Set([word, word.replace(/^.*[=:@\s]|^-[A-Za-z]/s, "")])]
+  // The colon of a drive on Windows parts nothing (`C:/work/a.txt`, `--file=C:/work/a.txt`).
+  const drive = process.platform === "win32" ? /(?:^|[=:@\s])([a-z]:[\\/][^=:@\s]*)$/i.exec(word)?.[1] : undefined
+  return [...new Set([word, drive ?? word.replace(/^.*[=:@\s]|^-[A-Za-z]/s, "")])]
 }
 
 // Whether the read tool asks for a file by its name before any rule of the person's own (AgentV2.readDefaults), so a
@@ -2157,7 +2159,11 @@ const ask = Effect.fn("ShellTool.ask")(function* (
         ? new Set(yield* ctx.deniedResources({ permission: "external_directory", patterns: spread.map(pattern) }))
         : undefined
     const directories = [...scan.dirs, ...spread.filter((dir) => !denied || denied.has(pattern(dir)))]
-    const globs = [...new Set([...directories.map(pattern), ...held.patterns])]
+    // A folder is named once, though Windows has two ways to write it.
+    const named = (glob: string) => (process.platform === "win32" ? glob.replaceAll("\\", "/") : glob)
+    const globs = [...directories.map(pattern), ...held.patterns].filter(
+      (glob, index, all) => all.findIndex((other) => named(other) === named(glob)) === index,
+    )
     yield* ctx.ask({
       permission: "external_directory",
       patterns: globs,
@@ -2875,7 +2881,8 @@ const scanner = Effect.gen(function* () {
     const folder = {
       ...instance,
       directory: real(instance.directory) ?? instance.directory,
-      worktree: real(instance.worktree) ?? instance.worktree,
+      // The "/" of a project without git is no folder (`containsPath`), and Windows would make it a drive.
+      worktree: (instance.worktree !== "/" && real(instance.worktree)) || instance.worktree,
     }
     // Where a command stands once the line is in `at`: a link that leads outside is the folder it leads to.
     const led = (at: string) => {

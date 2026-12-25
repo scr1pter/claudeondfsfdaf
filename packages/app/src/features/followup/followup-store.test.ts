@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, mock, test } from "bun:test"
-import { ATTACHMENT_LIMIT, claim, enqueue, type FollowupItem, type Refusal } from "./followup-model"
+import { ATTACHMENT_LIMIT, claim, enqueue, remove, type FollowupItem, type Refusal } from "./followup-model"
 import type { DrainEnv } from "./followup-queue"
 import {
   broadcastChannel,
@@ -157,6 +157,22 @@ describe("follow-up store", () => {
     const four = createFollowupStore({ backend: loose })
     await Promise.all([add(three, item("from-three")), add(four, item("from-four"))])
     expect((await three.read(SERVER, SESSION))?.items).toHaveLength(1)
+  })
+
+  test("the broadcast names an item on its way, which is gone by the time a slow window reads the queue", async () => {
+    const backend = memoryBackend()
+    const one = createFollowupStore({ backend, channel: broadcastChannel("followup-claims") })
+    const two = createFollowupStore({ backend, channel: broadcastChannel("followup-claims") })
+    const told: FollowupChange["claims"][] = []
+    two.subscribe((change) => told.push(change.claims))
+    await add(one, item("a"))
+    await one.update(SERVER, SESSION, (queue) => claim(queue, "a", "msg_sent", 1))
+    await one.update(SERVER, SESSION, (queue) => remove(queue, "a"))
+    expect(await two.read(SERVER, SESSION)).toBeUndefined()
+    while (told.length < 3) await tick()
+    expect(told).toEqual([undefined, [{ id: "a", messageID: "msg_sent" }], undefined])
+    one.close()
+    two.close()
   })
 
   test("the broadcast reloads the queue in other windows", async () => {

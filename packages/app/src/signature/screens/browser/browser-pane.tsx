@@ -1373,7 +1373,8 @@ function RunServerRow(props: { browser: BrowserController; server: Server; onOpe
       <span data-slot="port">{props.server.port}</span>
       <button
         type="button"
-        disabled={props.server.status() === "starting"}
+        // Still in reach while it starts: turned off it would drop the focus of whoever pressed Start.
+        aria-disabled={props.server.status() === "starting" ? true : undefined}
         aria-label={act().label}
         title={act().label}
         onClick={() => act().run()}

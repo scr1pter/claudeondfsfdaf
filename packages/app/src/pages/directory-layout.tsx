@@ -10,6 +10,7 @@ import {
   createMemo,
   createResource,
   type JSX,
+  on,
   onCleanup,
   type ParentProps,
   Show,
@@ -54,6 +55,12 @@ export function DirectoryDataProvider(
     const path = location.pathname.slice(slug().length + 1)
     navigate(`/${base64Encode(next)}${path}${location.search}${location.hash}`, { replace: true })
   })
+
+  createEffect(
+    on([serverSync, directory], ([sync, opened]) => {
+      void sync.project.open(opened)
+    }),
+  )
 
   createResource(
     () => params.id,

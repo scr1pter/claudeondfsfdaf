@@ -162,9 +162,12 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
   const [gone, setGone] = createStore<Record<string, boolean | undefined>>({})
   // Every folder a project ever named as one of its worktrees, and those the engine says are not there. One is often
   // deleted outside the app, which is nothing to tell, and the engine lists it until it looks. A reload of the engine
-  // asks for them no more, but what a person opens does: they can be back at any time.
+  // asks for them no more. They can be back at any time, and a second clone of a repository is among them, with a drive
+  // that may be off: whoever opens one asks again, and hears of it (`open`).
   const worktrees = new Set<string>()
   const away = new Set<string>()
+  // Any other folder whose start failed since it is not there, as on a drive that is off: `open` starts it again.
+  const unstarted = new Set<string>()
   const lose = (directory: string) => {
     const key = directoryKey(directory)
     if (isManagedAgentWorkspacePath(directory)) {
@@ -175,6 +178,35 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
       return false
     away.add(key)
     return true
+  }
+  /**
+   * A person opened a chat in the folder, or has a message waiting for it. A worktree that did not load is asked for: it
+   * is started again when it is back, and else the person hears that it is not there. Any other folder says so itself.
+   */
+  async function open(directory: string) {
+    const key = directoryKey(directory)
+    // Before the projects are read nothing tells a worktree from another folder.
+    await queryClient.ensureQueryData({ queryKey: [serverSDK.scope, "bootstrap"] }).catch(() => {})
+    // If it is still not there, its start says so.
+    if (unstarted.has(key)) return queue.push(directory)
+    if (!worktrees.has(key) || isManagedAgentWorkspacePath(directory)) return
+    if (!away.has(key) && children.children[key]?.[0].status === "complete") return
+    // Its start asks for the agents too: at the same time, the two share the request.
+    const answer = await queryClient
+      .fetchQuery(queryOptionsApi.agents(key))
+      .then(() => ({ error: undefined }))
+      .catch((error: unknown) => ({ error }))
+    if (!answer.error) return found(key)
+    if (!isFolderGoneError(answer.error) || !lose(directory)) return
+    // A chat and a message that waits can both ask, and a list read before the projects were has said it already.
+    const now = Date.now()
+    if (now - (sessionLoadToastAt.get(key) ?? 0) <= 15_000) return
+    sessionLoadToastAt.set(key, now)
+    showToast({
+      variant: "error",
+      title: language.t("toast.project.reloadFailed.title", { project: getFilename(directory) }),
+      description: formatServerError(answer.error, language.t),
+    })
   }
   /** The engine read the folder: what it was not asked for while it was away is read now, if it had started up. */
   const found = (key: DirectoryKey) => {
@@ -332,6 +364,7 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
       watched.delete(key)
       activityRead.delete(key)
       started.delete(key)
+      unstarted.delete(key)
       setUncounted(key, undefined)
       sdkCache.delete(key)
       estimated.delete(key)
@@ -411,7 +444,9 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
 
   /** The session store's read of one session, tried twice more when the server is busy or away. */
   const resolveAgain: typeof session.resolve = (id, options) =>
-    retry(() => session.resolve(id, options), { retryIf: isPassingError })
+    retry(() => session.resolve(id, options), {
+      retryIf: (error) => !options?.signal?.aborted && isPassingError(error),
+    })
 
   // Sessions that this window only knows by their id, as the one above a helper.
   const lookedUp = new Set<string>()
@@ -601,6 +636,7 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
 
     // One that is still away tells so again.
     away.delete(key)
+    unstarted.delete(key)
     children.pin(key)
     started.add(key)
     const promise = Promise.resolve().then(async () => {
@@ -630,7 +666,11 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
         queryClient,
         // One session that cannot be read must not cost the directory its open questions.
         session: { ...session, resolve: resolveAgain },
-        onGone: () => lose(directory),
+        onGone: () => {
+          if (lose(directory)) return true
+          unstarted.add(key)
+          return false
+        },
       })
     })
 
@@ -661,6 +701,15 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
         ),
     )
   }
+
+  /** Reads the model lists again, or one project's alone. */
+  const refreshProviders = (directory?: string) =>
+    queryClient.invalidateQueries({
+      predicate: (query) =>
+        query.queryKey[0] === serverSDK.scope &&
+        query.queryKey[2] === "providers" &&
+        (!directory || query.queryKey[1] === directoryKey(directory)),
+    })
 
   const unsub = serverSDK.event.listen((e) => {
     const directory = e.name
@@ -718,11 +767,12 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
           }
           if (away.has(directoryKey(directory))) continue
           if (!reconnected && resting(directory)) {
-            // What began there before the first connection was told by no event.
+            // What began there before the first connection was told by no event. Its list is asked for only if it failed.
             if (event.type === "server.connected") {
               activityRead.delete(directoryKey(directory))
-              void loadActivity(directory)
+              void loadSessions(directory).then(() => loadActivity(directory))
             }
+            if (event.type === "global.disposed") void refreshProviders(directory)
             continue
           }
           queue.push(directory)
@@ -737,7 +787,7 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
       // It can be made where a deleted one was.
       queue.rejoin(directory)
       setGone(key, undefined)
-      away.delete(key)
+      found(key)
     }
     if (event.type === "worktree.failed")
       Worktree.failed(serverSDK.scope, directory, event.properties.message ?? language.t("common.requestFailed"))
@@ -760,7 +810,9 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
       store,
       setStore,
       push: (folder) => {
-        if (!resting(folder)) queue.push(folder)
+        if (!resting(folder)) return queue.push(folder)
+        // Its models can be others now, and are asked for only where something reads them.
+        void refreshProviders(folder)
       },
       retainedLimit: sessionMeta.get(key)?.limit,
       sessionContent: false,
@@ -818,6 +870,7 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
   const projectApi = {
     loadSessions,
     watch,
+    open,
     /** Whether the engine may have more of a folder's sessions than its store's `sessionCount` says. */
     uncounted: (directory: string) => uncounted[directoryKey(directory)] ?? false,
     /** Whether a folder's sessions were read, or could not be: until then its empty list says nothing. */
@@ -941,14 +994,7 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
     // here, and reopening Settings showed whatever it read the first time.
     globalConfig: () => configQuery.data,
     globalConfigFailed: () => configQuery.isError,
-    /** Reads the model lists again, or one project's alone. */
-    refreshProviders: (directory?: string) =>
-      queryClient.invalidateQueries({
-        predicate: (query) =>
-          query.queryKey[0] === serverSDK.scope &&
-          query.queryKey[2] === "providers" &&
-          (!directory || query.queryKey[1] === directoryKey(directory)),
-      }),
+    refreshProviders,
     /** Resolves once the project's store holds its own model list, or that list could not be read. */
     providersSettled: (directory: string) => settled(directory, (store) => store.provider_ready),
     /** The same for the project's agents. */

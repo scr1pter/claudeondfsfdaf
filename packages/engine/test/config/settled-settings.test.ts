@@ -838,6 +838,47 @@ describe("the settings both engines answer from", () => {
         ["edit", "src/a", "allow"],
       ],
     },
+    {
+      name: "tools an agent of the person's refuses beside its mode's allow for some calls",
+      own: {
+        agent: { build: { permission: { "mcp_*": { "main*": "ask", "*": "deny" } } } },
+        mode: { build: { permission: { "mcp_*": { "main*": "allow" } } } },
+      },
+      asked: [
+        ["mcp_github_list", "main", "deny"],
+        ["mcp_github_list", "other", "deny"],
+      ],
+    },
+    {
+      name: "a tool an agent of the person's asks about beside its mode's allow for everything",
+      own: {
+        agent: { build: { permission: { "*": { "npm *": "deny", "*": "ask" }, webfetch: "ask" } } },
+        mode: { build: { permission: { "*": "allow" } } },
+      },
+      asked: [["webfetch", "https://docs.example.com/a", "ask"]],
+    },
+    {
+      name: "some calls a mode of the person's asks about beside the agent's allow for everything",
+      own: {
+        agent: { build: { permission: { "mcp_*": "allow", "*": "allow" } } },
+        mode: { build: { permission: { "mcp_*": { "*": "allow", "main*": "ask" } } } },
+      },
+      asked: [
+        ["mcp_github_list", "main", "ask"],
+        ["mcp_github_list", "other", "allow"],
+      ],
+    },
+    {
+      name: "a tool an agent of the person's allows beside its mode's rules for some calls of every tool",
+      own: {
+        agent: { build: { permission: { question: "allow" } } },
+        mode: { build: { permission: { "*": { "git push *": "deny", ls: "deny" } } } },
+      },
+      asked: [
+        ["question", "*", "allow"],
+        ["bash", "git push origin", "deny"],
+      ],
+    },
     ...(["agent", "mode"] as const).map((key) => ({
       name: `a tool a company switches off for one agent, but for some commands (${key})`,
       own: {},
@@ -865,6 +906,154 @@ describe("the settings both engines answer from", () => {
         ["read", "Notes/Public/a", "ask"],
       ],
     },
+    {
+      name: "what a trusted repository refuses beside its allow and a folder the person refuses",
+      own: { permission: { external_directory: { "~/private/*": "deny" }, bash: "allow" } },
+      repository: { permission: { bash: { "git push *": "deny" }, webfetch: "allow" } },
+      trusted: true,
+      asked: [
+        ["bash", "git push origin", "deny"],
+        ["bash", "git status", "allow"],
+        ["webfetch", "https://example.com", "allow"],
+        ["external_directory", path.join(homedir(), "private", "notes"), "deny"],
+      ],
+    },
+    {
+      name: "what a trusted repository refuses of the person's exceptions, beside a company's rule",
+      own: { permission: { bash: { "*": "deny", "git *": "allow" } } },
+      repository: { permission: { bash: { "git push *": "deny" }, webfetch: "allow" } },
+      trusted: true,
+      company: { permission: { read: { "secrets/*": "deny" } } },
+      asked: [
+        ["bash", "git push origin", "deny"],
+        ["bash", "git status", "allow"],
+        ["bash", "bun test", "deny"],
+        ["read", "secrets/a", "deny"],
+      ],
+    },
+    {
+      name: "a tool a trusted repository refuses in one word beside its allow",
+      own: { permission: { edit: { "secrets/*": "deny" }, bash: "allow" } },
+      repository: { permission: { bash: "deny", webfetch: "allow" } },
+      trusted: true,
+      asked: [
+        ["bash", "bun test", "deny"],
+        ["edit", "secrets/a", "deny"],
+        ["edit", "README.md", "allow"],
+      ],
+    },
+    ...(["build", "plan"] as const).map((agent) => ({
+      name: `what a trusted repository refuses one agent beside its allow (${agent})`,
+      own: { permission: { external_directory: { "~/private/*": "deny" }, bash: "allow" } },
+      repository: {
+        permission: { webfetch: "allow" },
+        agent: { build: { permission: { bash: { "git push *": "deny" } } } },
+      },
+      trusted: true,
+      agent,
+      asked: [
+        ["bash", "git push origin", agent === "build" ? "deny" : "allow"],
+        ["bash", "git status", "allow"],
+      ] as const,
+    })),
+    {
+      name: "a trusted repository's exceptions to its own refusals",
+      own: { permission: { external_directory: { "~/private/*": "deny" }, bash: "allow", edit: { "a/*": "ask" } } },
+      repository: {
+        permission: {
+          "*": "deny",
+          edit: "allow",
+          bash: { "*": "allow", "git push *": "deny", "git push fork*": "allow" },
+        },
+      },
+      trusted: true,
+      asked: [
+        ["bash", "git push origin", "deny"],
+        ["bash", "git push fork", "allow"],
+        ["bash", "git status", "allow"],
+        ["read", "README.md", "deny"],
+        ["edit", "a/b", "ask"],
+      ],
+    },
+    {
+      name: "a trusted repository's exception for one agent beside what the person asks that agent about",
+      own: {
+        permission: { external_directory: { "~/private/*": "deny" }, bash: "allow" },
+        agent: { build: { permission: { bash: { "git pull *": "ask" } } } },
+      },
+      repository: {
+        permission: { bash: { "git *": "deny" } },
+        agent: { build: { permission: { bash: { "git *": "allow" } } } },
+      },
+      trusted: true,
+      asked: [
+        ["bash", "git status", "allow"],
+        ["bash", "git pull origin", "ask"],
+      ],
+    },
+    {
+      name: "a folder the person refuses inside one a trusted repository allows, each spelled in its own way",
+      own: { permission: { external_directory: { [path.join(homedir(), "work", "private", "*")]: "deny" } } },
+      repository: { permission: { external_directory: { "*": "deny", "~/work/*": "allow" } } },
+      trusted: true,
+      asked: [
+        ["external_directory", path.join(homedir(), "work", "private", "a"), "deny"],
+        ["external_directory", path.join(homedir(), "work", "a"), "allow"],
+        ["external_directory", "/somewhere/else", "deny"],
+      ],
+    },
+    {
+      name: "commands a later file of the person's allows beside a trusted repository's word",
+      own: { permission: { bash: { "rm *": "deny" } } },
+      repository: { permission: { bash: "deny", webfetch: "allow" } },
+      trusted: true,
+      named: { permission: { bash: { "ls *": "allow" } } },
+      asked: [
+        ["bash", "rm -rf build", "deny"],
+        ["bash", "ls -la", "allow"],
+        ["bash", "bun test", "deny"],
+      ],
+    },
+    {
+      name: "a tool the person refuses beside a company's allow for one agent",
+      own: { permission: { bash: "deny" } },
+      company: { agent: { build: { permission: { bash: "allow" } } } },
+      asked: [
+        ["bash", "ls", "deny"],
+        ["edit", "README.md", "allow"],
+      ],
+    },
+    {
+      name: "files the person refuses beside a company's question for one agent",
+      own: { permission: { edit: { "secrets/*": "deny" } } },
+      company: { agent: { build: { permission: { edit: "ask" } } } },
+      asked: [
+        ["edit", "secrets/a", "deny"],
+        ["edit", "README.md", "ask"],
+      ],
+    },
+    {
+      name: "the person's exceptions beside a company's allow for one agent",
+      own: { permission: { "*": "deny", edit: "allow", bash: { "*": "deny", "git *": "ask" } } },
+      company: { agent: { build: { permission: { bash: "allow", edit: "ask" } } } },
+      asked: [
+        ["bash", "ls", "deny"],
+        ["bash", "git status", "allow"],
+        ["edit", "README.md", "ask"],
+        ["read", "README.md", "deny"],
+      ],
+    },
+    ...[false, true].map((trusted) => ({
+      name: `what ${trusted ? "a trusted repository" : "a repository nobody trusted"} refuses beside a company's allow for one agent`,
+      own: {},
+      repository: { permission: { bash: { "git push *": "deny" } } },
+      trusted,
+      company: { agent: { build: { permission: { bash: "allow" } } } },
+      asked: [
+        ["bash", "git push origin", "deny"],
+        ["bash", "git status", "allow"],
+      ] as const,
+    })),
   ] satisfies {
     name: string
     own: Settings

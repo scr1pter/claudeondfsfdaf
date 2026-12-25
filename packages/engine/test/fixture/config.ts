@@ -28,6 +28,7 @@ export function make(overrides: Partial<Config.Interface> = {}) {
     trust,
     // As the folder of a test's own answer runs.
     running: () => trust().pipe(Effect.map((status) => ({ trusted: status.trusted, settings: status.settings }))),
+    settingsNow: () => trust().pipe(Effect.map((status) => status.settings)),
     approve: () => Effect.succeed(true),
     revoke: () => Effect.succeed(false),
     inheritTrust: () => Effect.succeed(false),
