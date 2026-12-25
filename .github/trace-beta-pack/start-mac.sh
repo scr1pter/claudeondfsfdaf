@@ -75,20 +75,21 @@ echo "the second question: $(dialog)"
 ax 'tell application "System Events" to tell process "CoreServicesUIAgent" to click button "Open Anyway" of window 1'; sleep 6; shot 5-confirm; seen
 # This machine's own user has no password anyone knows, so an administrator that lives as long as the machine confirms.
 who=rehearsal; pass="$(uuidgen)"; sudo sysadminctl -addUser "$who" -password "$pass" -admin >/dev/null 2>&1; dscl . -read /Groups/admin GroupMembership | grep -o "$who"
-ax 'tell application "System Events" to tell process "SecurityAgent" to get {role, name, description} of every UI element of window 1'
-lim 25 osascript - "$who" "$pass" <<'AS' 2>&1 | sed "s/$pass/x/"
+lim 40 osascript - "$who" "$pass" "$look/5-filled.png" <<'AS' 2>&1 | sed "s/$pass/x/"
 on run argv
   tell application "System Events"
-    tell process "SecurityAgent"
-      set frontmost to true
-      set value of text field 1 of window 1 to item 1 of argv
-      set focused of text field 2 of window 1 to true
-    end tell
+    key code 48 using shift down
+    delay 1
+    keystroke "a" using command down
+    keystroke (item 1 of argv)
+    delay 1
+    key code 48
     delay 1
     keystroke (item 2 of argv)
     delay 1
-    key code 36
   end tell
+  do shell script "screencapture -x " & quoted form of (item 3 of argv)
+  tell application "System Events" to key code 36
   return "confirmed"
 end run
 AS

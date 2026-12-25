@@ -1146,7 +1146,7 @@ jobs:
     permissions:
       contents: read
       actions: read
-    if: ${{ contains(github.event.head_commit.message, '(start-mac)') }}
+    if: ${{ contains(github.event.head_commit.message, '(start-mac-15)') }}
     runs-on: macos-15
     timeout-minutes: 25
     steps:
