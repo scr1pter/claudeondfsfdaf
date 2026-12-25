@@ -179,8 +179,9 @@ const layer = Layer.effect(
       afterRun?: ConnectAfterRun.Marker,
     ) {
       // Reserve the explicit owner action before model/config resolution can let a newer human message arrive.
-      const userID = afterRun?.requestID ?? MessageID.ascending()
-      const assistantID = MessageID.ascending()
+      const newest = yield* sessions.newestMessageID(sessionID)
+      const userID = afterRun?.requestID ?? MessageID.after(newest)
+      const assistantID = MessageID.after(afterRun ? newest : userID)
       const session = yield* requireSession(sessionID)
       const agent = yield* agents.get(session.agent ?? "build")
       if (!agent) return yield* new Error({ code: "invalid", message: "The conversation's agent is unavailable." })

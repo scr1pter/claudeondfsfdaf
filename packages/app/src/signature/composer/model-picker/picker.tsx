@@ -122,12 +122,7 @@ export function SignatureModelPicker(props: ComponentProps<typeof ModelSelectorP
         {...props.triggerProps}
         ref={setTrigger}
         onKeyDown={(event: KeyboardEvent) => {
-          const arrow = event.key === "ArrowDown" || event.key === "ArrowUp"
-          if (!arrow && event.key !== "Enter" && event.key !== " ") return
-          // The trigger has the focus as soon as the list closes, and a pick is told once the list has gone. A second
-          // Enter before that would open the list again and lose the pick.
-          if (after.run && surface()?.isConnected) return event.preventDefault()
-          if (!arrow) return
+          if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return
           event.preventDefault()
           change(true)
         }}

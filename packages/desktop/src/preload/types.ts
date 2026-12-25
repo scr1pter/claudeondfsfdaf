@@ -793,6 +793,8 @@ export type ParallelWorkspaceRecord = {
   sourcePath: string
   /** The folder the person opened, when it is one inside the repository: sourcePath is git's top folder. */
   openedPath?: string
+  /** The main checkout, when sourcePath is a worktree of it: the agent is listed there too. */
+  repositoryPath?: string
   /** The branch checked out when the workspace was made. Its pull request goes into it. */
   sourceBranch?: string
   /** The branch checked out in the repository when the changes were last read: a merge goes into it. */
@@ -858,6 +860,8 @@ export type CreateParallelWorkspaceInput = {
   parentSessionId?: string
   engineParentSessionId?: string
   name?: string
+  /** Without a name, the agent is called after the first words of its task instead of "Agent 2". */
+  nameFromTask?: boolean
   taskPrompt: string
   runtime?: "vector" | ExternalAgent.ChatId
   provider?: string

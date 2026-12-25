@@ -43,6 +43,8 @@ export type WorkspaceActions = {
   /** Reads the workspace again with its diff, which the desktop computes only then. False when that failed. */
   refresh(id: string): Promise<boolean>
   stop(id: string): Promise<void>
+  /** Runs a finished agent's task once more in its workspace. Its chat, when on screen, gives way to the new one. */
+  run(id: string): Promise<void>
   /** Merges into the main working tree; with a message it commits there too. */
   merge(id: string, commitMessage?: string, expected?: Expected): Promise<void>
   mergeSelection(id: string, selection: MergeSelection, expected?: Expected): Promise<void>
@@ -258,6 +260,7 @@ const empty: ShellBridge = {
     select: noop,
     refresh: async () => false,
     stop: idle,
+    run: idle,
     merge: idle,
     mergeSelection: idle,
     discard: idle,

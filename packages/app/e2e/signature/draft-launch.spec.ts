@@ -246,6 +246,30 @@ for (const on of [true, false]) {
     await expect(box(page)).toHaveText(words, { timeout: 30_000 })
   })
 
+  test(`${design}, an agent ${on ? "takes its name from its task, and the engine learns of its folder" : "is started as before"}`, async ({
+    page,
+  }) => {
+    // The sidebar lists the folders the engine knows. Before, only opening the agent's chat told it.
+    const told: string[] = []
+    page.on("request", (request) => {
+      const url = new URL(request.url())
+      const folder = request.headers()["x-vector-directory"] ?? url.searchParams.get("directory")
+      if (url.pathname.endsWith("/project/current") && folder) told.push(decodeURIComponent(folder))
+    })
+    await open(page, { selected: "here", at: "here", on })
+    await launch(page, on)
+    await expect.poll(() => launched(page)).toEqual(["ses_made"])
+    const input = await page.evaluate(
+      () =>
+        (window as unknown as { workflowRuns: FakeRuns }).workflowRuns
+          .calls()
+          .find((call) => call.method === "workspace.create")!.input as { nameFromTask?: boolean; name?: string },
+    )
+    expect(input.name ?? "").toBe("")
+    expect(input.nameFromTask).toBe(on ? true : undefined)
+    if (on) await expect.poll(() => told.some((folder) => folder.includes("-agents/"))).toBe(true)
+  })
+
   test(`${design}, an agent is not started for another server's draft, and the draft keeps its words`, async ({
     page,
   }) => {

@@ -205,7 +205,7 @@ const check = Effect.fnUntraced(function* (i: SettleInput, entry: Settling) {
     const reason = found.ok ? JsonSchemaCheck.describe(problems) : found.reason
     result = yield* i.ops.prompt({
       sessionID: i.sessionID,
-      messageID: MessageID.ascending(),
+      messageID: MessageID.after(yield* i.sessions.newestMessageID(i.sessionID)),
       agent: i.agent,
       model: i.model,
       ...(i.variant ? { variant: i.variant } : {}),

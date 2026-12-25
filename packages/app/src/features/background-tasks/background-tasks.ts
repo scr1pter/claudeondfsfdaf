@@ -486,9 +486,13 @@ export function createBackgroundTasks(input: BackgroundTasksInput): BackgroundTa
   })
   // Refresh on engine events and reconnects, never on a polling interval. Batch
   // simultaneous child updates so a provider turn makes one observation request.
+  // The conversation whose record was here. Once a delete took it, the engine has nothing more to say of it, and the page
+  // can still be open for a moment.
+  let known: string | undefined
   createEffect(() => {
     const parent = rootID()
-    if (parent) input.sync().session.get(parent)?.time.updated
+    const record = parent ? input.sync().session.get(parent) : undefined
+    record?.time.updated
     input.reconnects()
     children().forEach((child) => {
       child.time.updated
@@ -496,6 +500,8 @@ export function createBackgroundTasks(input: BackgroundTasksInput): BackgroundTa
       input.sync().data.permission[child.id]?.length
       input.sync().data.question[child.id]?.length
     })
+    if (!record && parent === known) return
+    if (record) known = parent
     const timer = setTimeout(() => void refreshBoard(), 150)
     onCleanup(() => clearTimeout(timer))
   })

@@ -56,6 +56,23 @@ does. It still does not read an `AGENTS.md` in the user's own settings folder (`
     review's own "Merged".
 17. The log has a `MaxListenersExceededWarning` twice at each start.
 
+### Repaired since
+
+Checked with browser tests and unit tests against a stand-in for the desktop, not yet by a second walk in the packaged
+app.
+
+- 1: the chat shows the person's task; the brief is in the closed row "Instructions Vector added", without folders. An
+  agent still cannot be continued from its chat: one line in place of the box says how it stands and what can be done.
+- 2: the header says "Failed", "Run again" is in the chat and leads to the new one, the time and copy row is clear of the
+  error, and the mode chip is gone with the box.
+- 3: "Review & merge…" is in the chat's header, in the sidebar menu and, without hover, on the dashboard card. The Changes
+  pane does not offer it.
+- 4: the merge takes agents only, so the branch menu of a session in a worktree says how its work comes back. Such a
+  session is still not on the Agent Dashboard.
+- 6: an agent is named after the first words of its task, once in the repository. One launched from a worktree session is
+  on the main repository's dashboard too, and in the sidebar from its launch. Agents launched before this stay as they
+  were.
+
 ## Slow (a click over 100 ms)
 
 Some were measured while other work ran on the machine; they are upper bounds.
