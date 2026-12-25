@@ -25,6 +25,13 @@ export interface Model {
   readonly reasoning: boolean
   /** The effort levels it can be set to, and the options each one stands for, as the settings write options. */
   readonly levels: Readonly<Record<string, Readonly<Record<string, unknown>>>>
+  /** What a request says where the person's settings say nothing; `options` as the settings write options. */
+  readonly defaults: {
+    readonly temperature?: number
+    readonly topP?: number
+    readonly topK?: number
+    readonly options: Readonly<Record<string, unknown>>
+  }
 }
 
 export interface Settings {
