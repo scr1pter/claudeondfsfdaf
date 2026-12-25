@@ -4008,7 +4008,7 @@ describe("the first send of a draft", () => {
           serverSync: { session: { set: () => undefined } } as unknown as SendInput["serverSync"],
           sync: {
             data: { command: [{ name: "review" }], message: {}, config: {}, agent: [{ name: "build" }] },
-            session: { optimistic: { add: () => undefined, remove: () => undefined } },
+            session: { get: () => undefined, optimistic: { add: () => undefined, remove: () => undefined } },
           } as unknown as SendInput["sync"],
           draft: {
             sessionID: "session-queue",

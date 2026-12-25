@@ -299,6 +299,9 @@ async function worktrees(sandboxes: string[], gone: string[]) {
 test("worktrees that were deleted outside the app say nothing and are not asked for again at every save", async () => {
   const trees = ["/tree1", "/tree2", "/tree3"]
   const { from, sync, asks, save } = await worktrees(trees, trees)
+  // A chat of the repository is open: a folder that only has rows is not read again when settings are saved.
+  sync.child("/repo")
+  await Bun.sleep(100)
   expect(toasts).toEqual([])
   // What reads a repository's archived sessions hears that nothing is to be said, and may ask again.
   expect(trees.map(sync.project.lose)).toEqual([true, true, true])
