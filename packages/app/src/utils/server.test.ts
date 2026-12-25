@@ -43,7 +43,7 @@ test("createSdkForServer sends in-memory credentials in the Authorization header
   })
 
   await sdk.session.list()
-  expect(requests[0].headers.get("authorization")).toBe(`Basic ${btoa("guest:secret")}`)
+  expect(requests[0].headers.get("authorization")).toBe(`Basic ${btoa("vector:secret")}`)
   expect(new URL(requests[0].url).searchParams.has("auth_token")).toBe(false)
 })
 
