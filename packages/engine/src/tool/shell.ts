@@ -1572,11 +1572,14 @@ function assigned(root: Node) {
   return found
 }
 
-// The words bash can make of one by its variables and `$( )`, at most 64 of them.
+// The words bash can make of one by its variables and `$( )`, at most so many of them.
+const MOST_WORDS = 64
 const COMPLETES =
   /\\[\s\S]|'[^']*'|\$\(\([^)]*\)\)|\$\((?:[^()]|\([^()]*\))*\)|`[^`]*`|\$\{(?:[^{}]|\{[^{}]*\})*\}|\$\w+|\$[@*#?$!-]/g
 type Values = {
   readonly values: ReadonlyMap<string, readonly string[]>
+  /** What a variable was completed to, by how deep it stood in others: many may name one another. */
+  readonly known: Map<string, string[]>
   readonly cwd: string
   readonly worktree: string
   /** Set where each path counts that a command such as `dirname` or `find` prints: whether find finds its start too. */
@@ -1592,7 +1595,14 @@ function completions(text: string, input: Values, depth = 0): string[] {
     })
   const variable = (name: string) => {
     const values = input.values.get(name)
-    if (values) return values.flatMap((value) => (value === UNKNOWN ? [UNKNOWN] : cooked(value)))
+    if (values) {
+      const key = `${depth} ${name}`
+      const found =
+        input.known.get(key) ??
+        values.flatMap((value) => (value === UNKNOWN ? [UNKNOWN] : cooked(value))).slice(0, MOST_WORDS)
+      input.known.set(key, found)
+      return found
+    }
     if (name === "HOME") return [os.homedir()]
     if (name === "PWD" || name === "OLDPWD") return [input.cwd]
     if (/^\d+$|^\W$/.test(name)) return [""]
@@ -1634,7 +1644,7 @@ function completions(text: string, input: Values, depth = 0): string[] {
           const values = stands(piece[0]).map((value) =>
             process.platform === "win32" && value !== piece[0] ? value.replaceAll("\\", "/") : value,
           )
-          return list.flatMap((item) => values.map((value) => item + value + after)).slice(0, 64)
+          return list.flatMap((item) => values.map((value) => item + value + after)).slice(0, MOST_WORDS)
         },
         [text.slice(0, pieces[0]?.index)],
       ),
@@ -3004,7 +3014,7 @@ const scanner = Effect.gen(function* () {
     // Variables that leave a search the program it is may stand beside it.
     const steered = win || changed || renames(root, true)
     const settings = shellKind === "bash" ? settled(root) : new Map<string, string>()
-    const variables = win ? undefined : { values: assigned(root), cwd, worktree: instance.worktree }
+    const variables = win ? undefined : { values: assigned(root), known: new Map(), cwd, worktree: instance.worktree }
     const complete = (text: string, input: Values | undefined = variables) =>
       input
         ? completions(text, input).map((word) => word.replace(/(?<=\/)\x01|\x01(?=\/)/g, "*").replaceAll(LISTED, ""))
@@ -3013,7 +3023,8 @@ const scanner = Effect.gen(function* () {
     const itself = (start: string, tests: readonly string[]) =>
       !(Number(tests[tests.indexOf("-mindepth") + 1]) > 0) &&
       [...places.all].some((at) => foundItself(start, tests, at))
-    const handedOn = (text: string) => complete(text, variables && { ...variables, itself })
+    const forRules = variables && { ...variables, known: new Map(), itself }
+    const handedOn = (text: string) => complete(text, forRules)
     const { lands, spelled, reached } = landing()
     const real = (item: string | undefined) => item && (lands(item) ?? item)
     const folder = {
@@ -3446,12 +3457,12 @@ const scanner = Effect.gen(function* () {
     scan.reaches = (yield* Effect.forEach(list, inside)).includes(false)
     // What a command prints names files once another one takes it for its words.
     const handing = list.some((item) => !!item.cmd && ["xargs", "parallel"].includes(path.basename(item.cmd)))
-    // What each command prints for an xargs behind it, as far as the line tells. A word is completed in 64 ways at most.
+    // What each command prints for an xargs behind it, as far as the line tells.
     const output =
       shellKind === "bash" && programsOf.some((programs) => programs.some((program) => program.name === "xargs"))
         ? list.map((item) => {
             const texts = handedOn(`$(${item.node.text})`)
-            return texts.length < 64 ? texts.filter((text) => text && !/^\$\(|\0/.test(text)) : [UNKNOWN]
+            return texts.length < MOST_WORDS ? texts.filter((text) => text && !/^\$\(|\0/.test(text)) : [UNKNOWN]
           })
         : []
     const fed = { words: 0 }
