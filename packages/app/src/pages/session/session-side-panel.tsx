@@ -4742,7 +4742,8 @@ export function SessionSidePanel(props: {
         const timer = setTimeout(offer, 300)
         onCleanup(() => clearTimeout(timer))
       },
-      { defer: true },
+      // Signature also offers an edit that began while the page was still loading.
+      { defer: !signature() },
     ),
   )
 
