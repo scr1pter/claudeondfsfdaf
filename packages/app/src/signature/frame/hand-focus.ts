@@ -26,6 +26,30 @@ export function handFocus(act: () => void, next: string[], fromMenu = false) {
   )
 }
 
+/**
+ * Does `open`, which leads to another page, and hands the keyboard to that page's title when the control that was pressed
+ * went with the old one. Not to the message box: a second Enter was meant for the control. A page can take a while to
+ * come; whoever puts the focus somewhere meanwhile keeps it.
+ */
+export function handToPage(open: () => void) {
+  const from = location.href
+  const until = performance.now() + 5_000
+  open()
+  const look = () => {
+    if (performance.now() > until) return
+    requestAnimationFrame(look)
+    const on = document.activeElement
+    if (location.href === from || (on instanceof HTMLElement && on !== document.body && ready(on))) return
+    const title = [...document.querySelectorAll<HTMLElement>('[data-vxs-header] [data-vxs-part="header-title"]')].find(
+      ready,
+    )
+    if (!title) return
+    title.tabIndex = -1
+    title.focus({ preventScroll: true })
+  }
+  requestAnimationFrame(look)
+}
+
 /** The sidebar's own toggle, wherever it is drawn after a toggle: the open sidebar, the rail, or the hidden chrome. */
 export const SIDEBAR_TOGGLE = [
   '[data-vxs-part="sidebar-chrome"] button',

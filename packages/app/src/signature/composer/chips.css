@@ -631,6 +631,12 @@ html[data-shell="signature"] [data-vxs-chips="effort"] [data-slot="about"] {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  /* Less motion gives everything a transition of 1 ms (vector-premium.css). What names no property would animate its
+     width too, and the row is drawn once with its chips over one another. */
+  html[data-shell="signature"] [data-component="vxs-chip-row"],
+  html[data-shell="signature"] [data-component="vxs-chip-row"] * {
+    transition-property: opacity, color, background-color, border-color, box-shadow;
+  }
   html[data-shell="signature"] [data-component="vxs-chip-row"] [data-part="how-inner"],
   html[data-shell="signature"] [data-component="vxs-chip"][data-chip="model"] [data-slot="glyph"],
   html[data-shell="signature"] [data-vxs-chips="effort"] [data-slot="segment"] {

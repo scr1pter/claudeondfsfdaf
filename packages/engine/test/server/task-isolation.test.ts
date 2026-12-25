@@ -5,13 +5,10 @@ import { ConfigProvider, Effect, Layer } from "effect"
 import { AppNodeBuilder } from "@vectordevai/core/effect/app-node-builder"
 import { CrossSpawnSpawner } from "@vectordevai/core/cross-spawn-spawner"
 import { Database } from "@vectordevai/core/database/database"
-import { Flag } from "@vectordevai/core/flag/flag"
 import { LayerNode } from "@vectordevai/core/effect/layer-node"
 import { Global } from "@vectordevai/core/global"
 import { Npm } from "@vectordevai/core/npm"
-import { SessionV2 } from "@vectordevai/core/session"
 import { SessionAudience } from "@vectordevai/core/session/audience"
-import { WorkspaceV2 } from "@vectordevai/core/workspace"
 import { Auth } from "@/auth"
 import { Agent } from "@/agent/agent"
 import { BackgroundJob } from "@/background/job"
@@ -294,118 +291,45 @@ it.instance(
   options,
 )
 
-// Real guest credentials through the same production stack (route 4). The stack reads credentials and claims when it
-// is built, so this case builds it once the directory its guest workspace claim names exists.
-const claimedParentID = SessionV2.ID.create()
-const guestWorkspace = WorkspaceV2.ID.make("wrk_task_isolation_guest")
-const basic = (username: string, password: string) => ({
-  authorization: ServerAuth.header({ username, password }) ?? "",
-  ...json,
-})
-const guestStack = (directory: string) =>
+// The same production stack with a password, as a server on a network runs (route 4).
+const secured = testEffect(
   Layer.mergeAll(services, httpApiLayer).pipe(
     Layer.provide(
       ConfigProvider.layerAdd(
         ConfigProvider.fromUnknown({
           VECTOR_SERVER_USERNAME: "vector",
           VECTOR_SERVER_PASSWORD: "owner-secret",
-          VECTOR_SERVER_GUEST_USERNAME: "guest",
-          VECTOR_SERVER_GUEST_PASSWORD: "guest-secret",
-          VECTOR_SERVER_GUEST_SESSIONS: claimedParentID,
-          VECTOR_SERVER_GUEST_WORKSPACES: guestWorkspace,
-          VECTOR_SERVER_GUEST_WORKSPACE_DIRECTORIES: JSON.stringify({ [guestWorkspace]: directory }),
         }),
         { asPrimary: true },
       ),
     ),
-  )
-const guestIt = testEffect(Layer.empty)
-const owner = basic("vector", "owner-secret")
-const guest = basic("guest", "guest-secret")
-// This engine serves the guest's workspace, so that workspace's sessions are local.
-const servesGuestWorkspace = Effect.acquireRelease(
-  Effect.sync(() => {
-    const previous = Flag.VECTOR_WORKSPACE_ID
-    Flag.VECTOR_WORKSPACE_ID = guestWorkspace
-    return previous
-  }),
-  (previous) =>
-    Effect.sync(() => {
-      Flag.VECTOR_WORKSPACE_ID = previous
-    }),
+  ),
 )
+const owner = {
+  authorization: ServerAuth.header({ username: "vector", password: "owner-secret" }) ?? "",
+  ...json,
+}
+const guest = { ...owner, ...relay }
 
-// One family per test: each isolates and settles a child and diffs it, so two families in one test spent most of its
-// 30 s budget on git processes on a Windows runner (test.yml job 136445766690: 20.6 s).
-guestIt.instance(
-  "a guest whose session claim covers a fenced family gets only the counts; outside it, 403",
+secured.instance(
+  "a request with the mark of a guest gets only the counts, though it carries the owner's credentials",
   () =>
     Effect.gen(function* () {
       const { directory } = yield* TestInstance
-      yield* Effect.gen(function* () {
-        const sessions = yield* Session.Service
-        yield* base
-        // A conversation the guest is invited to by its session ID. Its fenced family has an isolated child with saved
-        // changes.
-        const created = yield* requestInDirectory("/api/session", directory, {
-          method: "POST",
-          headers: owner,
-          body: JSON.stringify({ id: claimedParentID, location: { directory } }),
-        })
-        expect(created.status).toBe(200)
-        const claimed = yield* isolate(yield* sessions.get(SessionID.make(claimedParentID)))
-        expect(claimed.parent.workspaceID).toBeUndefined()
-        expect((yield* claimed.isolation.settle({ taskID: claimed.child.id, attempt: 1 })).state).toBe("changed")
-        // The guest's workspace is served here too, so the claim and the refusal outside it hold while it is local.
-        yield* servesGuestWorkspace
-
-        yield* guestSeesCounts(claimed, directory)
-
-        // Outside its scope: a member of the invited family the guest holds no claim to, through its own route.
-        const outside = yield* requestInDirectory(
-          `/experimental/session/${claimed.child.id}/tasks/${claimed.child.id}/changes?diff=true`,
-          directory,
-          { headers: guest },
-        )
-        expect(outside.status).toBe(403)
-        expect(yield* outside.text).not.toContain(claimed.workPath)
-        expect((yield* claimed.isolation.get(claimed.child.id)).state).toBe("changed")
-      }).pipe(Effect.provide(guestStack(directory)))
+      const f = yield* isolated
+      expect((yield* f.isolation.settle({ taskID: f.child.id, attempt: 1 })).state).toBe("changed")
+      yield* guestSeesCounts(f, directory)
+      expect((yield* f.isolation.get(f.child.id)).state).toBe("changed")
     }),
   options,
 )
 
-guestIt.instance(
-  "a guest whose workspace directory covers a fenced family gets only the counts",
-  () =>
-    Effect.gen(function* () {
-      const { directory } = yield* TestInstance
-      yield* Effect.gen(function* () {
-        const sessions = yield* Session.Service
-        yield* base
-        // A conversation the guest reaches only through its workspace's directory. Its fenced family has an isolated
-        // child with saved changes.
-        const workspace = yield* isolate(
-          yield* sessions.create({ title: "Workspace parent", workspaceID: guestWorkspace }),
-        )
-        expect(workspace.parent.directory).toBe(directory)
-        expect((yield* workspace.isolation.settle({ taskID: workspace.child.id, attempt: 1 })).state).toBe("changed")
-        yield* servesGuestWorkspace
-
-        yield* guestSeesCounts(workspace, directory)
-
-        expect((yield* workspace.isolation.get(workspace.child.id)).state).toBe("changed")
-      }).pipe(Effect.provide(guestStack(directory)))
-    }),
-  options,
-)
-
-// What a guest whose scope covers the family of `f` may see and do: the exact counts, never the patch or a merge.
+// What a guest may see and do in the family of `f`: the exact counts, never the patch or a merge.
 const guestSeesCounts = Effect.fn("TaskIsolationRouteTest.guestSeesCounts")(function* (
   f: { parent: { id: string }; child: { id: string }; home: { directory: string }; workPath: string },
   directory: string,
 ) {
-  // The scoped guest asks for the patch and gets the exact counts, built from the registry alone.
+  // The guest asks for the patch and gets the exact counts, built from the registry alone.
   const response = yield* changes(f, guest)
   expect(response.status).toBe(200)
   const text = yield* response.text

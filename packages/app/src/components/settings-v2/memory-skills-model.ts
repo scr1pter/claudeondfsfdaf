@@ -66,8 +66,8 @@ export const SKILLS = {
     "Learned skills and workflow insights are stored locally in brain.db by default. The optional skill drafter, when you set it to Always, sends one run's commands, file names and a short redacted error excerpt to your model provider. Codium Brain helpers require a separate opt-in; a subscription alone grants no permission. Without that opt-in, the default model helper runs only with Vector Local on. Explicit Brain attachment to a GitHub run you start from the desktop and encrypted Brain Vault backup are separate opt-in transfers; their controls appear only in builds where they are available.",
   draft:
     "A skill draft holds commands from a short allowed list, file names and a short redacted error excerpt from your own run. Secrets are refused.",
-  guests:
-    "Sessions with an invited guest teach nothing, and guests never see learned skills. Sessions that read the web, used MCP tools, took a subagent's report or read an outside document only draft skills held for your review.",
+  review:
+    "Sessions that read the web, used MCP tools, took a subagent's report or read an outside document only draft skills held for your review.",
   shares:
     "A learned skill's steps stay out of public session shares and exports, and out of requests to models that may train on your prompts.",
   commands: "Every command in a skill still goes through your permission rules.",

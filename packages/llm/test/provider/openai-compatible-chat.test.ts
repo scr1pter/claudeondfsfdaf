@@ -50,6 +50,40 @@ const providerFamilies = [
 ] as const
 
 describe("OpenAI-compatible Chat route", () => {
+  it.effect("sends the fields a server is told as they are written, except the protocol's own", () =>
+    Effect.gen(function* () {
+      const prepared = yield* LLMClient.prepare(
+        LLM.updateRequest(request, {
+          providerOptions: {
+            compatible: {
+              thinking: { type: "enabled", budget_tokens: 16_000 },
+              top_k: 20,
+              temperature: 0.2,
+              model: "another",
+              messages: [],
+              stream: false,
+              tools: [],
+            },
+          },
+        }),
+      )
+
+      expect(prepared.body).toEqual({
+        model: "deepseek-chat",
+        messages: [
+          { role: "system", content: "You are concise." },
+          { role: "user", content: "Say hello." },
+        ],
+        stream: true,
+        stream_options: { include_usage: true },
+        max_tokens: 20,
+        temperature: 0.2,
+        thinking: { type: "enabled", budget_tokens: 16_000 },
+        top_k: 20,
+      })
+    }),
+  )
+
   it.effect("prepares generic Chat target", () =>
     Effect.gen(function* () {
       const prepared = yield* LLMClient.prepare(

@@ -485,7 +485,9 @@ describe("documents page model", () => {
     expect(REPOSITORY_DOCS).toContain("not private")
     expect(REPOSITORY_DOCS).toContain("shared like the repository's memory")
     expect(DROP.private).toStartWith("Documents you add")
-    expect(visibilityLabel("repository")).toContain("also with guests")
+    expect(visibilityLabel("repository")).toBe(
+      "Part of this repository, so it is used like the repository's own files.",
+    )
   })
 
   test("says what a record is linked to, how, and whether the code still says it", () => {

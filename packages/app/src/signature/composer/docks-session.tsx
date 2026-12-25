@@ -24,6 +24,7 @@ import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { VxsIconButton } from "@vectordevai/ui/signature/recipes/icon-button"
 import type { SessionInterruptedDock } from "@/pages/session/composer/session-interrupted-dock"
+import { readable } from "@/context/permission-policy"
 import { SessionPermissionDock } from "@/pages/session/composer/session-permission-dock"
 import { createQuestionDock, type SessionQuestionDock } from "@/pages/session/composer/session-question-dock"
 import type { SessionRevertDock } from "@/pages/session/composer/session-revert-dock"
@@ -557,6 +558,16 @@ export function SignatureToolAsk(props: ComponentProps<typeof SessionPermissionD
   const computer = PermissionPolicy.handsAsk(props.request.permission)
   const site = () => askedSite(props.request)
   const open = () => language.t("vxs.browser.ask.site", { site: "\u0001" }).split("\u0001")
+  // The files an edit would change, in the sentence a command's question has.
+  const edit = () => {
+    const files = props.request.permission === "edit" ? props.request.patterns : []
+    if (files.length === 0) return
+    return language.t(files.length === 1 ? "vxs.composer.permission.edit.one" : "vxs.composer.permission.edit.other", {
+      file: readable(files[0]),
+      count: files.length,
+      project: props.repository,
+    })
+  }
   let root!: HTMLElement
   // An ask to use the computer never takes the focus: it may come up while Vector is typing into another app.
   onMount(() => {
@@ -576,7 +587,7 @@ export function SignatureToolAsk(props: ComponentProps<typeof SessionPermissionD
           responding={props.responding}
           onDecide={props.onDecide}
           words={
-            site() && (
+            site() ? (
               <>
                 <div data-slot="permission-open">
                   {open()[0]}
@@ -585,6 +596,8 @@ export function SignatureToolAsk(props: ComponentProps<typeof SessionPermissionD
                 </div>
                 <div data-slot="permission-hint">{language.t("vxs.browser.ask.site.hint")}</div>
               </>
+            ) : (
+              edit() && <div data-slot="permission-hint">{edit()}</div>
             )
           }
         />

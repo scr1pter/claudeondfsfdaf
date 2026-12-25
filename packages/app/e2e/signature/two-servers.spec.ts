@@ -173,8 +173,8 @@ async function open(
   return setup.paths
 }
 
-/** Another server is selected in the app; Home shows the repositories of `shown`. */
-async function openAutomations(page: Page, shown: string) {
+/** Another server is selected in the app, which knows /Users/you/vector too; Home shows the repositories of `shown`. */
+async function openAutomations(page: Page, shown: string, from: "place" | "chat" | "today" = "place") {
   const setup = automations({ view: "empty" })
   await page.setViewportSize({ width: 1520, height: 900 })
   await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
@@ -197,40 +197,69 @@ async function openAutomations(page: Page, shown: string) {
   })
   const saved = JSON.parse(setup.storage["vector.global.dat:server"]!) as { projects: object }
   await seedSignature(page, {
-    on: true,
+    on: from !== "today",
     storage: {
       ...setup.storage,
       "vector.settings.dat:defaultServerUrl": box,
       "vector.global.dat:server": JSON.stringify({
         ...saved,
         list: [box],
-        projects: { ...saved.projects, [box]: [{ worktree: "/work/app", expanded: true }] },
+        projects: {
+          ...saved.projects,
+          [box]: ["/work/app", "/Users/you/vector"].map((worktree) => ({ worktree, expanded: true })),
+        },
       }),
       [`vector.global.dat:${box}\0layout`]: JSON.stringify({ home: { selection: { server: shown } } }),
     },
   })
-  await page.goto("/place/automations")
+  const chat = `/server/${base64Encode(here)}/session/${setup.paths.session.split("/").pop()}`
+  await page.goto({ place: "/place/automations", chat, today: setup.paths.home }[from])
   await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
-  await page.getByRole("button", { name: "New automation", exact: true }).click()
-  await page.getByLabel("What should Vector do, every time?").fill("Review the branch")
+  if (from === "chat")
+    await page
+      .locator('[data-vxs-part="sidebar-verbs"]')
+      .getByRole("button", { name: /^Automations/ })
+      .click()
+  if (from === "today") await page.locator('[data-action="home-open-automations"]').click()
+  await page.getByRole("button", { name: "New automation", exact: true }).first().click()
+  if (from !== "today") await page.getByLabel("What should Vector do, every time?").fill("Review the branch")
   return asked
 }
 
-test("an automation of this computer's repository does not ask the server selected in the app", async ({ page }) => {
-  const asked = await openAutomations(page, here)
-  await page.getByRole("checkbox", { name: /^vector \d+ sessions/ }).check()
-  await page.locator('[data-vxs-auto="create"]').click()
-  await expect(page.getByRole("status").filter({ hasText: "Automation created" })).toBeVisible()
-  expect(asked.filter((url) => url.startsWith("/provider") && url.includes("Users"))).toEqual([])
+for (const [shown, says] of [
+  [box, "with the other server chosen on Home"],
+  [here, "with this computer chosen on Home"],
+  ["", "with none chosen on Home"],
+] as const)
+  test(`an automation is offered this computer's repositories, where it runs, ${says}`, async ({ page }) => {
+    const asked = await openAutomations(page, shown)
+    const vector = page.getByRole("checkbox", { name: /^vector \d+ sessions/ })
+    await expect(vector).toHaveCount(1)
+    await expect(page.getByRole("checkbox", { name: /^app/ })).toHaveCount(0)
+    // The repository in use is the other server's, also where the path is the same: none is chosen for the person.
+    await expect(page.getByRole("checkbox", { checked: true })).toHaveCount(0)
+    await vector.check()
+    await page.locator('[data-vxs-auto="create"]').click()
+    await expect(page.getByRole("status").filter({ hasText: "Automation created" })).toBeVisible()
+    const made = await page.evaluate(() => (window as unknown as { schedulerCalls: unknown[][] }).schedulerCalls)
+    expect(made).toMatchObject([["create", { directory: "/Users/you/vector" }]])
+    expect(asked.filter((url) => url.startsWith("/provider") && url.includes("Users"))).toEqual([])
+  })
+
+test("over a chat of this computer the automation starts in that chat's repository", async ({ page }) => {
+  await openAutomations(page, box, "chat")
+  await expect(page.getByRole("checkbox", { name: /^vector \d+ sessions/ })).toBeChecked()
 })
 
-test("a repository of another server gets no automation, and is told why", async ({ page }) => {
-  await openAutomations(page, box)
-  await page.getByRole("checkbox", { name: /^app/ }).check()
-  await page.locator('[data-vxs-auto="create"]').click()
-  await expect(page.getByText("Automations run only on this computer")).toBeVisible()
-  await expect(page.getByText(/this repository is on build-box.test/)).toBeVisible()
-  await expect(page.getByLabel("What should Vector do, every time?")).toHaveValue("Review the branch")
+test("today's design: a repository of another server gets no automation, and is told why", async ({ page }) => {
+  await openAutomations(page, box, "today")
+  const panel = page.locator("[data-vector-automations]")
+  await panel.locator("textarea").fill("Review the branch")
+  await panel.getByRole("checkbox", { name: /^app/ }).check()
+  await panel.getByRole("button", { name: "Create automation", exact: true }).click()
+  await expect(page.getByText("Automations run only on this computer").first()).toBeVisible()
+  await expect(page.getByText(/this repository is on build-box.test/).first()).toBeVisible()
+  await expect(panel.locator("textarea")).toHaveValue("Review the branch")
 })
 
 /** The plan has Done by Morning too. */
@@ -260,7 +289,8 @@ const desktop = async (page: Page) => {
     }),
   )
   await page.route(/\/src\/entry\.tsx(?:\?|$)/, async (route) => {
-    const response = await route.fetch()
+    // The dev server closes a connection it did not use for five seconds. One used again in that moment breaks: ask again.
+    const response = await route.fetch({ maxRetries: 3 })
     const body = (await response.text())
       .replace("void bootstrap()", "Object.assign(platform, __platform);\nvoid bootstrap()")
       .replace(/const server = \{\s*type: "http",/, "$& ...window.__ownEngine,")
@@ -593,7 +623,8 @@ for (const on of [true, false]) {
     // app has it from e2e/vite.config.ts, which reads this.
     await page.addInitScript(() => Object.assign(window, { __ownEngine: { type: "sidecar", variant: "base" } }))
     await page.route(/\/src\/entry\.tsx(?:\?|$)/, async (route) => {
-      const response = await route.fetch()
+      // The dev server closes a connection it did not use for five seconds. One used again in that moment breaks: ask again.
+      const response = await route.fetch({ maxRetries: 3 })
       const body = (await response.text())
         .replace(/const platform(?:: Platform)? = \{/, "$& ...window.__hostedPlatform,")
         .replace(/(const server = \{\s*)type: "http",/, '$1type: "sidecar", variant: "base",')

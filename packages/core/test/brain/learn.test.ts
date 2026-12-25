@@ -239,6 +239,26 @@ describe("BrainLearn.learn", () => {
     ])
   })
 
+  test("a request to leave every file alone is about the task it stands in, not a way of working", () => {
+    for (const message of [
+      // What Vector itself writes for the first task it offers.
+      "Look through this repository and explain how it is organised. Don’t change any files.",
+      "Explain how sign-in works. Don't change the code",
+      "Review my branch, but do not edit anything",
+      "Plan the migration. Please don't make any changes.",
+      "What does this do? Don't write any code.",
+    ])
+      expect(BrainLearn.learn(message)).toEqual([])
+    // What says when, how or which is a rule, and so is "never".
+    for (const message of [
+      "Don't change any files without asking me first",
+      "Don't edit generated code",
+      "Don't write code comments",
+      "Never change any files outside src",
+    ])
+      expect(BrainLearn.learn(message)).toHaveLength(1)
+  })
+
   test("a step of the current task or a choice between this answer's options is no way of working in the first person either", () => {
     for (const text of [
       "I'd rather you didn't touch the migrations folder while you refactor",

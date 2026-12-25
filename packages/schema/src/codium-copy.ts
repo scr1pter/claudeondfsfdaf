@@ -203,7 +203,7 @@ export const FREE_WORKSPACE = [
   "Subagents and workflows you write",
   "Vectorscope with your own key, including its three-lab panel",
   "Automations",
-  "Self-hosted sessions and invitations",
+  "Self-hosted sessions",
   "Desktop notifications",
   "Memory export and import",
   "Report status and fixes",

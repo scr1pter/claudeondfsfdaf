@@ -1,3 +1,4 @@
+import type { Task } from "@vectordevai/schema/task"
 import { expect, test } from "../utils/test"
 import {
   agentRows,
@@ -85,6 +86,53 @@ test("a row shows model · effort, the Fork badge and the JSON chip, and Details
   await expect(messages.nth(1)).toContainText("<i>Found it</i> in footer.ts")
   await expect(messages.nth(1).locator("i")).toHaveCount(0)
   await expect(messages.nth(2).locator(".vector-bg-tasks-sender")).toHaveText("Main agent")
+})
+
+test("an agent that waits for a review is finished: no clock, no Stop, and not counted as running", async ({
+  page,
+}) => {
+  const agent = (name: string): Task.Info => ({
+    ...task({ id: `workspace:${name}`, title: name, status: "waiting_on_user", startedAt: Date.now() - 600_000 }),
+    completedAt: Date.now() - 480_000,
+    controls: { inspect: true, message: false, stop: false },
+  })
+  // The desktop app lists the agents it runs itself.
+  await page.addInitScript(
+    (tasks) => {
+      const agentTasks = { list: async () => ({ tasks, truncated: false }), onChange: () => () => {} }
+      Object.assign(window, { api: { agentTasks }, opened: [] })
+      addEventListener("vector:open-agent-task", (event) =>
+        Reflect.get(window, "opened").push((event as CustomEvent<{ taskID: string }>).detail.taskID),
+      )
+    },
+    [agent("Agent 1"), agent("Agent 2")],
+  )
+  const running = child("ses_running", "Read the routes")
+  const done = task({ id: "ses_done", title: "Read the tests", status: "completed" })
+  const app = await setup(page, {
+    capabilities: { backgroundSubagents: true },
+    sessions: [running, child("ses_done", "Read the tests")],
+    status: { ses_running: { type: "busy" }, [rootID]: { type: "busy" } },
+    taskList: () => ({ tasks: [task({ id: running.id, title: "Read the routes" }), done], truncated: false }),
+  })
+  await app.open()
+  const panel = await openTasks(page)
+  await expect(panel.getByRole("list", { name: "Running tasks" }).getByRole("article")).toHaveCount(1)
+  // It is there to be seen, with the time its work took.
+  const finished = panel.getByRole("list", { name: "Finished tasks" })
+  await expect(finished.getByRole("article")).toHaveCount(3)
+  const first = card(panel, "Agent 1")
+  await expect(first).toContainText("Ready to review")
+  await expect(first.locator("time")).toHaveText(/^2m( 0+s)?$/)
+  await expect(first.getByRole("button", { name: /^Stop/ })).toHaveCount(0)
+  await expect(page.locator("[data-vector-bg-tasks-launch]").first()).toHaveText(/1$/)
+  // The trash keeps what nobody has reviewed yet, and goes when nothing else is left for it.
+  await panel.getByRole("button", { name: "Clear finished tasks" }).click()
+  await expect(finished.getByRole("article")).toHaveCount(2)
+  await expect(panel.getByRole("button", { name: "Clear finished tasks" })).toHaveCount(0)
+
+  await panel.getByRole("button", { name: "Review Agent 1" }).click()
+  expect(await page.evaluate(() => Reflect.get(window, "opened"))).toEqual(["workspace:Agent 1"])
 })
 
 test("Answer opens the waiting child, whose page points back to Background tasks", async ({ page }) => {

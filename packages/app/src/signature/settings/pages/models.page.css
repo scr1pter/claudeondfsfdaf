@@ -443,7 +443,7 @@ html[data-shell="signature"] [data-vxs-models="page"] [data-part="empty"] {
   box-sizing: border-box;
   padding: 12px 14px;
   font: var(--vxs-type-line2);
-  color: var(--vxs-text-2);
+  color: var(--vxs-text-3);
   overflow-wrap: anywhere;
 }
 
@@ -645,17 +645,14 @@ html[data-shell="signature"] [data-vxs-models="page"] [data-part="found"] {
 
 html[data-shell="signature"] [data-vxs-models="page"] [data-part="found"] > [data-part="dot"] {
   background: var(--vxs-diff-del);
-  transform: translateY(-2px);
+  transform: translateY(-1px);
 }
 
 html[data-shell="signature"] [data-vxs-models="page"] [data-part="found"][data-result="works"] > [data-part="dot"] {
   background: var(--vxs-ready);
 }
 
-html[data-shell="signature"]
-  [data-vxs-models="page"]
-  [data-part="found"]:is([data-result="ask"], [data-result="context-too-small"])
-  > [data-part="dot"] {
+html[data-shell="signature"] [data-vxs-models="page"] [data-part="found"][data-result="ask"] > [data-part="dot"] {
   background: var(--vxs-needs);
 }
 

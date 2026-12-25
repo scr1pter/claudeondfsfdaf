@@ -1,7 +1,7 @@
 import type { Project, UserMessage } from "@vectordevai/sdk/v2"
 import { useDialogContext } from "@kobalte/core/dialog"
 import { useDialog } from "@vectordevai/ui/context/dialog"
-import { createQuery, skipToken, useMutation, useQueryClient } from "@tanstack/solid-query"
+import { skipToken, useMutation, useQueryClient } from "@tanstack/solid-query"
 import {
   batch,
   ErrorBoundary,
@@ -37,6 +37,7 @@ import { Button } from "@vectordevai/ui/button"
 import { Dialog } from "@vectordevai/ui/dialog"
 import { TextField } from "@vectordevai/ui/text-field"
 import { showToast } from "@/utils/toast"
+import { createObservedQuery } from "@/utils/observed-query"
 import { base64Encode, checksum } from "@vectordevai/core/util/encode"
 import { Navigate, useLocation, useNavigate, useParams, useSearchParams } from "@solidjs/router"
 import { NewSessionView, SessionHeader } from "@/components/session"
@@ -119,7 +120,7 @@ import {
   leftOutText,
   type CommitCheck,
 } from "@/pages/session/commit-check"
-import { readVcsChanges } from "@/pages/session/vcs-changes"
+import { readVcsChanges, vcsKey } from "@/pages/session/vcs-changes"
 import { MessageTimeline } from "@/pages/session/timeline/message-timeline"
 import { createTimelineModel } from "@/pages/session/timeline/model"
 import { type DiffStyle, SessionReviewTab, type SessionReviewTabProps } from "@/pages/session/review-tab"
@@ -966,34 +967,30 @@ export default function Page() {
   const vcsMode = createMemo<VcsMode | undefined>(() => {
     if (store.changes === "git" || store.changes === "branch") return store.changes
   })
-  const vcsKey = createMemo(
-    () =>
-      ["session-vcs", sdk().directory, sync().data.vcs?.branch ?? "", sync().data.vcs?.default_branch ?? ""] as const,
-  )
-  const vcsQuery = createQuery(() => {
+  const checkout = createMemo(() => vcsKey(sdk().directory, sync().data.vcs))
+  // Observed: read through a resource, the answer would take the whole page out for an instant, and the chat lose its place.
+  const vcsQuery = createObservedQuery(() => {
     const mode = vcsMode()
     const enabled = wantsReview() && sync().project?.vcs === "git"
 
     return {
-      queryKey: [...vcsKey(), mode] as const,
+      queryKey: [...checkout(), mode] as const,
       enabled,
       // A change put back from a notice while another page is open marks this out of date, to be read on return.
       refetchOnMount: true,
       queryFn: mode ? () => readVcsChanges(() => sdk().client.vcs.diff({ mode }), language.t) : skipToken,
     }
   })
-  const refreshVcs = debounce(() => void queryClient.invalidateQueries({ queryKey: vcsKey() }), 100)
+  const refreshVcs = debounce(() => void queryClient.invalidateQueries({ queryKey: checkout() }), 100)
   const reviewDiffs = () => {
-    if (store.changes === "git" || store.changes === "branch")
-      // avoids suspense
-      return vcsQuery.isFetched ? (vcsQuery.data?.files ?? []) : []
+    if (store.changes === "git" || store.changes === "branch") return vcsQuery().data?.files ?? []
     return turnDiffs()
   }
-  const reviewProblem = () => (vcsMode() && vcsQuery.isFetched ? vcsQuery.data?.problem : undefined)
+  const reviewProblem = () => (vcsMode() ? vcsQuery().data?.problem : undefined)
   const reviewCount = () => reviewDiffs().length
   const hasReview = () => reviewCount() > 0
   const reviewReady = () => {
-    if (store.changes === "git" || store.changes === "branch") return !vcsQuery.isPending
+    if (store.changes === "git" || store.changes === "branch") return !vcsQuery().isPending
     return true
   }
 
@@ -1587,9 +1584,11 @@ export default function Page() {
 
   // Changes that are read now take the button's place, and the keyboard goes on in them.
   const retryChanges = () =>
-    void vcsQuery.refetch().then((read) => {
-      if (read.data && !read.data.problem) setTree("asked", {})
-    })
+    void vcsQuery()
+      .refetch()
+      .then((read) => {
+        if (read.data && !read.data.problem) setTree("asked", {})
+      })
 
   const reviewEmptyV2 = () => {
     // The list styles its empty slot; the loading text needs no classes of its own.
@@ -1608,7 +1607,7 @@ export default function Page() {
           problem={problem}
           action={
             <Show when={signature()}>
-              <VxsButton kind="secondary" size={24} aria-busy={vcsQuery.isFetching} onClick={retryChanges}>
+              <VxsButton kind="secondary" size={24} aria-busy={vcsQuery().isFetching} onClick={retryChanges}>
                 {language.t("vxs.review.tryAgain")}
               </VxsButton>
             </Show>
@@ -1661,7 +1660,7 @@ export default function Page() {
     messageID: () => lastUserMessage()?.id,
     composer: () => !isChildSession(),
     focusComposer: focusInput,
-    refresh: () => queryClient.invalidateQueries({ queryKey: vcsKey() }),
+    refresh: () => queryClient.invalidateQueries({ queryKey: checkout() }),
   })
 
   const reviewV2State = createReviewPanelV2State()
@@ -1696,7 +1695,7 @@ export default function Page() {
     },
     diffs: reviewDiffs,
     // A list still being read again may not have the file that "Open diff" was pressed on.
-    diffsReady: () => reviewReady() && !(signature() && vcsQuery.isFetching),
+    diffsReady: () => reviewReady() && !(signature() && vcsQuery().isFetching),
     get activeFile() {
       return tree.activeDiff
     },
@@ -1815,6 +1814,8 @@ export default function Page() {
 
   // Counts the files and lists asked for in Changes, so that a read which ends late does not undo a newer choice.
   let reviewPick = 0
+  // What was pressed in the chat's card. The list takes the focus from it once it is read.
+  let reviewAsker: Element | undefined
   const focusReviewDiff = (path: string) => {
     reviewPick += 1
     openReviewPanel()
@@ -1827,6 +1828,8 @@ export default function Page() {
   const reviewFromChat = (path?: string) => {
     if (!signature()) return openReviewPanel()
     if (surface() === "chat") return askCopies(sessionKey(), { do: "pane", pane: "review", file: path })
+    const pressed = document.activeElement
+    reviewAsker = pressed?.closest('[data-component="vxs-edited-card"]') ? pressed : undefined
     const shown = desktopReviewOpen()
     openReviewPanel()
     tabs().setActive("review")
@@ -1843,7 +1846,7 @@ export default function Page() {
     // Edited a moment ago: the list is read again before it is asked for the file.
     const key = sessionKey()
     const pick = reviewPick
-    void queryClient.invalidateQueries({ queryKey: vcsKey() }).then(() => {
+    void queryClient.invalidateQueries({ queryKey: checkout() }).then(() => {
       if (sessionKey() === key && reviewPick === pick && tabs().active() === "review") setTree("asked", { file: path })
     })
   }
@@ -1865,7 +1868,7 @@ export default function Page() {
     // The pane was closed or left before its changes were read.
     if (!desktopReviewOpen() || activeTab() !== "review") return setTree("asked", undefined)
     // A list read before is out of date until it has been read again.
-    if (!reviewReady() || (vcsMode() && vcsQuery.isFetching)) return
+    if (!reviewReady() || (vcsMode() && vcsQuery().isFetching)) return
     const file = asked.file
     const listed = (diffs: { file?: string }[]) => diffs.some((diff) => diff.file === file)
     if (file && !listed(reviewDiffs())) {
@@ -1883,10 +1886,9 @@ export default function Page() {
     requestAnimationFrame(() => {
       const panel = document.getElementById("review-panel")
       if (file) panel?.querySelector('[data-slot="session-review-v2-diff-scroll"]')?.scrollTo({ top: 0 })
-      // Not from someone who went on, to the message box for one.
+      // Not from someone who went on meanwhile, to the message box or to the card's next button.
       const active = document.activeElement
-      if (active && active !== document.body && !active.closest('#review-panel, [data-component="vxs-edited-card"]'))
-        return
+      if (active && active !== document.body && active !== reviewAsker && !active.closest("#review-panel")) return
       const target = [
         '[data-slot="session-review-v2-back"]',
         '[data-slot="session-review-v2-file-row"][data-opened]',

@@ -2852,7 +2852,8 @@ describe("the first send of a draft", () => {
       const page = createRoot((close) => ({ submit: composer({ prompt: box }), close }))
       const sending = page.submit.handleSubmit(enter)
       await until(() => settled.length === 1 && (wait.startsWith("the engine") || optimistic.length === 1))
-      expect(session.text()).toBe("")
+      // Until it leaves its box, the message is in its conversation's one too: an app that ends says no goodbye.
+      expect(session.text()).toBe(wait.startsWith("the engine") ? "fix this" : "")
       window.dispatchEvent(new Event("pagehide"))
       // No timer runs in a page that goes.
       for (const _ of Array.from({ length: 50 })) await Promise.resolve()

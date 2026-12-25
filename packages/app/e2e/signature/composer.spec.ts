@@ -196,7 +196,9 @@ for (const on of [true, false])
     await page.keyboard.type("Check the evidence dates")
     await page.keyboard.press("Enter")
     await asked.promise
-    await expect(send).toHaveAttribute("aria-busy", "true")
+    // Until it goes it can be stopped; today's design says that Send is busy.
+    if (on) await expect(send).toHaveAttribute("aria-label", "Stop")
+    if (!on) await expect(send).toHaveAttribute("aria-busy", "true")
     await page.keyboard.press("Enter")
     await page.keyboard.type(", but change nothing")
     gate.resolve()
@@ -427,6 +429,25 @@ test("flag on: a command ask takes the focus when it appears and the editor has 
   answered = true
   await expect(dock).toHaveCount(0)
   await expect(page.locator('[data-vxs-composer="box"] [data-component="prompt-input"]')).toBeFocused()
+})
+
+test("flag on: the question before an edit names its file, and shows the change without the patch's own headers", async ({
+  page,
+}) => {
+  const setup = composer({ status: "busy", permission: true })
+  const ask = (setup.mock.permissions as Record<string, unknown>[]).find((item) => item.sessionID === setup.sessionID)!
+  const file = `${setup.directory}/src/total.ts`
+  const lines = "@@ -1,1 +1,1 @@\n-export const total = 1\n+export const total = 2"
+  Object.assign(ask, {
+    permission: "edit",
+    patterns: ["src/total.ts"],
+    always: ["*"],
+    metadata: { filepath: file, diff: `Index: ${file}\n=====\n--- ${file}\n+++ ${file}\n${lines}\n` },
+  })
+  await open(page, {}, setup)
+  const dock = page.getByRole("region", { name: "Permission required" })
+  await expect(dock).toContainText(/Vector wants to change src\/total\.ts in \S+\./)
+  await expect(dock.getByRole("region", { name: "Changes to apply" })).toHaveText(lines)
 })
 
 test("flag on: a message sent from the code editor while an ask is open waits in the same queue", async ({ page }) => {
@@ -664,13 +685,15 @@ for (const on of [true, false])
         await expect(send).toBeEnabled()
         return expect(sent).toHaveLength(0)
       }
-      await expect(send).toHaveAttribute("aria-busy", "true")
+      if (on) await expect(send).toHaveAttribute("aria-label", "Stop")
+      if (!on) await expect(send).toHaveAttribute("aria-busy", "true")
       await expect(editor).toHaveText("What is wrong here?")
       if (end === "changed") {
         await page.keyboard.press("End")
         await page.keyboard.type(" And there?")
         await expect(kept).toBeVisible()
         await expect(send).not.toHaveAttribute("aria-busy")
+        await expect(send).toHaveAttribute("aria-label", "Send")
       }
       expect(sent).toHaveLength(0)
       await page.evaluate(() => (window as unknown as { pictureRead: () => void }).pictureRead())

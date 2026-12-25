@@ -143,8 +143,8 @@ export const instanceHandlers = HttpApiBuilder.group(InstanceHttpApi, "instance"
         .pipe(Effect.provideService(MCP.ForSession, session), Effect.provideService(MCP.Running, session))
     })
 
-    // Agent options come from config and can carry keys. Every client of the
-    // server reads this list, including guests invited with `vector invite`.
+    // Agent options come from config and can carry keys, and every client of
+    // the server reads this list.
     const getAgent = Effect.fn("InstanceHttpApi.agent")(function* () {
       const hidden = (yield* RequestOwner.owner) ? SiteRules.single : SiteRules.names
       return (yield* agent.list()).map((item) => ({

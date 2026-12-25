@@ -777,4 +777,17 @@ describe("config HttpApi", () => {
       })
     }),
   )
+
+  it.live("serves references written as objects", () =>
+    Effect.gen(function* () {
+      const references = {
+        docs: { path: "~/docs", description: "Docs" },
+        sdk: { repository: "Effect-TS/effect", branch: "main", hidden: true },
+        plain: "./notes",
+      }
+      const tmp = yield* tmpdirEffect({ trusted: true, config: { formatter: false, lsp: false, references } })
+      const answer = yield* requestIn(tmp.path)("/config")
+      expect(answer).toMatchObject({ status: 200, body: { references } })
+    }),
+  )
 })
