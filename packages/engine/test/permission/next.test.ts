@@ -2569,11 +2569,12 @@ test("hold - a file a company refuses stays refused beside its question for othe
     const own = Permission.fromConfig({ read: { [file]: "allow" } })
     return Permission.evaluate("read", file, Permission.hold(Permission.merge(rules, own), list)).action
   }
-  // On Windows capitals make no difference to a rule, so there the question is for the same file.
-  const others = process.platform === "win32" ? "allow" : "deny"
-  expect(answer({ "secrets/*": "deny", "*.MD": "ask" }, "secrets/README.md")).toBe(others)
-  expect(answer({ "*.pem": "deny", "Certs/*": "ask" }, "certs/Server.pem")).toBe(others)
+  // On Windows a name in capitals is the one in small letters, so there the question is for that file too, as below.
+  const apart = process.platform === "win32" ? "allow" : "deny"
+  expect(answer({ "secrets/*": "deny", "*.MD": "ask" }, "secrets/README.md")).toBe(apart)
+  expect(answer({ "*.pem": "deny", "Certs/*": "ask" }, "certs/Server.pem")).toBe(apart)
   expect(answer({ "secrets/*": "deny", "*.md": "ask" }, "secrets/README.md")).toBe("allow")
+  expect(answer({ "*.pem": "deny", "certs/*": "ask" }, "certs/Server.pem")).toBe("allow")
 })
 
 test("joined - a session's own rules lift what its agent refuses, and nothing the company refuses", () => {

@@ -142,7 +142,8 @@ describe("a file on another computer", () => {
                   ? [itself]
                   : ["read", "grep"].includes(name)
                     ? [folder, itself]
-                    : [folder, "//made-up-host/share/folder/a.txt"],
+                    : // The rule for the folder refuses the file in it by its own name as well.
+                      [folder, "//made-up-host/share/folder/a.txt"],
               ],
             ],
           })
