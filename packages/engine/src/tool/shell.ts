@@ -1408,7 +1408,11 @@ function completions(
       pieces.reduce<string[]>(
         (list, piece, index) => {
           const after = text.slice(piece.index + piece[0].length, pieces[index + 1]?.index)
-          return list.flatMap((item) => stands(piece[0]).map((value) => item + value + after)).slice(0, 64)
+          // The word is read as bash reads it after this, where a Windows path would lose its backslashes.
+          const values = stands(piece[0]).map((value) =>
+            process.platform === "win32" && value !== piece[0] ? value.replaceAll("\\", "/") : value,
+          )
+          return list.flatMap((item) => values.map((value) => item + value + after)).slice(0, 64)
         },
         [text.slice(0, pieces[0]?.index)],
       ),
@@ -2591,7 +2595,7 @@ const scanner = Effect.gen(function* () {
         !last || !from
           ? []
           : last.command.length === 1 && last.command[0].text === "cd"
-            ? [os.homedir()]
+            ? ["~"]
             : last.command.length === 2 && !/^-|[*?[]/.test(last.command[1].text)
               ? complete(last.command[1].text)
               : []
