@@ -445,6 +445,22 @@ describe("SessionRunnerModel", () => {
     }),
   )
 
+  it.effect("names the provider and the host of a refused endpoint, not the whole address", () =>
+    Effect.gen(function* () {
+      const message = (url: string) =>
+        SessionRunnerModel.fromCatalogModel(model({ type: "aisdk", package: "@ai-sdk/openai", url })).pipe(
+          Effect.flip,
+          Effect.map((failure) => failure.message),
+        )
+      expect(yield* message("http://someone:in-the-address@models.example:8080/v1?key=in-the-query")).toBe(
+        "The endpoint of test-provider must use HTTPS, or HTTP only on your own machine or network: models.example:8080",
+      )
+      expect(yield* message("in-the-address ${HOME}")).toBe(
+        "The endpoint of test-provider must use HTTPS, or HTTP only on your own machine or network.",
+      )
+    }),
+  )
+
   it.effect("completes an address with the account saved beside its key, and with nothing else", () =>
     Effect.gen(function* () {
       const at = (url: string) => model({ type: "aisdk", package: "@ai-sdk/openai-compatible", url })
