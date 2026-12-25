@@ -429,6 +429,25 @@ test("flag on: a command ask takes the focus when it appears and the editor has 
   await expect(page.locator('[data-vxs-composer="box"] [data-component="prompt-input"]')).toBeFocused()
 })
 
+test("flag on: the question before an edit names its file, and shows the change without the patch's own headers", async ({
+  page,
+}) => {
+  const setup = composer({ status: "busy", permission: true })
+  const ask = (setup.mock.permissions as Record<string, unknown>[]).find((item) => item.sessionID === setup.sessionID)!
+  const file = `${setup.directory}/src/total.ts`
+  const lines = "@@ -1,1 +1,1 @@\n-export const total = 1\n+export const total = 2"
+  Object.assign(ask, {
+    permission: "edit",
+    patterns: ["src/total.ts"],
+    always: ["*"],
+    metadata: { filepath: file, diff: `Index: ${file}\n=====\n--- ${file}\n+++ ${file}\n${lines}\n` },
+  })
+  await open(page, {}, setup)
+  const dock = page.getByRole("region", { name: "Permission required" })
+  await expect(dock).toContainText(/Vector wants to change src\/total\.ts in \S+\./)
+  await expect(dock.getByRole("region", { name: "Changes to apply" })).toHaveText(lines)
+})
+
 test("flag on: a message sent from the code editor while an ask is open waits in the same queue", async ({ page }) => {
   await open(page, {}, withReadme(composer({ status: "busy", permission: true })))
   await openEditor(page)

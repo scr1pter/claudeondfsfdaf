@@ -4692,7 +4692,8 @@ export function SessionSidePanel(props: {
         }
         followToasts.set(root, turn)
         followToast = showToast({
-          title: `${target.agentName} is editing ${fileBasename(target.path)}`,
+          // This chat's own agent is Vector to the person; only a subagent has a name they know.
+          title: `${signature() && target.sessionID === root ? "Vector" : target.agentName} is editing ${fileBasename(target.path)}`,
           description: target.path,
           actions: [{ label: "Watch", onClick: vectorspaceTab }],
         })
