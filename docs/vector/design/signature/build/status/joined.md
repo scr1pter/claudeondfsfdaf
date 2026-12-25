@@ -786,3 +786,36 @@ One section for each version of the joined redesign that all of GitHub's tests r
 - fix(engine): every Claude gets the thinking levels of its version, by any provider's name for it
 - fix(app): a message queued in one window and sent by another counts from when it was queued
 - fix(app): one Escape closes the menu before the find bar, a right click stays in its menu, and the review leads back to its button (U20)
+- fix(engine): plan mode's own refusals come after every rule, also in a trusted repository
+- chore(core): the digest of the review pipeline's sources
+- test(core): a killed process that its parent has not asked about yet counts as ended
+- test(app): the memory page is compiled before its tests, not inside a hook's time limit
+- fix(app): in a narrow window the branch button shows its icon instead of a bare arrow
+- fix(engine): a review whose text the model refused as too long ends there, without a closing request that would be refused too
+- test(app): the network log is compiled before its tests begin, so their time is for what they check
+- test(app): the page of a chat that fails offers another try beside the restart
+- fix(app): what a command writes no longer lies over the text below it for a moment
+- test(app): the timeline-stability suite in the new design; the results of U53B
+- fix(app): "Try again" on a chat whose folder was away works while its repository is still loading, and a model list that was not read says nothing about the chosen model
+- fix(engine): in Manual a line with a refused command is refused, whatever else it runs
+- fix(engine): lists in quotes are text, so a long description of a pull request is read as one
+- fix(engine): a greeting, a review and a helper ask each model only for the reasoning it takes
+- fix(engine): a short message reaches OpenRouter models that always reason
+- fix(app): written words outlive an Escape, and the setup card says one thing (U20)
+- fix(engine): a brief may ask for another model at its default effort, as one without an effort gets it
+- fix(engine): a conversation goes on when a summary fails or a message is too long
+- fix(engine): a request refused for its signed thoughts goes out again without them, on every provider
+- fix(app): "Conversation compacted" shows once the summary is written
+- fix(app): Background tasks stands in the last column of an installed agent's page, not below its message box
+- fix(app): an installed agent that works in a plain copy shows how many lines it changed, not +0 −0
+- fix(app): a session made only to launch another installed agent has the agent's name in the list, not New session
+- chore(core): the digest of the review pipeline's sources
+- fix(engine): a review whose message is too long ends with the review's own reason
+- fix(run): --continue prints the new reply alone
+- chore(core): the digest of the review pipeline's sources
+- fix(app): a closed dialog finds its way back to the menu's button, also when another dialog lay over it
+- fix(engine): the parts of a command and a review's messages have their full types
+- chore(core): the digest of the review pipeline's sources
+- fix(engine): every part of a command that is read carries its full type
+- test(engine): the long list of commands that take a folder has one test for each shell
+- chore(web): the model catalog is written as a release prepares it

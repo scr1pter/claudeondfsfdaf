@@ -1510,9 +1510,9 @@ export default function NewLayout(props: ParentProps) {
 
   /** The address is about to change because a launch made its draft a session: the launcher stays, to say if it fails. */
   let launchedDraft = false
-  // The drafts a session was made of: Editor pressed again, or a launch, gets the same one, also until its page is drawn.
   /** The sessions that a launch made from an empty box, until they have the name of an agent without a row of its own. */
   const launchMade = new Set<string>()
+  // The drafts a session was made of: Editor pressed again, or a launch, gets the same one, also until its page is drawn.
   const materializing = new Map<string, Promise<{ sourcePath: string; parentSessionId?: string }>>()
   const ensureTaskWorkspaceParent = (
     scope: { sourcePath: string; parentSessionId?: string },

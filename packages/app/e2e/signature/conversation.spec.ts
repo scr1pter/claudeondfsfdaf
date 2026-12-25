@@ -217,6 +217,44 @@ test("a copy button keeps the keyboard focus", async ({ page }) => {
   ).toBeFocused()
 })
 
+test("what a row grows by does not cover the row below it, and the time and Copy under a message still show", async ({
+  page,
+}) => {
+  await open(page, conversation({ header: true }))
+  // Read in the task that makes the row grow, so before the list has measured it and moved the next row down.
+  const covers = await card(page, "Edited 2 files").evaluate((element) => {
+    const row = element.closest<HTMLElement>("[data-timeline-key]")!
+    row.scrollIntoView({ block: "center" })
+    const box = row.getBoundingClientRect()
+    const before = element.style.paddingBottom
+    element.style.paddingBottom = "120px"
+    const grown = element.getBoundingClientRect().bottom - box.bottom
+    const hit = [2, 30, 60].map((below) =>
+      document.elementsFromPoint(box.left + box.width / 2, box.bottom + below).some((item) => element.contains(item)),
+    )
+    element.style.paddingBottom = before
+    return { grown: grown > 60, hit }
+  })
+  // The first 4 px are room for a focus ring.
+  expect(covers).toEqual({ grown: true, hit: [true, false, false] })
+
+  for (const slot of ["user-message-copy-wrapper", "text-part-copy-wrapper"]) {
+    const under = transcript(page).locator(`[data-slot="${slot}"]`).last()
+    await under.locator("..").hover()
+    await expect(under).toHaveCSS("opacity", "1")
+    const copy = under.getByRole("button", { name: /^Copy/ })
+    // To the button's last pixel: what is cut off is not hit.
+    expect(
+      await copy.evaluate((element) => {
+        const box = element.getBoundingClientRect()
+        return [box.top + 1, box.bottom - 1].map((y) =>
+          element.contains(document.elementFromPoint(box.left + box.width / 2, y)),
+        )
+      }),
+    ).toEqual([true, true])
+  }
+})
+
 test("a running edit names its file on its row and on the work line, without Thinking", async ({ page }) => {
   const setup = withParts(conversation({ header: true, status: "busy" }), (parts) =>
     parts.map((part) =>

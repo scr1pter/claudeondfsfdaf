@@ -26,6 +26,16 @@ html[data-shell="signature"] [data-vxs-transcript] [data-timeline-row]:not([data
 }
 
 /*
+ * The list places its rows itself. With reduced motion every change in the app is a transition of a hundredth of a
+ * millisecond: a row would stand at its old place for one more frame, over the row that grew.
+ */
+html[data-shell="signature"]
+  [data-vxs-transcript]
+  :is([data-timeline-virtual-content], [data-timeline-key], [data-timeline-row="bottom-spacer"]) {
+  transition: none !important;
+}
+
+/*
  * The list starts 8 px under the header's hairline (Chat), not 16. The header gives the space, not the first row,
  * so no row changes its height when older messages load above it.
  */

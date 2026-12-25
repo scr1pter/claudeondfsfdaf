@@ -1,5 +1,6 @@
 import type { Model } from "@vectordevai/sdk/v2"
 import { Option, Schema } from "effect"
+import { ClaudeVersion } from "@vectordevai/core/claude-version"
 import { Egress } from "@vectordevai/core/local-mode/egress"
 
 const item = Schema.Struct({
@@ -176,23 +177,25 @@ function build(key: string, remote: SelectableItem, url: string, prev?: Model): 
         variants[effort] = {
           thinking: {
             type: "adaptive",
-            ...(model.api.id.includes("opus-4.7") ? { display: "summarized" } : {}),
+            // These leave their thoughts out unless they are asked for.
+            ...((ClaudeVersion.read(model.api.id)?.version ?? 0) >= 407 ? { display: "summarized" } : {}),
           },
           effort,
         }
       })
     } else if (remote.capabilities.supports.max_thinking_budget) {
       const max = remote.capabilities.supports.max_thinking_budget
-      variants["max"] = {
-        thinking: {
-          type: "enabled",
-          budgetTokens: max - 1,
-        },
-      }
+      // The weakest first: a title or a greeting goes without thinking where that is "high".
       variants["high"] = {
         thinking: {
           type: "enabled",
           budgetTokens: Math.floor(max / 2),
+        },
+      }
+      variants["max"] = {
+        thinking: {
+          type: "enabled",
+          budgetTokens: max - 1,
         },
       }
     }

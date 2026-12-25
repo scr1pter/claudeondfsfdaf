@@ -494,6 +494,27 @@ test.describe("connect a model", () => {
     return form
   }
 
+  test("a custom provider: what was filled in is there again after Escape, without the key", async ({ page }) => {
+    await open(page, { providers: true })
+    const form = await custom(page)
+    await form.getByRole("button", { name: "Add model" }).click()
+    await form.getByPlaceholder("model-id").last().fill("two")
+    await form.getByPlaceholder("Header-Name").fill("X-Mine")
+    await form.getByPlaceholder("value").fill(KEY)
+    await page.keyboard.press("Escape")
+    await expect(form).toHaveCount(0)
+    await (await connect(page)).getByRole("button", { name: "Connect a custom provider" }).click()
+    await expect(form.getByLabel("Provider ID")).toHaveValue("mine")
+    await expect(form.getByLabel("Display name")).toHaveValue("Mine")
+    await expect(form.getByLabel("Base URL")).toHaveValue("https://example.com/v1")
+    await expect(form.getByPlaceholder("model-id")).toHaveCount(2)
+    await expect(form.getByPlaceholder("model-id").first()).toHaveValue("one")
+    await expect(form.getByPlaceholder("model-id").last()).toHaveValue("two")
+    await expect(form.getByPlaceholder("Header-Name")).toHaveValue("X-Mine")
+    await expect(form.getByPlaceholder("value")).toHaveValue("")
+    await expect(form.getByLabel("API key")).toHaveValue("")
+  })
+
   test("a custom provider's key: a refusal never repeats it, and the next try connects", async ({ page }) => {
     const { writes } = await open(page, { providers: true })
     await engine(page, /\/auth\/mine(?:\/|\?|$)/, 500, { message: `bad key ${KEY}` }, false)

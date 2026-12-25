@@ -53,9 +53,15 @@ async function open(
     info: { ...user.info, id: "msg_1003_user" },
     parts: [{ id: "prt_d", sessionID: WARN_ID, messageID: "msg_1003_user", type: "compaction", auto: true }],
   }
+  const summary = {
+    info: { ...assistant.info, id: "msg_1004_assistant", parentID: compaction.info.id, summary: true, finish: "stop" },
+    parts: [{ id: "prt_e", sessionID: WARN_ID, messageID: "msg_1004_assistant", type: "text", text: "The summary" }],
+  }
   setup.mock.pageMessages = (id) => ({
     items:
-      id === WARN_ID ? [user, turn, ...(input.reply ? [reply] : []), ...(input.compacted ? [compaction] : [])] : [],
+      id === WARN_ID
+        ? [user, turn, ...(input.reply ? [reply] : []), ...(input.compacted ? [compaction, summary] : [])]
+        : [],
   })
   await page.setViewportSize({ width: 1520, height: 900 })
   await page.emulateMedia({ reducedMotion: "reduce", colorScheme: "dark" })

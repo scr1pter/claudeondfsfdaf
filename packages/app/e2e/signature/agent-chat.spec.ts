@@ -420,6 +420,10 @@ for (const width of [744, 900])
       .forEach((part, index) => expect(part.left, say).toBeGreaterThanOrEqual(found.parts[index]!.right))
     const title = found.parts.find((part) => part.name === "header-title")!
     expect(title.right - title.left, say).toBeGreaterThan(40)
+    // The branch button says what it is: its name, or its icon where that has no room.
+    const branch = header(page).locator('[data-vxs-part="branch-chip"]')
+    await expect(branch.locator('[data-slot="glyph"]')).toBeVisible({ visible: width === 744 })
+    await expect(branch.locator('[data-slot="label"]')).toBeVisible({ visible: width === 900 })
   })
 
 test("Stop in the chat leaves the agent stopped, and says that its changes are kept", async ({ page }) => {

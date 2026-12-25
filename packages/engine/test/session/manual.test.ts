@@ -536,6 +536,29 @@ console.log("ready")`
   )
 
   it.instance(
+    "refuses a line with a refused command, whatever else the line runs",
+    () =>
+      Effect.gen(function* () {
+        const { directory, llm } = yield* project({ permission: { bash: { "rm -rf *": "deny" } } })
+        yield* Effect.promise(() => Bun.write(path.join(directory, "build/kept.txt"), "one"))
+        const sessions = yield* Session.Service
+        const chat = yield* conversation("manual")
+        yield* llm.tool("bash", bash("rm *.log ; rm -rf build"))
+        yield* llm.tool("bash", bash("rm * ; rm -rf build"))
+        yield* llm.text("done")
+        const { questions } = yield* asked(say(chat.id, "Do it", { size: "standard" }), once)
+        expect(asks(questions)).toEqual([])
+        expect(tools(yield* sessions.messages({ sessionID: chat.id })).map((call) => call.state.status)).toEqual([
+          "error",
+          "error",
+        ])
+        expect(yield* exists(directory, "build/kept.txt")).toBe(true)
+      }),
+    { git: true },
+    60_000,
+  )
+
+  it.instance(
     "asks nothing where the person's own settings allow everything",
     () =>
       Effect.gen(function* () {

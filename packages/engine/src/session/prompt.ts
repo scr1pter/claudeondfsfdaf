@@ -281,7 +281,11 @@ const WENT_ON = "The conversation went on while this message was on its way, so 
  * Whether a message is stored under this ID, and whether a later one is. A run answers the latest and takes that for the
  * answer to all before it, so a message stored after a later one never gets one.
  */
-const standing = Effect.fnUntraced(function* (sessions: Session.Interface, sessionID: SessionID, messageID: MessageID) {
+const standing = Effect.fnUntraced(function* (
+  sessions: Session.Interface,
+  sessionID: SessionID,
+  messageID: MessageID,
+) {
   const newest = yield* sessions.newestMessageID(sessionID)
   if (!newest || messageID > newest) return { stored: false, later: false }
   const messages = yield* sessions.messages({ sessionID }).pipe(Effect.orDie)
@@ -941,11 +945,16 @@ const layer = Layer.effect(
       // task may replace it. A title someone set stays, as does one a client named after the session's first message.
       const greeted = !!input.sized && !input.sized.users.some((user) => user.info.id === reals[0].info.id)
       const unnamed = Session.isUnnamed(input.session)
-      if (!unnamed && !(greeted && opening && input.session.title === provisionalOf(opening))) return
+      if (
+        !unnamed &&
+        !(greeted && opening && input.session.title === provisionalOf(opening))
+      )
+        return
       // A greeting is titled with what the user typed and makes no model request; the model's title waits for the
       // session's first real task.
       if (input.sized?.chat) {
-        if (opening && unnamed) yield* sessions.setTitle({ sessionID: input.session.id, title: provisionalOf(opening) })
+        if (opening && unnamed)
+          yield* sessions.setTitle({ sessionID: input.session.id, title: provisionalOf(opening) })
         return
       }
       if (input.sized ? !input.sized.first : reals.length !== 1) return
@@ -2333,7 +2342,10 @@ const layer = Layer.effect(
           // subagent brief or a guest goes through the Read tool's workspace boundary and read permission.
           const attachedByUser = options?.userFile?.(part.url) === true
           const instance = yield* InstanceState.context
-          const askRead = (request: Parameters<Tool.Context["ask"]>[0], link?: ReturnType<typeof heldLink>) =>
+          const askRead = (
+            request: Parameters<Tool.Context["ask"]>[0],
+            link?: ReturnType<typeof heldLink>,
+          ) =>
             permission
               .ask({
                 ...request,
@@ -2889,7 +2901,8 @@ const layer = Layer.effect(
           root &&
           input.agent !== "plan" &&
           !Plan.spoken(input.parts) &&
-          ((yield* plans(session)) || (PlanHold.waits(session.metadata) && (yield* unnamed(session)) === "plan"))
+          ((yield* plans(session)) ||
+            (PlanHold.waits(session.metadata) && (yield* unnamed(session)) === "plan"))
         )
           return { input: { ...input, agent: "plan", parts: PlanMessage.mark(input.parts, undefined) } }
         if (!PlanMessage.carries(input.parts)) return { input }
@@ -3065,8 +3078,7 @@ const layer = Layer.effect(
         return yield* endUnanswered(
           message.info,
           new NamedError.Unknown({
-            message:
-              "The conversation went on while this message's files were read, so it got no answer. Send it again.",
+            message: "The conversation went on while this message's files were read, so it got no answer. Send it again.",
           }).toObject(),
         )
       }
@@ -3436,6 +3448,10 @@ const layer = Layer.effect(
       // A json_schema step that could not force the call ("auto" for thinking) and ended without a kept value gets one
       // closing step with thinking off and the call required.
       let closing: "due" | "done" | undefined
+      // Steps in a row that the provider refused as too long, each behind a new summary.
+      let overflows = 0
+      // The latest compaction that failed in this run with a message behind it.
+      let passed: MessageID | undefined
       let step = 0
       // The latest user message whose agent was checked against what the person is doing.
       let followed: MessageID | undefined
@@ -3752,6 +3768,11 @@ const layer = Layer.effect(
             // A fork's summary covers what it inherited; only its own messages can be kept word for word.
             ...(fork?.record.fork?.from ? { floor: MessageID.make(fork.record.fork.from) } : {}),
           })
+          // One that failed is left out of the history from now on, and a message sent after it still gets its answer.
+          if (result === "stop" && lastUser.id > task.messageID && passed !== task.messageID) {
+            passed = task.messageID
+            continue
+          }
           if (result === "stop") break
           // The summary may replace the message that opened the request it covers. The marker records the request,
           // so it keeps its size and its judge, and a "continue" after it has work to continue.
@@ -3934,7 +3955,8 @@ const layer = Layer.effect(
               query: (sized?.users ?? SessionMemory.request(msgs)).map(SessionMemory.typed).join("\n"),
               first: !msgs.some((message) => message.info.role === "assistant" && message.info.agent !== "quick"),
             })
-        if (outwardRoot) msgs = msgs.map(SessionMemory.withoutRecall)
+        if (outwardRoot)
+          msgs = msgs.map(SessionMemory.withoutRecall)
         msgs = yield* withheldRecall(sessionID, msgs, { personal, audience, holdback })
         // The screened notes carry no recall mark (they are never saved), so the network log counts them here.
         const screened: string[] = []
@@ -4518,7 +4540,29 @@ const layer = Layer.effect(
           }
 
           if (result === "stop") return "break" as const
-          if (result === "compact") {
+          const refused = result === "compact" && !handle.message.finish
+          overflows = refused ? overflows + 1 : 0
+          // A summary makes no room when all there is besides an earlier one is the message, with no picture to leave out.
+          const alone =
+            refused &&
+            msgs.every((msg) => {
+              if (msg.info.role === "assistant") return msg.info.summary || !msg.info.finish
+              if (msg.info.id !== lastUser.id) return msg.parts.some((part) => part.type === "compaction")
+              return !msg.parts.some((part) => part.type === "file" && MessageV2.isMedia(part.mime))
+            })
+          // A second summary can still help, since the first keeps recent turns word for word. A third would not. A review
+          // goes on to its summary, which its own rules allow or refuse with their reason.
+          if ((alone && !session.internal?.startsWith(VECTORSCOPE)) || overflows > 2) {
+            handle.message.error = new SessionV1.ContextOverflowError({
+              message: "This is too long for the model. Shorten your message or choose a model with more room.",
+            }).toObject()
+            handle.message.finish = "error"
+            yield* sessions.updateMessage(handle.message)
+            yield* events.publish(Session.Event.Error, { sessionID, error: handle.message.error })
+            return "break" as const
+          }
+          // A reply cut off directly behind a summary ends the run, since another summary makes no more room for it.
+          if (result === "compact" && !(handle.message.finish === "length" && lastFinished?.summary)) {
             yield* compaction.create({
               sessionID,
               agent: lastUser.agent,

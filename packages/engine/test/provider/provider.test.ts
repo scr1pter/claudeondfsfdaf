@@ -1205,6 +1205,33 @@ it.instance(
 )
 
 it.instance(
+  "a config entry keeps the efforts the catalog lists for the same model",
+  Effect.gen(function* () {
+    yield* set("OPENROUTER_API_KEY", "test-api-key")
+    const providers = yield* list
+    const models = providers[ProviderV2.ID.openrouter].models
+    expect(models["openai/gpt-5"].efforts).toEqual(["minimal", "low", "medium", "high"])
+    expect(models["openai/gpt-5"].options.store).toBe(false)
+    expect(models["mine"].efforts).toEqual(["minimal", "low", "medium", "high"])
+    expect(models["acme/own"].efforts).toBeUndefined()
+  }),
+  {
+    trusted: true,
+    config: {
+      provider: {
+        openrouter: {
+          models: {
+            "openai/gpt-5": { options: { store: false } },
+            mine: { id: "openai/gpt-5" },
+            "acme/own": { name: "Own", reasoning: true },
+          },
+        },
+      },
+    },
+  },
+)
+
+it.instance(
   "a config entry's own over-200k rate prices its long contexts",
   Effect.gen(function* () {
     yield* set("ANTHROPIC_API_KEY", "test-api-key")
@@ -1794,6 +1821,23 @@ test("catalog modes the bundled SDKs cannot send are not offered as models", () 
     "global.openai.gpt-6-astra-fast",
     "global.openai.gpt-6-astra-pro",
   ])
+})
+
+test("the fast mode Anthropic ended on Opus 4.8 is not offered", () => {
+  const fast = (id: string) => ({
+    id,
+    name: id,
+    limit: { context: 200_000, output: 64_000 },
+    experimental: { modes: { fast: { provider: { body: { speed: "fast" } } } } },
+  })
+  const anthropic = Provider.fromModelCatalogProvider({
+    id: "anthropic",
+    name: "Anthropic",
+    npm: "@ai-sdk/anthropic",
+    env: [],
+    models: { "claude-opus-4-8": fast("claude-opus-4-8"), "claude-opus-5": fast("claude-opus-5") },
+  } as unknown as ModelCatalog.Provider).models
+  expect(Object.keys(anthropic).sort()).toEqual(["claude-opus-4-8", "claude-opus-5", "claude-opus-5-fast"])
 })
 
 test("the model catalog normalization fills required response fields", () => {

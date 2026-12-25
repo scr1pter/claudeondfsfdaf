@@ -329,7 +329,9 @@ export const choose = Effect.fn("SubagentModel.choose")(function* (i: {
     const parentModel = top === "default" ? yield* lookup(parent.model) : undefined
     const limit = top === "default" ? level("default", parentModel) : top
     const efforts = (["low", "medium", "high"] as const).filter((item) => info?.variants?.[item])
-    const fits = (effort: SubagentEffort) => RANK[level(effort, info)] <= RANK[limit]
+    // Where leaving effort out runs the model at its default too, the word is no more than that.
+    const fits = (effort: SubagentEffort) =>
+      (effort === "default" && base === undefined) || RANK[level(effort, info)] <= RANK[limit]
     const offered = (["default", ...efforts] as SubagentEffort[]).filter(fits)
     const usable = offered.length > 0 ? `Use ${offered.join(", ")}, or leave effort out.` : "Leave effort out."
     if (ask.effort !== "default" && !efforts.includes(ask.effort))
