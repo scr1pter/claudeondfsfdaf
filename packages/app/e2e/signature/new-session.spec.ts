@@ -786,6 +786,80 @@ for (const [access, left] of [
     if (left) await expect.poll(() => told).toEqual([access === "Manual" ? "manual" : "full"])
   })
 
+/** Settings is a page of its own here: opened and closed again. */
+const settingsAndBack = async (page: Page) => {
+  await page.getByRole("button", { name: "Settings", exact: true }).click()
+  await expect(page).toHaveURL(/\/place\/settings/)
+  await page.getByRole("button", { name: "Back to Vector", exact: true }).click()
+}
+
+test("Settings opened from a new session leaves its model, effort, speed and mode as they were picked", async ({
+  page,
+}) => {
+  const sent = await open(
+    page,
+    {},
+    {
+      // Without a pick this one is the model.
+      before: () =>
+        page.route(/\/config(?:\?|$)/, (route) =>
+          route.request().resourceType() === "document" || new URL(route.request().url()).pathname !== "/config"
+            ? route.fallback()
+            : route.fulfill({
+                headers: { "access-control-allow-origin": "*" },
+                json: { model: "vector-plan/claude-haiku-5-5" },
+              }),
+        ),
+    },
+  )
+  await expect(chip(page, "model")).toHaveText("Claude Haiku 5.5")
+  await chip(page, "model").click()
+  const models = page.getByRole("dialog", { name: "Choose model" })
+  await models.getByRole("textbox", { name: "Search models" }).fill("Sonnet 5.5")
+  await models.getByRole("button", { name: /^Claude Sonnet 5\.5/ }).click()
+  await chip(page, "effort").click()
+  await page.getByRole("radio", { name: "Extra" }).click()
+  await page.keyboard.press("Escape")
+  await page.locator('[data-vxs-part="new-dock"] [data-chip="speed"]').click()
+  await page.getByRole("menuitemradio", { name: /^Fast/ }).click()
+  await page.locator('[data-vxs-part="new-dock"] [data-chip="mode"]').click()
+  await page.getByRole("menuitemradio", { name: /^Plan/ }).click()
+  const row = page.locator('[data-vxs-part="new-dock"] [data-component="vxs-chip"]')
+  const picked = async () => (await row.allInnerTexts()).map((text) => text.trim())
+  await expect(chip(page, "model")).toHaveText(/Sonnet 5\.5/)
+  await expect(chip(page, "effort")).toHaveText(/Extra/)
+  const before = await picked()
+  expect(before).toEqual(expect.arrayContaining(["Plan", "Fast", "Extra"]))
+
+  await settingsAndBack(page)
+  await expect(page).toHaveURL(/\/new-session/)
+  await expect.poll(picked).toEqual(before)
+
+  await editor(page).click()
+  await page.keyboard.type("Tidy the changelog")
+  await page.keyboard.press("Enter")
+  await expect.poll(() => sent.prompts.length).toBe(1)
+  expect(JSON.parse(sent.prompts[0]!.body)).toMatchObject({ model: { modelID: expect.stringContaining("sonnet") } })
+
+  // The same in the conversation it became, and the next new session starts afresh.
+  await expect(page).toHaveURL(/ses_new/)
+  const inChat = (name: string) => page.locator(`[data-component="vxs-chip"][data-chip="${name}"]`)
+  await expect(inChat("mode")).toHaveText("Plan")
+  await expect(inChat("speed")).toHaveText("Fast")
+  await settingsAndBack(page)
+  await expect(page).toHaveURL(/ses_new/)
+  await expect(inChat("mode")).toHaveText("Plan")
+  await expect(inChat("speed")).toHaveText("Fast")
+  await page
+    .locator("[data-vxs-sidebar]")
+    .getByRole("button", { name: /^New session/ })
+    .first()
+    .click()
+  await expect(page).toHaveURL(/\/new-session/)
+  await expect(inChat("mode")).toHaveText("Manual")
+  await expect(inChat("speed")).toHaveText("Normal")
+})
+
 test("a message that waited keeps its model, effort and speed", async ({ page }) => {
   const sent = await open(page, { home: true })
   await chip(page, "model").click()
