@@ -11,8 +11,8 @@
 html[data-shell="signature"] {
   /* Surfaces */
   --vxs-main: #17151e;
-  /* The strip with the window's own buttons, in the desktop app on a Mac and on Windows: the boards' wallpaper itself. */
-  --vxs-strip: #130f22;
+  /* The strip with the window's own buttons, in the desktop app on a Mac and on Windows: a little lighter than the sidebar. */
+  --vxs-strip: #292634;
   --vxs-sidebar: #211e2b;
   --vxs-sidebar-tint-vibrancy: rgba(33, 30, 43, 0.86);
   --vxs-sidebar-tint-mica: rgba(33, 30, 43, 0.84);

@@ -176,7 +176,7 @@ test("the strip of the desktop app is solid, and the wallpaper starts under it",
   })
   const found = await seen(page, [[100, 20]])
   expect(found.box).toEqual({ left: 0, top: 40, right: 300, bottom: 860 })
-  expectColour(found.points[0], [19, 15, 34, 255])
+  expectColour(found.points[0], [41, 38, 52, 255])
 })
 
 test("the window follows a sidebar that is hidden and shown again", async ({ page }) => {
