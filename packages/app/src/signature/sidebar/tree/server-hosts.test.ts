@@ -1,4 +1,4 @@
-import { afterEach, beforeAll, expect, mock, test } from "bun:test"
+import { afterEach, expect, mock, test } from "bun:test"
 import type { Session } from "@vectordevai/sdk/v2/client"
 
 // The hook itself, over small servers that keep their own sessions. Bun resolves Solid's server build, whose stores and
@@ -57,7 +57,8 @@ type Hosts = ReturnType<typeof import("./server-hosts").useServerHosts>
 const servers = new Map<string, ReturnType<typeof box>["ctx"]>()
 const load: { hook?: typeof import("./server-hosts") } = {}
 
-beforeAll(async () => {
+// At the top of the file, not in a hook: a busy machine may need longer to load the app than a hook has.
+{
   const real = await import("@/context/server")
   mock.module("@/context/server", () => ({ ...real, useServer: () => ({ current: undefined, key: "local" }) }))
   mock.module("@/context/language", () => ({ useLanguage: () => ({ t: (key: string) => key }) }))
@@ -74,7 +75,7 @@ beforeAll(async () => {
     }),
   }))
   load.hook = await import("./server-hosts")
-})
+}
 
 const disposers: (() => void)[] = []
 afterEach(() => {

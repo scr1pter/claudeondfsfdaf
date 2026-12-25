@@ -1,4 +1,4 @@
-import { afterEach, beforeAll, beforeEach, describe, expect, jest, mock, test } from "bun:test"
+import { afterEach, beforeEach, describe, expect, jest, mock, test } from "bun:test"
 import { PermissionMode } from "@vectordevai/schema/permission-mode"
 import type { PermissionConfig, PermissionRequest, Session, VectorClient } from "@vectordevai/sdk/v2/client"
 import { acceptKey, directoryAcceptKey } from "./permission-auto-respond"
@@ -91,7 +91,8 @@ const seed = (...sessions: Session[]) =>
 const request = (id: string, sessionID = CHAT) =>
   ({ id, sessionID, permission: "bash", patterns: ["git status"], always: [], metadata: {} }) as PermissionRequest
 
-beforeAll(async () => {
+// At the top of the file, not in a hook: a busy machine may need longer to load the app than a hook has.
+{
   mock.module("@vectordevai/ui/context", () => ({
     createSimpleContext: (input: { name: string; init: (props: object) => Context }) => {
       if (input.name === "Permission") mounted.init = () => input.init({})
@@ -138,7 +139,7 @@ beforeAll(async () => {
     }),
   }))
   await import("./permission")
-})
+}
 
 const disposers: (() => void)[] = []
 const mount = () =>

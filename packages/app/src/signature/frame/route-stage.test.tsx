@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, expect, mock, test } from "bun:test"
+import { afterAll, afterEach, expect, mock, test } from "bun:test"
 import { createRequire } from "node:module"
 
 // The real Solid, the real router and the real Suspense of a route, compiled with the installed Solid preset (as
@@ -18,7 +18,8 @@ const [on, setOn] = solid.createSignal(true)
 const cleanups: (() => void)[] = []
 const loaded: { router?: typeof import("@solidjs/router"); RouteStage?: typeof import("./route-stage").RouteStage } = {}
 
-beforeAll(async () => {
+// At the top of the file, not in a hook: a busy machine may need longer to load the app than a hook has.
+{
   Bun.plugin({
     name: "route stage Solid DOM fixture",
     setup(build) {
@@ -38,7 +39,7 @@ beforeAll(async () => {
   mock.module("@/context/settings", () => ({ useSettings: () => ({ ready: () => true, shell: { signature: on } }) }))
   loaded.router = await import("@solidjs/router")
   loaded.RouteStage = (await import("./route-stage")).RouteStage
-})
+}
 
 afterEach(() => {
   for (const cleanup of cleanups.splice(0)) cleanup()

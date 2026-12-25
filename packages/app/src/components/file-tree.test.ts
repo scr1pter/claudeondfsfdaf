@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, mock, test } from "bun:test"
+import { describe, expect, mock, test } from "bun:test"
 
 let shouldListRoot: typeof import("./file-tree").shouldListRoot
 let shouldListExpanded: typeof import("./file-tree").shouldListExpanded
@@ -6,7 +6,8 @@ let dirsToExpand: typeof import("./file-tree").dirsToExpand
 let fileTreeNodeExcluded: typeof import("./file-tree").fileTreeNodeExcluded
 let codespaceExcludedDirectories: typeof import("./file-tree").CODESPACE_EXCLUDED_DIRECTORIES
 
-beforeAll(async () => {
+// At the top of the file, not in a hook: a busy machine may need longer to load the app than a hook has.
+{
   mock.module("@solidjs/router", () => ({
     useNavigate: () => () => undefined,
     useParams: () => ({}),
@@ -39,7 +40,7 @@ beforeAll(async () => {
   dirsToExpand = mod.dirsToExpand
   fileTreeNodeExcluded = mod.fileTreeNodeExcluded
   codespaceExcludedDirectories = mod.CODESPACE_EXCLUDED_DIRECTORIES
-})
+}
 
 describe("file tree exclusions", () => {
   test("codespace hides dependency and generated directories without hiding similarly named files", () => {

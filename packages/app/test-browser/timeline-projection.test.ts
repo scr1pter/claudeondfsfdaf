@@ -1,16 +1,17 @@
-import { beforeAll, describe, expect, mock, test } from "bun:test"
+import { describe, expect, mock, test } from "bun:test"
 import type { Message, Part, UserMessage } from "@vectordevai/sdk/v2"
 import { createRoot, createSignal } from "solid-js"
 import type { SessionReview } from "@/features/vectorscope/session-reviews-model"
 
 let createTimelineProjection: typeof import("@/pages/session/timeline/projection").createTimelineProjection
 
-beforeAll(async () => {
+// At the top of the file, not in a hook: a busy machine may need longer to load the app than a hook has.
+{
   // The markdown workers' URLs are Vite imports; the rows use neither.
   mock.module("../../session-ui/src/components/markdown-shiki.worker.ts?worker&url", () => ({ default: "" }))
   mock.module("../../session-ui/src/components/markdown-trial.worker.ts?worker&url", () => ({ default: "" }))
   createTimelineProjection = (await import("@/pages/session/timeline/projection")).createTimelineProjection
-})
+}
 
 const review = (runID: string, startedAt: number, input: Partial<SessionReview> = {}): SessionReview => ({
   runID,

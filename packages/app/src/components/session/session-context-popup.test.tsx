@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, describe, expect, mock, test } from "bun:test"
+import { afterAll, afterEach, describe, expect, mock, test } from "bun:test"
 import { createRequire } from "node:module"
 import { resolveTemplate } from "@solid-primitives/i18n"
 import type { SessionContext } from "@vectordevai/sdk/v2/client"
@@ -36,7 +36,8 @@ let Surface: typeof ContextPopupSurface
 let popup: (typeof import("./session-context-popup-state"))["contextPopup"]
 const cleanups: (() => void)[] = []
 
-beforeAll(async () => {
+// At the top of the file, not in a hook: a busy machine may need longer to load the app than a hook has.
+{
   Bun.plugin({
     name: "context pop-up Solid DOM fixture",
     setup(build) {
@@ -62,7 +63,7 @@ beforeAll(async () => {
   Card = (await import("./session-context-card")).SessionContextCard
   Surface = (await import("./session-context-popup-surface")).ContextPopupSurface
   popup = (await import("./session-context-popup-state")).contextPopup
-})
+}
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0)) cleanup()
   await settle()

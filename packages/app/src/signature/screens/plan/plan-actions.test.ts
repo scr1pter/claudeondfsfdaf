@@ -1,4 +1,4 @@
-import { afterEach, beforeAll, beforeEach, expect, mock, test } from "bun:test"
+import { afterEach, beforeEach, expect, mock, test } from "bun:test"
 import type { SessionPlan } from "@vectordevai/schema/session-plan"
 import { createRoot } from "solid-js"
 import type { PlanMessage } from "@/components/prompt-input/plan-send"
@@ -22,7 +22,8 @@ const load = async () => ({
   stop: await import("@/utils/stop-signal"),
 })
 
-beforeAll(async () => {
+// At the top of the file, not in a hook: a busy machine may need longer to load the app than a hook has.
+{
   const client = {
     session: {
       prompt: async (input: { parts: { metadata: { vector_plan: SessionPlan.Op } }[] }) => {
@@ -51,7 +52,7 @@ beforeAll(async () => {
   mock.module("./use-plan-drafts", () => ({ planUnsaved: () => false, planReading: () => undefined }))
   mock.module("@/utils/toast", () => ({ showToast: (toast: { title?: string }) => void toasts.push(toast) }))
   modules = await load()
-})
+}
 beforeEach(() => {
   state = "ready"
   planning = true

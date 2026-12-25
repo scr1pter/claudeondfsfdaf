@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, jest, mock, test } from "bun:test"
+import { afterAll, afterEach, beforeEach, describe, expect, jest, mock, test } from "bun:test"
 import type { HostedPlatform } from "@/context/platform"
 import type { HostedStatus } from "@/features/cloud/hosted/hosted-model"
 import type { VectorAccountStatus } from "@/vector-account"
@@ -20,7 +20,8 @@ const model: {
 } = {}
 const roots: (() => void)[] = []
 
-beforeAll(async () => {
+// At the top of the file, not in a hook: a busy machine may need longer to load the app than a hook has.
+{
   mock.module("@/context/platform", () => ({ usePlatform: () => context.platform }))
   mock.module("@/context/language", () => ({ useLanguage: () => ({ t: (key: string) => key }) }))
   mock.module("@/context/settings", () => ({
@@ -34,7 +35,7 @@ beforeAll(async () => {
     reading: (await import("@/features/cloud/hosted/hosted-reading")).useHostedReading,
     changed: (await import("@/vector-account")).codiumChanged,
   })
-})
+}
 beforeEach(() => jest.useFakeTimers())
 afterEach(() => {
   roots.splice(0).forEach((dispose) => dispose())
