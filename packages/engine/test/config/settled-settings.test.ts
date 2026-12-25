@@ -1360,7 +1360,7 @@ describe("the settings both engines answer from", () => {
         ["edit", "src/a.pem", "deny"],
         ["edit", "src/a.kind53", "deny"],
         ["edit", "b.ts", "deny"],
-      ],
+      ] as Effects,
     })),
     {
       name: "a name a company refuses at any depth beside a folder a repository allows at any depth",
