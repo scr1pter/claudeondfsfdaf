@@ -1,0 +1,33 @@
+name: trace lock
+on:
+  push:
+    branches: [trace-lock]
+permissions:
+  contents: read
+jobs:
+  trace:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        look: ["1", "0"]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile --ignore-scripts
+      - name: The random lock test, eight times, beside other work
+        working-directory: packages/core
+        env:
+          TRACE_LOOK: ${{ matrix.look }}
+        run: |
+          (while true; do bun -e "let n=0;for(let i=0;i<3e7;i++)n+=i" >/dev/null 2>&1; done) &
+          (while true; do bun -e "let n=0;for(let i=0;i<3e7;i++)n+=i" >/dev/null 2>&1; done) &
+          if [ "$TRACE_LOOK" = 1 ]; then for n in 1 2 3; do (while true; do bun -e "let n=0;for(let i=0;i<3e7;i++)n+=i" >/dev/null 2>&1; done) & done; fi
+          for i in 1 2 3 4 5 6 7 8 9 10; do bun test --timeout 30000 ./test/util/trace-lock.test.ts -t "two living" 2>&1 | grep -aE "STALL|WENT|LAST|^  [SL] |\(pass\)|\(fail\)|Received|Expected" || true; done
+          exit 0
