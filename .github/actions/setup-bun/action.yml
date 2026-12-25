@@ -42,10 +42,14 @@ runs:
         # e.g. ./patches/ for standard-openapi
         # https://github.com/oven-sh/bun/issues/28147
         if [ "$RUNNER_OS" = "Windows" ]; then
-          bun install --ignore-scripts --linker hoisted ${{ inputs.install-flags }}
-        else
-          bun install --ignore-scripts ${{ inputs.install-flags }}
+          linker="--linker hoisted"
         fi
+        # GitHub answers a package download with 504 now and then, so one refusal does not end a release.
+        for attempt in 1 2 3; do
+          bun install --ignore-scripts ${linker:-} ${{ inputs.install-flags }} && exit 0
+          sleep $((attempt * 15))
+        done
+        exit 1
       shell: bash
 
     # Vector loads the parsers' shipped WASM files, so their native node-gyp install hooks are unnecessary.

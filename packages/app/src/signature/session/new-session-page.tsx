@@ -30,6 +30,7 @@ import { openSignatureOverlay } from "../frame/overlays"
 import { BranchChip, HostChip, ProjectPickerChip, StartFromRows, useHomes, useHostName } from "../composer/where-chips"
 import { homePath } from "../composer/home-path"
 import type { KeptSettings } from "../composer/kept-settings"
+import { draftPicksKey, leavePicks, leftPicks } from "../composer/left-picks"
 import { withFirstEffort } from "./first-effort"
 import { lacksSize, modelReady, modelsKeptOff } from "@/features/local/local-model"
 import { SignatureNewSession } from "./new-session"
@@ -95,6 +96,12 @@ export function SignatureNewSessionPage(props: {
   const offline = createOffline(() => serverSDK().server)
   const project = () => props.projects.selected()
   const home = useHomes()
+  if (search.draftId) {
+    const key = draftPicksKey(search.draftId, ServerConnection.key(serverSDK().server), sdk().directory)
+    const choices = leftPicks(key).choices
+    if (choices) local.session.resume(choices)
+    createEffect(() => leavePicks(key, { choices: local.session.draft() }))
+  }
   // The providers have been read and none is connected that has a model a session can run on.
   const noModels = createMemo(
     () =>

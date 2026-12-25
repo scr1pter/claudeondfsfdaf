@@ -79,6 +79,12 @@ export default function scenario(options: Parameters<typeof settingsScenario>[0]
       await page.route(/^http:\/\/localhost:4321\//, (route) =>
         route.fulfill({ status: 200, headers: { "access-control-allow-origin": "*" }, body: "ok" }),
       )
+      // Starting it, in a terminal of its own.
+      const terminal = { id: "pty_site", title: manifest.name, command: "pnpm", args: ["run", "dev"], pid: 1 }
+      await page.route(/\/pty(?:\?|$)/, (route) => {
+        if (route.request().method() !== "POST") return route.fallback()
+        return route.fulfill(json({ ...terminal, cwd: "/", status: "running" }))
+      })
       await page.route(/\/global\/config(?:\?|$)/, (route) => {
         if (route.request().method() === "OPTIONS") return route.fallback()
         return route.fulfill({

@@ -102,6 +102,8 @@ export type DrainEnv = {
   send(item: FollowupItem, messageID: string, stop: AbortSignal, running: () => Promise<boolean>): Promise<boolean>
   /** Whether the engine already has the message a claim named. */
   delivered(item: FollowupItem, messageID: string): Promise<boolean>
+  /** Whether a finished reply or another message of the conversation sorts after this ID. */
+  passed(sessionID: string, messageID: string): boolean
   notFound(error: unknown, sessionID: string): boolean
   failed(item: FollowupItem, error: unknown): void
   paused(sessionID: string, reason: PauseReason, lastRunID: string | undefined): void
@@ -186,7 +188,6 @@ export function createFollowupDrain(input: {
 
   const deliver = async (head: FollowupItem, stop: AbortSignal): Promise<DrainResult> => {
     const session = head.sessionID
-    let messageID: string
     if (head.claim) {
       // We hold this session's send lock, so the claim is from a send that never finished (a reload, a crash, a failure).
       const delivered = await env.delivered(head, head.claim.messageID).catch((error: unknown) => error)
@@ -195,18 +196,20 @@ export function createFollowupDrain(input: {
         await update(session, (current) => remove(current, head.id))
         return "delivered"
       }
-      messageID = head.claim.messageID
-    } else {
-      const fresh = await env.messageID(session)
+    }
+    // The claim's ID keeps a message that is still on its way from going out twice. The engine refuses it for good once
+    // the conversation has gone on past it.
+    const kept = head.claim && !env.passed(session, head.claim.messageID) ? head.claim.messageID : undefined
+    const messageID = kept ?? (await env.messageID(session))
+    if (!kept) {
       let claimed = false
       await update(session, (current) => {
         const item = current?.items.find((entry) => entry.id === head.id)
-        if (!current || !item || item.claim) return KEEP
+        if (!current || !item || item.claim?.messageID !== head.claim?.messageID) return KEEP
         claimed = true
-        return claim(current, head.id, fresh, env.now()) ?? KEEP
+        return claim(current, head.id, messageID, env.now()) ?? KEEP
       })
       if (!claimed) return "held"
-      messageID = fresh
     }
 
     input.onSending?.(session, head.id)
@@ -681,6 +684,10 @@ function ServerDrain() {
       if (result.response?.status === 404) return false
       throw result.error instanceof Error ? result.error : new Error(language.t("common.requestFailed"))
     },
+    passed: (sessionID, messageID) =>
+      (serverSync().session.data.message[sessionID] ?? []).some(
+        (message) => message.id > messageID && (message.role === "user" || message.time.completed !== undefined),
+      ),
     notFound: (error, sessionID) =>
       isSessionNotFoundError(error, sessionID) || isLocalSessionNotFoundError(error, sessionID),
     failed(item, error) {
