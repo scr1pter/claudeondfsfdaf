@@ -1927,6 +1927,28 @@ test("Settings says where a dev server on another computer is, not that it runs 
   expect(probes).toEqual([])
 })
 
+test("Settings starts the project's dev server, and the Browser pane stops it", async ({ page }) => {
+  const { posts } = await open(page, { browser: "empty" })
+  const settings = page.locator('[data-vxs-settings="root"]')
+  await page.locator("[data-vxs-sidebar]").getByRole("button", { name: "Settings", exact: true }).click()
+  await settings.locator('[data-vxs-settings="nav"]').getByText("Browser", { exact: true }).click()
+  const servers = settings.getByRole("list", { name: "Local servers" })
+  await expect(servers).toContainText("Stopped")
+  const start = servers.getByRole("button", { name: "Start vector-web" })
+  await start.focus()
+  await page.keyboard.press("Enter")
+  await expect.poll(() => posts(/\/pty$/).length).toBe(1)
+  await expect(servers).toContainText("Running")
+  const stop = servers.getByRole("button", { name: "Stop vector-web" })
+  await expect(stop).toBeFocused()
+  // The pane has it as its own.
+  await settings.locator('[data-vxs-settings="nav"]').getByText("Back", { exact: true }).click()
+  await browser(page)
+    .getByRole("button", { name: /^Dev servers/ })
+    .click()
+  await expect(page.getByRole("button", { name: "Stop vector-web" })).toBeVisible()
+})
+
 test("Settings forgets a dev server on another computer that ended", async ({ page }) => {
   await onStudio(page)
   const card = await serverRow(page)
