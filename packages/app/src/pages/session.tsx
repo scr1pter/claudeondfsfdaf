@@ -120,7 +120,7 @@ import {
   leftOutText,
   type CommitCheck,
 } from "@/pages/session/commit-check"
-import { readVcsChanges } from "@/pages/session/vcs-changes"
+import { readVcsChanges, vcsKey } from "@/pages/session/vcs-changes"
 import { MessageTimeline } from "@/pages/session/timeline/message-timeline"
 import { createTimelineModel } from "@/pages/session/timeline/model"
 import { type DiffStyle, SessionReviewTab, type SessionReviewTabProps } from "@/pages/session/review-tab"
@@ -967,24 +967,21 @@ export default function Page() {
   const vcsMode = createMemo<VcsMode | undefined>(() => {
     if (store.changes === "git" || store.changes === "branch") return store.changes
   })
-  const vcsKey = createMemo(
-    () =>
-      ["session-vcs", sdk().directory, sync().data.vcs?.branch ?? "", sync().data.vcs?.default_branch ?? ""] as const,
-  )
+  const checkout = createMemo(() => vcsKey(sdk().directory, sync().data.vcs))
   // Observed: read through a resource, the answer would take the whole page out for an instant, and the chat lose its place.
   const vcsQuery = createObservedQuery(() => {
     const mode = vcsMode()
     const enabled = wantsReview() && sync().project?.vcs === "git"
 
     return {
-      queryKey: [...vcsKey(), mode] as const,
+      queryKey: [...checkout(), mode] as const,
       enabled,
       // A change put back from a notice while another page is open marks this out of date, to be read on return.
       refetchOnMount: true,
       queryFn: mode ? () => readVcsChanges(() => sdk().client.vcs.diff({ mode }), language.t) : skipToken,
     }
   })
-  const refreshVcs = debounce(() => void queryClient.invalidateQueries({ queryKey: vcsKey() }), 100)
+  const refreshVcs = debounce(() => void queryClient.invalidateQueries({ queryKey: checkout() }), 100)
   const reviewDiffs = () => {
     if (store.changes === "git" || store.changes === "branch") return vcsQuery().data?.files ?? []
     return turnDiffs()
@@ -1663,7 +1660,7 @@ export default function Page() {
     messageID: () => lastUserMessage()?.id,
     composer: () => !isChildSession(),
     focusComposer: focusInput,
-    refresh: () => queryClient.invalidateQueries({ queryKey: vcsKey() }),
+    refresh: () => queryClient.invalidateQueries({ queryKey: checkout() }),
   })
 
   const reviewV2State = createReviewPanelV2State()
@@ -1849,7 +1846,7 @@ export default function Page() {
     // Edited a moment ago: the list is read again before it is asked for the file.
     const key = sessionKey()
     const pick = reviewPick
-    void queryClient.invalidateQueries({ queryKey: vcsKey() }).then(() => {
+    void queryClient.invalidateQueries({ queryKey: checkout() }).then(() => {
       if (sessionKey() === key && reviewPick === pick && tabs().active() === "review") setTree("asked", { file: path })
     })
   }
