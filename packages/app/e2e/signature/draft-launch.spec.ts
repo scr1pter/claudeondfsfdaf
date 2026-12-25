@@ -29,11 +29,16 @@ async function open(
     /** The answer to the request that makes a session waits for this, or the first read of the made one does. */
     making?: Promise<void>
     reading?: Promise<void>
+    slowStart?: boolean
+    /** The person's own agents of another task wait in this repository. */
+    agents?: boolean
   },
 ) {
-  const runs = scenario({ runs: "none" })
+  const runs = scenario({ runs: "none", slowStart: input.slowStart, own: input.agents })
   const setup = { ...runs, mock: { ...runs.mock, ...(input.model ? { directoryConfig: { model: input.model } } : {}) } }
   const made: Server[] = []
+  let metadata: unknown
+  const began = Date.now() - 60_000
   const session = (id: string, title: string) => ({
     id,
     slug: id,
@@ -69,8 +74,22 @@ async function open(
       if (route.request().method() !== "POST") return route.fallback()
       made.push(name)
       await input.making
+      if (input.slowStart) metadata = (route.request().postDataJSON() as { metadata?: unknown } | null)?.metadata
       return route.fulfill({ json: session("ses_made", "New session"), headers })
     })
+    if (input.slowStart)
+      await page.route(`${url}/session{,?*}`, (route) => {
+        const asked = new URL(route.request().url()).searchParams.get("directory")
+        if (route.request().method() !== "GET" || asked !== directory) return route.fallback()
+        // As the engine names what has no title yet. The one the agent was launched from is there once it was made.
+        const list = [...(made.length ? ["ses_made"] : []), "ses_plain"]
+        const json = list.map((id) => ({
+          ...session(id, "New session - 2026-12-25T04:55:09.359Z"),
+          time: { created: began, updated: began },
+          ...(id === "ses_made" ? { metadata } : {}),
+        }))
+        return route.fulfill({ json, headers })
+      })
     await page.route(`${url}/session/ses_made/message{,?*}`, async (route) => {
       if (route.request().method() !== "GET") return route.fallback()
       await input.reading
@@ -296,6 +315,33 @@ for (const on of [true, false]) {
     await expect(page).toHaveURL(new RegExp(`/server/${base64Encode(servers.here)}/session/ses_swarm2`))
   })
 }
+
+test("in the new design, an agent launched from a new session opens once its own session is there", async ({
+  page,
+}) => {
+  await open(page, { selected: "here", at: "here", on: true, slowStart: true })
+  await launch(page, true)
+  await expect.poll(() => launched(page)).toEqual(["ses_made"])
+  await expect(page).toHaveURL(new RegExp(`/server/${base64Encode(servers.here)}/session/ses_swarm2`), {
+    timeout: 15_000,
+  })
+  // Nothing was said in the session it was launched from: the list has the agent, and no empty chat beside it.
+  await page.reload()
+  const row = (id: string) => page.locator(`[data-vxs-key="${id}"]`)
+  await expect(row("ses_plain").first()).toContainText("New session")
+  await expect(row("ses_plain").first()).not.toContainText("2026")
+  await expect(row("ses_made")).toHaveCount(0)
+})
+
+test("in the new design, the Agent Dashboard over a new session shows the repository's agents", async ({ page }) => {
+  await open(page, { selected: "here", at: "here", on: true, agents: true })
+  await page.locator('[data-vxs-part="sidebar-verbs"] [aria-haspopup]').press("Enter")
+  await page.getByRole("menuitem", { name: "Agent Dashboard" }).click()
+  const dashboard = page.locator('[data-vxs-agents="root"]')
+  await expect(dashboard).toBeVisible()
+  await expect(dashboard.getByText("Swarm worker 2").first()).toBeVisible()
+  await expect(dashboard.getByText("No agents yet")).toHaveCount(0)
+})
 
 for (const on of [true, false])
   test(`${on ? "in the new design" : "with the switch off"}, a terminal command in a draft is not a message in the session the Editor makes, and the history has it`, async ({
