@@ -30,6 +30,7 @@ import { FileLock } from "./file-lock"
 import { editPatterns } from "./external-directory"
 import { uncertain } from "./shell/uncertain"
 import { UNREAD } from "./shell/unread"
+import { NetworkWord } from "./shell/network-word"
 import { plainOptions } from "./shell/plain-options"
 
 import * as Truncate from "./truncate"
@@ -2543,7 +2544,17 @@ const scanner = Effect.gen(function* () {
     // A link to such a file, or on Windows its 8.3 short name (`ENV~1`), opens it under another name, so the name it
     // really has is tested too, as the read tool tests both. A plain word (`credentials`) asks where it is a file, and
     // as written where the scan cannot know.
-    const openedRead = Effect.fnUntraced(function* (words: string[]) {
+    const openedRead = Effect.fnUntraced(function* (spelled: string[]) {
+      const kinds = spelled.map((item) =>
+        NetworkWord.kind({
+          item,
+          word: spelled[0]!,
+          posix: Shell.posix(shell),
+          folders: [instance.directory, instance.worktree],
+        }),
+      )
+      for (const [index, item] of spelled.entries()) if (kinds[index] === "file") scan.reads.add(item)
+      const words = spelled.filter((_, index) => kinds[index] === undefined)
       const word = words.find((item) => ASKED_WORDS.some((name) => Wildcard.match(item.toLowerCase(), name)))
       if (word && (places.lost || /[*?[]/.test(word) || !(yield* wordPath(word, cwd, ps, shell))))
         return yield* readTarget(word)
