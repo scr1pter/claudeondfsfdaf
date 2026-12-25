@@ -9,12 +9,13 @@ import {
   VxsPopoverContent,
   VxsPopoverTrigger,
 } from "@vectordevai/ui/signature/recipes/popover"
-import { createEffect, createSignal, on, Show } from "solid-js"
+import { createEffect, createSignal, on, onCleanup, Show } from "solid-js"
 import { showAsk } from "../composer/ask-on-screen"
 import type { LiveItem } from "../data/live-items"
 import { useFrameContext } from "../frame/frame-context"
 import { liveRequests } from "../frame/nav-order"
 import { DiamondGlyph } from "./glyphs"
+import { passFocus } from "./tree/focus"
 import { CloseGlyph, LiveGlyph, RunningMark } from "./tree/glyphs"
 import { Keyed } from "./tree/keyed"
 import type { Tree } from "./tree/use-tree"
@@ -35,7 +36,14 @@ export function RailLive(props: { tree: Tree }) {
     if (item.href) ctx.navigate(item.href)
   }
 
-  // ⌘⇧L: the header's pill answers where there is one. Settings has no such header, and with nothing live no pill shows.
+  // It goes with the last item, also while its list is open: the keyboard goes on to the button beside it.
+  onCleanup(() => {
+    if (!open() && !button()?.contains(document.activeElement)) return
+    const rail = button()?.closest("[data-vxs-sidebar]")
+    passFocus(() => rail?.querySelector('[data-rail="search"]'))
+  })
+
+  // ⌘⇧L: the header's pill answers where there is one. Settings has no such header.
   createEffect(
     on(
       liveRequests,
