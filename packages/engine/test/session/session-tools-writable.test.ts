@@ -4,6 +4,7 @@ import path from "node:path"
 import { Cause, Effect, Exit, Fiber, Schema } from "effect"
 import { LayerNode } from "@vectordevai/core/effect/layer-node"
 import { Brain } from "@vectordevai/core/brain/brain"
+import { CrossSpawnSpawner } from "@vectordevai/core/cross-spawn-spawner"
 import { UNATTENDED_KEY, UNATTENDED_SHELL_KEY, UNATTENDED_SHELL_OFFLINE } from "@vectordevai/core/everywhere/frame"
 import { SessionAudience } from "@vectordevai/core/session/audience"
 import { ConfigManaged } from "@vectordevai/core/config/managed"
@@ -40,6 +41,7 @@ const it = testEffect(
       Agent.node,
       Brain.node,
       Config.node,
+      CrossSpawnSpawner.node,
       EventV2Bridge.node,
       MCP.node,
       Permission.node,
@@ -120,12 +122,14 @@ const resolved = Effect.fn("SessionToolsWritableTest.resolve")(function* (
       permission:
         options.rules === "settings"
           ? agent.permission
-          : (options.rules ??
-            ["edit", "bash"].map((permission) => ({
-              permission,
-              pattern: "*",
-              action: options.allow ? ("allow" as const) : ("ask" as const),
-            }))),
+          : Permission.merge(
+              options.rules ??
+                ["edit", "bash"].map((permission) => ({
+                  permission,
+                  pattern: "*",
+                  action: options.allow ? "allow" : "ask",
+                })),
+            ),
     },
     model,
     session,
@@ -748,16 +752,10 @@ describe("SessionTools for a session with rules of its own, beside a company's r
             other: ["write", { filePath: path.join(instance.directory, "new.txt"), content: "New" }],
             saved: ["read", { filePath: saved }],
           })
-          expect({ action, ...refused }).toEqual({
+          expect([action, refused]).toEqual([
             action,
-            rm: true,
-            read: true,
-            write: true,
-            outside: true,
-            "rm -f": false,
-            other: false,
-            saved: false,
-          })
+            { rm: true, read: true, write: true, outside: true, "rm -f": false, other: false, saved: false },
+          ])
         }
       }),
     { ...options, git: true },
