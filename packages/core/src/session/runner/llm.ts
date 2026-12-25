@@ -8,6 +8,7 @@ import {
   Message,
   SystemPart,
   isContextOverflowFailure,
+  isThinkingMismatchFailure,
   type ProviderErrorEvent,
 } from "@vectordevai/llm"
 import { Cause, DateTime, Effect, FiberSet, Layer, Option, Semaphore, Stream } from "effect"
@@ -214,6 +215,8 @@ const layer = Layer.effect(
       | { readonly _tag: "ContinueAfterCompaction"; readonly step: number }
       // Overflow compaction completed; rebuild once through the path without overflow recovery.
       | { readonly _tag: "ContinueAfterOverflowCompaction"; readonly step: number }
+      // The provider refused the signed thoughts and they have left the history; send the step without them.
+      | { readonly _tag: "ContinueWithoutSignedThinking"; readonly step: number }
 
     class TurnTransitionError extends Error {
       constructor(readonly transition: TurnTransition) {
@@ -224,6 +227,38 @@ const layer = Layer.effect(
     const continueAfterCompaction = (step: number) => new TurnTransitionError({ _tag: "ContinueAfterCompaction", step })
     const continueAfterOverflowCompaction = (step: number) =>
       new TurnTransitionError({ _tag: "ContinueAfterOverflowCompaction", step })
+    const continueWithoutSignedThinking = (step: number) =>
+      new TurnTransitionError({ _tag: "ContinueWithoutSignedThinking", step })
+
+    // A thought Claude refused behind this history is refused in every later request too, so the signatures leave the
+    // stored history. All of them do: the refusal names only the first that does not fit, by a place counted in the
+    // provider's own way. Claude goes on without them, also between a tool call and its result. Says whether there was
+    // any, so a step is not sent again unchanged.
+    const dropSignedThinking = Effect.fn("SessionRunner.dropSignedThinking")(function* (
+      sessionID: SessionSchema.ID,
+      messages: readonly SessionMessage.Message[],
+    ) {
+      const signed = messages.flatMap((message) =>
+        message.type === "assistant"
+          ? message.content.flatMap((item) =>
+              item.type === "reasoning" && (item.providerMetadata?.anthropic ?? item.providerMetadata?.bedrock)
+                ? [{ assistantMessageID: message.id, item }]
+                : [],
+            )
+          : [],
+      )
+      for (const thought of signed)
+        yield* events.publish(SessionEvent.Reasoning.Ended, {
+          sessionID,
+          // The thought ended when it did; how long it took is shown from this.
+          timestamp: thought.item.time?.completed ?? (yield* DateTime.now),
+          assistantMessageID: thought.assistantMessageID,
+          reasoningID: thought.item.id,
+          text: thought.item.text,
+          providerMetadata: {},
+        })
+      return signed.length > 0
+    })
 
     const loadSystemContext = (agent: AgentV2.Selection) =>
       Effect.all([systemContext.load(), skillGuidance.load(agent), referenceGuidance.load()], {
@@ -373,14 +408,18 @@ const layer = Layer.effect(
       const withPublication = Semaphore.makeUnsafe(1).withPermit
       const publish = (event: LLMEvent, outputPaths: ReadonlyArray<string> = []) =>
         withPublication(publisher.publish(event, outputPaths))
-      let overflowFailure: ProviderErrorEvent | undefined
+      // A refusal that came before any output, held back until it is known whether the step can be repaired.
+      let refusal: ProviderErrorEvent | undefined
       const providerStream = llm.stream(SessionRunnerModel.sent(request)).pipe(
         Stream.runForEach((event) =>
           Effect.gen(function* () {
-            if (overflowFailure || publisher.hasProviderError()) return
+            if (refusal || publisher.hasProviderError()) return
             if (LLMEvent.is.providerError(event)) {
-              if (isContextOverflowFailure(event) && !publisher.hasAssistantStarted()) {
-                overflowFailure = event
+              if (
+                (isContextOverflowFailure(event) || isThinkingMismatchFailure(event)) &&
+                !publisher.hasAssistantStarted()
+              ) {
+                refusal = event
                 return
               }
             }
@@ -427,11 +466,17 @@ const layer = Layer.effect(
           if (
             recoverOverflow &&
             !publisher.hasAssistantStarted() &&
-            isContextOverflowFailure(overflowFailure ?? failure) &&
+            isContextOverflowFailure(refusal ?? failure) &&
             (yield* restore(recoverOverflow({ sessionID: session.id, entries, model, request })))
           )
             return yield* Effect.die(continueAfterOverflowCompaction(currentStep))
-          if (overflowFailure) yield* publish(overflowFailure)
+          if (
+            !publisher.hasAssistantStarted() &&
+            isThinkingMismatchFailure(refusal ?? failure) &&
+            (yield* dropSignedThinking(session.id, context))
+          )
+            return yield* Effect.die(continueWithoutSignedThinking(currentStep))
+          if (refusal) yield* publish(refusal)
           const llmFailure = failure instanceof LLMError ? failure : undefined
           if (llmFailure && !publisher.hasProviderError()) {
             yield* withPublication(publisher.failUnsettledTools("Provider did not return a tool result", true))
