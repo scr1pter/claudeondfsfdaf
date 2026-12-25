@@ -238,7 +238,7 @@ export const { use: useTabs, provider: TabsProvider } = createSimpleContext({
         const active = location.pathname === "/new-session" && location.query.draftId === draftID
         const next = { type: "session" as const, ...session }
         if (!active) promoted.set(draftID, next)
-        sentDrafts.add(draftID)
+        sentDrafts.set(draftID, session.sessionId)
         void startTransition(() => {
           setStore(
             produce((tabs) => {

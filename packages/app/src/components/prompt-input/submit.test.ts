@@ -4300,6 +4300,36 @@ describe("pasted text", () => {
     expect(pastedSpans("When I say ship it, I mean open a PR, wait for CI, then merge", [email])).toEqual([])
   })
 
+  test("a slash command of the new design goes out under an id this window knows, today's as before", async () => {
+    const { sentHere } = await import("./chip-state")
+    params = { id: "session-1" }
+    commands = [{ name: "review" }]
+    const send = async (signature: boolean) => {
+      promptValue = [{ type: "text", content: "/review src", start: 0, end: 11 }]
+      await createPromptSubmit({
+        prompt,
+        info: () => ({ id: "session-1" }),
+        imageAttachments: () => [],
+        commentCount: () => 0,
+        autoAccept: () => false,
+        mode: () => "normal",
+        working: () => false,
+        editor: () => undefined,
+        queueScroll: () => undefined,
+        promptLength: (value) => value.reduce((sum, part) => sum + ("content" in part ? part.content.length : 0), 0),
+        addToHistory: () => undefined,
+        resetHistoryNavigation: () => undefined,
+        setMode: () => undefined,
+        setPopover: () => undefined,
+        signature: () => signature,
+        onSubmit: () => undefined,
+      }).handleSubmit({ preventDefault: () => undefined } as unknown as Event)
+      return sentCommands.at(-1)!
+    }
+    expect(sentHere.has(String((await send(true)).messageID))).toBe(true)
+    expect(await send(false)).not.toHaveProperty("messageID")
+  })
+
   test("a slash command's pasted arguments are marked from where the arguments start", async () => {
     type SendInput = Parameters<typeof import("./submit").sendFollowupDraft>[0]
     const { sendFollowupDraft } = await import("./submit")
@@ -4796,6 +4826,48 @@ describe("computer mention send gate", () => {
       { title: "computer.mention.setupFirst", actions: [{ label: "computer.action.setUp" }] },
     ])
   })
+
+  for (const kind of ["prompt", "command", "shell"] as const)
+    test(`a queued ${kind} is known as this window's before it is echoed or asked for`, async () => {
+      const { sendFollowupDraft } = await import("./submit")
+      const { sentHere } = await import("./chip-state")
+      const id = `msg_own_${kind}`
+      const known: [string, boolean][] = []
+      const note = (name: string) => async () => void known.push([name, sentHere.has(id)])
+      await sendFollowupDraft({
+        scope: ServerScope.local,
+        client: {
+          session: { promptAsync: note("prompt"), command: note("command"), shell: note("shell") },
+        } as unknown as SendInput["client"],
+        serverSync: { session: { set: () => undefined } } as unknown as SendInput["serverSync"],
+        sync: {
+          data: { agent: [{ name: "build" }], command: [{ name: "review" }], message: {}, config: {} },
+          session: {
+            get: () => undefined,
+            optimistic: { add: () => void known.push(["echo", sentHere.has(id)]), remove: () => undefined },
+          },
+        } as unknown as SendInput["sync"],
+        computer: undefined,
+        messageID: id,
+        draft: {
+          sessionID: "session-own",
+          sessionDirectory: "/repo/main",
+          prompt: typed(kind === "command" ? "/review src" : "ls"),
+          context: [],
+          agent: "build",
+          model: { providerID: "p", modelID: "m" },
+          ...(kind === "shell" ? { shell: true as const } : {}),
+        },
+      })
+      expect(known).toEqual(
+        kind === "prompt"
+          ? [
+              ["echo", true],
+              [kind, true],
+            ]
+          : [[kind, true]],
+      )
+    })
 
   describe("queued dispatch", () => {
     let sendFollowupDraft: typeof import("./submit").sendFollowupDraft

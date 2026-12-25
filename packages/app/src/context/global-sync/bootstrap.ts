@@ -17,7 +17,12 @@ import { produce, reconcile, unwrap, type SetStoreFunction, type Store } from "s
 import type { FolderNeed, State, VcsCache } from "./types"
 import type { ServerSession } from "../server-session"
 import { cmp, directoryKey, normalizeAgentList, normalizeProviderList } from "./utils"
-import { formatServerError, isFolderGoneError } from "@/utils/server-errors"
+import {
+  formatServerError,
+  isFolderGoneError,
+  isLocalSessionNotFoundError,
+  isSessionNotFoundError,
+} from "@/utils/server-errors"
 import { CancelledError, QueryClient, queryOptions, type FetchQueryOptions, type QueryKey } from "@tanstack/solid-query"
 import { loadMcpQuery, loadMcpResourcesQuery } from "../server-sync"
 import { NormalizedProviderListResponse } from "@vectordevai/session-ui/context"
@@ -326,9 +331,18 @@ function folderReads(
         throw error
       },
     )
-  // With the sessions above it: the conversation that started a helper is asked by it too.
-  const resolveUp = (sessionID: string): Promise<unknown> =>
-    input.session!.resolve(sessionID).then((info) => info.parentID && resolveUp(info.parentID).catch(() => undefined))
+  /**
+   * Reads a session that asks, with those above it: the conversation that started a helper is asked by it too. Says
+   * whether they are all known. One that is not there any more asks nobody.
+   */
+  const lineage = (sessionID: string, signal?: AbortSignal): Promise<boolean> =>
+    input.session!.resolve(sessionID, { signal }).then(
+      (info) => !info.parentID || lineage(info.parentID, signal).catch(() => false),
+      (error: unknown) => {
+        if (isSessionNotFoundError(error, sessionID) || isLocalSessionNotFoundError(error, sessionID)) return true
+        throw error
+      },
+    )
 
   return {
     // A fetch, not ensureQueryData: a re-bootstrap follows an engine
@@ -408,8 +422,8 @@ function folderReads(
               (x.data ?? []).filter((perm): perm is PermissionRequest => !!perm?.id && !!perm.sessionID),
             )
             const warm = input.session
-              ? Promise.all(ids.map(resolveUp)).then(() => undefined)
-              : warmSessions({ ids, store: input.store, setStore: input.setStore, sdk: input.sdk })
+              ? Promise.all(ids.map((id) => lineage(id, options?.signal))).then((lines) => lines.every(Boolean))
+              : warmSessions({ ids, store: input.store, setStore: input.setStore, sdk: input.sdk }).then(() => true)
             // Before the sessions are read: a stalled read must not hide what waits for an answer.
             batch(() => {
               const current = input.session?.data.permission ?? input.store.permission
@@ -429,7 +443,7 @@ function folderReads(
             return warm
           }),
         ),
-      ).then(() => answered("permission")),
+      ).then((known) => known && answered("permission")),
     question: () =>
       retry(() =>
         ask("question")((options) =>
@@ -438,8 +452,8 @@ function folderReads(
             const ids = (x.data ?? []).map((question) => question?.sessionID).filter((id): id is string => !!id)
             const grouped = groupBySession((x.data ?? []).filter((q): q is QuestionRequest => !!q?.id && !!q.sessionID))
             const warm = input.session
-              ? Promise.all(ids.map(resolveUp)).then(() => undefined)
-              : warmSessions({ ids, store: input.store, setStore: input.setStore, sdk: input.sdk })
+              ? Promise.all(ids.map((id) => lineage(id, options?.signal))).then((lines) => lines.every(Boolean))
+              : warmSessions({ ids, store: input.store, setStore: input.setStore, sdk: input.sdk }).then(() => true)
             // Before the sessions are read: a stalled read must not hide what waits for an answer.
             batch(() => {
               const current = input.session?.data.question ?? input.store.question
@@ -459,7 +473,7 @@ function folderReads(
             return warm
           }),
         ),
-      ).then(() => answered("question")),
+      ).then((known) => known && answered("question")),
   }
 }
 
