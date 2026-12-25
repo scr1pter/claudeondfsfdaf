@@ -1,16 +1,12 @@
-import { expect, test } from "../utils/test"
+import { expect, test, type Page } from "../utils/test"
 import { signature } from "../utils/app"
 import { mockVectorServer } from "../utils/mock-server"
 
 const directory = "/home/dev/shop"
 const workspace = "/home/dev/.vector/worktree/shop/calm-river"
-const server = `http://127.0.0.1:${process.env.PLAYWRIGHT_SERVER_PORT ?? "4096"}`
-const draft = { type: "draft", draftID: "delete-reads", server, directory, worktree: workspace }
 
-// The engine loads a folder that is asked about. While it deletes one, that load fails, or makes the folder's state anew.
-test("a workspace that is being deleted is not read when the engine tells of its changes, only once it stays after all", async ({
-  page,
-}) => {
+/** Opens a new session as `draft` says. `tell` sends what the engine tells of a workspace's changes. */
+async function open(page: Page, draft: { directory: string; worktree?: string }) {
   const events: unknown[] = []
   await mockVectorServer(page, {
     directory,
@@ -21,6 +17,64 @@ test("a workspace that is being deleted is not read when the engine tells of its
     events: () => events.splice(0),
     eventRetry: 50,
   })
+  await page.addInitScript(
+    (input) => {
+      localStorage.setItem("settings.v3", JSON.stringify({ general: { newLayoutDesigns: true } }))
+      localStorage.setItem("vector.onboarding.v1", JSON.stringify({ tour: true, dismissed: true }))
+      localStorage.setItem(
+        "vector.global.dat:server",
+        JSON.stringify({
+          projects: { local: [{ worktree: input.directory, expanded: true }] },
+          lastProject: { local: input.directory },
+        }),
+      )
+      localStorage.setItem("vector.window.browser.dat:tabs", JSON.stringify([input.draft]))
+    },
+    {
+      directory,
+      draft: {
+        ...draft,
+        type: "draft",
+        draftID: "reads",
+        server: `http://127.0.0.1:${process.env.PLAYWRIGHT_SERVER_PORT ?? "4096"}`,
+      },
+    },
+  )
+  await page.goto("/new-session?draftId=reads")
+  await expect(page.locator('[data-component="prompt-input"]')).toBeVisible()
+
+  const reads: { path: string; of: string | null }[] = []
+  return {
+    reads,
+    /** Tells of the workspace's changes, then has the repository loaded again: that is answered last. */
+    async tell() {
+      page.on("request", (request) => {
+        const url = new URL(request.url())
+        if (["/api/reference", "/lsp", "/mcp", "/command", "/vcs"].includes(url.pathname))
+          reads.push({ path: url.pathname, of: url.searchParams.get("directory") })
+      })
+      events.push(
+        ...["lsp.updated", "mcp.tools.changed", "reference.updated"].map((type) => ({
+          directory: workspace,
+          payload: { type, properties: { server: "docs" } },
+        })),
+        { directory, payload: { type: "server.instance.disposed", properties: { directory } } },
+      )
+      await expect.poll(() => reads).toContainEqual({ path: "/vcs", of: directory })
+    },
+  }
+}
+
+// The engine loads a folder that is asked about, and tells of its references and language servers as it does.
+test("a workspace whose references and language servers nothing shows is not asked for them", async ({ page }) => {
+  const app = await open(page, { directory, worktree: workspace })
+  await app.tell()
+  expect(app.reads.filter((read) => read.of === workspace)).toEqual([])
+})
+
+// While the engine deletes a folder, its load fails, or makes the folder's state anew.
+test("a workspace that is being deleted is not read again, only once it stays after all", async ({ page }) => {
+  const app = await open(page, { directory: workspace })
   const deleting = Promise.withResolvers<void>()
   const deleted = Promise.withResolvers<void>()
   await page.route("**/experimental/worktree?**", async (route) => {
@@ -29,21 +83,6 @@ test("a workspace that is being deleted is not read when the engine tells of its
     await deleted.promise
     return route.fulfill({ status: 500, json: { message: "The folder is in use" } })
   })
-  await page.addInitScript((input) => {
-    localStorage.setItem("settings.v3", JSON.stringify({ general: { newLayoutDesigns: true } }))
-    localStorage.setItem("vector.onboarding.v1", JSON.stringify({ tour: true, dismissed: true }))
-    localStorage.setItem(
-      "vector.global.dat:server",
-      JSON.stringify({
-        projects: { local: [{ worktree: input.directory, expanded: true }] },
-        lastProject: { local: input.directory },
-      }),
-    )
-    localStorage.setItem("vector.window.browser.dat:tabs", JSON.stringify([input]))
-  }, draft)
-  await page.goto(`/new-session?draftId=${draft.draftID}`)
-
-  await expect(page.locator('[data-component="prompt-input"]')).toBeVisible()
   const design = await signature(page)
   if (design) await page.locator('[data-chip="branch"]').click()
   if (!design) {
@@ -61,24 +100,9 @@ test("a workspace that is being deleted is not read when the engine tells of its
     .click()
   await deleting.promise
 
-  const reads: { path: string; of: string | null }[] = []
-  page.on("request", (request) => {
-    const url = new URL(request.url())
-    if (["/api/reference", "/lsp", "/mcp", "/command", "/vcs"].includes(url.pathname))
-      reads.push({ path: url.pathname, of: url.searchParams.get("directory") })
-  })
-  // The repository's own events come last: once they are answered, the workspace's have been read too.
-  events.push(
-    ...[workspace, directory].flatMap((folder) =>
-      ["lsp.updated", "mcp.tools.changed", "reference.updated"].map((type) => ({
-        directory: folder,
-        payload: { type, properties: { server: "docs" } },
-      })),
-    ),
-  )
-  await expect.poll(() => reads).toContainEqual({ path: "/api/reference", of: directory })
-  expect(reads.filter((read) => read.of === workspace)).toEqual([])
+  await app.tell()
+  expect(app.reads.filter((read) => read.of === workspace)).toEqual([])
   // The deletion failed, so the folder is loaded again.
   deleted.resolve()
-  await expect.poll(() => reads).toContainEqual({ path: "/vcs", of: workspace })
+  await expect.poll(() => app.reads).toContainEqual({ path: "/api/reference", of: workspace })
 })
