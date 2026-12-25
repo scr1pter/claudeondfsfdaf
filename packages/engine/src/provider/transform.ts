@@ -220,9 +220,15 @@ export function bindsThoughts(model: { api: { id: string } }) {
 
 // OpenRouter keeps the signed thoughts of a step on its calls too.
 export function withoutThoughtDetails<T extends Record<string, unknown>>(metadata: T): T {
-  if (!isRecord(metadata.openrouter) || metadata.openrouter.reasoning_details === undefined) return metadata
-  const { reasoning_details: _, ...openrouter } = metadata.openrouter
-  return { ...metadata, openrouter }
+  const openrouter = without(metadata.openrouter, "reasoning_details")
+  const copilot = without(metadata.copilot, "reasoningOpaque")
+  if (openrouter === metadata.openrouter && copilot === metadata.copilot) return metadata
+  return { ...metadata, ...(openrouter ? { openrouter } : {}), ...(copilot ? { copilot } : {}) }
+}
+
+function without(value: unknown, key: string) {
+  if (!isRecord(value) || value[key] === undefined) return value
+  return Object.fromEntries(Object.entries(value).filter(([name]) => name !== key))
 }
 
 /**
@@ -232,6 +238,16 @@ export function withoutThoughtDetails<T extends Record<string, unknown>>(metadat
  */
 export function unsigned(msgs: ModelMessage[]): ModelMessage[] {
   return msgs.map((msg) => {
+    // Copilot reads a call's result with the call's own metadata on it.
+    if (msg.role === "tool")
+      return {
+        ...msg,
+        content: msg.content.map((part) =>
+          part.type === "tool-result" && part.providerOptions
+            ? { ...part, providerOptions: withoutThoughtDetails(part.providerOptions) }
+            : part,
+        ),
+      }
     if (msg.role !== "assistant" || typeof msg.content === "string") return msg
     const signed = msg.content.some((part) => part.type === "reasoning" && part.providerOptions?.anthropic?.signature)
     return {

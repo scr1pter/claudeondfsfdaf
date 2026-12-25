@@ -182,7 +182,7 @@ export function unsigned(part: Part): Part {
     const { metadata: _, ...rest } = part
     return rest
   }
-  if (part.type !== "tool" || !part.metadata) return part
+  if ((part.type !== "tool" && part.type !== "text") || !part.metadata) return part
   const metadata = ProviderTransform.withoutThoughtDetails(part.metadata)
   return metadata === part.metadata ? part : { ...part, metadata }
 }
@@ -1014,6 +1014,12 @@ export function fromError(
         },
         { cause: e },
       ).toObject()
+    // Vercel's AI Gateway wraps the answer it was refused with in an error of its own, which has the words.
+    case e instanceof Error &&
+      e.name.startsWith("Gateway") &&
+      e.name !== "GatewayAuthenticationError" &&
+      APICallError.isInstance(e.cause):
+      return fromError(new APICallError({ ...e.cause, message: e.message }), ctx)
     case e instanceof Error:
       return new NamedError.Unknown({ message: errorMessage(e) }, { cause: e }).toObject()
     default:

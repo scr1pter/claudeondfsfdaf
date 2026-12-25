@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test"
 import { BrainSchema } from "@vectordevai/core/brain/schema"
 import { SessionV1 } from "@vectordevai/core/v1/session"
-import { APICallError } from "ai"
+import { createGateway } from "@ai-sdk/gateway"
+import { APICallError, generateText } from "ai"
 import { Effect, Layer } from "effect"
 import { MessageV2 } from "../../src/session/message-v2"
 import { ProviderTransform } from "@/provider/transform"
@@ -1658,6 +1659,35 @@ describe("session.message-v2.fromError", () => {
     )
     expect(SessionV1.ContextOverflowError.isInstance(result)).toBe(false)
     expect(SessionV1.APIError.isInstance(result)).toBe(true)
+  })
+
+  test("reads an answer that Vercel's AI Gateway refused with as it reads any other", async () => {
+    const refused = async (status: number, type: string, message: string) => {
+      const gateway = createGateway({
+        apiKey: "test-key",
+        fetch: Object.assign(async () => Response.json({ error: { type, message } }, { status }), {
+          preconnect: fetch.preconnect,
+        }),
+      })
+      const error = await generateText({ model: gateway("acme/coder"), prompt: "hi", maxRetries: 0 }).catch((e) => e)
+      return MessageV2.fromError(error, { providerID })
+    }
+    expect(
+      await refused(400, "invalid_request_error", "prompt is too long: 213462 tokens > 200000 maximum"),
+    ).toMatchObject({ name: "ContextOverflowError" })
+    expect(await refused(429, "rate_limit_exceeded", "Too many requests")).toMatchObject({
+      name: "APIError",
+      data: { message: expect.stringContaining("Too many requests"), statusCode: 429, isRetryable: true },
+    })
+    expect(await refused(402, "insufficient_funds", "Add credits to go on")).toMatchObject({
+      name: "APIError",
+      data: { message: expect.stringContaining("Add credits to go on"), isRetryable: false },
+    })
+    // What the package says about a key is kept.
+    expect(await refused(401, "authentication_error", "Bad key")).toMatchObject({
+      name: "UnknownError",
+      data: { message: expect.stringContaining("AI Gateway") },
+    })
   })
 
   test("serializes unknown inputs", () => {
