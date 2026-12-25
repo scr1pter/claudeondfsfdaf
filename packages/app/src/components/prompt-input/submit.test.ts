@@ -42,6 +42,7 @@ const promoted: Array<{ directory: string; sessionID: string; model?: Choice }> 
 // Every model the composer was moved to.
 const chosen: Choice[] = []
 const sentShell: string[] = []
+const sessionUpdates: unknown[] = []
 const sentShellAgents: string[] = []
 const sentPrompts: Array<{
   directory: string
@@ -185,6 +186,7 @@ const clientFor = (directory: string) => {
           },
         }
       },
+      update: async (input: unknown) => void sessionUpdates.push(input),
       shell: async (input: { agent: string }) => {
         if (shellError) throw shellError
         sentShellAgents.push(input.agent)
@@ -3336,6 +3338,22 @@ describe("the first send of a draft", () => {
     await new Promise((resolve) => setTimeout(resolve, 0))
     expect(sentShell).toHaveLength(1)
     expect(box.text()).toBe("ls")
+  })
+
+  test("a command brings a session that was made for an agent's launch into the lists", async () => {
+    params = { id: "session-1" }
+    const metadata = { vector: { kind: "agent-launch" }, kept: true }
+    for (const [info, writes] of [
+      [{ id: "session-1", metadata }, [{ sessionID: "session-1", metadata: { kept: true } }]],
+      [{ id: "session-1", metadata: { kept: true } }, []],
+    ] as const) {
+      sentShell.length = 0
+      sessionUpdates.length = 0
+      await composer({ prompt: written("git status"), info: () => info, mode: () => "shell" }).handleSubmit(enter)
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      expect(sentShell).toHaveLength(1)
+      expect(sessionUpdates).toEqual([...writes])
+    }
   })
 
   describe("a picture that stands beside a terminal command", () => {

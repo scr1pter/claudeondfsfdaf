@@ -1,7 +1,7 @@
 // A session whose chat is slow to arrive (U53): a click always gets its page. The session shows itself after a moment,
 // with its title and its message box, and its messages come in when they arrive. No other page waits for them.
 // Run: bunx playwright test e2e/signature/slow-chat.spec.ts (CI only).
-import { expect, test, type Locator, type Page } from "@playwright/test"
+import { expect, test, type Locator, type Page, type Route } from "@playwright/test"
 import { base64Encode, checksum } from "@vectordevai/core/util/encode"
 import { installScenario, minutes, projects, WARN_ID, WARN_TITLE } from "../tools/signature-scenarios/base"
 import { planMessages } from "../tools/signature-scenarios/plan"
@@ -227,19 +227,15 @@ for (const target of TARGETS)
     })
   })
 
-test("a session the app's list does not have says that it loads until its server answers", async ({ page }) => {
+/** Answers for a session that is not in the app's list, and opens it as a link does. `answer` gives what the engine says. */
+async function openElsewhere(page: Page, answer: (route: Route, session: object) => Promise<void>) {
   const id = "ses_elsewhere"
   const { setup, read } = await open(page, id)
   read.answer.resolve()
-  const answer = Promise.withResolvers<void>()
-  await page.route(new RegExp(`/session/${id}(?:\\?|$)`), async (route) => {
-    await answer.promise
-    const known = setup.mock.sessions.find((item) => item.id === READY.id)
-    await route.fulfill({
-      headers: { "access-control-allow-origin": "*" },
-      json: { ...known, id, title: "Made on another computer" },
-    })
-  })
+  const known = setup.mock.sessions.find((item) => item.id === READY.id)
+  await page.route(new RegExp(`/session/${id}(?:\\?|$)`), (route) =>
+    answer(route, { ...known, id, title: "Made on another computer" }),
+  )
   await page.evaluate(
     (to) => {
       history.pushState({}, "", to)
@@ -247,6 +243,14 @@ test("a session the app's list does not have says that it loads until its server
     },
     setup.paths.session.replace(WARN_ID, id),
   )
+}
+
+test("a session the app's list does not have says that it loads until its server answers", async ({ page }) => {
+  const answer = Promise.withResolvers<void>()
+  await openElsewhere(page, async (route, json) => {
+    await answer.promise
+    await route.fulfill({ headers: { "access-control-allow-origin": "*" }, json })
+  })
   await expect(loading(page)).toBeVisible()
   await expect(title(page)).toBeVisible()
   await expect(title(page)).not.toContainText(WARN_TITLE)
@@ -254,6 +258,26 @@ test("a session the app's list does not have says that it loads until its server
   await expect(title(page)).toContainText("Made on another computer")
   await expect(question(page, LAST)).toBeVisible()
   await expect(loading(page)).toHaveCount(0)
+})
+
+test("a session the app's list does not have comes by itself once its server is back", async ({ page }) => {
+  const engine = { away: true, refused: 0 }
+  await openElsewhere(page, (route, json) =>
+    engine.away
+      ? route.abort("connectionrefused")
+      : route.fulfill({ headers: { "access-control-allow-origin": "*" }, json }),
+  )
+  await page.route(/\/global\/health(?:\?|$)/, (route) => {
+    if (!engine.away) return route.fallback()
+    engine.refused++
+    return route.abort("connectionrefused")
+  })
+  await expect(page.getByRole("textbox", { name: "Error Details" })).toBeVisible()
+  await expect.poll(() => engine.refused, { timeout: 25_000 }).toBeGreaterThan(2)
+  await page.waitForTimeout(300)
+  engine.away = false
+  await expect(title(page)).toContainText("Made on another computer", { timeout: 20_000 })
+  await expect(question(page, LAST)).toBeVisible()
 })
 
 test("a read that is refused at once is said too, coming from a session that still loads", async ({ page }) => {
@@ -365,6 +389,112 @@ for (const [what, status, json, words] of [
     await expect(question(page, LAST)).toBeVisible()
     await expect(wrong).toHaveCount(0)
   })
+
+test("a chat whose folder is not there says so when the app starts on it, comes once it is back, and closes", async ({
+  page,
+}) => {
+  const target = TARGETS[0]!
+  // As the engine answers for the chat of an agent that was merged: it reads a chat in its folder.
+  const gone = { name: "DirectoryUnavailableError", data: { message: "The requested directory is unavailable." } }
+  const { read } = await open(page, target.id)
+  read.answer.resolve()
+  const folder = { away: true }
+  await page.route(new RegExp(`/session/${target.id}(?:/message)?(?:\\?|$)`), (route) =>
+    folder.away && route.request().resourceType() !== "document"
+      ? route.fulfill({ status: 500, headers: { "access-control-allow-origin": "*" }, json: gone })
+      : route.fallback(),
+  )
+  const address = `/server/${base64Encode("http://127.0.0.1:4096")}/session/${target.id}`
+  await page.goto(address)
+  const missing = page.locator("[data-vxs-session-missing]")
+  await expect(missing.getByRole("heading")).toHaveText("This chat’s folder can’t be found")
+  await expect(page.getByRole("textbox", { name: "Error Details" })).toHaveCount(0)
+  // Still away, and then back.
+  await missing.getByRole("button", { name: "Try again" }).click()
+  await expect(missing.getByRole("heading")).toBeFocused()
+  folder.away = false
+  await missing.getByRole("button", { name: "Try again" }).click()
+  await expect(question(page, LAST)).toBeVisible()
+  await expect(missing).toHaveCount(0)
+
+  folder.away = true
+  await page.goto(address)
+  await missing.getByRole("button", { name: "Close tab" }).click()
+  await expect(missing).toHaveCount(0)
+})
+
+test("a chat opened from the list while its folder is not there comes with another try", async ({ page }) => {
+  const target = TARGETS[0]!
+  const { read } = await open(page, target.id)
+  read.answer.resolve()
+  const folder = { away: true }
+  await page.route(new RegExp(`/session/${target.id}/message(?:\\?|$)`), (route) =>
+    folder.away
+      ? route.fulfill({
+          status: 500,
+          headers: { "access-control-allow-origin": "*" },
+          json: { name: "DirectoryUnavailableError", data: { message: "The requested directory is unavailable." } },
+        })
+      : route.fallback(),
+  )
+  await row(page, target.id).click()
+  const missing = page.locator("[data-vxs-session-missing]")
+  await expect(missing.getByRole("heading")).toHaveText("This chat’s folder can’t be found")
+  await missing.getByRole("button", { name: "Try again" }).click()
+  await expect(missing.getByRole("heading")).toBeVisible()
+  folder.away = false
+  await missing.getByRole("button", { name: "Try again" }).click()
+  await expect(question(page, LAST)).toBeVisible()
+  await expect(missing).toHaveCount(0)
+})
+
+test("a repository whose drive comes back takes messages again after another try", async ({ page }) => {
+  const target = TARGETS[1]!
+  const { read, sent, setup } = await open(page, target.id)
+  read.answer.resolve()
+  const root = setup.mock.sessions.find((item) => item.id === target.id)!.directory
+  const folder = { away: true }
+  await page.route("**/*", (route) => {
+    const request = route.request()
+    const asked =
+      new URL(request.url()).searchParams.get("directory") ??
+      decodeURIComponent(request.headers()["x-vector-directory"] ?? "")
+    if (!folder.away || asked !== root) return route.fallback()
+    return route.fulfill({
+      status: 500,
+      headers: { "access-control-allow-origin": "*" },
+      json: { name: "DirectoryUnavailableError", data: { message: "The requested directory is unavailable." } },
+    })
+  })
+  await row(page, target.id).click()
+  const missing = page.locator("[data-vxs-session-missing]")
+  await expect(missing.getByRole("heading")).toHaveText("This chat’s folder can’t be found")
+  folder.away = false
+  await missing.getByRole("button", { name: "Try again" }).click()
+  await expect(question(page, LAST)).toBeVisible()
+  await box(page).click()
+  await page.keyboard.type("Go on with the release")
+  await page.keyboard.press("Enter")
+  await expect.poll(() => sent.map((item) => item.parts[0]?.text)).toEqual(["Go on with the release"])
+})
+
+test("a chat whose server does not answer for a moment comes with another try", async ({ page }) => {
+  const target = TARGETS[0]!
+  const { read } = await open(page, target.id)
+  read.answer.resolve()
+  const server = { away: true }
+  await page.route(new RegExp(`/session/${target.id}(?:\\?|$)`), (route) =>
+    server.away && route.request().resourceType() !== "document"
+      ? route.fulfill({ status: 502, headers: { "access-control-allow-origin": "*" }, json: {} })
+      : route.fallback(),
+  )
+  await page.goto(`/server/${base64Encode("http://127.0.0.1:4096")}/session/${target.id}`)
+  await expect(page.getByRole("heading", { name: "Something went wrong" })).toBeVisible()
+  await expect(page.getByRole("button", { name: "Restart" })).toBeVisible()
+  server.away = false
+  await page.getByRole("button", { name: "Try again" }).click()
+  await expect(question(page, LAST)).toBeVisible()
+})
 
 test("one message that comes by itself is not taken for the conversation", async ({ page }) => {
   const target = TARGETS[0]!

@@ -29,6 +29,8 @@ import { SessionAdmission } from "./admission"
 import { SessionStatus } from "./status"
 import { SessionSummary } from "./summary"
 import { Provider } from "@/provider/provider"
+import { ProviderError } from "@/provider/error"
+import { ProviderTransform } from "@/provider/transform"
 import { Question } from "@/question"
 import { errorMessage } from "@/util/error"
 import { NamedError } from "@vectordevai/core/util/error"
@@ -1299,6 +1301,27 @@ const layer = Layer.effect(
               Queue.offerUnsafe(turns, waits),
             )
           : streamInput.model
+        let messages = streamInput.messages
+        let unsigned = false
+        // The model refused thoughts it signed behind another history. All of them go, from this request and from what is
+        // stored, so that the next step is not refused again.
+        const unsign = Effect.gen(function* () {
+          unsigned = true
+          messages = ProviderTransform.unsigned(messages)
+          const stored = yield* session.messages({ sessionID: ctx.sessionID }).pipe(Effect.orElseSucceed(() => []))
+          const parts = stored.flatMap((message) =>
+            message.info.role === "assistant" &&
+            message.info.providerID === input.model.providerID &&
+            message.info.modelID === input.model.id
+              ? message.parts
+              : [],
+          )
+          for (const part of parts) {
+            const bare = MessageV2.unsigned(part)
+            if (bare !== part) yield* session.updatePart(bare)
+          }
+          yield* Effect.logInfo("signed thoughts refused, sent again without them", { "session.id": ctx.sessionID })
+        }).pipe(Effect.uninterruptible)
         // Says that the turn waits for the model server, once it has waited a moment, and that it no longer does.
         const tellWaits = Effect.gen(function* () {
           if (!(yield* Queue.take(turns))) return
@@ -1356,6 +1379,7 @@ const layer = Layer.effect(
                   llm
                     .stream({
                       ...streamInput,
+                      messages,
                       model,
                       // Hidden SDK retries would bypass the per-attempt admission boundary.
                       ...(admission ? { retries: 0 } : {}),
@@ -1424,6 +1448,14 @@ const layer = Layer.effect(
               (cause) => !Cause.hasInterruptsOnly(cause),
               (cause) => Effect.fail(Cause.squash(cause)),
             ),
+            Effect.retry({
+              while: (e) => {
+                const error = parse(e).data
+                if (unsigned || !("message" in error) || !ProviderError.refusesThoughts(error))
+                  return Effect.succeed(false)
+                return unsign.pipe(Effect.as(true))
+              },
+            }),
             Effect.retry(
               SessionRetry.policy({
                 provider: input.model.providerID,

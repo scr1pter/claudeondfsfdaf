@@ -777,6 +777,21 @@ test("the first look at a repository is previewed, and only Send asks the model"
   expect(sent).toHaveLength(1)
 })
 
+test("documents: Escape in the preview's model menu closes the menu, not the preview", async ({ page }) => {
+  await open(page, { tab: "Documents", provider: { all: [FREE], connected: [FREE.id], default: {} } })
+  const helper = brain(page).locator('[data-helper="bootstrap"]')
+  await helper.getByRole("button", { name: "Prepare preview" }).click()
+  const model = helper.getByRole("button", { name: /^Model, / })
+  await model.click()
+  await expect(page.getByRole("menuitemradio", { name: "Free model 1" })).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(page.getByRole("menu")).toHaveCount(0)
+  await expect(model).toBeFocused()
+  // The next one is the preview's own.
+  await page.keyboard.press("Escape")
+  await expect(model).toHaveCount(0)
+})
+
 test("documents: a free model that may train on prompts says so where a model is chosen", async ({ page }) => {
   await open(page, { tab: "Documents", provider: { all: [FREE], connected: [FREE.id], default: {} } })
   const helper = brain(page).locator('[data-helper="bootstrap"]')
