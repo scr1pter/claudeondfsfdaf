@@ -2283,6 +2283,40 @@ test("hold - a company's list of sites grows with its sites, not with their squa
   ).toEqual(["allow", "ask", "allow", "deny"])
 })
 
+test("hold - a company's list of a thousand sites is there without a wait", () => {
+  const company = Permission.fromConfig({
+    browser_external: {
+      "*": "deny",
+      ...Object.fromEntries(
+        Array.from({ length: 1000 }, (_, at) => `site${at}.example`).flatMap((host) =>
+          ["", "*."].flatMap((sub) => ["", ":*", "/*"].map((end) => [`https://${sub}${host}${end}`, "allow"] as const)),
+        ),
+      ),
+    },
+  })
+  const own = Permission.fromConfig({ browser_external: { "https://site7.example/private*": "deny" } })
+  const rules = Permission.hold(Permission.merge(Permission.fromConfig({ "*": "allow" }), company, own), company)
+  expect(
+    ["https://site999.example/a", "https://site7.example/private", "https://other.example"].map(
+      (url) => Permission.evaluate("browser_external", url, rules).action,
+    ),
+  ).toEqual(["allow", "deny", "deny"])
+})
+
+test("hold - an agent's rules for a folder with capitals stay where a company asks for it in small letters", () => {
+  const company = Permission.fromConfig({ read: { "*.key": "deny", "notes/*": "ask" } })
+  const own = { "Notes/Private/*": "deny", "Notes/Public/*": "allow", "Notes/Public/*.txt": "deny" } as const
+  const rules = Permission.hold(
+    Permission.merge(Permission.fromConfig({ "*": "allow" }), company, Permission.fromConfig({ read: own })),
+    company,
+  )
+  expect(
+    ["Notes/Private/a", "Notes/Public/a", "Notes/Public/a.txt", "Notes/a", "README.md", "notes/a.key"].map(
+      (file) => Permission.evaluate("read", file, rules).action,
+    ),
+  ).toEqual(["deny", "allow", "deny", "ask", "allow", "ask"])
+})
+
 test("disabled - a tool every call of which is denied is left out, also where a company denies some of them", () => {
   const tools = ["bash", "edit", "write", "task", "read"]
   const own = Permission.fromConfig({ "*": "deny", read: "allow" })

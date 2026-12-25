@@ -803,6 +803,15 @@ describe("the settings both engines answer from", () => {
         ["mcp_github_list", "a.internal", "ask"],
       ],
     },
+    {
+      name: "a folder the person refuses to read, with capitals, beside a company's question in small letters",
+      own: { permission: { read: { "Notes/Private/*": "deny", "Notes/Public/*": "allow" } } },
+      company: { permission: { read: { "notes/*": "ask" } } },
+      asked: [
+        ["read", "Notes/Private/a", "deny"],
+        ["read", "Notes/Public/a", "ask"],
+      ],
+    },
   ] satisfies {
     name: string
     own: Settings
