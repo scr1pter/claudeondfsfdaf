@@ -259,6 +259,7 @@ function Group(props: { tree: Tree; group: TreeGroup; drag: ProjectDrag }) {
   const rest = () => {
     const some = list().rows.length + list().live.length > 0
     if (list().uncounted) return ctx.t(some ? "vxs.tree.fold.rest" : "vxs.tree.fold.restSessions")
+    if (!some && list().more === 1) return ctx.t("vxs.tree.fold.session")
     return ctx.t(some ? "vxs.tree.fold.more" : "vxs.tree.fold.sessions", { count: list().more })
   }
   const tip = () =>

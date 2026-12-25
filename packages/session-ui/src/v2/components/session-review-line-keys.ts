@@ -93,8 +93,13 @@ export function createReviewLineKeys(props: {
           if (cell) setStop(cell)
         })
         next.addEventListener("focusout", (event) => {
-          // A row that is being drawn anew takes the focus with it; one that was left does not.
-          if (event.target instanceof HTMLElement && event.target.isConnected) held = false
+          // A row that is being drawn anew takes the focus with it; one that was left does not. The browser tells of
+          // both while the row still stands, so which it was shows only once the drawing is over.
+          const row = event.target
+          queueMicrotask(() => {
+            if (row instanceof HTMLElement && row.isConnected)
+              held = !!next.activeElement?.closest("[data-column-number]")
+          })
         })
       }
       const list = cells()

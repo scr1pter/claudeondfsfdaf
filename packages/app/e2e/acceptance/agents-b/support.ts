@@ -162,6 +162,8 @@ export async function startDesktop(state: string) {
         GIT_CONFIG_NOSYSTEM: "1",
         GIT_CEILING_DIRECTORIES: root,
         AGENTS_B_DESKTOP_STATE: state,
+        // The published app: a dev build and Vector Beta say their own names in the tray.
+        VECTOR_CHANNEL: "prod",
         // The scheduler reads wall-clock times in the same zone as the spec that computes them.
         ...(process.env.TZ ? { TZ: process.env.TZ } : {}),
       },

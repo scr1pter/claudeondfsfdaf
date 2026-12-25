@@ -367,7 +367,7 @@ export default defineSettingsPage({
   get search(): SettingsSearchEntry[] {
     return [
       { section: "vxs.settings.providers.connected", keywords: ["api", "key", "disconnect"] },
-      { section: "vxs.settings.providers.popular", keywords: ["connect", "api", "key"] },
+      { section: "vxs.settings.providers.popular", keywords: ["connect", "api", "key", ...popularProviders] },
       { section: "vxs.settings.providers.custom", keywords: ["base", "url", "openai", "compatible", "gateway"] },
       // Stands here only where there is no Account page.
       ...(settingsShown("account")

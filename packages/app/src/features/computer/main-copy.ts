@@ -36,8 +36,9 @@ export function bannerEnd(input: { reason: "done" | "stopped"; problem?: Compute
   return `${input.reason === "done" ? "Done" : "Stopped"} — your computer is yours again`
 }
 
-export function trayTooltip() {
-  return `Vector — ${Hands.BANNER}`
+/** `name` is what this build calls itself: Vector Beta stands beside the published app. */
+export function trayTooltip(name = "Vector") {
+  return `${name} — ${Hands.BANNER}`
 }
 
 export function trayStop() {

@@ -22,16 +22,30 @@ export namespace Identifier {
   }
 
   /**
-   * The ID of a message that goes out after `messages`, the conversation's in their order. The clock's own would sort
-   * before the last of them on a device that is behind, and in every conversation from before 2026-08-14, when the time
-   * in an ID started over: the engine would take the message for one that is answered already.
+   * The ID of a message that goes out after `messages`, those of its conversation. The clock's own would sort before the
+   * last of them on a device that is behind, and in every conversation from before 2026-08-14, when the time in an ID
+   * started over: the engine would take the message for one that is answered already.
    */
   export function next(messages: readonly { id: string }[] | undefined) {
     const id = create("message", false)
-    const newest = /^msg_([0-9a-f]{12})/.exec(messages?.at(-1)?.id ?? "")?.[1]
+    const newest = last(messages)?.slice(4, 16)
     if (!newest || newest < id.slice(4, 16)) return id
-    return `msg_${(BigInt(`0x${newest}`) + 1n).toString(16).padStart(12, "0")}${id.slice(16)}`
+    const field = BigInt(`0x${newest}`) + 1n
+    // Nothing comes after the last of all, so its other half has to sort after most.
+    if (field > 0xffffffffffffn) return `msg_ffffffffffffz${id.slice(17)}`
+    return `msg_${field.toString(16).padStart(12, "0")}${id.slice(16)}`
   }
+
+  /** The message ID that sorts last. It need not be the newest one's: messages from after that day can sort first. */
+  export function last(messages: readonly { id: string }[] | undefined) {
+    return messages?.reduce<string | undefined>(
+      (last, message) => (/^msg_[0-9a-f]{12}/.test(message.id) && (!last || message.id > last) ? message.id : last),
+      undefined,
+    )
+  }
+
+  /** When the time in an ID last started over: it keeps 36 bits of the milliseconds. */
+  export const startedOver = () => Math.floor(Date.now() / 2 ** 36) * 2 ** 36
 }
 
 function generateID(prefix: Prefix, descending: boolean, given?: string): string {
