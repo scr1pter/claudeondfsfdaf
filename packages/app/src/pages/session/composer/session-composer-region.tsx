@@ -43,6 +43,7 @@ import {
   SignatureTodoDock,
   SignatureToolAsk,
 } from "@/signature/composer/docks-session"
+import { SignatureAgentNotice, useChatAgent } from "@/signature/composer/agent-notice"
 import { askedSite } from "@/signature/composer/asked-site"
 import { useSignature } from "@/signature/flag"
 import { SignaturePromptSourceAsk } from "@/signature/screens/brain/in-session"
@@ -65,6 +66,7 @@ export function SessionComposerRegion(props: {
   const signature = useSignature()
   const session = useSessionKey()
   const controller = props.controller
+  const agent = useChatAgent(controller.sessionID)
   // A research_plan question is the plan card: the plan as Vector would run it is on its running part.
   const plan = (request: QuestionRequest) => {
     const part = planPart(sync().data.part?.[request.tool?.messageID ?? ""], request.tool)
@@ -492,7 +494,14 @@ export function SessionComposerRegion(props: {
               </Show>
               <Show
                 when={controller.child()}
-                fallback={<Show when={controller.state.promptAllowed() || boxed()}>{props.promptInput}</Show>}
+                fallback={
+                  <Show
+                    when={signature() && agent()}
+                    fallback={<Show when={controller.state.promptAllowed() || boxed()}>{props.promptInput}</Show>}
+                  >
+                    {(agent) => <SignatureAgentNotice ref={controller.setPromptRef} agent={agent()} />}
+                  </Show>
+                }
               >
                 <Show
                   when={!signature()}

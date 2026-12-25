@@ -32,12 +32,18 @@ export const readDefaults: Permission.Ruleset = [
   ...ASKED_FILES.filter((asked) => asked.reason !== "env-file").flatMap((asked) => asked.patterns.map(askToRead)),
 ]
 
+/** Where long tool output is saved for the agent to read back. */
+export const savedOutput: Permission.Rule = {
+  action: "external_directory",
+  resource: path.join(Global.Path.data, "tool-output", "*"),
+  effect: "allow",
+}
+
 /** Reads outside the location ask, except Vector's own saved tool output and its temporary folder. */
 export const externalReads: Permission.Ruleset = [
   { action: "external_directory", resource: "*", effect: "ask" },
-  ...[path.join(Global.Path.data, "tool-output", "*"), path.join(Global.Path.tmp, "*")].map(
-    (resource): Permission.Rule => ({ action: "external_directory", resource, effect: "allow" }),
-  ),
+  savedOutput,
+  { action: "external_directory", resource: path.join(Global.Path.tmp, "*"), effect: "allow" },
 ]
 
 // Deep research's lead (section 5.3) on this runner: it plans, searches, reads, saves notes and writes the report,

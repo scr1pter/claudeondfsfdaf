@@ -58,14 +58,17 @@ export function SignatureModelPicker(props: ComponentProps<typeof ModelSelectorP
   const open = () => props.open ?? own()
   const layer = createMemo(() => (open() ? layerOf(trigger()) : 0))
   // What to do once the popover has gone from the page: a dialog opened earlier would lose the focus to its closing.
-  // `returning` is the frame in which the message box takes the focus after that.
-  const after: { run?: () => void; returning?: boolean } = {}
+  // `returning` is the frame in which the message box takes the focus after that, `chosen` that a row or a button of the
+  // picker was pressed and is not done yet.
+  const after: { run?: () => void; returning?: boolean; chosen?: boolean } = {}
   const toSearch = () => {
     const search = surface()?.querySelector("input")
     search?.focus({ preventScroll: true })
     return !!search && document.activeElement === search
   }
   const change = (value: boolean) => {
+    // The trigger has the focus again while the picker fades out: a second Enter must not take back what was chosen.
+    if (value && after.chosen) return
     if (value) after.run = undefined
     setOwn(value)
     props.onOpenChange?.(value)
@@ -75,6 +78,10 @@ export function SignatureModelPicker(props: ComponentProps<typeof ModelSelectorP
   const leave = (run: () => void) => {
     after.run = run
     change(false)
+  }
+  const choose = (run: () => void) => {
+    after.chosen = true
+    leave(run)
   }
   // The composer's chip is the one that "Choose model" opens: its host holds the open state.
   const chip = () => props.open !== undefined && !!trigger()?.closest(ROW)
@@ -115,12 +122,7 @@ export function SignatureModelPicker(props: ComponentProps<typeof ModelSelectorP
         {...props.triggerProps}
         ref={setTrigger}
         onKeyDown={(event: KeyboardEvent) => {
-          const arrow = event.key === "ArrowDown" || event.key === "ArrowUp"
-          if (!arrow && event.key !== "Enter" && event.key !== " ") return
-          // The trigger has the focus as soon as the list closes, and a pick is told once the list has gone. A second
-          // Enter before that would open the list again and lose the pick.
-          if (after.run && surface()?.isConnected) return event.preventDefault()
-          if (!arrow) return
+          if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return
           event.preventDefault()
           change(true)
         }}
@@ -150,6 +152,7 @@ export function SignatureModelPicker(props: ComponentProps<typeof ModelSelectorP
             after.run = undefined
             if (!run) return
             requestAnimationFrame(() => {
+              after.chosen = false
               if (open()) return
               run()
               after.returning = true
@@ -172,7 +175,7 @@ export function SignatureModelPicker(props: ComponentProps<typeof ModelSelectorP
             zdr={zdr}
             // Over a dialog that is open (Settings), so closing the new one comes back to it.
             show={(element) => (dialog.active ? dialog.push(element) : dialog.show(element))}
-            leave={leave}
+            leave={choose}
             onEscape={() => (props.onClose ? leave(props.onClose) : change(false))}
             onPicked={() => props.onClose?.()}
           />

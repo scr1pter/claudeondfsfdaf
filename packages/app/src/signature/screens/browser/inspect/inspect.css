@@ -1071,24 +1071,22 @@ html[data-shell="signature"]
 }
 
 /* A lone chip keeps its place in the line when files are added: those alone stand over the message. */
-html[data-shell="signature"]
-  [data-vxs-composer="box"][data-layout="inline"]
-  > [data-slot="above"]:has(> [data-slot="picks"]:not(:only-child) > :only-child) {
+html[data-shell="signature"] [data-vxs-composer="box"][data-layout="inline"][data-chip="lone"] > [data-slot="above"] {
   display: contents;
 }
 
 html[data-shell="signature"]
-  [data-vxs-composer="box"][data-layout="inline"]
-  > [data-slot="above"]:has(> [data-slot="picks"]:not(:only-child) > :only-child)
-  > :is([data-slot="context"], [data-slot="attachments"]) {
+  [data-vxs-composer="box"][data-layout="inline"][data-chip="lone"]
+  > [data-slot="above"]
+  > * {
   order: 0;
   flex: 0 0 100%;
   margin-bottom: 8px;
 }
 
 html[data-shell="signature"]
-  [data-vxs-composer="box"][data-layout="inline"]
-  > [data-slot="above"]:has(> [data-slot="picks"]:not(:only-child) > :only-child)
+  [data-vxs-composer="box"][data-layout="inline"][data-chip="lone"]
+  > [data-slot="above"]
   > [data-slot="picks"] {
   order: 2;
   flex: 0 1 auto;
@@ -1098,19 +1096,11 @@ html[data-shell="signature"]
   padding: 3px 0 3px 4px;
 }
 
-html[data-shell="signature"]
-  [data-vxs-composer="box"][data-layout="inline"]:has(
-    > [data-slot="above"] > [data-slot="picks"]:not(:only-child) > :only-child
-  )
-  > [data-slot="editor"] {
+html[data-shell="signature"] [data-vxs-composer="box"][data-layout="inline"][data-chip="lone"] > [data-slot="editor"] {
   flex-basis: 80px;
 }
 
-html[data-shell="signature"]
-  [data-vxs-composer="box"][data-layout="inline"]:has(
-    > [data-slot="above"] > [data-slot="picks"]:not(:only-child) > :only-child
-  )
-  > [data-slot="end"] {
+html[data-shell="signature"] [data-vxs-composer="box"][data-layout="inline"][data-chip="lone"] > [data-slot="end"] {
   margin-left: auto;
 }
 
