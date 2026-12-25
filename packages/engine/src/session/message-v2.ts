@@ -40,6 +40,7 @@ import { Identifier } from "@vectordevai/core/id/id"
 import { MemoryWords } from "@vectordevai/core/session/memory-words"
 import { MessageTable, PartTable, SessionTable } from "@vectordevai/core/session/sql"
 import { ProviderError } from "@/provider/error"
+import { ProviderTransform } from "@/provider/transform"
 import { iife } from "@/util/iife"
 import { errorMessage } from "@/util/error"
 import { isMedia } from "@/util/media"
@@ -175,6 +176,17 @@ function providerOwned(metadata: Record<string, unknown> | undefined) {
   return owned.length > 0 ? Object.fromEntries(owned) : undefined
 }
 
+/** The part with no signed thought in it, or the same part when it has none. */
+export function unsigned(part: Part): Part {
+  if (part.type === "reasoning" && part.metadata) {
+    const { metadata: _, ...rest } = part
+    return rest
+  }
+  if (part.type !== "tool" || !part.metadata) return part
+  const metadata = ProviderTransform.withoutThoughtDetails(part.metadata)
+  return metadata === part.metadata ? part : { ...part, metadata }
+}
+
 // Whether a failed turn is left out of the history. An aborted or budget-stopped turn stays in it: its tool calls
 // already ran, and a model that never sees them repeats them, re-spending what tripped the cap. One that was stopped
 // while it thought said nothing yet, whatever marks its steps left.
@@ -190,7 +202,8 @@ export function withheld(info: Assistant, parts: readonly Part[]) {
  * The messages in the order the model read them. A reply names the latest message its step has read, so one that was
  * stored while the reply was being prepared or written stands behind it, and its own reply follows. By ID it would stand
  * before it: a request to answer it would end with a reply, which current models refuse, and would change what stood
- * before the thinking of that reply, which they check.
+ * before the thinking of that reply, which they check. Whoever sends a conversation orders it so before a plugin's hook
+ * may change it; toModelMessages takes the messages as they come.
  */
 export function asRead(messages: WithParts[]) {
   const positions = new Map(messages.map((message, index) => [message.info.id, index]))
@@ -210,11 +223,48 @@ export function asRead(messages: WithParts[]) {
   ]
 }
 
+// The messages with no signature on a thought that stands behind something else than when it was written: behind a
+// summary in place of what was there, or behind an output that was cleared since. A summary, and a reply of another
+// agent, was itself written under other instructions and tools; an agent's own thoughts stay valid beside those, since
+// it never got them back. Read from the messages at each sending, so an undo past a change brings them back.
+function withoutMovedThoughts(messages: WithParts[], agent?: string) {
+  let changed = 0
+  return messages.map((message) => {
+    const info = message.info
+    if (info.role !== "assistant") return message
+    const moved =
+      info.summary === true ||
+      info.time.created < changed ||
+      (agent !== undefined && (info.agent ?? info.mode) !== agent)
+    changed = Math.max(
+      changed,
+      info.summary === true ? info.time.created : 0,
+      ...message.parts.map((part) =>
+        part.type === "tool" && part.state.status === "completed" ? (part.state.time.compacted ?? 0) : 0,
+      ),
+    )
+    return moved ? { ...message, parts: message.parts.map(unsigned) } : message
+  })
+}
+
 export const toModelMessagesEffect = Effect.fnUntraced(function* (
-  input: WithParts[],
+  history: WithParts[],
   model: Provider.Model,
-  options?: { stripMedia?: boolean; toolOutputMaxChars?: number; dropMedia?: ReadonlySet<string> },
+  options?: {
+    stripMedia?: boolean
+    toolOutputMaxChars?: number
+    dropMedia?: ReadonlySet<string>
+    /** The request has other instructions or tools than the ones these messages were written under. */
+    foreign?: boolean
+    /** The agent the request is for. */
+    agent?: string
+  },
 ) {
+  const input = !ProviderTransform.bindsThoughts(model)
+    ? history
+    : options?.foreign
+      ? history.map((message) => ({ ...message, parts: message.parts.map(unsigned) }))
+      : withoutMovedThoughts(history, options?.agent)
   const result: UIMessage[] = []
   const toolNames = new Set<string>()
   const nativeResults = new Map<string, Record<string, Record<string, unknown>>>()
@@ -277,7 +327,7 @@ export const toModelMessagesEffect = Effect.fnUntraced(function* (
 
   // Re-evaluate on every conversion: a later model choice cannot replay consented screenshots to a training endpoint.
   // Compaction and other text-only helpers opt out of media independently of the session's selected model.
-  for (const msg of ComputerScreens.replay(asRead(input), model, { helper: options?.stripMedia === true })) {
+  for (const msg of ComputerScreens.replay(input, model, { helper: options?.stripMedia === true })) {
     if (msg.parts.length === 0) continue
 
     if (msg.info.role === "user") {
@@ -691,10 +741,11 @@ export const get = Effect.fn("MessageV2.get")(function* (input: { sessionID: Ses
 })
 
 export function filterCompacted(msgs: Iterable<WithParts>) {
+  const all = withoutFailedCompactions([...msgs])
   const result = [] as WithParts[]
   const completed = new Set<string>()
   let retain: MessageID | undefined
-  for (const msg of msgs) {
+  for (const msg of all) {
     result.push(msg)
     if (retain) {
       if (msg.info.id === retain) break
@@ -734,13 +785,39 @@ export function filterCompacted(msgs: Iterable<WithParts>) {
     : -1
   const tailIndex = part?.tail_start_id ? result.findIndex((msg) => msg.info.id === part.tail_start_id) : -1
   if (tailIndex >= 0 && tailIndex < compactionIndex && summaryIndex > compactionIndex) {
+    // The kept messages in the order the model read them, told while the messages their replies name are at hand. One
+    // that came before the summary began stands behind them: ahead of them, a request to answer it would end with a
+    // reply.
+    const kept = new Set(result.slice(tailIndex, compactionIndex))
     return [
-      ...result.slice(compactionIndex, summaryIndex + 1),
-      ...result.slice(tailIndex, compactionIndex),
+      result[compactionIndex]!,
+      result[summaryIndex]!,
+      ...asRead(all.toReversed()).filter((msg) => kept.has(msg)),
+      ...result.slice(compactionIndex + 1, summaryIndex),
       ...result.slice(summaryIndex + 1),
     ]
   }
   return result
+}
+
+// A compaction whose summary failed or was stopped has replaced nothing and is not tried again, so the conversation goes
+// on as if it had not been asked for, and neither had an earlier one that left its summary to it. One that is still
+// needed is asked for anew, on the model in use by then.
+function withoutFailedCompactions(msgs: WithParts[]) {
+  const summaries = msgs.flatMap((msg) => (msg.info.role === "assistant" && msg.info.summary ? [msg.info] : []))
+  const written = new Set(summaries.flatMap((info) => (info.finish && !info.error ? [info.parentID] : [])))
+  const last = summaries
+    .flatMap((info) => (info.error && !written.has(info.parentID) ? [info.parentID] : []))
+    .toSorted()
+    .at(-1)
+  const failed = (id: MessageID) => last !== undefined && id <= last && !written.has(id)
+  return msgs.flatMap((msg) => {
+    if (msg.info.role === "assistant")
+      return msg.info.summary && (msg.info.error || failed(msg.info.parentID)) ? [] : [msg]
+    if (!failed(msg.info.id) || !msg.parts.some((part) => part.type === "compaction")) return [msg]
+    const parts = msg.parts.filter((part) => part.type !== "compaction")
+    return parts.length > 0 ? [{ ...msg, parts }] : []
+  })
 }
 
 export const filterCompactedEffect = Effect.fnUntraced(function* (sessionID: SessionID) {
@@ -773,11 +850,14 @@ export function latest(msgs: WithParts[]) {
     if (info.role === "assistant" && (!assistant || info.id > assistant.id)) assistant = info
     if (info.role === "assistant" && info.finish && (!finished || info.id > finished.id)) finished = info
   }
-  const tasks = msgs.flatMap((m) =>
-    finished && answered && m.info.id <= finished.id && m.info.id <= answered
-      ? []
-      : m.parts.filter((p): p is CompactionPart | SubtaskPart => p.type === "compaction" || p.type === "subtask"),
-  )
+  // The oldest first: what is done for one names its message, and all up to that message counts as done.
+  const tasks = msgs
+    .toSorted((a, b) => (a.info.id < b.info.id ? -1 : 1))
+    .flatMap((m) =>
+      finished && answered && m.info.id <= finished.id && m.info.id <= answered
+        ? []
+        : m.parts.filter((p): p is CompactionPart | SubtaskPart => p.type === "compaction" || p.type === "subtask"),
+    )
   return { user, assistant, finished, answered, tasks }
 }
 

@@ -93,7 +93,8 @@ export function HostGroup(props: { tree: Tree; host: TreeHost }) {
         data-vxs-part="tree-host-head"
         ref={setHead}
         onContextMenu={(event) => {
-          if (props.host.note) return
+          // The menus of this row are drawn elsewhere in the page, but Solid hands their presses on to here.
+          if (props.host.note || !event.currentTarget.contains(event.target)) return
           event.preventDefault()
           setView(true)
         }}
@@ -294,7 +295,7 @@ function Group(props: { tree: Tree; group: TreeGroup; drag: ProjectDrag }) {
             onPointerEnter={() => setArmed(true)}
             onFocusIn={() => setArmed(true)}
             onContextMenu={(event) => {
-              if (!props.group.project) return
+              if (!props.group.project || !event.currentTarget.contains(event.target)) return
               event.preventDefault()
               setArmed(true)
               setOpen(true)

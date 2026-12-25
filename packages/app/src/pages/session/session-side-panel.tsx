@@ -4718,6 +4718,8 @@ export function SessionSidePanel(props: {
         // This chat's own agent is Vector to the person; only a subagent has a name they know.
         const agent = signature() && target.sessionID === root ? "Vector" : target.agentName
         const offer = () => {
+          // The editor may have opened since the edit began.
+          if (signature() && codespaceOpen()) return
           followToasts.set(root, turn)
           if (signature())
             return setWatchOffer({
@@ -4740,7 +4742,8 @@ export function SessionSidePanel(props: {
         const timer = setTimeout(offer, 300)
         onCleanup(() => clearTimeout(timer))
       },
-      { defer: true },
+      // Signature also offers an edit that began while the page was still loading.
+      { defer: !signature() },
     ),
   )
 

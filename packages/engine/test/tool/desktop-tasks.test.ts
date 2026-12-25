@@ -82,6 +82,49 @@ describe("authenticated desktop task registry", () => {
     }).pipe(withTmpdirInstance()),
   )
 
+  it.instance(
+    "a session moves up in the list when its agent changes, and stays when the desktop says the same again",
+    () =>
+      Effect.gen(function* () {
+        const sessions = yield* Session.Service
+        const desktop = yield* DesktopTasks.Service
+        const events = yield* EventV2Bridge.Service
+        const parent = yield* sessions.create()
+        const told: number[] = []
+        const unsubscribe = yield* events.listen((event) =>
+          Effect.sync(() => {
+            if (event.type === Session.Event.Updated.type) told.push(Date.now())
+          }),
+        )
+        yield* Effect.addFinalizer(() => unsubscribe)
+        const updated = sessions.get(parent.id).pipe(Effect.map((session) => session.time.updated))
+        const register = (task: Task.Info, lease?: string) =>
+          Effect.gen(function* () {
+            const before = yield* updated
+            yield* Effect.promise(() => Bun.sleep(5))
+            told.length = 0
+            const result = yield* desktop.register({ sessionID: parent.id, tasks: [task], ...(lease ? { lease } : {}) })
+            return { lease: result.lease, moved: (yield* updated) > before, told: told.length > 0 }
+          })
+        const running = observation(parent.id, { startedAt: 1 })
+        const finished = { ...running, status: "completed" as const, resultAvailable: true }
+
+        const first = yield* register(running)
+        expect(first.moved).toBe(true)
+        // Another step of the same run: the lists are read again, but the session keeps its place.
+        expect(yield* register({ ...running, currentStep: "Reading" }, first.lease)).toMatchObject({
+          moved: false,
+          told: true,
+        })
+        expect(yield* register(finished, first.lease)).toMatchObject({ moved: true, told: true })
+        // A desktop that starts has no lease yet.
+        expect(yield* register(finished)).toMatchObject({ moved: false, told: true })
+        // It finds an agent that needs the person since.
+        const asking = { ...running, status: "waiting_on_user" as const }
+        expect(yield* register(asking)).toMatchObject({ moved: true, told: true })
+      }),
+  )
+
   it.instance("incomplete desktop snapshots mark boards truncated and reject stop-all before admission", () =>
     Effect.gen(function* () {
       const sessions = yield* Session.Service

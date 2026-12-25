@@ -140,13 +140,15 @@ export function AgentsScreen(props: { held: Held }) {
   const [removing, setRemoving] = createSignal<{ id: string; name: string }>()
   // Closing the review sheet leads back to the button that opened it, or to the dashboard when that card has gone.
   let reviewed: string | undefined
+  let pressed: HTMLElement | undefined
   const backTo = (id?: string) => {
     const button = id && root?.querySelector<HTMLElement>(`[data-agent-menu="${CSS.escape(id)}"]`)
     if (button) return button.focus()
     root?.focus({ preventScroll: true })
   }
-  const review = (id: string) => {
+  const review = (id: string, from?: HTMLElement) => {
     reviewed = id
+    pressed = from
     ctx.bridge.open.review(id)
   }
   createEffect(
@@ -154,7 +156,7 @@ export function AgentsScreen(props: { held: Held }) {
       if (open || !reviewed) return
       const id = reviewed
       reviewed = undefined
-      requestAnimationFrame(() => backTo(id))
+      requestAnimationFrame(() => (pressed?.isConnected ? pressed.focus() : backTo(id)))
     }),
   )
 
@@ -243,7 +245,14 @@ export function AgentsScreen(props: { held: Held }) {
             <Show when={props.as === AgentCard && ready()}>
               <div data-vxs-agents="review">
                 <div data-slot="actions">
-                  <VxsButton kind="secondary" size={24} aria-haspopup="dialog" onClick={() => review(props.id)}>
+                  <VxsButton
+                    kind="secondary"
+                    size={24}
+                    aria-haspopup="dialog"
+                    onClick={(event: MouseEvent & { currentTarget: HTMLElement }) =>
+                      review(props.id, event.currentTarget)
+                    }
+                  >
                     {words.t("vxs.agents.menu.review")}
                   </VxsButton>
                 </div>

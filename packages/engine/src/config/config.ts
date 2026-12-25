@@ -178,33 +178,44 @@ const withoutRules = (config: Info): Info => ({
   ...(config.mode && { mode: mapValues(config.mode, (agent) => agent && omit(agent, ["permission"])) as Info["mode"] }),
 })
 
-// The older modes are agents, and their rules come after those of the agent of that name. `person` is what the person's
-// own files say: only their patterns replace a word for a whole tool, and a word of a mode replaces the agent's patterns
-// also where a repository's patterns stand beside it.
+// The older modes are agents, and their rules are put into those of the agent of that name, tool by tool. `person` is
+// what the person's own files say: only their patterns replace a word for a whole tool, and a word of a mode replaces the
+// agent's patterns also where a repository's patterns stand beside it.
 function agentsWithModes(config: Info, person: Info, outside: Info) {
   return Object.entries(config.mode ?? {}).reduce<NonNullable<Info["agent"]>>((agents, [name, mode]) => {
     const agent = agents[name]
-    const rules = mode.permission ?? {}
     const own = person.mode?.[name]?.permission ?? {}
     const words = pickBy(outside.mode?.[name]?.permission ?? {}, (rule) => typeof rule === "string")
-    const written = writtenOut(
-      omit(agent?.permission ?? {}, Object.keys(words)),
-      omit(rules, Object.keys(words)),
-      outside.agent?.[name]?.permission ?? {},
-      (tool) => !Object.hasOwn(own, tool),
-    )
-    const permission = ConfigCompanyRules.later(
-      pickBy(written, (rule, tool) => isRecord(rule) || !isRecord(rules[tool])) as ConfigPermissionV1.Info,
-      rules,
-    )
-    return {
-      ...agents,
-      [name]: {
-        ...(mergeDeep(agent ?? {}, { ...mode, mode: "primary" }) as typeof mode),
-        ...((agent?.permission || mode.permission) && { permission }),
-      },
-    }
+    const permission =
+      agent?.permission &&
+      writtenOut(
+        mapValues(agent.permission, (rule, tool) =>
+          Object.hasOwn(words, tool) ? words[tool] : rule,
+        ) as ConfigPermissionV1.Info,
+        omit(mode.permission ?? {}, Object.keys(words)),
+        outside.agent?.[name]?.permission ?? {},
+        (tool) => !Object.hasOwn(own, tool),
+      )
+    return mergeDeep(permission ? { ...agents, [name]: { ...agent, permission } } : agents, {
+      [name]: { ...mode, mode: "primary" as const },
+    }) as NonNullable<Info["agent"]>
   }, config.agent ?? {})
+}
+
+// What some of the settings say alone, for every agent and for single ones.
+const rulesAlone = (config: Info, person: Info) => ({
+  permission: permissionWithTools(config, person, config),
+  agent: mapValues(agentsWithModes(config, person, config), (agent, name) =>
+    holdMode(agent?.permission ?? {}, config, name),
+  ),
+})
+
+// Put together so, a tool keeps the place it has in the agent's rules, where a later one of theirs can lift it. What the
+// mode asks about or refuses holds all the same: all of it, or what it says from its first refusal on.
+function holdMode(rules: ConfigPermissionV1.Info, config: Info, name: string, refusals = false) {
+  const mode = config.mode?.[name]?.permission
+  if (!mode || !config.agent?.[name]?.permission) return rules
+  return ConfigCompanyRules.stricter(rules, refusals ? fromRefusal(mode) : mode)
 }
 
 // The older tools are rules that come before all others. The word of one is not written out where a rule for every tool,
@@ -867,6 +878,11 @@ export interface Interface {
    * is about the files as they are now, which a pull or an editor can change in the middle of that work.
    */
   readonly running: () => Effect.Effect<{ trusted: boolean; settings: boolean }>
+  /**
+   * Whether the repository has settings of its own by now, for work that asks often: files are read only while none are
+   * known, and what `trust` reported, which an approval covers, stays as it is.
+   */
+  readonly settingsNow: () => Effect.Effect<boolean>
   /**
    * Whether the settings on disk are now approved, so a reload loads them trusted: settings changed since they were
    * loaded are not approved, as nobody was shown them, unless they were approved before. `asked` is the fingerprint of
@@ -2741,6 +2757,9 @@ const layer = Layer.effect(
         let personRules: Info = {}
         // The company's rules alone.
         let companyRules: Info = {}
+        // The repository's rules alone, and those of the person's files that are read after its first one.
+        let repositoryRules: Info = {}
+        let laterRules: Info = {}
         // The user's own and the company's research block merged alone: a repository's avoid list joins the merged
         // config, never this one.
         let userResearch: Pick<Info, "research"> = {}
@@ -2780,6 +2799,12 @@ const layer = Layer.effect(
             companyRules = companyRulesOf(companyRules, config)
             return
           }
+          if (owner === "repository") {
+            repositoryRules = mergeSource(repositoryRules, rulesOf(config), owner, {})
+            return
+          }
+          if (Object.keys(repositoryRules).length > 0)
+            laterRules = mergeSource(laterRules, rulesOf(config), "repository", {})
           userPermissions = mergeSource(userPermissions, rulesOf(config), owner, userPermissions)
           if (owner === "user") personRules = mergeSource(personRules, rulesOf(config), owner, personRules)
         }
@@ -2813,7 +2838,7 @@ const layer = Layer.effect(
             owner === "company"
               ? mergeConfigConcatArrays(result, withoutRules(safe))
               : mergeSource(result, safe, owner, userPermissions)
-          if (!projectSource) addRules(safe, owner)
+          addRules(safe, owner)
           sources.push({ source, owner, info: safe })
           if (!projectSource && safe.research) userResearch = mergeConfig(userResearch, { research: safe.research })
           claimCommands(safe.command, projectSource)
@@ -2973,7 +2998,7 @@ const layer = Layer.effect(
           )
           result = mergeSource(result, { agent: agents }, local ? "repository" : "user", userPermissions)
           if (local) projectGrants ||= grantsPermission({ agent: agents })
-          else addRules({ agent: agents }, "user")
+          addRules({ agent: agents }, local ? "repository" : "user")
           // Auto-discovered plugins under `.vector/plugin(s)` are already local files, so ConfigPlugin.load
           // returns normalized Specs and we only need to attach origin metadata here.
           if (!locked.includes("plugin"))
@@ -3039,8 +3064,8 @@ const layer = Layer.effect(
           (agent) => agent?.permission ?? {},
         )
         result.agent = mapValues(agentsWithModes(result, personRules, userPermissions), (agent, name) =>
-          agent?.permission && outsideAgents[name]
-            ? { ...agent, permission: inOrder(agent.permission, outsideAgents[name]) }
+          agent?.permission
+            ? { ...agent, permission: holdMode(inOrder(agent.permission, outsideAgents[name] ?? {}), result, name) }
             : agent,
         ) as Info["agent"]
 
@@ -3062,15 +3087,8 @@ const layer = Layer.effect(
           result.permission = inOrder(permissionWithTools(result, personRules, userPermissions), outsidePermission)
 
         // The company's rules go over all others once those stand, for every agent and for one.
-        const company = {
-          permission: permissionWithTools(companyRules, {}, companyRules),
-          agent: pickBy(
-            mapValues(agentsWithModes(companyRules, {}, companyRules), (agent) => agent?.permission ?? {}),
-            (rules) => Object.keys(rules).length > 0,
-          ),
-        }
-        // What holds again over a trusted repository's rules (permissionCeiling).
-        const replayed = ConfigCompanyRules.ceiling(fromRefusal(outsidePermission), company.permission)
+        const alone = rulesAlone(companyRules, {})
+        const company = { ...alone, agent: pickBy(alone.agent, (rules) => Object.keys(rules).length > 0) }
         if (companyRules.tools) result.tools = { ...result.tools, ...companyRules.tools }
         if (Object.keys(company.permission).length > 0)
           result.permission = ConfigCompanyRules.over(result.permission ?? {}, company.permission)
@@ -3080,6 +3098,45 @@ const layer = Layer.effect(
             ...result.agent?.[name],
             permission: ConfigCompanyRules.over(result.agent?.[name]?.permission ?? {}, rules),
           })),
+        }
+
+        // What holds again behind all of these (permissionCeiling): over what a trusted repository allows, the person's
+        // rules from their first refusal on. And over any later rule what the repository and the person refuse.
+        const ceiling = () => {
+          const grants = trusted && projectGrants
+          if (!grants && Object.keys(company.agent).length === 0) return
+          const permission = result.permission ?? {}
+          const every = grants ? ConfigCompanyRules.ceiling(fromRefusal(outsidePermission), company.permission) : {}
+          const first = Object.keys(every).length === 0
+          const again = (own: ConfigPermissionV1.Info, name: string) =>
+            ConfigCompanyRules.ceiling(
+              holdMode(first ? fromRefusal(own) : own, userPermissions, name, first),
+              company.agent[name] ?? {},
+              every,
+            )
+          const person = rulesAlone(userPermissions, personRules)
+          const repository = rulesAlone(repositoryRules, {})
+          const later = rulesAlone(laterRules, {})
+          const owners = (name?: string) => {
+            const of = (owner: typeof person) => [
+              owner.permission,
+              ...(name === undefined ? [] : [owner.agent[name] ?? {}]),
+            ]
+            // The person's rules from their first refusal on have what they refuse.
+            return [...(grants ? [] : [{ rules: of(person) }]), { rules: of(repository), later: of(later) }]
+          }
+          return {
+            permission: ConfigCompanyRules.held([permission, every], owners()),
+            agent: pickBy(
+              mapValues(result.agent ?? {}, (agent, name) =>
+                ConfigCompanyRules.held(
+                  [permission, agent?.permission ?? {}, every, grants ? again(outsideAgents[name] ?? {}, name) : {}],
+                  owners(name),
+                ),
+              ),
+              (rules) => Object.keys(rules).length > 0,
+            ),
+          }
         }
 
         if (!result.username) {
@@ -3190,23 +3247,7 @@ const layer = Layer.effect(
           approval,
           approvedFiles: { workspace: trustSnapshot.workspace, fingerprint: trustSnapshot.fingerprint },
           trustedSnapshot,
-          ceiling:
-            trusted && projectGrants
-              ? {
-                  permission: replayed,
-                  agent: pickBy(
-                    mapValues({ ...company.agent, ...outsideAgents }, (_, name) => {
-                      const own = outsideAgents[name] ?? {}
-                      return ConfigCompanyRules.ceiling(
-                        Object.keys(replayed).length > 0 ? own : fromRefusal(own),
-                        company.agent[name] ?? {},
-                        replayed,
-                      )
-                    }),
-                    (rules) => Object.keys(rules).length > 0,
-                  ),
-                }
-              : undefined,
+          ceiling: ceiling(),
           company,
           research: {
             prefer: userResearch.research?.domains?.prefer ?? [],
@@ -3295,7 +3336,9 @@ const layer = Layer.effect(
           const now = WorkspaceTrust.unavailableReason(s.trust) === undefined ? yield* reread(s) : undefined
           if (now && now.trust.fingerprint !== s.trust.fingerprint) {
             const approved = yield* Effect.promise(() => WorkspaceTrust.status(Global.Path.state, now.trust))
-            if (known.trusted || approved.trusted || !WorkspaceTrust.hasInputs(s.trust)) {
+            // With none on either side there is nothing an answer could be about.
+            const none = !WorkspaceTrust.hasInputs(s.trust) || !WorkspaceTrust.hasInputs(now.trust)
+            if (known.trusted || approved.trusted || none) {
               s.trust = now.trust
               s.trustInputs = now.inputs
             }
@@ -3314,6 +3357,14 @@ const layer = Layer.effect(
           trusted: s.approved && (await approvalStands(s)),
           settings: WorkspaceTrust.hasInputs(s.trust),
         })),
+      )
+    })
+
+    const settingsNow = Effect.fn("Config.settingsNow")(function* () {
+      return yield* InstanceState.useEffect(state, (s) =>
+        WorkspaceTrust.hasInputs(s.trust)
+          ? Effect.succeed(true)
+          : reread(s).pipe(Effect.map((now) => now !== undefined && WorkspaceTrust.hasInputs(now.trust))),
       )
     })
 
@@ -3606,6 +3657,7 @@ const layer = Layer.effect(
       revoke,
       inheritTrust,
       running,
+      settingsNow,
       permissionCeiling,
       companyPermission,
       researchDomains,

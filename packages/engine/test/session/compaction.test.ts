@@ -1869,6 +1869,56 @@ describe("session.compaction.process", () => {
     { git: true },
   )
 
+  // The kept tail can start in the middle of a turn. Bedrock and Gemini refuse a conversation that starts with a reply.
+  itCompaction.instance(
+    "a later summary's request starts with a user message although the kept tail starts with a reply",
+    () => {
+      const stub = llm()
+      const captured: { role: string; text: string }[][] = []
+      const capture = (input: { messages: readonly { role: string; content: unknown }[] }) => {
+        captured.push(input.messages.map((message) => ({ role: message.role, text: JSON.stringify(message.content) })))
+      }
+      stub.push(reply("summary one", capture))
+      stub.push(reply("summary two", capture))
+      return Effect.gen(function* () {
+        const test = yield* TestInstance
+        const ssn = yield* SessionNs.Service
+        const session = yield* ssn.create({})
+        const say = Effect.fnUntraced(function* (parentID: MessageID, text: string) {
+          const message = yield* createAssistantMessage(session.id, parentID, test.directory)
+          yield* ssn.updatePart({
+            id: PartID.ascending(),
+            messageID: message.id,
+            sessionID: session.id,
+            type: "text",
+            text,
+          })
+        })
+        const summarize = Effect.fnUntraced(function* () {
+          yield* createSummaryCompaction(session.id)
+          const messages = MessageV2.filterCompacted(yield* MessageV2.stream(session.id))
+          const parentID = messages.findLast((message) => message.info.role === "user")!.info.id
+          yield* SessionCompaction.use.process({ parentID, messages, sessionID: session.id, auto: false })
+        })
+        const turn = yield* createUserMessage(session.id, "a long turn")
+        yield* say(turn.id, "z".repeat(2_000))
+        yield* say(turn.id, "kept step")
+        yield* summarize()
+        const next = yield* createUserMessage(session.id, "the next turn")
+        yield* say(next.id, "y".repeat(2_000))
+        yield* say(next.id, "newest step")
+        yield* summarize()
+
+        expect(captured).toHaveLength(2)
+        expect(captured[0]?.map((message) => message.role)).toEqual(["user", "assistant", "user"])
+        expect(captured[1]?.map((message) => message.role)).toEqual(["user", "assistant", "user", "assistant", "user"])
+        expect(captured[1]?.[1]?.text).toContain("kept step")
+        expect(captured[1]?.at(-1)?.text).toContain("summary one")
+      }).pipe(withCompaction({ llm: stub.llmLayer, config: cfg({ tail_turns: 1, preserve_recent_tokens: 100 }) }))
+    },
+    { git: true },
+  )
+
   itCompaction.instance("keeps recent pre-compaction turns across repeated compactions", () => {
     const stub = llm()
     stub.push(reply("summary one"))
