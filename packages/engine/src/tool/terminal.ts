@@ -347,12 +347,13 @@ const standingOf = (
   const known = prompts.get(info.id) ?? new Set<string>()
   prompts.set(info.id, known)
   if (!typed && prompt) known.add(prompt)
-  const busy = pid !== info.pid
+  const back = prompt !== undefined && known.has(prompt)
+  // A shell also waits for a line inside one, for its own `read`, and with the line editor that looks as its prompt does.
+  const busy = pid !== info.pid || (reader.waits !== "no" && edits === false) || (typed?.busy === true && !back)
   if (!typed)
     return now.length > 0
       ? { folders: now, last: folder ?? now[0], lost: false, busy }
       : { folders: [info.cwd], last: info.cwd, lost: changed.has(info.id), busy }
-  const back = prompt !== undefined && known.has(prompt)
   const surely = reader.waits === "surely" || back
   const held = typed.held === "edits" || (typed.held === "reads" && edits !== true)
   const rest = (typed.open !== undefined || held) && !(reader.waits === "surely" && dropped) && !back
@@ -363,7 +364,7 @@ const standingOf = (
     !rest &&
     (surely || typed.lost || folder === FSUtil.realpath(typed.last))
   ) {
-    if (surely && prompt) known.add(prompt)
+    if (surely && prompt && !busy) known.add(prompt)
     const shells = above.get(info.id)
     const under =
       pid === info.pid
@@ -383,7 +384,7 @@ const standingOf = (
         lost: false,
         busy,
         sure: true,
-        ...(busy ? { behind: { folders: [...now, ...under.folders], lost: under.lost } } : {}),
+        ...(pid !== info.pid ? { behind: { folders: [...now, ...under.folders], lost: under.lost } } : {}),
       }
     const folders = [...new Set([folder, ...now, ...under.folders])]
     return {
