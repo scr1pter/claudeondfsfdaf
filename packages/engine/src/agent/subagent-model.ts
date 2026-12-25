@@ -66,6 +66,7 @@ export const FORK = "A fork runs on your model and effort so it can share your p
 const RESEARCH_AGENTS = new Set([RESEARCH, RESEARCHER, RESEARCH_JUDGE])
 const HIGH_VARIANTS = ["high", "xhigh", "max"]
 const RANK: Record<Level, number> = { off: 0, low: 1, medium: 2, high: 3 }
+const VARIANTS = ["none", "minimal", "low", "medium", "high", "xhigh", "max"]
 const LISTED = 12
 
 /**
@@ -83,6 +84,17 @@ export function ceiling(p: { variant?: string; sized?: TaskSize.Effort }): Subag
 export function level(effort: SubagentEffort, model: Provider.Model | undefined): Level {
   if (effort !== "default") return effort
   return model ? ProviderTransform.defaultEffort(model) : "medium"
+}
+
+// The parent's variant on a child's model: the same one, else the nearest below it, else the lowest. Reasoning switched
+// off is not a level to fall to, and a model that thinks only when asked is below every level by itself.
+function nearest(variant: string, model: Provider.Model) {
+  if (model.variants?.[variant]) return variant
+  const top = VARIANTS.indexOf(variant)
+  if (top === -1) return undefined
+  const offered = VARIANTS.filter((item) => item !== "none" && model.variants?.[item])
+  const below = offered.findLast((item) => VARIANTS.indexOf(item) < top)
+  return below ?? (level("default", model) === "off" ? undefined : offered[0])
 }
 
 /** Whether a resumed child's cache is still warm: its last run ended within its model's cache lifetime. */
@@ -307,8 +319,8 @@ export const choose = Effect.fn("SubagentModel.choose")(function* (i: {
   const explore = next.name === "explore" && !configured && !onSmall && inherit && HIGH_VARIANTS.includes(variant ?? "")
   const info = call?.model ?? (explore || ask.effort !== undefined ? yield* lookup(model) : undefined)
   const capped = explore ? ["medium", "low", "minimal"].find((item) => info?.variants?.[item]) : undefined
-  const base =
-    !inherit && !onSmall ? undefined : (configured ?? (onSmall ? undefined : explore ? capped : parent.variant))
+  const inherited = variant && call ? nearest(variant, call.model) : variant
+  const base = !inherit && !onSmall ? undefined : (configured ?? (onSmall ? undefined : explore ? capped : inherited))
   const pinned = !inherit ? next.variant : undefined
   const chosen = (effort: SubagentEffort | undefined, child: string | undefined): Choice => ({
     model,
@@ -329,9 +341,12 @@ export const choose = Effect.fn("SubagentModel.choose")(function* (i: {
     const parentModel = top === "default" ? yield* lookup(parent.model) : undefined
     const limit = top === "default" ? level("default", parentModel) : top
     const efforts = (["low", "medium", "high"] as const).filter((item) => info?.variants?.[item])
-    // Where leaving effort out runs the model at its default too, the word is no more than that.
+    // Naming the default is never too much where leaving effort out gives the child as much.
+    const usual = level("default", info)
+    const left = base && (!info || info.variants?.[base]) ? ProviderTransform.level(base) : usual
     const fits = (effort: SubagentEffort) =>
-      (effort === "default" && base === undefined) || RANK[level(effort, info)] <= RANK[limit]
+      (effort === "default" && left !== undefined && RANK[usual] <= RANK[left]) ||
+      RANK[level(effort, info)] <= RANK[limit]
     const offered = (["default", ...efforts] as SubagentEffort[]).filter(fits)
     const usable = offered.length > 0 ? `Use ${offered.join(", ")}, or leave effort out.` : "Leave effort out."
     if (ask.effort !== "default" && !efforts.includes(ask.effort))
@@ -354,6 +369,7 @@ export const choose = Effect.fn("SubagentModel.choose")(function* (i: {
     next.name !== "explore" &&
     source !== "learned" &&
     !base &&
+    !(call && variant) &&
     !next.variant &&
     !SessionWorkflow.sets(next.options)
   return chosen(passdown ? "high" : undefined, base)
