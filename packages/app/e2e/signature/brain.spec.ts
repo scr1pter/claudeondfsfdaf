@@ -216,7 +216,7 @@ test("memory: newer entries do not push out a row that is being edited", async (
   await elsewhere(page, "POST", "/memory", { kind: "lesson", text: "Learned meanwhile, second", scope: "repository" })
   await expect(entry(page, "Learned meanwhile, second")).toBeVisible()
   await expect(box).toHaveValue("Run the app typecheck before asking for a review, and")
-  // Changed words are given up by Cancel only.
+  // The key keeps words that were changed; Cancel is what drops them.
   await box.press("Escape")
   await expect(box).toHaveValue("Run the app typecheck before asking for a review, and")
   await editing.getByRole("button", { name: "Cancel" }).click()
@@ -348,7 +348,8 @@ test("skills: the menus in the rows open, choose and give the focus back", async
   await page.keyboard.press("Enter")
   await expect(learning).toHaveAccessibleName("How Vector learns skills, Review first")
   await expect(learning).toBeFocused()
-  expect(sent.map((item) => item.body)).toEqual([{ skills: "off" }, { skills: "review" }])
+  // The row shows the choice at once, the request follows.
+  await expect.poll(() => sent.map((item) => item.body)).toEqual([{ skills: "off" }, { skills: "review" }])
 })
 
 test("memory: what Vector may learn is saved, with the mouse and with the keyboard", async ({ page }) => {
@@ -945,6 +946,7 @@ test("memory: learning is never shown as on while the settings cannot be read", 
 
     // Opened now, the page has never read it.
     await page.reload()
+    // Settings may still be open after a reload: it covers the sidebar.
     await page.locator("[data-vxs-sidebar]:visible, [data-vxs-brain]").first().waitFor()
     if (!(await brain(page).isVisible())) await page.keyboard.press("F9")
     await expect(brain(page).getByText(words)).toBeVisible()

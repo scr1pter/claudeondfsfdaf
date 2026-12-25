@@ -5,6 +5,7 @@ import path from "path"
 import { Context, Effect, Layer, Schema, Types } from "effect"
 import { Skill } from "@vectordevai/schema/skill"
 import { AgentV2 } from "./agent"
+import { Config } from "./config"
 import { ConfigMarkdown } from "./config/markdown"
 import { FSUtil } from "./fs-util"
 import { Location } from "./location"
@@ -61,6 +62,7 @@ const layer = Layer.effect(
     const discovery = yield* SkillDiscovery.Service
     const fs = yield* FSUtil.Service
     const location = yield* Location.Service
+    const allowed = (yield* Config.Service).allowed
     // Outside git the project's folder is the file system's root, which holds the person's own skills too.
     const repository =
       location.project.directory === path.parse(location.project.directory).root
@@ -84,7 +86,14 @@ const layer = Layer.effect(
       const directories = source.type === "directory" ? [source.path] : yield* discovery.pull(source.url)
       for (const directory of directories) {
         const files = yield* fs
-          .glob("{*.md,**/SKILL.md}", { cwd: directory, absolute: true, include: "file", symlink: true, dot: true })
+          // Beside the ordinary engine a skill is what it takes for one: the approval of changed files covers no other.
+          .glob(allowed ? "**/SKILL.md" : "{*.md,**/SKILL.md}", {
+            cwd: directory,
+            absolute: true,
+            include: "file",
+            symlink: true,
+            dot: true,
+          })
           .pipe(Effect.catch(() => Effect.succeed([] as string[])))
         for (const filepath of files.toSorted()) {
           // A repository's skill file keeps the read rule of the file it links to; the link's name does not say what it
@@ -94,6 +103,7 @@ const layer = Layer.effect(
             const real = yield* fs.realPath(filepath).pipe(Effect.catch(() => Effect.succeed(filepath)))
             if (held(real)) continue
           }
+          if (allowed && !allowed(filepath)) continue
           const content = yield* fs.readFileStringSafe(filepath).pipe(Effect.catch(() => Effect.succeed(undefined)))
           if (!content) continue
           const markdown = ConfigMarkdown.parseOption(content)
@@ -147,5 +157,5 @@ const layer = Layer.effect(
 export const node = makeLocationNode({
   service: Service,
   layer,
-  deps: [SkillDiscovery.node, FSUtil.node, Location.node],
+  deps: [SkillDiscovery.node, FSUtil.node, Location.node, Config.node],
 })

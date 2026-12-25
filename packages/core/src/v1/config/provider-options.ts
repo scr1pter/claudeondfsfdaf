@@ -19,9 +19,25 @@ export function get(packageName?: string): Lowerer {
   return Object.hasOwn(lowerers, key) ? lowerers[key]! : raw
 }
 
+// Options of Vector's own that say how a request is sent, never what a provider is told.
+const TRANSPORT = ["timeout", "headerTimeout", "chunkTimeout", "headers", "fetch", "setCacheKey"]
+const SERVER = ["concurrency", "forwards"]
+
+/** A model's or variant's options without the ones no provider is told. */
+export function told(options: Options) {
+  return omit(options, TRANSPORT)
+}
+
+// A package these rules do not know. Its options go into the request as they are, but for the ones every package has.
 const raw: Lowerer = {
   provider(options) {
-    return { body: clone(options) }
+    const settings = pick(options, SERVER)
+    return {
+      url: string(options.baseURL),
+      headers: headers(options.headers),
+      body: omit(options, [...TRANSPORT, ...SERVER, "baseURL"]),
+      ...(Object.keys(settings).length ? { settings } : {}),
+    }
   },
   request: clone,
 }

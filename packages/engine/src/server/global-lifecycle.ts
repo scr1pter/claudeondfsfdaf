@@ -182,21 +182,24 @@ function deferDispose(store: InstanceStore.Interface, ctx: InstanceContext, busy
 }
 
 /**
- * Stops the V2 runner (scheduled and parallel agents) using a repository's settings once its approval is withdrawn. It
- * keeps its own services for each folder, with the settings they loaded, for an hour after their last use, whether or
- * not the folder is open here too. Each folder that loaded them trusted closes when no session runs in it, so a turn
- * and what it asks of the owner end as they started, and the next work there loads without them.
+ * Has the V2 runner (scheduled and parallel agents) follow an approval given or withdrawn. It keeps its own services for
+ * each folder, with the settings they loaded, for an hour after their last use, whether or not the folder is open here
+ * too. Each folder whose repository's approval changed since closes when no session runs in it, so a turn and what it
+ * asks of the owner end as they started, and the next work there loads the settings anew. With `every` all folders do:
+ * an approved prompt file of the owner's own counts in each of them.
  */
-export const reloadRevokedLocations = Effect.fn("Server.reloadRevokedLocations")(function* () {
+export const reloadOutdatedLocations = Effect.fn("Server.reloadOutdatedLocations")(function* (every = false) {
   const locations = Option.getOrUndefined(yield* Effect.serviceOption(LocationServiceMap.Service))
   const sessions = Option.getOrUndefined(yield* Effect.serviceOption(SessionV2.Service))
   if (!locations || !sessions) return
-  const revoked = (ref: Location.Ref) =>
-    Config.Service.use((config) => config.revoked?.() ?? Effect.succeed(false)).pipe(
-      Effect.provide(locations.get(ref)),
-      // One whose settings cannot be read closes too, since it may run the ones no longer trusted.
-      Effect.catchCause(() => Effect.succeed(true)),
-    )
+  const outdated = (ref: Location.Ref) =>
+    every
+      ? Effect.succeed(true)
+      : Config.Service.use((config) => config.outdated?.() ?? Effect.succeed(false)).pipe(
+          Effect.provide(locations.get(ref)),
+          // One whose settings cannot be read closes too, since it may run the ones no longer trusted.
+          Effect.catchCause(() => Effect.succeed(true)),
+        )
   const running = (ref: Location.Ref) =>
     sessions.active.pipe(
       Effect.flatMap((ids) => Effect.forEach(ids, (id) => sessions.get(id).pipe(Effect.option))),
@@ -209,27 +212,32 @@ export const reloadRevokedLocations = Effect.fn("Server.reloadRevokedLocations")
         ),
       ),
     )
+  // Its running terminals stay listed and stoppable, as when settings are saved.
+  const close = (ref: Location.Ref) => {
+    PtyHold.carry(ref)
+    return locations.invalidate(ref)
+  }
   yield* Effect.forEach(
     yield* RcMap.keys(locations.rcMap),
     Effect.fnUntraced(function* (ref) {
-      if (!(yield* revoked(ref))) return
+      if (!(yield* outdated(ref))) return
       // It leaves the map as its invalidation starts, so work after this request opens the folder anew.
       if (!(yield* running(ref)))
-        return yield* locations.invalidate(ref).pipe(Effect.forkDetach({ startImmediately: true }), Effect.asVoid)
+        return yield* close(ref).pipe(Effect.forkDetach({ startImmediately: true }), Effect.asVoid)
       const key = `${ref.workspaceID ?? ""}\0${ref.directory}`
       if (closing.has(key)) return
       closing.add(key)
       yield* Effect.gen(function* () {
         while (yield* running(ref)) yield* Effect.sleep("1 second")
-        // Approved again meanwhile, it keeps what it loaded.
-        if (yield* revoked(ref)) yield* locations.invalidate(ref)
+        // With the approval it loaded under back meanwhile, it keeps what it loaded.
+        if (yield* outdated(ref)) yield* close(ref)
       }).pipe(Effect.ensuring(Effect.sync(() => closing.delete(key))), Effect.forkDetach, Effect.asVoid)
     }),
     { discard: true },
   )
 })
 
-// V2 folders whose close waits on their running sessions, so a second revoke does not wait twice.
+// V2 folders whose close waits on their running sessions, so a second change does not wait twice.
 const closing = new Set<string>()
 
 export * as GlobalLifecycle from "./global-lifecycle"

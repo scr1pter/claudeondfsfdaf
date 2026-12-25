@@ -521,6 +521,92 @@ test("the model chip opens the model list inside the launcher", async ({ page })
   await expect(launcher.getByRole("button", { name: `Model: ${other}` })).toBeFocused()
 })
 
+// Answers the provider list with two providers more: one that agents have no route to, and one signed in without a key.
+async function withheldProviders(page: Page, only = false) {
+  const provider = scenario().mock.provider as { all: { models: Record<string, object> }[]; connected: string[] }
+  const model = Object.values(provider.all[0]!.models)[0]!
+  const more = [
+    { id: "google", name: "Google", source: "api", npm: "@ai-sdk/google" },
+    { id: "openai", name: "OpenAI", source: "custom", npm: "@ai-sdk/openai" },
+  ].map(({ npm, ...item }) => ({
+    ...item,
+    env: [],
+    options: {},
+    models: {
+      one: { ...model, id: "one", providerID: item.id, name: `${item.name} One`, api: { id: "one", url: "", npm } },
+    },
+  }))
+  await page.route(
+    (url) => url.pathname === "/provider",
+    (route) =>
+      route.fulfill({
+        json: {
+          ...provider,
+          all: [...provider.all, ...more],
+          connected: [...(only ? [] : provider.connected), ...more.map((item) => item.id)],
+        },
+        headers: { "access-control-allow-origin": "*", "access-control-allow-headers": "*" },
+      }),
+  )
+}
+
+test("a model that agents in a new workspace cannot run is not offered, and says why", async ({ page }) => {
+  await open(page)
+  await withheldProviders(page)
+  await page.reload()
+  await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+  await page.keyboard.press("ControlOrMeta+Shift+W")
+  const launcher = page.getByRole("dialog", { name: "New isolated agent" })
+  await launcher.getByRole("button", { name: "Model: Codium Auto" }).click()
+  const picker = page.getByRole("dialog", { name: "Choose model", exact: true })
+  await picker.getByRole("button", { name: /^Not in a new workspace \(2\)/ }).click()
+  const off = picker.locator('[data-slot="off"]')
+  await expect(off.filter({ hasText: "Google" })).toContainText(
+    "Agents in a new workspace can’t use this provider yet.",
+  )
+  await expect(off.filter({ hasText: "OpenAI" })).toContainText("Agents in a new workspace need an API key.")
+  await expect(picker.locator('[data-slot="row"]').filter({ hasText: /Google One|OpenAI One/ })).toHaveCount(0)
+})
+
+test("with only such models connected, the launcher says so and starts nothing", async ({ page }) => {
+  await open(page)
+  await withheldProviders(page, true)
+  await page.reload()
+  await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+  await page.keyboard.press("ControlOrMeta+Shift+W")
+  const launcher = page.getByRole("dialog", { name: "New isolated agent" })
+  await expect(launcher.getByRole("radio", { name: /^Vector/ })).toContainText("No model for agents")
+  await expect(launcher).toContainText("Your connected models can’t run agents in a new workspace yet.")
+  await launcher.getByRole("textbox").last().fill("Fix the tests")
+  await expect(launcher.getByRole("button", { name: "Launch agent" })).toBeDisabled()
+})
+
+test("the launcher names what an agent in a new workspace goes without", async ({ page }) => {
+  await open(page)
+  await page.route(
+    (url) => url.pathname === "/global/config",
+    (route) =>
+      route.request().method() === "GET"
+        ? route.fulfill({
+            json: {
+              mcp: {
+                house: { type: "local", command: ["house"] },
+                off: { type: "local", command: ["off"], enabled: false },
+              },
+              plugin: ["guard"],
+            },
+            headers: { "access-control-allow-origin": "*", "access-control-allow-headers": "*" },
+          })
+        : route.fallback(),
+  )
+  await page.reload()
+  await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+  await page.keyboard.press("ControlOrMeta+Shift+W")
+  await expect(page.getByRole("dialog", { name: "New isolated agent" })).toContainText(
+    "Agents in a new workspace can’t use your MCP servers yet: house. Plugins made for normal sessions don’t run in a new workspace, so what they check or refuse does not apply there.",
+  )
+})
+
 test("one agent alone launches with its name and instructions", async ({ page }) => {
   const launcher = await openLauncher(page)
   await launcher.getByRole("textbox", { name: "Workspace name" }).fill("Fix focus order")

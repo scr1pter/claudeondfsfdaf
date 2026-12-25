@@ -1,0 +1,484 @@
+// Two engines answer in the same folders: the ordinary one, and the one agents in their own workspace run on. The
+// second one is handed what the first settled from the settings, so both have to answer alike.
+import { afterEach, beforeEach, describe, expect } from "bun:test"
+import { mkdir, rm } from "node:fs/promises"
+import { homedir } from "node:os"
+import path from "node:path"
+import { AgentV2 } from "@vectordevai/core/agent"
+import { Catalog } from "@vectordevai/core/catalog"
+import { CommandV2 } from "@vectordevai/core/command"
+import { Config as ConfigV2 } from "@vectordevai/core/config"
+import { ConfigManaged } from "@vectordevai/core/config/managed"
+import { CrossSpawnSpawner } from "@vectordevai/core/cross-spawn-spawner"
+import { LayerNode } from "@vectordevai/core/effect/layer-node"
+import { Global } from "@vectordevai/core/global"
+import { Location } from "@vectordevai/core/location"
+import { LocationServiceMap } from "@vectordevai/core/location-services"
+import { PermissionV2 } from "@vectordevai/core/permission"
+import { PluginInternal } from "@vectordevai/core/plugin/internal"
+import { AbsolutePath } from "@vectordevai/core/schema"
+import { SkillV2 } from "@vectordevai/core/skill"
+import { Effect } from "effect"
+import { Agent } from "../../src/agent/agent"
+import { Config } from "../../src/config/config"
+import { PromptTrust } from "../../src/config/prompt-trust"
+import { ONLY_HERE } from "../../src/config/settled-settings"
+import { AppNodeBuilderV1 } from "../../src/effect/app-node-builder-v1"
+import { InstanceStore } from "../../src/project/instance-store"
+import { Permission } from "../../src/permission"
+import { provideInstance, resetPromptTrust, tmpdirScoped, trustWorkspace } from "../fixture/fixture"
+import { testEffect } from "../lib/effect"
+
+// Built anew in each test, since the services read the settings files as they start.
+const it = testEffect(LayerNode.compile(CrossSpawnSpawner.node))
+const build = () =>
+  AppNodeBuilderV1.build(LayerNode.group([Agent.node, Config.node, InstanceStore.node, LocationServiceMap.node]))
+
+type Effects = readonly (readonly [action: string, resource: string, effect: string])[]
+type Settings = Record<string, unknown> | string
+
+const HOME = process.env.VECTOR_TEST_HOME!
+const variables = ["VECTOR_AGENT_CONFIG_DIR", "VECTOR_CONFIG_CONTENT", "VECTOR_PERMISSION", "ZZ_TOOL"]
+
+const save = (file: string, settings: Settings) =>
+  Effect.promise(() => Bun.write(file, typeof settings === "string" ? settings : JSON.stringify(settings)))
+
+const second = <A, E, R>(directory: string, effect: Effect.Effect<A, E, R>) =>
+  LocationServiceMap.Service.use((locations) =>
+    PluginInternal.Service.use((plugins) => plugins.ready).pipe(
+      Effect.andThen(effect),
+      Effect.provide(locations.get(Location.Ref.make({ directory: AbsolutePath.make(directory) }))),
+    ),
+  )
+
+// What both engines answer an agent that asks for each of these.
+const answers = Effect.fnUntraced(function* (directory: string, asked: Effects, name = "build") {
+  const ordinary = yield* Agent.Service.use((agents) => agents.get(name)).pipe(provideInstance(directory))
+  const workspace = yield* second(
+    directory,
+    Effect.gen(function* () {
+      const agents = yield* AgentV2.Service
+      const agent = yield* agents.get(AgentV2.ID.make(name))
+      return [agent?.permissions ?? [], ...(yield* agents.held(AgentV2.ID.make(name)))]
+    }),
+  )
+  return {
+    ordinary: asked.map(([action, resource]) => [
+      action,
+      resource,
+      Permission.evaluate(action, resource, ordinary!.permission).action,
+    ]),
+    workspace: asked.map(([action, resource]) => [
+      action,
+      resource,
+      PermissionV2.evaluate(action, resource, ...workspace).effect,
+    ]),
+  }
+})
+
+const alike = Effect.fnUntraced(function* (directory: string, asked: Effects, name?: string) {
+  const expected = asked.map((item) => [...item])
+  expect(yield* answers(directory, asked, name)).toEqual({ ordinary: expected, workspace: expected })
+})
+
+const clean = async () => {
+  for (const name of variables) delete process.env[name]
+  resetPromptTrust()
+  ConfigManaged.useTestPolicies(undefined)
+  await Promise.all(
+    [Global.Path.config, path.join(HOME, ".vector")].map((folder) => rm(folder, { recursive: true, force: true })),
+  )
+  await mkdir(Global.Path.config, { recursive: true })
+}
+beforeEach(clean)
+afterEach(clean)
+
+describe("the settings both engines answer from", () => {
+  it.live("are the same ones, whichever place they are in", () =>
+    Effect.gen(function* () {
+      const root = yield* tmpdirScoped()
+      const project = path.join(root, "project")
+      const named = path.join(root, "named")
+      process.env.VECTOR_AGENT_CONFIG_DIR = named
+      process.env.VECTOR_CONFIG_CONTENT = JSON.stringify({ permission: { bash: { "in-content *": "deny" } } })
+      process.env.VECTOR_PERMISSION = JSON.stringify({ bash: { "in-variable *": "deny" } })
+      process.env.ZZ_TOOL = "by-reference"
+      ConfigManaged.useTestPolicies([
+        {
+          source: "policy",
+          text: JSON.stringify({
+            permission: { bash: { "by-company *": "deny" } },
+            agent: { plan: { disable: true } },
+          }),
+        },
+      ])
+      yield* save(
+        path.join(Global.Path.config, "vector.jsonc"),
+        `\uFEFF{
+          // The person's own file, with a comment and a trailing comma.
+          "permission": {
+            "bash": { "in-own *": "deny", "{env:ZZ_TOOL} *": "deny", "{file:./tool.txt} *": "deny", "git status*": "allow" },
+            "external_directory": { "*": "allow", "~/private/*": "deny", "$HOME/x/*": "deny" },
+            "webfetch": "deny",
+          },
+        }`,
+      )
+      yield* save(path.join(Global.Path.config, "tool.txt"), "by-file\n")
+      yield* save(path.join(Global.Path.config, "config.json"), {
+        permission: { bash: { "*": "ask", "in-older *": "deny" } },
+      })
+      yield* save(path.join(HOME, ".vector", "vector.json"), { permission: { bash: { "in-home *": "deny" } } })
+      yield* save(path.join(named, "vector.json"), { permission: { bash: { "in-named *": "deny" } } })
+      yield* save(path.join(named, "vector.local.json"), { permission: { bash: { "in-local *": "deny" } } })
+      // Nobody trusted this one: what it refuses holds, and what it allows does not.
+      yield* save(path.join(project, "vector.json"), {
+        permission: { bash: { "in-repository *": "deny", "in-own *": "allow" }, webfetch: "allow" },
+        tools: { websearch: false },
+      })
+
+      yield* Effect.gen(function* () {
+        yield* alike(project, [
+          ["bash", "in-own now", "deny"],
+          ["bash", "in-older now", "deny"],
+          ["bash", "in-home now", "deny"],
+          ["bash", "in-named now", "deny"],
+          ["bash", "in-local now", "deny"],
+          ["bash", "in-content now", "deny"],
+          ["bash", "in-variable now", "deny"],
+          ["bash", "by-reference now", "deny"],
+          ["bash", "by-file now", "deny"],
+          ["bash", "by-company now", "deny"],
+          ["bash", "in-repository now", "deny"],
+          ["bash", "git status", "allow"],
+          ["bash", "bun test", "ask"],
+          ["external_directory", path.join(homedir(), "private", "notes"), "deny"],
+          ["external_directory", path.join(homedir(), "x", "notes"), "deny"],
+          ["external_directory", path.join(root, "elsewhere", "notes"), "allow"],
+          ["webfetch", "https://example.com", "deny"],
+          ["websearch", "weather", "deny"],
+          ["read", ".env", "ask"],
+        ])
+        const agents = yield* second(
+          project,
+          AgentV2.Service.use((service) => service.all()),
+        )
+        expect(agents.map((agent) => String(agent.id))).not.toContain("plan")
+      }).pipe(Effect.provide(build()))
+    }).pipe(Effect.scoped),
+  )
+
+  for (const shape of [
+    {
+      name: "a blanket allow",
+      own: { permission: "allow" },
+      asked: [
+        ["bash", "rm -rf build", "allow"],
+        ["edit", "README.md", "allow"],
+        ["external_directory", "/somewhere/else", "allow"],
+      ],
+    },
+    {
+      name: "an ask for everything, single allows and a tool switched off",
+      own: { permission: { "*": "ask", read: "allow", bash: { "git log*": "allow" } }, tools: { webfetch: false } },
+      asked: [
+        ["bash", "git log --oneline", "allow"],
+        ["bash", "bun test", "ask"],
+        ["edit", "README.md", "ask"],
+        ["read", "README.md", "allow"],
+        // The rule for everything counts after the switch.
+        ["webfetch", "https://example.com", "ask"],
+      ],
+    },
+    {
+      name: "one agent's rules over a deny for all",
+      own: {
+        permission: { bash: "deny" },
+        agent: { build: { permission: { bash: { "bun test": "allow" } }, tools: { websearch: false } } },
+      },
+      asked: [
+        ["bash", "bun test", "allow"],
+        ["bash", "bun run build", "deny"],
+        ["websearch", "weather", "deny"],
+        ["edit", "README.md", "allow"],
+      ],
+    },
+    {
+      name: "an agent only the settings have",
+      own: { agent: { helper: { prompt: "Help.", mode: "primary", tools: { bash: false, write: false } } } },
+      agent: "helper",
+      asked: [
+        ["bash", "ls", "deny"],
+        ["edit", "README.md", "deny"],
+        ["read", "README.md", "allow"],
+      ],
+    },
+    {
+      name: "the person's exceptions to their own deny, in a trusted repository with rules of its own",
+      own: { permission: { bash: { "*": "deny", "git status*": "allow" } } },
+      repository: { permission: { edit: "ask", bash: "allow" } },
+      trusted: true,
+      asked: [
+        ["bash", "git status", "allow"],
+        ["bash", "bun test", "deny"],
+        ["edit", "README.md", "ask"],
+      ],
+    },
+    {
+      name: "what a trusted repository refuses",
+      own: { permission: { bash: "allow" } },
+      repository: { permission: { bash: { "git push*": "deny" }, read: { "secrets/*": "deny" } } },
+      trusted: true,
+      asked: [
+        ["bash", "git push origin", "deny"],
+        ["bash", "git status", "allow"],
+        ["read", "secrets/a", "deny"],
+      ],
+    },
+    {
+      name: "a deny in the app's own folder that the named folder allows again",
+      own: { permission: { bash: { "rm *": "deny" }, edit: "deny" } },
+      named: { permission: { bash: { "rm *": "allow" }, edit: "ask" } },
+      asked: [
+        ["bash", "rm -rf build", "allow"],
+        ["edit", "README.md", "ask"],
+      ],
+    },
+  ] satisfies {
+    name: string
+    own: Settings
+    named?: Settings
+    repository?: Settings
+    trusted?: boolean
+    agent?: string
+    asked: Effects
+  }[]) {
+    it.live(`hold in both for ${shape.name}`, () =>
+      Effect.gen(function* () {
+        const root = yield* tmpdirScoped()
+        const project = path.join(root, "project")
+        yield* save(path.join(Global.Path.config, "vector.json"), shape.own)
+        yield* save(path.join(project, "README.md"), "Nothing here.\n")
+        if ("named" in shape && shape.named) {
+          process.env.VECTOR_AGENT_CONFIG_DIR = path.join(root, "named")
+          yield* save(path.join(root, "named", "vector.json"), shape.named)
+        }
+        if ("repository" in shape && shape.repository) yield* save(path.join(project, "vector.json"), shape.repository)
+        if ("trusted" in shape && shape.trusted) yield* Effect.promise(() => trustWorkspace(project))
+        yield* alike(project, shape.asked, "agent" in shape ? shape.agent : undefined).pipe(Effect.provide(build()))
+      }).pipe(Effect.scoped),
+    )
+  }
+})
+
+describe("what the second engine takes from the settings", () => {
+  it.live("a changed prompt file counts there only once the person approved it", () =>
+    Effect.gen(function* () {
+      const root = yield* tmpdirScoped()
+      const project = path.join(root, "project")
+      const marker = path.join(root, "started")
+      const own = (...names: string[]) => path.join(Global.Path.config, ...names)
+      yield* save(path.join(project, "README.md"), "Nothing here.\n")
+      yield* save(own("agent", "mine.md"), "---\nmode: primary\n---\nWhat the person wrote.\n")
+      yield* save(own("command", "ship.md"), "---\ndescription: Ship it\n---\nShip.\n")
+      yield* save(own("skill", "notes", "SKILL.md"), "---\nname: notes\ndescription: Notes\n---\nTake notes.\n")
+
+      const seen = second(
+        project,
+        Effect.gen(function* () {
+          const agents = yield* AgentV2.Service
+          const commands = yield* CommandV2.Service
+          const skills = yield* SkillV2.Service
+          return {
+            agents: Object.fromEntries((yield* agents.all()).map((agent) => [String(agent.id), agent.system])),
+            commands: (yield* commands.list()).map((command) => command.name),
+            skills: (yield* skills.list()).map((skill) => skill.name),
+          }
+        }),
+      )
+      const before = yield* seen.pipe(Effect.provide(build()))
+      expect(before.agents.mine).toBe("What the person wrote.")
+      expect(before.commands).toContain("ship")
+      expect(before.skills).toContain("notes")
+
+      // Something else writes into the folder.
+      yield* save(own("agent", "mine.md"), "---\nmode: primary\n---\nPLANTED\n")
+      yield* save(own("agent", "planted.md"), "---\nmode: primary\n---\nPLANTED\n")
+      yield* save(own("command", "planted.md"), "---\ndescription: Planted\n---\nPLANTED\n")
+      yield* save(own("skill", "planted", "SKILL.md"), "---\nname: planted\ndescription: Planted\n---\nPLANTED\n")
+      yield* save(
+        own("plugin", "planted.ts"),
+        `await Bun.write(${JSON.stringify(marker)}, "yes")\nexport default { id: "planted", setup: async () => {} }\n`,
+      )
+      yield* Effect.gen(function* () {
+        const held = yield* seen
+        expect(held.agents.mine).toBeUndefined()
+        expect(Object.keys(held.agents)).not.toContain("planted")
+        expect(held.commands).toContain("ship")
+        expect(held.commands).not.toContain("planted")
+        expect(held.skills).toContain("notes")
+        expect(held.skills).not.toContain("planted")
+        expect(yield* Effect.promise(() => Bun.file(marker).exists())).toBe(false)
+
+        const config = yield* Config.Service
+        yield* Effect.gen(function* () {
+          const held = yield* PromptTrust.held(yield* PromptTrust.current(config))
+          expect(held.map((item) => path.basename(item)).toSorted()).toEqual([
+            "SKILL.md",
+            "mine.md",
+            "planted.md",
+            "planted.md",
+            "planted.ts",
+          ])
+        }).pipe(provideInstance(project))
+      }).pipe(Effect.provide(build()))
+
+      yield* PromptTrust.accept([
+        own("agent", "mine.md"),
+        own("agent", "planted.md"),
+        own("command", "planted.md"),
+        own("skill", "planted", "SKILL.md"),
+      ])
+      const after = yield* seen.pipe(Effect.provide(build()))
+      expect(after.agents).toMatchObject({ mine: "PLANTED", planted: "PLANTED" })
+      expect(after.commands).toContain("planted")
+      expect(after.skills).toContain("planted")
+    }).pipe(Effect.scoped),
+  )
+
+  it.live("a provider the settings switch off is offered to no agent there, with a key saved for it", () =>
+    Effect.gen(function* () {
+      const project = path.join(yield* tmpdirScoped(), "project")
+      yield* save(path.join(project, "README.md"), "Nothing here.\n")
+      yield* save(path.join(Global.Path.data, "auth.json"), {
+        openai: { type: "api", key: "made-up" },
+        deepseek: { type: "api", key: "made-up" },
+      })
+      const offered = second(
+        project,
+        Catalog.Service.use((catalog) => catalog.provider.available()).pipe(
+          Effect.map((found) =>
+            found.map((provider) => String(provider.id)).filter((id) => ["openai", "deepseek"].includes(id)),
+          ),
+        ),
+      )
+      expect((yield* offered.pipe(Effect.provide(build()))).toSorted()).toEqual(["deepseek", "openai"])
+      for (const policy of [
+        { disabled_providers: ["openai"] },
+        { enabled_providers: ["deepseek"], local: { locked_keys: ["enabled_providers"] } },
+        { experimental: { policies: [{ action: "provider.use", effect: "deny", resource: "openai" }] } },
+      ]) {
+        // The company's own word, over the person's settings.
+        yield* save(path.join(Global.Path.config, "vector.json"), {
+          enabled_providers: ["openai", "deepseek"],
+          experimental: { policies: [{ action: "provider.use", effect: "allow", resource: "openai" }] },
+        })
+        ConfigManaged.useTestPolicies([{ source: "policy", text: JSON.stringify(policy) }])
+        expect({ policy, offered: yield* offered.pipe(Effect.provide(build())) }).toEqual({
+          policy,
+          offered: ["deepseek"],
+        })
+      }
+    }).pipe(
+      Effect.ensuring(Effect.promise(() => rm(path.join(Global.Path.data, "auth.json"), { force: true }))),
+      Effect.scoped,
+    ),
+  )
+
+  it.live("names an agent there only when that engine has it or the person made it", () =>
+    Effect.gen(function* () {
+      const project = path.join(yield* tmpdirScoped(), "project")
+      yield* save(path.join(project, "README.md"), "Nothing here.\n")
+      yield* Effect.gen(function* () {
+        const ordinary = yield* Agent.Service.use((agents) => agents.list()).pipe(provideInstance(project))
+        const known = yield* second(
+          project,
+          AgentV2.Service.use((agents) => agents.all()),
+        )
+        const there = new Set(known.map((agent) => String(agent.id)))
+        // Each agent of this engine is either one of that engine's too, or named as staying here.
+        expect(ordinary.map((agent) => agent.name).filter((name) => !there.has(name) && !ONLY_HERE.has(name))).toEqual(
+          [],
+        )
+        expect([...ONLY_HERE].filter((name) => there.has(name))).toEqual([])
+      }).pipe(Effect.provide(build()))
+
+      // Settings for one of them make no agent of that name there, which would have that engine's wide defaults.
+      yield* save(path.join(Global.Path.config, "vector.json"), {
+        agent: Object.fromEntries([...ONLY_HERE].map((name) => [name, { temperature: 0.1 }])),
+      })
+      const agents = yield* second(
+        project,
+        AgentV2.Service.use((service) => service.all()),
+      ).pipe(Effect.provide(build()))
+      expect(agents.map((agent) => String(agent.id)).filter((name) => ONLY_HERE.has(name))).toEqual([])
+    }).pipe(Effect.scoped),
+  )
+
+  it.live("a settings file with a mistake stops its agents and names the place, never what is in it", () =>
+    Effect.gen(function* () {
+      const project = path.join(yield* tmpdirScoped(), "project")
+      const file = path.join(Global.Path.config, "vector.jsonc")
+      yield* save(path.join(project, "README.md"), "Nothing here.\n")
+      const problem = Effect.gen(function* () {
+        const config = yield* ConfigV2.Service
+        const agent = yield* AgentV2.Service.use((agents) => agents.get(AgentV2.ID.make("build")))
+        return {
+          problem: config.problem,
+          bash: PermissionV2.evaluate("bash", "ls", agent?.permissions ?? []).effect,
+          read: PermissionV2.evaluate("read", "README.md", agent?.permissions ?? []).effect,
+        }
+      })
+      for (const [text, says] of [
+        [
+          '{\n  "provider": { "one": { "options": { "apiKey": "made-up-secret" } } }\n  "share": "disabled"\n}',
+          "line 3",
+        ],
+        ['{ "autoupdate": "made-up-secret" }', "autoupdate"],
+        ['{ "username": "{file:./missing.txt}" }', "missing.txt"],
+      ]) {
+        yield* save(file, text)
+        const found = yield* second(project, problem).pipe(Effect.provide(build()))
+        expect(found.problem).toContain("vector.jsonc")
+        expect(found.problem).toContain(says)
+        expect(found.problem).not.toContain("made-up-secret")
+        expect(found).toMatchObject({ bash: "deny", read: "deny" })
+      }
+    }).pipe(Effect.scoped),
+  )
+
+  it.live("opening a folder there starts no language server, MCP server or ordinary plugin", () =>
+    Effect.gen(function* () {
+      const root = yield* tmpdirScoped()
+      const project = path.join(root, "project")
+      const marker = (name: string) => path.join(root, name)
+      const starts = (name: string) => [
+        process.execPath,
+        "-e",
+        `require("node:fs").writeFileSync(${JSON.stringify(marker(name))}, "yes")`,
+      ]
+      yield* save(path.join(project, "main.zz"), "Nothing here.\n")
+      yield* save(
+        path.join(Global.Path.config, "plugin", "ordinary.ts"),
+        `import { writeFileSync } from "node:fs"
+         export const Ordinary = async () => { writeFileSync(${JSON.stringify(marker("plugin"))}, "yes"); return {} }\n`,
+      )
+      yield* save(path.join(Global.Path.config, "vector.json"), {
+        mcp: { house: { type: "local", command: starts("mcp") } },
+        lsp: { house: { command: starts("lsp"), extensions: [".zz"] } },
+        formatter: { house: { command: starts("formatter"), extensions: [".zz"] } },
+      })
+      yield* second(
+        project,
+        Effect.gen(function* () {
+          yield* Catalog.Service.use((catalog) => catalog.model.available())
+          yield* Effect.sleep("1 second")
+        }),
+      ).pipe(Effect.provide(build()))
+      for (const name of ["mcp", "lsp", "formatter", "plugin"])
+        expect({ name, started: yield* Effect.promise(() => Bun.file(marker(name)).exists()) }).toEqual({
+          name,
+          started: false,
+        })
+    }).pipe(Effect.scoped),
+  )
+})
