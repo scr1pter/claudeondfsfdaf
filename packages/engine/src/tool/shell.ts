@@ -1475,6 +1475,8 @@ const LISTED = "\x01"
 const TEMPORARY = path.join(os.tmpdir(), "tmp")
 const OPEN = /[?*[$`\0]/
 const COMPLETED = /[$`\0]/
+// `/$X/a` in Git Bash, where X may be a drive.
+const DRIVE = /^\/+[^/]?\0/
 
 // The values the line itself gives the variables of bash, as they are written: what is assigned, and the words of a
 // `for`. UNKNOWN where a command gives the value.
@@ -2547,6 +2549,8 @@ const scanner = Effect.gen(function* () {
     instance: ScanPlace
     folder: ScanPlace
     win: boolean
+    /** `/c/x` is a file on drive C: there. */
+    drives: boolean
     complete: (text: string) => string[]
     read: (text: string) => string
     path: (text: string, from: string) => Effect.Effect<string>
@@ -2678,10 +2682,15 @@ const scanner = Effect.gen(function* () {
         }),
     )
     // A word that starts with what only a run tells, where a command opens it or it goes on as a path, may name any
-    // folder. So may one in the home folder of somebody else.
+    // folder. So may one in the home folder of somebody else, and one that names a drive so in Git Bash.
     const unknown =
       input.lost ||
-      whole.some((word) => !word.script && (word.opens ? /^(?:\0|~[\w-])/ : /^(?:\0|~[\w-]+)[\\/]/).test(word.text))
+      whole.some(
+        (word) =>
+          !word.script &&
+          ((word.opens ? /^(?:\0|~[\w-])/ : /^(?:\0|~[\w-]+)[\\/]/).test(word.text) ||
+            (input.drives && (word.opens ? DRIVE : new RegExp(DRIVE.source + "[^/]*/")).test(word.text))),
+      )
     // The rest as text: as written, without its quotes, and without what is escaped.
     const pieces = [
       input.line,
@@ -2827,10 +2836,14 @@ const scanner = Effect.gen(function* () {
     const steered = win || changed || renames(root, true)
     const settings = shellKind === "bash" ? settled(root) : new Map<string, string>()
     const variables = win ? undefined : { values: assigned(root), cwd, worktree: instance.worktree }
+    const drives = !win && process.platform === "win32"
     const complete = (text: string) =>
       variables
         ? completions(text, variables).map((word) =>
-            word.replace(/(?<=\/)\x01|\x01(?=\/)/g, "*").replaceAll(LISTED, ""),
+            // What another command lists may be a drive, too.
+            (drives ? word.replace(/^(\/+[^/]?)\x01/, `$1${UNKNOWN}`) : word)
+              .replace(/(?<=\/)\x01|\x01(?=\/)/g, "*")
+              .replaceAll(LISTED, ""),
           )
         : [text]
     const real = (item: string | undefined) => item && (lands(item) ?? item)
@@ -2958,7 +2971,7 @@ const scanner = Effect.gen(function* () {
           : pathArgs(shellKind === "cmd" ? moved.filter((item) => !/^\/d$/i.test(item.text)) : moved, ps)
       for (const written of args) {
         for (const arg of complete(written)) {
-          if (arg.startsWith(UNKNOWN)) places.unknown = true
+          if (arg.startsWith(UNKNOWN) || (drives && DRIVE.test(arg))) places.unknown = true
           if (arg.includes(UNKNOWN)) places.lost = true
           if (arg.includes(UNKNOWN)) places.untold = true
           if (arg.includes(UNKNOWN)) continue
@@ -3244,6 +3257,7 @@ const scanner = Effect.gen(function* () {
       instance,
       folder,
       win,
+      drives,
       complete,
       read: (text) => shellWord(text, cwd, ps, shell),
       path: (text, from) => namedPath(text, from, shell),
