@@ -3,7 +3,7 @@
 import type { MemoryDocument, VectorClient } from "@vectordevai/sdk/v2/client"
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import { VxsMenuItem, VxsMenuSeparator } from "@vectordevai/ui/signature/recipes/menu"
-import { createEffect, createMemo, createSignal, For, Show } from "solid-js"
+import { createEffect, createMemo, createSignal, For, on, Show, untrack } from "solid-js"
 import {
   addedLabel,
   approvable,
@@ -51,9 +51,20 @@ const LISTED = 200
 type Place = { client: VectorClient; builtin: boolean }
 type Note = { id: number; text: string; again?: { file: File; place: Place } }
 
-export default function DocumentsTab() {
+/** `again` counts the presses on the lit tab. */
+export default function DocumentsTab(props: { again: number }) {
   const [open, setOpen] = createSignal<{ id: string; review: boolean }>()
   const [from, setFrom] = createSignal<string>()
+  createEffect(
+    on(
+      () => props.again,
+      () => {
+        setFrom(untrack(open)?.id ?? untrack(from))
+        setOpen(undefined)
+      },
+      { defer: true },
+    ),
+  )
   return (
     <Show
       when={open()}

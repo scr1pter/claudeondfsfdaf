@@ -655,8 +655,10 @@ describe("BashTool", () => {
             commands: ["ls", "cat /private/a.txt /shared/b.txt .env > out.lock"],
             directories: ["/private", "/shared"],
             writes: ["out.lock"],
-            reads: [".env"],
+            reads: [".env", "$PWD/api/key.env"],
+            asks: [{ action: "vector_cloud_publish", resource: "vercel/app/production/shell deploy" }],
           }
+          const cloud = ["vector_cloud_publish", "vercel/app/production/shell deploy"]
           const run = (rules: PermissionV2.Ruleset, denied?: string) => {
             reset()
             denyAction = denied
@@ -671,12 +673,10 @@ describe("BashTool", () => {
           const settled = yield* run([])
           const root = realpathSync(tmp.path)
           expect(inputs[0]).toMatchObject({ command, cwd: root, directory: root, worktree: root })
-          expect(asked()).toEqual([
-            ["edit", "out.lock"],
-            ["bash", ...line.commands],
-          ])
+          expect(asked()).toEqual([["edit", "out.lock"], ["bash", ...line.commands], cloud])
           expect(assertions.map((input) => [input.save, input.metadata])).toEqual([
             [["*"], { command }],
+            [[], { command }],
             [[], { command }],
           ])
           expect(runs).toHaveLength(1)
@@ -691,14 +691,35 @@ describe("BashTool", () => {
             ["external_directory", "/private/*"],
             ["edit", "out.lock"],
             ["bash", ...line.commands],
-            ["read", ".env"],
+            ["read", ".env", "$PWD/api/key.env"],
+            cloud,
           ])
+
+          // So is a folder a rule names without what is in it, or that holds what a rule names, and a file whose name only
+          // the shell completes. One that a rule allows elsewhere is not.
+          const named = (...rules: [string, string, "allow" | "deny" | "ask"][]) =>
+            run(rules.map(([action, resource, effect]) => ({ action, resource, effect }))).pipe(
+              Effect.map(() => asked().filter((item) => ["external_directory", "read"].includes(item[0]))),
+            )
+          expect(yield* named(["external_directory", "/private", "deny"])).toEqual([["external_directory", "/private"]])
+          expect(yield* named(["external_directory", "/private/keys/*", "ask"])).toEqual([
+            ["external_directory", "/private/*"],
+          ])
+          expect(
+            yield* named(["external_directory", "*", "ask"], ["external_directory", "/shared/*", "allow"]),
+          ).toEqual([["external_directory", "/private/*", "/shared/*"]])
+          expect(yield* named(["external_directory", "/private/keys/*", "allow"])).toEqual([])
+          expect(yield* named(["read", "*", "allow"], ["read", "api/key.env", "deny"])).toEqual([
+            ["read", ".env", "api/key.env", "$PWD/api/key.env"],
+          ])
+          expect(yield* named(["read", "web/key.env", "deny"])).toEqual([["read", "$PWD/api/key.env"]])
+          expect(yield* named(["read", "web/key.env", "allow"])).toEqual([])
 
           // A rule against the line as a whole still counts.
           yield* run([{ action: "bash", resource: "ls && *", effect: "deny" }])
-          expect(asked().at(-1)).toEqual(["bash", ...line.commands, command])
+          expect(asked()).toContainEqual(["bash", ...line.commands, command])
 
-          for (const denied of ["external_directory", "edit", "bash", "read"]) {
+          for (const denied of ["external_directory", "edit", "bash", "read", "vector_cloud_publish"]) {
             yield* run([{ action: "*", resource: "*", effect: "ask" }], denied)
             expect(assertions.at(-1)?.action).toBe(denied)
             expect(runs).toEqual([])

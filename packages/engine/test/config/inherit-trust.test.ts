@@ -250,6 +250,54 @@ it.instance(
 )
 
 it.instance(
+  "opening an agent's copy of a repository changes no file in it, and it takes the approval over",
+  () =>
+    Effect.gen(function* () {
+      const config = yield* Config.Service
+      const store = yield* InstanceStore.Service
+      const parent = yield* InstanceRef
+      if (!parent) throw new Error("Missing parent instance")
+      const outside = yield* tmpdirScoped()
+      const written = '{ "username": "from-repository" }\n'
+      const open = Effect.fnUntraced(function* (directory: string) {
+        yield* Effect.promise(async () => {
+          await fs.mkdir(directory, { recursive: true })
+          await fs.writeFile(path.join(directory, "vector.json"), written)
+        })
+        const context = yield* store.load({ directory, worktree: directory, project: parent.project })
+        yield* Effect.addFinalizer(() => store.dispose(context))
+        return context
+      })
+      const text = (directory: string) => Effect.promise(() => Bun.file(path.join(directory, "vector.json")).text())
+      const trusted = (context: typeof parent) =>
+        config.trust().pipe(
+          Effect.map((status) => status.trusted),
+          Effect.provideService(InstanceRef, context),
+        )
+
+      const copy = yield* open(path.join(outside, "parallel-workspace-runs", "one", "workspace"))
+      expect(yield* trusted(copy)).toBe(false)
+      expect(yield* text(copy.directory)).toBe(written)
+
+      const repository = yield* open(path.join(outside, "repository"))
+      expect(yield* trusted(repository)).toBe(false)
+      expect(yield* text(repository.directory)).toContain('"$schema"')
+      yield* Effect.promise(async () => {
+        const file = path.join(repository.directory, "vector.json")
+        await fs.writeFile(file, written)
+        await WorkspaceTrust.approve(Global.Path.state, await WorkspaceTrust.snapshot(repository.directory, [file]))
+      })
+      yield* store.reload({ directory: repository.directory, worktree: repository.directory, project: parent.project })
+      expect(yield* trusted(repository)).toBe(true)
+      expect(yield* text(repository.directory)).toBe(written)
+      expect(yield* config.inheritTrust(copy.directory).pipe(Effect.provideService(InstanceRef, repository))).toBe(true)
+      expect(yield* trusted(copy)).toBe(true)
+      expect(yield* text(copy.directory)).toBe(written)
+    }),
+  { git: true },
+)
+
+it.instance(
   "refuses an untrusted source even when the child has equal settings",
   () =>
     Effect.gen(function* () {

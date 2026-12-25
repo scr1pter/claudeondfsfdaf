@@ -585,7 +585,9 @@ html[data-shell="signature"] [data-vxs-auto="card"] [data-slot="acts"] {
   transition: opacity 120ms;
 }
 
-html[data-shell="signature"] [data-vxs-auto="card"]:is(:hover, :focus-within) [data-slot="acts"] {
+html[data-shell="signature"]
+  [data-vxs-auto="card"]:is(:hover, :focus-visible, :has(:focus-visible))
+  [data-slot="acts"] {
   opacity: 1;
 }
 

@@ -18,6 +18,7 @@ async function open(
   input: {
     settings?: "github" | "playbooks"
     step?: GithubStep
+    runsOn?: GithubOptions["runsOn"]
     working?: boolean
     old?: boolean
     /** What the desktop answers a binding. */
@@ -36,6 +37,7 @@ async function open(
   const setup = scenario({
     settings: input.settings ?? "github",
     github: input.step,
+    runsOn: input.runsOn,
     working: input.working,
     old: input.old,
     bind: input.bind,
@@ -450,6 +452,13 @@ test("a repository without a workflow previews it, then opens the pull request",
     "vector",
   )
   expect(await calls(page, "setup")).toHaveLength(0)
+  // Codium is chosen while it is offered, and what is picked stays after "Check again".
+  const mode = root(page).getByRole("button", { name: /^Run with/ })
+  await expect(mode).toContainText("Codium")
+  await mode.click()
+  await page.getByRole("menuitemradio", { name: "Your own key" }).click()
+  await button(page, "Check again").click()
+  await expect(mode).toContainText("Your own key")
   await root(page).getByRole("textbox", { name: "Provider/model" }).fill("company/coder-large")
   await root(page).getByRole("textbox", { name: "Provider secret names, separated by commas" }).fill("COMPANY_API_KEY")
   await button(page, "Preview workflow").click()
@@ -466,6 +475,18 @@ test("a repository waiting for its binding can still change its setup", async ({
   await expect(root(page).getByRole("heading", { name: "Workflow setup" })).toBeVisible()
   await expect(button(page, "Preview workflow")).toBeVisible()
 })
+
+for (const [runsOn, shown] of [
+  ["own-key", "Your own key"],
+  ["codium", "Codium"],
+] as const)
+  test(`the setup of a repository that runs on ${shown} opens with it`, async ({ page }) => {
+    await open(page, { step: "stale", runsOn })
+    const mode = root(page).getByRole("button", { name: /^Run with/ })
+    await expect(mode).toContainText(shown)
+    await button(page, "Check again").click()
+    await expect(mode).toContainText(shown)
+  })
 
 test("signed out, the page offers the sign-in", async ({ page }) => {
   await open(page, { step: "signin" })

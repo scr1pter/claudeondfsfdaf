@@ -8,6 +8,13 @@ import type { FollowupDraft, sendFollowupDraft } from "@/components/prompt-input
 
 type Client = Parameters<typeof sendFollowupDraft>[0]["client"]
 
+/** The queue of the conversation, which what was not read goes back to. */
+export type UnreadQueue = {
+  /** Stores the drafts, held, and answers the ids they have there, or nothing when it could not. */
+  keep: (drafts: FollowupDraft[]) => Promise<string[] | undefined>
+  drop: (id: string) => Promise<unknown>
+}
+
 /** What this window sent into the turn that runs, by conversation, as it was sent. */
 const sent = new Map<string, Map<string, FollowupDraft>>()
 
@@ -23,36 +30,76 @@ export function noteSent(draft: FollowupDraft, messageID: string, working: boole
 export const forgetSent = (sessionID: string, messageID: string) => void sent.get(sessionID)?.delete(messageID)
 
 /**
- * After a Stop: moves what the turn had not read from the conversation to the queue. `keep` stores the drafts and says
- * whether it could; only then do the messages leave the conversation, so none is ever in neither place.
+ * Called right before a Stop is asked for, while all that was sent went into the turn it ends: a message sent after it
+ * starts a turn of its own. Then one of the two answers how the Stop went.
  */
-export async function takeUnread(input: {
-  client: Client
-  sessionID: string
-  keep: (drafts: FollowupDraft[]) => Promise<boolean>
-}) {
-  const drafts = sent.get(input.sessionID)
-  sent.delete(input.sessionID)
-  if (!drafts?.size) return
-  const messages = await input.client.session
-    .messages({ sessionID: input.sessionID, limit: 50 })
-    .then((result) => result.data ?? [])
-    .catch(() => [])
-  // Every step writes its reply after what it has read. An ending that holds nothing but the stop is no reply.
-  const replies = messages.flatMap((message) =>
-    message.info.role === "assistant" && !(message.info.error?.name === "MessageAbortedError" && !message.parts.length)
-      ? [message.info.id]
+export function beforeStop(input: { client: Client; sessionID: string; queue: UnreadQueue | undefined }) {
+  const queue = input.queue
+  const drafts = queue && sent.get(input.sessionID)
+  if (queue) sent.delete(input.sessionID)
+  return {
+    /** The turn goes on, and can still be stopped. */
+    failed() {
+      if (drafts?.size) sent.set(input.sessionID, new Map([...drafts, ...(sent.get(input.sessionID) ?? [])]))
+    },
+    /** Moves what the turn had not read from the conversation to the queue. */
+    async stopped() {
+      if (queue && drafts?.size) await takeUnread(input.client, input.sessionID, queue, drafts)
+    },
+  }
+}
+
+async function takeUnread(client: Client, sessionID: string, queue: UnreadQueue, drafts: Map<string, FollowupDraft>) {
+  const read = () =>
+    client.session.messages({ sessionID, limit: 50 }).then(
+      (result) => result.data ?? [],
+      () => undefined,
+    )
+  const remove = (messageID: string) =>
+    client.session.deleteMessage({ sessionID, messageID }).then(
+      () => true,
+      () => false,
+    )
+  const messages = (await read()) ?? []
+  const unread = notRead(messages, drafts)
+  // Only once they are stored do the messages leave the conversation, so none is ever in neither place.
+  const kept = unread.length ? await queue.keep(unread.map(([, draft]) => draft)) : undefined
+  if (!kept) return
+  const refused: { id: string; item: string }[] = []
+  for (const [index, [id]] of unread.entries()) {
+    if (!(await remove(id))) {
+      refused.push({ id, item: kept[index]! })
+      continue
+    }
+    for (const { info } of messages) if (info.role === "assistant" && info.parentID === id) await remove(info.id)
+  }
+  if (refused.length === 0) return
+  // A conversation that works again keeps its messages, and its run reads them: Resume would send them a second time.
+  // The answer to a removal can also get lost on its way, so the conversation says what is still there.
+  const left = await read()
+  for (const { id, item } of refused) if (left?.some((message) => message.info.id === id)) await queue.drop(item)
+}
+
+type Stored = NonNullable<Awaited<ReturnType<Client["session"]["messages"]>>["data"]>
+
+/** The messages the stopped turn had not read, in the order they were sent. */
+function notRead(messages: Stored, drafts: Map<string, FollowupDraft>) {
+  // The summary of a compaction is no reply to anything.
+  const answers = messages.flatMap(({ info, parts }) =>
+    info.role === "assistant" && !info.summary
+      ? [{ id: info.id, to: info.parentID, empty: info.error?.name === "MessageAbortedError" && !parts.length }]
       : [],
   )
-  const unread = [...drafts].filter(
-    ([id]) => messages.some((message) => message.info.id === id) && !replies.some((reply) => reply > id),
-  )
-  if (unread.length === 0 || !(await input.keep(unread.map(([, draft]) => draft)))) return
-  const ids = new Set(unread.map(([id]) => id))
-  // One that cannot be removed says in the conversation that it was stopped.
-  for (const message of messages)
-    if (ids.has(message.info.id) || (message.info.role === "assistant" && ids.has(message.info.parentID)))
-      await input.client.session
-        .deleteMessage({ sessionID: input.sessionID, messageID: message.info.id })
-        .catch(() => undefined)
+  const replies = answers.filter((answer) => !answer.empty)
+  // An ending that holds nothing but the stop. An engine from before Vector wrote them has none for these messages.
+  const endings = answers.filter((answer) => answer.empty && drafts.has(answer.to))
+  return [...drafts].filter(([id]) => {
+    if (!messages.some((message) => message.info.id === id)) return false
+    // A step reads all that came before the message it answers.
+    if (replies.some((reply) => reply.to >= id)) return false
+    if (endings.some((ending) => ending.to === id)) return true
+    // The ids of two computers whose clocks differ say little, so they decide only where the engine said nothing.
+    if (endings.length && !endings.some((ending) => ending.to > id)) return false
+    return !replies.some((reply) => reply.id > id)
+  })
 }
