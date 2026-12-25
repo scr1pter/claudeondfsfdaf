@@ -222,6 +222,17 @@ describe("compaction image estimate", () => {
       const started = performance.now()
       expect(yield* taken("application/pdf", bomb + locked.join(""), 56_000)).toBeGreaterThan(90_000)
       expect(performance.now() - started).toBeLessThan(1_000)
+      // Nor does the number of lists make it slow, whether they share one stream or its end, or are all empty.
+      const none = deflateSync(Buffer.alloc(0)).toString("latin1")
+      for (const lists of [
+        `${"/Type/ObjStm ".repeat(160_000)}stream\n${none}\nendstream`,
+        `${`/Type/ObjStm stream\n${none}`.repeat(70_000)}\nendstream`,
+        `/Type/ObjStm stream\n${none}\nendstream `.repeat(50_000),
+      ]) {
+        const started = performance.now()
+        yield* taken("application/pdf", lists, 0)
+        expect(performance.now() - started).toBeLessThan(1_000)
+      }
       // A file is counted once and remembered by what is in it, also beside another of the same length.
       const [two, one] = ["<< /Type /Page >> << /Type /Page >>", "<< /Type /Page >> << /Type /Font >>"]
       for (const _ of [1, 2]) {
