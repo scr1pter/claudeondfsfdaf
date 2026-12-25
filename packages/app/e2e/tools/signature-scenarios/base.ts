@@ -325,14 +325,10 @@ export default function scenario(options: ScenarioOptions = {}): Scenario {
   }
 }
 
-/** Registers the fake backend and the scenario's extra routes on a page. Call before `page.goto`. */
 /** What the opened session changed and nobody has committed yet: the header counts the checkout's files. */
-function uncommitted(scenario: Scenario) {
+function uncommitted(scenario: Scenario, events: unknown[]) {
   const id = scenario.paths.session.split("/").at(-1)
-  const events = (scenario.mock.events?.() ?? []) as {
-    payload: { type: string; properties: { sessionID?: string; diff?: unknown[] } }
-  }[]
-  const sent = events.find(
+  const sent = (events as { payload: { type: string; properties: { sessionID?: string; diff?: unknown[] } } }[]).find(
     (event) => event.payload.type === "session.diff" && event.payload.properties.sessionID === id,
   )
   const summary = scenario.mock.sessions.find((session) => session.id === id)?.summary as { files: number } | undefined
@@ -347,6 +343,7 @@ function uncommitted(scenario: Scenario) {
   )
 }
 
+/** Registers the fake backend and the scenario's extra routes on a page. Call before `page.goto`. */
 export async function installScenario(page: Page, scenario: Scenario, baseURL: string) {
   // The engine sends every agent with its rules, which Settings › Permissions reads.
   const agents = (scenario.mock.agents ?? [{ name: "build", mode: "primary" }]).map((agent) => ({
@@ -354,9 +351,19 @@ export async function installScenario(page: Page, scenario: Scenario, baseURL: s
     options: {},
     ...(agent as object),
   }))
-  const vcsStatus =
-    scenario.mock.vcsStatus ?? (scenario.mock.vcsDiff?.length ? scenario.mock.vcsDiff : uncommitted(scenario))
-  await mockVectorServer(page, { ...scenario.mock, vcsStatus, agents, baseURL })
+  const changed = scenario.mock.vcsStatus ?? (scenario.mock.vcsDiff?.length ? scenario.mock.vcsDiff : undefined)
+  const said = scenario.mock.events
+  // Read here for the files they name. A scenario that says each event once would not say these to the page any more.
+  const read = changed ? [] : [...(said?.() ?? [])]
+  const events =
+    said &&
+    (() => {
+      const now = said()
+      const again = new Set(now.map((event) => JSON.stringify(event)))
+      return [...read.splice(0).filter((event) => !again.has(JSON.stringify(event))), ...now]
+    })
+  const vcsStatus = changed ?? uncommitted(scenario, read)
+  await mockVectorServer(page, { ...scenario.mock, ...(events ? { events } : {}), vcsStatus, agents, baseURL })
   await answerMemory(page)
   await scenario.setup?.(page, baseURL)
 }
