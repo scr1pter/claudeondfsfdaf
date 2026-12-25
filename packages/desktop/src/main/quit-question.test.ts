@@ -138,12 +138,14 @@ describe("restarting into an update", () => {
 
   // Neither the menus nor the updater's dialog can run without Electron, and a restart that skips the question ends
   // the agents at work without a word.
-  test("the menus' Restart and the updater's dialog ask what quitting asks", async () => {
+  test("the menus' Restart, a broken window's Relaunch and the updater's dialog ask what quitting asks", async () => {
     const [main, ipc] = await Promise.all(
       ["./index.ts", "./ipc.ts"].map((file) => Bun.file(new URL(file, import.meta.url)).text()),
     )
     const count = (text: string, line: string) => text.split(line).length - 1
     expect(count(main, "relaunch: restart,")).toBe(1)
+    expect(count(main, "setRelaunchHandler(restart)")).toBe(1)
+    expect(count(main, "setRelaunchHandler(")).toBe(1)
     expect(count(ipc, "relaunch: deps.restart,")).toBe(1)
     expect(count(main, "showUpdaterDialog(updater, true, () => workInProgress(workState()))")).toBe(2)
     expect(count(main, "showUpdaterDialog(updater")).toBe(2)
