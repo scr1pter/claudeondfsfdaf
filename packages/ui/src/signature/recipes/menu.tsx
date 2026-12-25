@@ -127,6 +127,11 @@ function useNav(open: Accessor<boolean>, parent?: { set(next: Nav): void }) {
           }
           set("key")
           parent?.set("key")
+          // The Space that opened the menu, held down: the menu would look for a row that begins with spaces, and the
+          // letter pressed next would find none.
+          if (event.key !== " " || !event.repeat) return
+          event.preventDefault()
+          event.stopImmediatePropagation()
         },
         true,
       )
