@@ -290,6 +290,9 @@ for (const [title, surface] of Object.entries(surfaces).filter(([name]) => !only
   // The same change on many elements is one line.
   const lines = Map.groupBy(differences, (line) => line)
   ;[...lines].slice(0, 12).forEach(([line, all]) => console.log(`     ${all.length} x ${line.slice(0, 400)}`))
+  // Said, so that nobody takes the start of a list for the whole of it.
+  const cut = Math.max(0, missing.length - 5) + Math.max(0, extra.length - 5) + Math.max(0, lines.size - 12)
+  if (cut) console.log(`     … and ${cut} more kinds of difference`)
 }
 await browser.close()
 process.exit(results.every(Boolean) ? 0 : 1)
