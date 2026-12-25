@@ -108,8 +108,15 @@ function Launcher(props: OverlayProps) {
     ),
   )
 
+  const unused = () => {
+    const found = form().unused()
+    return [
+      ...(found.servers.length ? [ctx.t("vxs.launcher.unused.servers", { names: found.servers.join(", ") })] : []),
+      ...(found.plugins ? [ctx.t("vxs.launcher.unused.plugins")] : []),
+    ].join(" ")
+  }
   const blocked = () => {
-    if (ctx.bridge.workspaces.busy()) return true
+    if (ctx.bridge.workspaces.busy() || form().off()) return true
     if (run()) return !form().providerReady()
     if (form().compare.get()) return form().compareRuntimes().length < 2
     if (installed() && form().runtime.get() === "vector") return true
@@ -190,8 +197,13 @@ function Launcher(props: OverlayProps) {
               <Mission />
             </Match>
           </Switch>
-          <Show when={!comparing() && (run() || form().runtime.get() === "vector") && !form().providerReady()}>
-            <LauncherConnect />
+          <Show when={!comparing() && (run() || form().runtime.get() === "vector")}>
+            <Show when={!form().providerReady()}>
+              <LauncherConnect />
+            </Show>
+            <Show when={unused()}>
+              <p data-part="note">{unused()}</p>
+            </Show>
           </Show>
           <Show when={form().cores() > 0 && form().total() > form().cores()}>
             <p data-part="warning">{ctx.t("vxs.launcher.cores", { count: form().total(), cores: form().cores() })}</p>
@@ -202,6 +214,12 @@ function Launcher(props: OverlayProps) {
             </p>
           </Show>
         </VxsDialogBody>
+        {/* Outside the part that scrolls, beside the button it is about. */}
+        <Show when={form().off()}>
+          <p data-part="warning" role="status" data-vxs-launcher-off>
+            {form().off()}
+          </p>
+        </Show>
         <VxsDialogFooter>
           <VxsButton kind="ghost" onClick={() => props.close()}>
             {ctx.t("vxs.launcher.cancel")}

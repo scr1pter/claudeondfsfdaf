@@ -1,6 +1,5 @@
 export * as GitGuard from "./git-guard"
 
-import { readFileSync } from "node:fs"
 import path from "node:path"
 import { GitConfig } from "./git-config"
 import { GitPrograms } from "./git-programs"
@@ -22,7 +21,7 @@ import { WorkTree } from "./util/work-tree"
  * program git looks up by name in a PATH folder a command may write (`searching`).
  *
  * With Vector Local on or off, a git that only reads a repository the person has not trusted starts no program that the
- * repository alone names (`reading`, git-programs.ts).
+ * repository alone names (`reading`, git-programs.ts), and none starts there that its settings could keep waiting.
  *
  * A command may still be running, so nothing here may rest on a look at the files alone: git gets what decides which
  * settings it reads as an argument or in its environment.
@@ -86,8 +85,16 @@ export function start(command: readonly string[], cwd: string, env: NodeJS.Proce
   const local = guarded(command, cwd, env)
   if (local.refused !== undefined) return local
   const found = untrusted(command, cwd, env)
-  return found ? reading(local.args, cwd, local.env, found) : local
+  if (!found) return local
+  const subcommand = command[subcommandAt(command)]!
+  const attributes = !PLAIN.has(subcommand) || subcommand === "check-attr"
+  const failed =
+    GitPrograms.unanswered(found, env) ?? (attributes ? GitPrograms.unansweredAttributes(found) : undefined)
+  if (failed !== undefined) return { refused: `${UNREAD} ${failed}` }
+  return ACTS.has(subcommand) || PLAIN.has(subcommand) ? local : reading(local.args, cwd, local.env, found)
 }
+
+const UNREAD = "Vector did not run git here, because it could not read this repository's Git settings."
 
 // Vector starts these for what the person or an agent does: to commit, send, take over or lay out files. They run the
 // repository's hooks and filters as git does, or what they store would not be what the person's own git stores.
@@ -114,9 +121,8 @@ const PLAIN = new Set(["init", "clone", "config", "rev-parse", "check-ref-format
 
 // The repository that `command` reads, where the person has not trusted it.
 function untrusted(command: readonly string[], cwd: string, env: NodeJS.ProcessEnv) {
-  const subcommand = command[subcommandAt(command)]
   // A caller that names the settings to read has decided.
-  if (!subcommand || ACTS.has(subcommand) || PLAIN.has(subcommand) || env.GIT_COMMON_DIR) return undefined
+  if (subcommandAt(command) === command.length || env.GIT_COMMON_DIR) return undefined
   const place = repository(command, cwd, env)
   if (!place) return undefined
   const found = { folder: place.folder, settings: settingsOf(place.folder), top: place.top ?? place.at, cwd: place.cwd }
@@ -132,10 +138,7 @@ const TRUST = "Trust this repository in Settings, under Repository trust, then t
 // answer wrongly without them.
 function reading(command: readonly string[], cwd: string, env: NodeJS.ProcessEnv, place: GitPrograms.Place): Started {
   const { kept, failed } = GitPrograms.kept(place, env)
-  if (failed !== undefined)
-    return {
-      refused: `Vector did not run git here, because it could not read this repository's Git settings. ${failed}`,
-    }
+  if (failed !== undefined) return { refused: `${UNREAD} ${failed}` }
   // A setting given to git ends its name at the first "=".
   const odd = kept.settings.find(([name]) => name.includes("="))
   if (odd)
@@ -153,6 +156,11 @@ function reading(command: readonly string[], cwd: string, env: NodeJS.ProcessEnv
   // git runs itself in each repository inside, with that one's settings and none of these.
   const enters =
     (looks && !rest.some((word) => /^--ignore-submodules(?:=(?:dirty|all))?$/.test(word))) || subcommand === "fetch"
+  const inside = enters ? GitPrograms.inside(place, env) : []
+  if (!inside)
+    return {
+      refused: "Vector did not run git here, because git did not list the repositories inside this one. Try again.",
+    }
   const inner = enters ? naming(place, env, looks ? LOOKING : /./) : undefined
   if (inner !== undefined && looks && subcommand !== "diff-files")
     return {
@@ -178,7 +186,7 @@ function reading(command: readonly string[], cwd: string, env: NodeJS.ProcessEnv
       // A partial clone fetches what it lacks as it is read, and then no option says which program answers.
       ...(kept.far && !CONNECTS.has(subcommand) ? { GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: "" } : {}),
       // Its hooks run where git writes the index of a repository inside.
-      ...(enters && GitPrograms.inside(place, env).length > 0 ? { GIT_OPTIONAL_LOCKS: "0" } : {}),
+      ...(inside.length > 0 ? { GIT_OPTIONAL_LOCKS: "0" } : {}),
     },
   }
 }
@@ -201,13 +209,18 @@ const LOOKING = /^(?:core\.fsmonitor$|filter\.|lfs\.)/
 function naming(place: GitPrograms.Place, env: NodeJS.ProcessEnv, kinds: RegExp): string | undefined {
   // git starts there without what names the outer one.
   const own = { ...env, GIT_DIR: undefined, GIT_WORK_TREE: undefined, GIT_INDEX_FILE: undefined }
-  return GitPrograms.inside(place, env).find((top) => {
+  return GitPrograms.inside(place, env)?.find((top) => {
     const folder = gitFolderAt(WorkTree.real(top))
     if (!folder) return false
     const found = { folder, settings: settingsOf(folder), top: WorkTree.real(top), cwd: WorkTree.real(top) }
     if (GitPrograms.trusted(found)) return false
     const { kept, failed } = GitPrograms.kept(found, own)
-    return failed !== undefined || kept.held.some((name) => kinds.test(name)) || naming(found, own, kinds) !== undefined
+    return (
+      failed !== undefined ||
+      kept.held.some((name) => kinds.test(name)) ||
+      GitPrograms.inside(found, own) === undefined ||
+      naming(found, own, kinds) !== undefined
+    )
   })
 }
 
@@ -329,7 +342,7 @@ export function remember(
 function sharedOnce(place: string) {
   const shared = OpenFolders.sharedBy(place)
   if (shared === undefined) return undefined
-  return /\bworktreeconfig\b/i.test(read(path.join(shared, "config")) ?? "") ? undefined : shared
+  return /\bworktreeconfig\b/i.test(WorkTree.read(path.join(shared, "config")) ?? "") ? undefined : shared
 }
 
 /** The arguments the engine's git gets: `args`, kept out of the repositories inside the one it runs in. */
@@ -501,19 +514,11 @@ function settingsOf(folder: string) {
 function pins(place: { folder: string; top: string | undefined; below: boolean }, settings: string) {
   if (settings !== place.folder) return process.platform !== "win32"
   // Of a folder named to it, git does not read whether the repository is bare or keeps its work tree elsewhere.
-  const config = read(path.join(place.folder, "config")) ?? ""
+  const config = WorkTree.read(path.join(place.folder, "config")) ?? ""
   const work = config.match(/^\s*worktree\s*=\s*"?(.+?)"?\s*$/im)?.[1]
   return (
     (process.platform === "linux" || (process.platform === "darwin" && place.below)) &&
     !/^\s*bare\s*=\s*true\b/im.test(config) &&
     (work === undefined || WorkTree.real(path.resolve(place.folder, work)) === place.top)
   )
-}
-
-function read(file: string) {
-  try {
-    return readFileSync(file, "utf8")
-  } catch {
-    return undefined
-  }
 }

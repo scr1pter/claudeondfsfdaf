@@ -20,10 +20,13 @@ const ERROR_UNITS = 2000
 /** An executor refusal; the bridge answers it 409 with its code. D14, D16 and D19 throw it. */
 export class ComputerError extends Error {
   readonly code: Computer.ComputerErrorCode
-  constructor(code: Computer.ComputerErrorCode, message: string) {
+  /** How many steps of an act had run before it ended here, where any had. */
+  readonly done?: number
+  constructor(code: Computer.ComputerErrorCode, message: string, done?: number) {
     super(message)
     this.name = "ComputerError"
     this.code = code
+    this.done = done
   }
 }
 
@@ -159,7 +162,8 @@ export function createBridgeHandler(input: {
       if (lease !== undefined) release(run.key, lease)
       return
     }
-    if (!outcome.ok) return refusal ? fail(flight, refusal.code, refusal.message) : fail(flight, "failed", FAILED)
+    if (!outcome.ok)
+      return refusal ? fail(flight, refusal.code, refusal.message, false, refusal.done) : fail(flight, "failed", FAILED)
     if (Option.isNone(encoded)) return fail(flight, "failed", FAILED)
     const text = JSON.stringify(encoded.value)
     if (Buffer.byteLength(text) > Computer.LIMITS.bridgeResponseBytes)
@@ -222,11 +226,12 @@ export function createBridgeHandler(input: {
       .catch((error: unknown) => warn("Computer bridge release failed", errorName(error)))
   }
 
-  function fail(flight: Flight, code: Computer.ComputerErrorCode, message: string, close = false) {
+  function fail(flight: Flight, code: Computer.ComputerErrorCode, message: string, close = false, done?: number) {
     const body = Schema.encodeUnknownOption(Computer.BridgeFailure)({
       ok: false,
       code,
       error: failureText(message, input.token),
+      done,
     })
     const failure = Option.getOrElse(body, () => ({ ok: false, code: "failed", error: FAILED }))
     send(flight, 409, JSON.stringify(failure), close)

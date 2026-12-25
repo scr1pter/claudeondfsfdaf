@@ -255,6 +255,12 @@ describe("tool.apply_patch freeform", () => {
         expect(addFile?.relativePath).toBe("nested/new.txt")
         expect(addFile?.patch).toContain("+created")
 
+        // One line and its line break: the end of the file is no second line.
+        expect(permissionCall.metadata.files.find((f) => f.type === "delete")).toMatchObject({
+          additions: 0,
+          deletions: 1,
+        })
+
         const updateFile = permissionCall.metadata.files.find((f) => f.type === "update")
         expect(updateFile?.patch).toContain("-line2")
         expect(updateFile?.patch).toContain("+changed")

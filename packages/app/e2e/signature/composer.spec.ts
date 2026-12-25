@@ -9,7 +9,7 @@
 // And what stands on the box and in it: the work line's words, a command ask that takes the focus and hands it back,
 // the follow-up queue, an attached file's tile and the Deep research chips.
 // Run: bunx playwright test e2e/signature/composer.spec.ts (CI only).
-import { expect, test, type Page } from "@playwright/test"
+import { expect, test, type Locator, type Page } from "@playwright/test"
 import { PreviewReport } from "@vectordevai/core/preview-report"
 import composer from "../tools/signature-scenarios/composer"
 import { base64Encode, checksum } from "@vectordevai/core/util/encode"
@@ -522,6 +522,56 @@ test("flag on: a message sent while an ask is open waits in the follow-up queue 
   expect(place).toEqual({ gap: 8, above: 8, width: 0, row: 36 })
   await queue.getByRole("button", { name: "Remove from queue" }).click()
   await expect(queue).toHaveCount(0)
+})
+
+/** A double click where the row of the first press is gone before the second. */
+async function pressTwice(page: Page, button: Locator, gone: () => Promise<void>) {
+  const spot = (await button.boundingBox())!
+  await page.mouse.move(spot.x + spot.width / 2, spot.y + spot.height / 2)
+  await page.mouse.down()
+  await page.mouse.up()
+  await gone()
+  await page.mouse.down({ clickCount: 2 })
+  await page.mouse.up({ clickCount: 2 })
+}
+
+test("flag on: a double click on Remove from queue takes that one message, not the next too", async ({ page }) => {
+  await open(page, {}, composer({ status: "busy", permission: true }))
+  const queue = page.getByRole("region", { name: "Follow-up queue" })
+  const words = queue.locator('[data-slot="text"]')
+  await page.locator('[data-vxs-composer="box"] [data-component="prompt-input"]').click()
+  for (const [index, text] of ["Check the labels", "Then the dates", "Then the tests"].entries()) {
+    await page.keyboard.type(text)
+    await page.keyboard.press("Enter")
+    await expect(words).toHaveCount(index + 1)
+  }
+  // The queue stands on the message box, so the row above comes down under the pointer.
+  await pressTwice(page, queue.getByRole("button", { name: "Remove from queue" }).last(), () =>
+    expect(words).toHaveText(["Check the labels", "Then the dates"]),
+  )
+  await page.waitForTimeout(300)
+  await expect(words).toHaveText(["Check the labels", "Then the dates"])
+})
+
+test("flag on: a double click on a file's Remove takes that one file, not the next too", async ({ page }) => {
+  await open(page)
+  const box = page.locator('[data-vxs-composer="box"]')
+  const file = (name: string) => ({
+    name,
+    mimeType: "image/png",
+    buffer: Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==",
+      "base64",
+    ),
+  })
+  await box.locator('input[type="file"]').setInputFiles(["one.png", "two.png", "three.png"].map(file))
+  const removes = box.getByRole("button", { name: /^Remove (one|two|three)\.png$/ })
+  await expect(removes).toHaveCount(3)
+  await box.getByText("one.png").first().hover()
+  await pressTwice(page, removes.first(), () => expect(removes).toHaveCount(2))
+  await page.waitForTimeout(300)
+  await expect(removes).toHaveCount(2)
+  await expect(removes.first()).toHaveAccessibleName("Remove two.png")
 })
 
 test("flag on: an attached picture is a 48 px tile with its name and its own Remove", async ({ page }) => {
@@ -1070,6 +1120,8 @@ test("flag on: after Stop the dictation pill says that it is transcribing, and s
   await box.getByRole("button", { name: "Dictate prompt" }).click()
   const recording = box.getByRole("group", { name: /^Dictating, 0:0[1-9]$/ })
   await expect(recording).toBeVisible()
+  // The pill says it all: no note over the chat, which would name a microphone that is not there.
+  await expect(page.getByText("Tap the microphone again")).toHaveCount(0)
   await expect(recording.getByRole("status")).toHaveText("")
   await recording.getByRole("button", { name: "Stop dictation" }).click()
   const pill = box.getByRole("group", { name: "Transcribing", exact: true })
@@ -1084,11 +1136,14 @@ test("flag on: after Stop the dictation pill says that it is transcribing, and s
   expect(looks).toEqual({ height: 28, wave: "none" })
 })
 
-/** The browser's own speech engine: it hears `words` and says so only once `answer` is called after Stop. */
+/**
+ * The browser's own speech engine: it hears `words` and says so only once `answer` is called after Stop, or says with
+ * `quiet` that it heard nothing.
+ */
 const speech = (page: Page, words: string) =>
   page.addInitScript((words) => {
     MediaDevices.prototype.getUserMedia = async () => new AudioContext().createMediaStreamDestination().stream
-    const state = { listening: 0, stopped: 0, answer: () => {} }
+    const state = { listening: 0, stopped: 0, answer: () => {}, quiet: () => {} }
     Object.assign(window, {
       speech: state,
       SpeechRecognition: undefined,
@@ -1104,6 +1159,7 @@ const speech = (page: Page, words: string) =>
             this.onresult?.({ results: [Object.assign([{ transcript: words }], { isFinal: true })] })
             this.onend?.()
           }
+          state.quiet = () => this.onend?.()
         }
         abort() {}
       },
@@ -1116,6 +1172,29 @@ const heard = (page: Page) =>
   })
 const answer = (page: Page) =>
   page.evaluate(() => (window as unknown as { speech: { answer: () => void } }).speech.answer())
+
+test("flag on: dictation by keyboard keeps the keyboard, whether words come or not", async ({ page }) => {
+  await speech(page, "and check the dates")
+  await open(page)
+  const mic = page.getByRole("button", { name: "Dictate prompt" })
+  const stop = page.getByRole("button", { name: "Stop dictation" })
+  await mic.focus()
+  await page.keyboard.press("Enter")
+  await expect(stop).toBeFocused()
+  await page.keyboard.press("Enter")
+  await expect.poll(() => heard(page)).toEqual([1, 1])
+  await expect(stop).toBeFocused()
+  // Nothing was heard: the microphone is back, and so is the keyboard.
+  await page.evaluate(() => (window as unknown as { speech: { quiet: () => void } }).speech.quiet())
+  await expect(mic).toBeFocused()
+  await page.keyboard.press("Enter")
+  await expect(stop).toBeFocused()
+  await page.keyboard.press("Enter")
+  await expect.poll(() => heard(page)).toEqual([2, 2])
+  await answer(page)
+  await expect(page.locator('[data-component="prompt-input"]')).toBeFocused()
+  await expect(page.locator('[data-component="prompt-input"]')).toHaveText("and check the dates")
+})
 
 for (const other of ["the same folder", "another folder"])
   test(`dictated words stay with the session they were spoken for when the page goes to ${other}`, async ({ page }) => {

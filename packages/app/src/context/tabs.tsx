@@ -72,7 +72,10 @@ export const { use: useTabs, provider: TabsProvider } = createSimpleContext({
     const navigate = useNavigate()
     const location = useLocation()
     const memory = createTabMemory(getOwner())
-    const routing = useIsRouting()
+    const isRouting = useIsRouting()
+    // A move made inside a transition is not told to the router's own signal before it is over.
+    const drafts = { opening: 0 }
+    const routing = () => isRouting() || drafts.opening > 0
     useBeforeLeave((event) => leaveFor(event.to, { path: () => location.pathname + location.search, routing }))
 
     let recentWrite = 0
@@ -191,6 +194,7 @@ export const { use: useTabs, provider: TabsProvider } = createSimpleContext({
         options?: { send?: boolean; replace?: boolean; mention?: "computer" },
       ) {
         const draftID = uuid()
+        drafts.opening++
         void startTransition(() => {
           setStore(
             produce((tabs) => {
@@ -203,7 +207,7 @@ export const { use: useTabs, provider: TabsProvider } = createSimpleContext({
               : draftHref(draftID),
             { replace: options?.replace },
           )
-        })
+        }).finally(() => drafts.opening--)
         return draftID
       },
       /** `at`: only while the draft is still in that repository, asked when the change is made. */

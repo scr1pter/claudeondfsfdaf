@@ -1,4 +1,5 @@
 import { SessionAccounting } from "@vectordevai/core/session/accounting"
+import { ZdrMark } from "@vectordevai/core/session/zdr-mark"
 import { ShareNext } from "@/share/share-next"
 import { PublicShareRemovalError, publicShareWarning } from "@vectordevai/schema/public-share"
 import { PublicSession } from "@vectordevai/schema/public-session"
@@ -217,6 +218,13 @@ function getForkedTitle(title: string): string {
     return `${base} (fork #${num + 1})`
   }
   return `${title} (fork #1)`
+}
+
+/** The conversation an agent the desktop runs in a workspace of its own was started from, as its session names it. */
+function startedFrom(metadata: typeof Metadata.Type | undefined) {
+  const vector = metadata?.vector
+  if (!vector || typeof vector !== "object" || !("kind" in vector) || vector.kind !== "parallel-agent") return undefined
+  return "parentSessionId" in vector && typeof vector.parentSessionId === "string" ? vector.parentSessionId : undefined
 }
 
 function sessionPath(worktree: string, cwd: string) {
@@ -1035,10 +1043,9 @@ const layer: Layer.Layer<
     ) {
       const ctx = yield* InstanceState.context
       const workspace = yield* InstanceState.workspaceID
-      // A child of a session that has sent under zero data retention is held as its parent is (ZdrState.METADATA).
-      const held = input?.parentID
-        ? Option.getOrUndefined(yield* get(input.parentID).pipe(Effect.option))?.metadata?.[ZdrState.METADATA]
-        : undefined
+      // A child of a session that has sent under zero data retention is held as its parent is (ZdrState.METADATA), and so
+      // is an agent the desktop starts from a conversation, which names it instead of being its child.
+      const held = yield* ZdrMark.inherited(db, input?.parentID ?? startedFrom(input?.metadata))
       return yield* createNext({
         actor,
         parentID: input?.parentID,
@@ -1048,7 +1055,7 @@ const layer: Layer.Layer<
         title: input?.title,
         agent: input?.agent,
         model: input?.model,
-        metadata: held === undefined ? input?.metadata : { ...input?.metadata, [ZdrState.METADATA]: held },
+        metadata: held ? { ...input?.metadata, ...held } : input?.metadata,
         permission: input?.permission,
         workspaceID: input?.workspaceID ?? workspace,
       })

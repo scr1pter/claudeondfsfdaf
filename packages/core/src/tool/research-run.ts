@@ -32,7 +32,7 @@ import type { SessionMessage } from "../session/message"
 import type { SessionSchema } from "../session/schema"
 import { SessionContextEpochTable } from "../session/sql"
 import { SessionStore } from "../session/store"
-import type { Tool } from "./tool"
+import { Tool } from "./tool"
 
 // The V2 runner's side of a Deep research run (sections 5.4 and 5.6a), as the engine's ResearchRun is the V1 runner's.
 // A run is keyed by its lead's session and the repository's brain, and the store is the same one, so a run reads and
@@ -373,7 +373,7 @@ const layer = Layer.effect(
           }),
         )
         .pipe(
-          Effect.mapError(() => new ToolFailure({ message: DECLINED })),
+          Effect.mapError(Tool.failure(DECLINED)),
           Effect.ensuring(Effect.sync(() => approving.delete(found.run.id))),
         )
     })

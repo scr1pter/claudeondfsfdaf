@@ -138,6 +138,8 @@ export const settingsLocal = {
   "vxs.settings.local.log.failed": "Vector could not read the network log. {{reason}}",
   "vxs.settings.local.log.details": "Sent {{sent}} · Received {{received}} · {{reason}}",
   "vxs.settings.local.log.decided": "Decided by {{by}}",
+  "vxs.settings.local.log.setting": "Decided by",
+  "vxs.settings.local.log.setting.any": "Any setting",
   "vxs.settings.local.log.erase": "Erase the network log?",
   "vxs.settings.local.log.erase.text":
     "This erases the requests in memory, the counters and the log files on this computer. It cannot be undone.",

@@ -13,9 +13,9 @@ const REVIEW = "packages/core/src/review"
 export const AI_REVIEW = `${FEATURE}/ai-review.ts`
 
 /** One hunk: where it starts on each side, its function context and its lines (" ", "+" or "-" first). */
-type Hunk = { old: number; new: number; context?: string; lines: string[] }
+export type Hunk = { old: number; new: number; context?: string; lines: string[] }
 
-function patch(file: string, hunks: Hunk[]) {
+export function patch(file: string, hunks: Hunk[]) {
   return [
     `--- ${file}`,
     `+++ ${file}`,

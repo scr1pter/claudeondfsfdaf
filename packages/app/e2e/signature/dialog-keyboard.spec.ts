@@ -1,10 +1,11 @@
 // Who has the keyboard when a dialog of today's app opens above one of the new design's, and when a menu's row opens
 // something (U53). Run: bunx playwright test e2e/signature/dialog-keyboard.spec.ts (CI only).
 import { expect, test, type Locator, type Page } from "@playwright/test"
-import { installScenario } from "../tools/signature-scenarios/base"
+import { installScenario, projects } from "../tools/signature-scenarios/base"
 import runsScenario from "../tools/signature-scenarios/workflow-runs"
 import reviewScenario from "../tools/signature-scenarios/workflow-review"
 import { keyboardAt } from "../utils/app"
+import { tabReachesBack } from "../utils/provider-dialogs"
 import { seedSignature } from "./flag"
 import { typeBehind } from "./type-behind"
 
@@ -126,6 +127,51 @@ for (const [which, index] of [
       await expect(launcher).toHaveCount(0)
       await expect(more).toBeFocused()
     })
+
+// Another repository brings its own page with it, whose message box must not take what is meant for the launcher.
+for (const [when, early] of [
+  ["right behind the press", true],
+  ["once the launcher is there", false],
+] as const)
+  test(`words typed ${when} stay in the launcher, however late another repository answers`, async ({ page }) => {
+    const other = projects[1]!.directory
+    const late: string[] = []
+    await start(page, runsScenario({}))
+    await page.route(
+      (url) => url.port !== new URL(page.url()).port || !url.pathname.startsWith("/assets"),
+      async (route) => {
+        const request = route.request()
+        const asked = decodeURIComponent(`${request.url()} ${request.headers()["x-vector-directory"] ?? ""}`)
+        if (!asked.includes(other)) return route.fallback()
+        await new Promise((resolve) => setTimeout(resolve, 1_500))
+        late.push(request.url())
+        return route.fallback()
+      },
+    )
+    const devtools = await page.context().newCDPSession(page)
+    await devtools.send("Emulation.setCPUThrottlingRate", { rate: 4 })
+    const row = page.locator('[data-vxs-part="tree-project"]').nth(1)
+    await row.locator('[data-component="vxs-tree-project"]').hover()
+    await row.getByRole("button", { name: /^More for / }).focus()
+    await page.keyboard.press("Enter")
+    const item = page.getByRole("menuitem", { name: /^New workspace/ })
+    await item.focus()
+    const words = "Fix the focus order."
+    const field = launcherOf(page).getByLabel("Agent instructions")
+    if (early) await typeBehind(page, item, "Enter", words)
+    if (!early) {
+      await page.keyboard.press("Enter")
+      await expect(field).toBeFocused()
+      await page.keyboard.type(words)
+    }
+    await expect(field).toHaveValue(words)
+    // Longer than the page behind looks for its message box, and than its answers take.
+    await page.waitForTimeout(3_500)
+    expect(late.length).toBeGreaterThan(0)
+    await expect(field).toHaveValue(words)
+    await expect(field).toBeFocused()
+    await expect(page.locator('[data-component="prompt-input"]')).toHaveText("")
+  })
 
 test("a menu opened again while it closes has the keyboard", async ({ page }) => {
   await start(page, runsScenario({}))
@@ -272,3 +318,17 @@ for (const how of ["Enter", "click"] as const)
       await expect.poll(words).toContain("Pin Down it")
       await expect(page.getByRole("menu")).toHaveCount(0)
     })
+
+test("Tab reaches Back and the link in the forms that connect a provider", async ({ page }) => {
+  const setup = runsScenario({})
+  const given = setup.mock.provider as { all: object[] }
+  const anthropic = { id: "anthropic", name: "Anthropic", source: "api", models: {} }
+  await start(page, { ...setup, mock: { ...setup.mock, provider: { ...given, all: [...given.all, anthropic] } } })
+  await add(page).click()
+  await page.getByRole("menuitem", { name: /^New workspace…/ }).click()
+  await launcherOf(page)
+    .getByRole("button", { name: /^Model: / })
+    .click()
+  await page.getByRole("button", { name: "Connect a provider…" }).click()
+  await tabReachesBack(page, { row: "Anthropic", form: "Connect Anthropic" })
+})

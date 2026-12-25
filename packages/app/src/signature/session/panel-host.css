@@ -403,3 +403,20 @@ html[data-shell="signature"] [data-vxs-session-route] [data-vector-session-conve
 html[data-shell="signature"] [data-vxs-session-route] [data-vector-review-panel] {
   z-index: 1;
 }
+
+/*
+ * Where the window has no room for both (session.tsx has the same width), an open panel lies over the conversation, over
+ * its handle too, and a terminal stands under the row (terminalInColumn). The editor keeps its own places. The query
+ * says "not wide", so a width of 767.5 px, which a scale can give, is narrow here as it is there.
+ */
+@media not all and (min-width: 768px) {
+  html[data-shell="signature"] [data-vxs-session-route]:not([data-vxs-editor]) [data-vector-review-panel] {
+    position: absolute;
+    inset: 0;
+    z-index: 3;
+  }
+
+  html[data-shell="signature"] [data-vxs-session-route]:not([data-vxs-editor]) [data-vector-review-panel][inert] {
+    display: none;
+  }
+}

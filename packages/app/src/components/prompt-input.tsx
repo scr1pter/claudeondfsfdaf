@@ -135,7 +135,7 @@ import { giveToBox } from "@/signature/composer/keep-keyboard"
 import { SignatureWhere } from "@/signature/composer/where-chips"
 import { useLocation, useNavigate, useSearchParams } from "@solidjs/router"
 import { useTypeBehind } from "@/utils/type-behind"
-import { same } from "@/components/prompt-input/submission-state"
+import { promptWords, same } from "@/components/prompt-input/submission-state"
 import { typedMention } from "@/components/prompt-input/build-request-parts"
 import {
   cloudDraft,
@@ -168,7 +168,7 @@ import { ImagePreview } from "@vectordevai/ui/image-preview"
 import type { ReferenceInfo } from "@vectordevai/sdk/v2/client"
 import { modelVariantDescription, modelVariantLabel, visibleModelVariants } from "@/context/model-variant"
 import { pickerModelName } from "@/utils/provider-brand"
-import { stopSignal } from "@/utils/stop-signal"
+import { stopSignal, stopWaits } from "@/utils/stop-signal"
 import { freeModelTrainingLabel } from "@vectordevai/core/free-model-choice"
 import { detectParallelIntent } from "@/features/delegation/delegation"
 import { holdsHandoff } from "@/utils/composer-handoff"
@@ -721,7 +721,8 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
         return
       }
       dictation = handle
-      if (handle && globalThis.window?.api) {
+      // The Signature box shows a pill with its own Stop in the microphone's place, which says it all.
+      if (handle && globalThis.window?.api && !signature()) {
         showToast({ title: "Listening", description: "Tap the microphone again when you are finished." })
       }
     } finally {
@@ -1163,7 +1164,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   }
 
   const focusEditorEnd = () => {
-    requestAnimationFrame(() => {
+    const place = () => {
       editorRef.focus()
       const range = document.createRange()
       const selection = window.getSelection()
@@ -1171,7 +1172,10 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       range.collapse(false)
       selection?.removeAllRanges()
       selection?.addRange(range)
-    })
+    }
+    // At once, or a letter typed before the next frame would stand in front of the text.
+    place()
+    requestAnimationFrame(place)
   }
 
   const currentCursor = () => {
@@ -1180,9 +1184,17 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     return getCursorPosition(editorRef)
   }
 
+  // The draft knows where the caret was after the last change of its words, not where an arrow key or a press took it
+  // since. That is kept here when the box loses the keyboard, and holds for these words only.
+  let caretLeft: { draft: ReturnType<typeof prompt.capture>; words: string; at: number } | undefined
+  const caret = () =>
+    caretLeft && caretLeft.draft === prompt.capture() && caretLeft.words === promptWords(prompt.current())
+      ? caretLeft.at
+      : (prompt.cursor() ?? promptLength(prompt.current()))
+
   const restoreFocus = () => {
     requestAnimationFrame(() => {
-      const cursor = prompt.cursor() ?? promptLength(prompt.current())
+      const cursor = (document.activeElement === editorRef ? currentCursor() : null) ?? caret()
       editorRef.focus()
       setCursorPosition(editorRef, cursor)
       queueScroll()
@@ -1207,17 +1219,31 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     })
 
   const handleFocus = () => {
-    if (!restoreEndOnFocus) return
+    if (!restoreEndOnFocus) {
+      // A menu's search field took the caret, and the browser gives it back at the start. A press puts it where it lands
+      // after this. Words that are still selected, as after a look at another window, stay so.
+      if (currentCursor() !== null && !window.getSelection()?.isCollapsed) return
+      setCursorPosition(editorRef, caret())
+      return
+    }
     restoreEndOnFocus = false
+    const over = new AbortController()
     const restore = () => {
       if (document.activeElement !== editorRef) return
-      setCursorPosition(editorRef, prompt.cursor() ?? promptLength(prompt.current()))
+      setCursorPosition(editorRef, caret())
       queueScroll()
     }
+    const settle = () => {
+      if (over.signal.aborted) return
+      over.abort()
+      restore()
+    }
     // Now, for a key pressed on the page: it moves the focus here and is written before the next frame. And in that
-    // frame, for a press with the pointer, which puts the caret where it landed after this.
+    // frame, for a press with the pointer, which puts the caret where it landed after this. Or with the next key, if
+    // the frame comes later than that: the caret is where the person took it from then on.
     restore()
-    requestAnimationFrame(restore)
+    editorRef.addEventListener("keydown", settle, { capture: true, signal: over.signal })
+    requestAnimationFrame(settle)
   }
 
   const renderEditorWithCursor = (parts: Prompt) => {
@@ -1244,6 +1270,8 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   const isImeComposing = (event: KeyboardEvent) => event.isComposing || composing() || event.keyCode === 229
 
   const handleBlur = () => {
+    const at = currentCursor()
+    if (at !== null) caretLeft = { draft: prompt.capture(), words: promptWords(prompt.current()), at }
     closePopover()
     setComposing(false)
   }
@@ -1612,6 +1640,8 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     closePopover()
     resetHistoryNavigation()
     renderEditor(parts)
+    // Now, not a frame later (restoreFocus): drawing leaves the caret at the start, and the next key can come before.
+    if (document.activeElement === editorRef) setCursorPosition(editorRef, promptLength(parts))
     prompt.set(parts, promptLength(parts))
   }
 
@@ -2154,8 +2184,8 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     if (!selection) return false
 
     if (selection.rangeCount === 0 || !editorRef.contains(selection.anchorNode)) {
+      const cursor = caret()
       editorRef.focus()
-      const cursor = prompt.cursor() ?? promptLength(prompt.current())
       setCursorPosition(editorRef, cursor)
     }
 
@@ -2450,6 +2480,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
         setComposing(false)
       },
       setPopover: (popover) => setStore("popover", popover),
+      enter: (event) => handleSubmit(event),
       newSessionWorktree: () => props.newSessionWorktree,
       onNewSessionWorktreeReset: props.onNewSessionWorktreeReset,
       onNewSessionWorktreeMade: props.onNewSessionWorktreeMade,
@@ -2551,6 +2582,9 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       },
     })
   const { abort } = submission
+  // Esc and Ctrl+G stop what runs, or a message that still waits to go to a conversation where nothing does.
+  const stoppable = () => working() || (!!props.controls.session.id && (!!early() || submission.sending?.() === true))
+  const stopHere = () => (working() ? void abort() : stopWaits(props.controls.session.id!))
   // Set while the message waits for `props.before`: Send is busy, as it is while the session is being made.
   const [waiting, setWaiting] = createSignal<{ words: Prompt; shown: KeptSettings }>()
   const waitingFirst = () => !!waiting()
@@ -2571,7 +2605,9 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     /** Whether its session was deleted. */
     gone: () => boolean
   }>()
-  const beside = () => JSON.stringify(prompt.context.items().map((item) => item.key))
+  // A comment keeps its key when it is written anew.
+  const beside = () =>
+    JSON.stringify(prompt.context.items().map((item) => [item.key, item.type === "file" ? item.comment : undefined]))
   const unsent = (description: string, back?: () => void) =>
     void showToast({
       title: language.t("vxs.chatPlace.unsent"),
@@ -2826,9 +2862,9 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
         return
       }
 
-      if (working()) {
+      if (stoppable()) {
         // Held down, it has closed a list or left the terminal already.
-        if (!event.repeat) void abort()
+        if (!event.repeat) stopHere()
         event.preventDefault()
         event.stopPropagation()
         return
@@ -2899,8 +2935,8 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
         event.preventDefault()
         return
       }
-      if (working()) {
-        void abort()
+      if (stoppable()) {
+        stopHere()
         event.preventDefault()
       }
       return

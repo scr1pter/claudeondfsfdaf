@@ -43,7 +43,7 @@ export function canShowArtifact(ctx: Pick<FrameContext, "has">, id: string) {
 
 /**
  * Opens the Artifacts pane at one artifact: `report:<runID>`, `shot:<partID>`, or any id core's `collect` gives.
- * False when the pane cannot open here (no session, a narrow window).
+ * False when the pane cannot open here (no session).
  */
 export function openArtifact(ctx: Pick<FrameContext, "has" | "trigger">, id: string, from?: "card") {
   if (!ctx.has(COMMAND)) return false

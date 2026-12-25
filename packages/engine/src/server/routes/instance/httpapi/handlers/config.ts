@@ -101,7 +101,7 @@ export const configHandlers = HttpApiBuilder.group(InstanceHttpApi, "config", (h
       const status = yield* trust()
       if (status.revoked) {
         yield* markInstanceForDisposal(yield* InstanceState.context, { idle: true })
-        yield* GlobalLifecycle.reloadRevokedLocations()
+        yield* GlobalLifecycle.reloadOutdatedLocations()
       }
       return status
     })
@@ -138,6 +138,7 @@ export const configHandlers = HttpApiBuilder.group(InstanceHttpApi, "config", (h
           ),
         { discard: true },
       )
+      yield* GlobalLifecycle.reloadOutdatedLocations()
       // The reply goes out before the reload. An idle folder reloads with the trusted settings right after it; a busy one
       // keeps ignoring them until its work ends, which the reply says.
       if (yield* GlobalLifecycle.working(ctx)) return status
@@ -172,7 +173,7 @@ export const configHandlers = HttpApiBuilder.group(InstanceHttpApi, "config", (h
           ),
         { discard: true },
       )
-      yield* GlobalLifecycle.reloadRevokedLocations()
+      yield* GlobalLifecycle.reloadOutdatedLocations()
       return status
     })
 
@@ -194,6 +195,7 @@ export const configHandlers = HttpApiBuilder.group(InstanceHttpApi, "config", (h
         shown: ctx.payload.files,
       })
       if (result.refused) return yield* new HttpApiError.Conflict({})
+      yield* GlobalLifecycle.reloadOutdatedLocations(true)
       yield* markInstanceForDisposal(yield* InstanceState.context, { idle: true })
       return { approved: result.approved.length }
     })

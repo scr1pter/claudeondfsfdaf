@@ -145,7 +145,7 @@ describe("createAnswerGuard", () => {
 test("the question above the message box answers only through the guard", async () => {
   const region = await Bun.file(path.join(import.meta.dir, "session-composer-region.tsx")).text()
   expect(region).toMatch(
-    /const early = createAnswerGuard\(\)\s+const decide = [^\n]+\n[^\n]+\n\s+if \(!PermissionPolicy\.handsAsk\(request\(\)\.permission\) && early\(\)\) return\n/,
+    /const early = createAnswerGuard\(\)\s+const decide = [^\n]+\n[^\n]+\n\s+if \(!PermissionPolicy\.handsAsk\(request\(\)\.permission\) && early\(\)\) return\r?\n/,
   )
   expect(region.match(/state\.decide\(/g)).toHaveLength(1)
   expect(region.match(/onDecide=\{[^\n]+/g)).toEqual([

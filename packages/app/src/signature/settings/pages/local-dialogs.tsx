@@ -13,6 +13,7 @@ import {
   LOG_TITLE,
   LOOSENING,
   NOT_LOGGED,
+  SETTINGS,
   ZDR_GUEST,
   changesText,
   logDescription,
@@ -291,6 +292,22 @@ export function NetworkLogDialog(props: {
             <VxsButton kind="ghost" size={24} onClick={() => setErasing(true)}>
               {ctx.t("vxs.settings.local.log.clear")}
             </VxsButton>
+            {/* As in today's log: which of the two settings decided, once both wrote to it. No board draws it, so it
+                goes on a line of its own under the drawn ones. */}
+            <Show when={log.both()}>
+              <SettingsSegmented
+                label={ctx.t("vxs.settings.local.log.setting")}
+                value={log.filter().setting ?? "any"}
+                options={[
+                  { value: "any", label: ctx.t("vxs.settings.local.log.setting.any") },
+                  { value: "local", label: SETTINGS.local },
+                  { value: "zdr", label: SETTINGS.zdr },
+                ]}
+                onChange={(value) =>
+                  log.setFilter((current) => ({ ...current, setting: value === "any" ? undefined : value }))
+                }
+              />
+            </Show>
           </div>
           <Show when={log.notice()}>
             {(notice) => (
@@ -359,6 +376,7 @@ export function NetworkLogDialog(props: {
                               >
                                 {row().what}
                               </button>
+                              <Show when={row().task}>{(task) => <small>{task()}</small>}</Show>
                               <Show when={row().carried}>{(carried) => <small>{carried()}</small>}</Show>
                               <Show when={row().code}>{(code) => <small data-mono="">{code()}</small>}</Show>
                             </span>

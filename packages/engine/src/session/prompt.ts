@@ -556,6 +556,9 @@ const layer = Layer.effect(
     }
     // Messages that carry a plan marker, one at a time for each conversation.
     const deciding = KeyedMutex.makeUnsafe<SessionID>()
+    // How often each conversation was stopped. A message still being taken in has no run yet that a Stop could end, so it
+    // notes the count as it arrives and compares it once its run would begin.
+    const stops = new Map<SessionID, number>()
     const screenedJobs = new Map<
       SessionID,
       {
@@ -713,6 +716,7 @@ const layer = Layer.effect(
       )
     const cancelHere = Effect.fn("SessionPrompt.cancel")(function* (sessionID: SessionID) {
       yield* Effect.logInfo("cancel", { "session.id": sessionID })
+      stops.set(sessionID, (stops.get(sessionID) ?? 0) + 1)
       yield* computerSessions.halt(sessionID)
       yield* state.cancel(sessionID)
       // A tool waiting on the user runs outside the stopped loop, so its request is answered here: rejecting it ends
@@ -2647,7 +2651,10 @@ const layer = Layer.effect(
       return { info, parts }
     }, Effect.scoped)
 
-    const prompt: Interface["prompt"] = (input, options) => executing(input.sessionID, promptHere(input, options))
+    const prompt: Interface["prompt"] = (input, options) =>
+      Effect.suspend(() => promptSince(stops.get(input.sessionID), input, options))
+    const promptSince = (stopsBefore: number | undefined, input: PromptInput, options?: PromptOptions) =>
+      executing(input.sessionID, promptHere(stopsBefore, input, options))
     const refusePlan = Effect.fnUntraced(function* (sessionID: SessionID, message: string) {
       const error = new NamedError.Unknown({ message })
       yield* events.publish(Session.Event.Error, { sessionID, error: error.toObject() })
@@ -2832,11 +2839,8 @@ const layer = Layer.effect(
     })
 
     /** The message as it is stored: checked against the plan, with what Vector adds to it, and the plan's summary after it. */
-    const storeMessage = Effect.fnUntraced(function* (
-      session: Session.Info,
-      sent: PromptInput,
-      options: PromptOptions | undefined,
-    ) {
+    const storeMessage = Effect.fnUntraced(function* (sent: PromptInput, options: PromptOptions | undefined) {
+      const session = yield* sessions.get(sent.sessionID).pipe(Effect.orDie)
       const planned = yield* planMessage(session, sent, options)
       const input = planned.input
       // Read before the message exists: a prompt sent while a run is going joins that run.
@@ -2906,17 +2910,22 @@ const layer = Layer.effect(
       if (planned.copy) yield* PlanFile.write(planned.copy)
       if (planned.op || session.metadata?.[PlanSummary.METADATA_KEY] !== undefined)
         yield* PlanSummary.sync(sessions, input.sessionID)
-      return { input, joined, arm, human, message }
+      return { session, input, joined, arm, human, message }
     })
 
-    const promptHere = Effect.fn("SessionPrompt.prompt")(function* (sent: PromptInput, options?: PromptOptions) {
+    const promptHere = Effect.fn("SessionPrompt.prompt")(function* (
+      stopsBefore: number | undefined,
+      sent: PromptInput,
+      options?: PromptOptions,
+    ) {
       yield* awaitMessageClock(sent.messageID)
-      const session = yield* sessions.get(sent.sessionID).pipe(Effect.orDie)
-      const store = storeMessage(session, sent, options)
-      // One that does something to the plan is stored before the next is checked: of two windows that approve one plan,
-      // one is refused.
-      const { input, joined, arm, human, message } = yield* PlanMessage.carries(sent.parts)
-        ? deciding.withLock(session.id)(store)
+      const store = storeMessage(sent, options)
+      // One that does something to the plan is stored before the next reads the conversation: of two windows that
+      // approve one plan, one is refused. A request is held against no version of it, and what it brings along can take
+      // its time, so nothing waits for one.
+      const decides = PlanMessage.carries(sent.parts) && PlanMessage.opOf(sent.parts)?.op !== "request"
+      const { session, input, joined, arm, human, message } = yield* decides
+        ? deciding.withLock(sent.sessionID)(store)
         : store
 
       const permissions: PermissionV1.Rule[] = []
@@ -2945,6 +2954,11 @@ const layer = Layer.effect(
             input.sessionID,
             lastAssistant(input.sessionID),
             Effect.gen(function* () {
+              // Stop while the message was still being taken in: it stays, stopped as any other, and nothing is sent.
+              if (human && stops.get(input.sessionID) !== stopsBefore) {
+                quieted = true
+                return yield* endUnanswered(message.info, new SessionV1.AbortedError({ message: "Aborted" }).toObject())
+              }
               // Stop before admission revokes this specific trusted delivery; after admission it cancels this runner.
               // A later human unfence does not authorize an older note to wake the model.
               if (!human && !(yield* taskNotes.canReply(input.sessionID, message.info.id))) {
@@ -3144,23 +3158,32 @@ const layer = Layer.effect(
         yield* sessions.updateMessage({ ...current, error })
         return
       }
+      yield* endUnanswered(input.user, error)
+    })
+
+    /** Ends the turn of a user message no step answered, with an assistant message that carries only why. */
+    const endUnanswered = Effect.fnUntraced(function* (
+      user: SessionV1.User,
+      error: NonNullable<SessionV1.Assistant["error"]>,
+    ): Effect.fn.Return<SessionV1.WithParts> {
       const ctx = yield* InstanceState.context
-      yield* sessions.updateMessage({
+      const info = yield* sessions.updateMessage({
         id: MessageID.ascending(),
-        parentID: input.user.id,
-        role: "assistant",
-        mode: input.user.agent,
-        agent: input.user.agent,
-        variant: input.user.model.variant,
+        parentID: user.id,
+        role: "assistant" as const,
+        mode: user.agent,
+        agent: user.agent,
+        variant: user.model.variant,
         path: { cwd: ctx.directory, root: ctx.worktree },
         cost: 0,
         tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
-        modelID: input.user.model.modelID,
-        providerID: input.user.model.providerID,
+        modelID: user.model.modelID,
+        providerID: user.model.providerID,
         time: { created: Date.now(), completed: Date.now() },
-        sessionID: input.sessionID,
+        sessionID: user.sessionID,
         error,
       })
+      return { info, parts: [] }
     })
 
     const runSteps = Effect.fn("SessionPrompt.runSteps")(function* (
@@ -5300,8 +5323,12 @@ const layer = Layer.effect(
       return yield* state.startShell(input.sessionID, lastAssistant(input.sessionID), shellImpl(input, ready), ready)
     })
 
-    const command: Interface["command"] = (input) => executing(input.sessionID, commandHere(input))
-    const commandHere = Effect.fn("SessionPrompt.command")(function* (input: CommandInput) {
+    const command: Interface["command"] = (input) =>
+      Effect.suspend(() => executing(input.sessionID, commandHere(stops.get(input.sessionID), input)))
+    const commandHere = Effect.fn("SessionPrompt.command")(function* (
+      stopsBefore: number | undefined,
+      input: CommandInput,
+    ) {
       // Before the template's shell snippets run, which a refused message ID must not.
       yield* awaitMessageClock(input.messageID)
       yield* Effect.logInfo("command", {
@@ -5521,7 +5548,8 @@ const layer = Layer.effect(
       const attached = new Set(
         [...(input.parts ?? []), ...typed].flatMap((part) => (part.type === "file" ? [part.url] : [])),
       )
-      const result = yield* prompt(
+      const result = yield* promptSince(
+        stopsBefore,
         {
           sessionID: input.sessionID,
           messageID,

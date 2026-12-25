@@ -37,6 +37,7 @@ import { SessionAudience } from "./session/audience"
 import { Snapshot } from "./snapshot"
 import { SessionRevert } from "./session/revert"
 import { SessionAccounting } from "./session/accounting"
+import { ZdrMark } from "./session/zdr-mark"
 import { Revert } from "@vectordevai/schema/revert"
 import { FSUtil } from "./fs-util"
 import { SessionDurable } from "@vectordevai/schema/durable-event-manifest"
@@ -292,6 +293,8 @@ const layer = Layer.effect(
           workspaceID: input.location.workspaceID ? WorkspaceV2.ID.make(input.location.workspaceID) : undefined,
           parentID: input.parentID,
           internal: input.internal,
+          // A child of a session that has sent under zero data retention is held as its parent is.
+          metadata: yield* ZdrMark.inherited(db, input.parentID),
           title: input.title ?? `New session - ${new Date(now).toISOString()}`,
           agent: input.agent,
           model: input.model

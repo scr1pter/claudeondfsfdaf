@@ -121,6 +121,7 @@ export default {
           \`initial_archive\` text,
           \`updates\` integer NOT NULL,
           \`dirty\` integer DEFAULT true NOT NULL,
+          \`automatic\` integer,
           \`state\` text NOT NULL,
           CONSTRAINT \`fk_session_public_share_session_id_session_id_fk\` FOREIGN KEY (\`session_id\`) REFERENCES \`session\`(\`id\`) ON DELETE RESTRICT
         );

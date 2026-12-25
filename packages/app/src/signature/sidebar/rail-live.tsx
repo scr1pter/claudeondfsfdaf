@@ -9,12 +9,13 @@ import {
   VxsPopoverContent,
   VxsPopoverTrigger,
 } from "@vectordevai/ui/signature/recipes/popover"
-import { createEffect, createSignal, on, Show } from "solid-js"
+import { createEffect, createSignal, on, onCleanup, Show } from "solid-js"
 import { showAsk } from "../composer/ask-on-screen"
 import type { LiveItem } from "../data/live-items"
 import { useFrameContext } from "../frame/frame-context"
 import { liveRequests } from "../frame/nav-order"
 import { DiamondGlyph } from "./glyphs"
+import { passFocus } from "./tree/focus"
 import { CloseGlyph, LiveGlyph, RunningMark } from "./tree/glyphs"
 import { Keyed } from "./tree/keyed"
 import type { Tree } from "./tree/use-tree"
@@ -26,13 +27,23 @@ export function RailLive(props: { tree: Tree }) {
   const live = () => props.tree.live.summary()
   // Its session's ask takes the focus once the list has closed, or the list would give it back to its button.
   let picked: string | undefined
+  // A dialog opens once the button has the focus back, so that it can return it there.
+  let after: (() => void) | undefined
   const pick = (item: LiveItem) => {
     picked = item.review ? item.href : undefined
+    after = item.open
     setOpen(false)
-    ctx.navigate(item.href)
+    if (item.href) ctx.navigate(item.href)
   }
 
-  // ⌘⇧L: the header's pill answers where there is one. Settings has no such header, and with nothing live no pill shows.
+  // It goes with the last item, also while its list is open: the keyboard goes on to the button beside it.
+  onCleanup(() => {
+    if (!open() && !button()?.contains(document.activeElement)) return
+    const rail = button()?.closest("[data-vxs-sidebar]")
+    passFocus(() => rail?.querySelector('[data-rail="search"]'))
+  })
+
+  // ⌘⇧L: the header's pill answers where there is one. Settings has no such header.
   createEffect(
     on(
       liveRequests,
@@ -88,6 +99,8 @@ export function RailLive(props: { tree: Tree }) {
         onCloseAutoFocus={(event: Event) => {
           if (showAsk(picked)) event.preventDefault()
           picked = undefined
+          if (after) setTimeout(after)
+          after = undefined
         }}
       >
         <div data-vxs-part="live-head">

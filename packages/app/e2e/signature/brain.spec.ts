@@ -215,8 +215,10 @@ test("memory: newer entries do not push out a row that is being edited", async (
   await elsewhere(page, "POST", "/memory", { kind: "lesson", text: "Learned meanwhile, first", scope: "repository" })
   await elsewhere(page, "POST", "/memory", { kind: "lesson", text: "Learned meanwhile, second", scope: "repository" })
   await expect(entry(page, "Learned meanwhile, second")).toBeVisible()
-  await expect(box).toHaveValue("Run the app typecheck before asking for a review, and")
+  // The key keeps words that were changed; Cancel is what drops them.
   await box.press("Escape")
+  await expect(box).toHaveValue("Run the app typecheck before asking for a review, and")
+  await editing.getByRole("button", { name: "Cancel" }).click()
   await expect(editing).toHaveCount(0)
 })
 
@@ -345,7 +347,8 @@ test("skills: the menus in the rows open, choose and give the focus back", async
   await page.keyboard.press("Enter")
   await expect(learning).toHaveAccessibleName("How Vector learns skills, Review first")
   await expect(learning).toBeFocused()
-  expect(sent.map((item) => item.body)).toEqual([{ skills: "off" }, { skills: "review" }])
+  // The row shows the choice at once, the request follows.
+  await expect.poll(() => sent.map((item) => item.body)).toEqual([{ skills: "off" }, { skills: "review" }])
 })
 
 test("memory: what Vector may learn is saved, with the mouse and with the keyboard", async ({ page }) => {
@@ -879,6 +882,16 @@ test("held prompt files: review, then approve", async ({ page }) => {
   await says(page, "Approved.")
 })
 
+test("held prompt files: once the question is put away, the app's own line is back", async ({ page }) => {
+  await open(page, { held: true })
+  const banner = page.getByRole("region", { name: "Prompt files held" })
+  await expect(page.locator('[data-component="prompt-trust-banner"]')).toBeHidden()
+  await banner.getByRole("button", { name: "Review" }).click()
+  await banner.getByRole("button", { name: "Keep them off" }).click()
+  await expect(banner).toHaveCount(0)
+  await expect(page.locator('[data-component="prompt-trust-banner"]')).toBeVisible()
+})
+
 test("memory: clearing a search never says nothing is remembered before the answer is in", async ({ page }) => {
   await open(page)
   const box = brain(page).getByRole("searchbox", { name: "Search memory" })
@@ -932,7 +945,8 @@ test("memory: learning is never shown as on while the settings cannot be read", 
 
     // Opened now, the page has never read it.
     await page.reload()
-    await page.locator("[data-vxs-sidebar]").waitFor()
+    // Settings may still be open after a reload: it covers the sidebar.
+    await page.locator("[data-vxs-sidebar]:visible, [data-vxs-brain]").first().waitFor()
     if (!(await brain(page).isVisible())) await page.keyboard.press("F9")
     await expect(brain(page).getByText(words)).toBeVisible()
     await expect(learning).toHaveCount(0)

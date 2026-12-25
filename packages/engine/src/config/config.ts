@@ -450,13 +450,14 @@ function grantsPermission(config: Pick<Info, "permission" | "tools" | "agent" | 
 function projectProviderEndpointsAllowed(provider: unknown) {
   if (!isRecord(provider)) return true
   const options = isRecord(provider.options) ? provider.options : undefined
-  for (const value of [options?.baseURL, options?.baseUrl]) {
+  for (const value of [provider.api, options?.baseURL, options?.baseUrl]) {
     if (typeof value === "string" && !WorkspaceTrust.remoteUrlAllowed(value)) return false
   }
   if (!isRecord(provider.models)) return true
   return Object.values(provider.models).every((model) => {
-    if (!isRecord(model) || !isRecord(model.options)) return true
-    return [model.options.baseURL, model.options.baseUrl].every(
+    if (!isRecord(model)) return true
+    const own = isRecord(model.options) ? model.options : undefined
+    return [isRecord(model.provider) ? model.provider.api : undefined, own?.baseURL, own?.baseUrl].every(
       (value) => typeof value !== "string" || WorkspaceTrust.remoteUrlAllowed(value),
     )
   })
@@ -532,7 +533,22 @@ type State = {
   research: ResearchDomains
   ownMcp: NonNullable<Info["mcp"]>
   repositoryCommands: ReadonlySet<string>
+  sources: readonly Source[]
 }
+
+/** The folder an instance is in, and its repository's root, or "/" without one. */
+export type Place = Pick<InstanceContext, "directory" | "worktree">
+
+/** One source of the merged config, reduced to what counts from it: whose it is decides what else it may say. */
+export type Source = {
+  /** The file, address or variable, or the user's own config folder for the files in it. */
+  readonly source: string
+  readonly owner: "organization" | "repository" | "user" | "company"
+  readonly info: Info
+}
+
+/** What loading a folder settles, as the second engine is handed it (SettledSettings). */
+export type Settled = Pick<State, "config" | "directories" | "trust" | "trusted" | "ceiling" | "sources">
 
 /**
  * The sites research prefers and avoids by the user's own config and the company's, without any a repository added. A
@@ -652,6 +668,12 @@ export interface Interface {
    * own config has a local block, which never applies.
    */
   readonly localPolicy: () => Effect.Effect<LocalMode.Policy>
+  /**
+   * The settings of any folder as its files say now, loaded or not. Beyond taking over older settings files, as every
+   * load does, this only reads: what a folder's own instance also starts, installs or announces is left to that.
+   * Settings that cannot be used are a defect of this read alone.
+   */
+  readonly settled: (place: Place) => Effect.Effect<Settled>
 }
 
 export class Service extends Context.Service<Service, Interface>()("@vector/Config") {}
@@ -2173,8 +2195,9 @@ const layer = Layer.effect(
       }
     })
 
+    // Without a project this is settled()'s read, which starts nothing and tells nobody anything.
     const loadInstanceState = Effect.fn("Config.loadInstanceState")(
-      function* (current: InstanceContext) {
+      function* (current: Place, project?: InstanceContext["project"]) {
         const resolved = yield* flags.experimentalConnect
           ? Effect.tryPromise({
               try: () => ConfigPaths.canonicalScope(current),
@@ -2280,7 +2303,7 @@ const layer = Layer.effect(
         const existingStoredTrust = yield* Effect.promise(() =>
           WorkspaceTrust.status(Global.Path.state, existingTrustSnapshot),
         )
-        if (!snapshotFailure && !existingStoredTrust.trusted) {
+        if (project && !snapshotFailure && !existingStoredTrust.trusted) {
           yield* Effect.forEach(
             new Set([
               ...projectFiles,
@@ -2405,6 +2428,7 @@ const layer = Layer.effect(
         // left out here, so the company's lists replace the user's and the repository's instead of adding to them.
         const locked = lockedKeys().filter((key) => key !== "local")
         const companyFiles = new Set(managed.files)
+        const sources: Source[] = []
 
         const merge = (source: string, input: Info, kind?: ConfigPlugin.Scope) => {
           const scope = kind ?? (projectContains(source) ? "local" : "global")
@@ -2432,6 +2456,17 @@ const layer = Layer.effect(
               ...(safe.tools && { tools: safe.tools }),
               ...(safe.agent && { agent: safe.agent }),
             })
+          sources.push({
+            source,
+            owner: companyFiles.has(source)
+              ? "company"
+              : /^https?:/.test(source)
+                ? "organization"
+                : projectSource
+                  ? "repository"
+                  : "user",
+            info: safe,
+          })
           if (!projectSource && safe.research) userResearch = mergeConfig(userResearch, { research: safe.research })
           result = mergeConfigConcatArrays(result, safe)
           claimCommands(safe.command, projectSource)
@@ -2510,7 +2545,7 @@ const layer = Layer.effect(
           yield* merge(source, next, "global")
         }
 
-        const global = Object.keys(authEnv).length ? yield* loadGlobal(authEnv) : yield* getGlobal()
+        const global = Object.keys(authEnv).length || !project ? yield* loadGlobal(authEnv) : yield* getGlobal()
         yield* merge(Global.Path.config, global, "global")
 
         if (agentConfig) {
@@ -2575,7 +2610,7 @@ const layer = Layer.effect(
             (yield* Effect.forEach(["plugin", "plugins", "tool", "tools"], (name) =>
               fs.isDir(path.join(runtimeDir, name)),
             )).some(Boolean)
-          if (runtimeFiles) yield* ensureGitignore(dir, writeRoot(dir)).pipe(Effect.orDie)
+          if (runtimeFiles && project) yield* ensureGitignore(dir, writeRoot(dir)).pipe(Effect.orDie)
 
           // A folder's commands, agents and plugins are its config too, so a company lock on them leaves them out.
           if (!locked.includes("command")) {
@@ -2653,6 +2688,7 @@ const layer = Layer.effect(
           })
           if (next.research) userResearch = mergeConfig(userResearch, { research: next.research })
           result = mergeConfigConcatArrays(result, omit(next, ["local", ...userOnly]))
+          sources.push({ source: policy.source, owner: "company", info: next })
           claimCommands(next.command, false)
         }
 
@@ -2697,12 +2733,13 @@ const layer = Layer.effect(
           result.compaction = { ...result.compaction, prune: false }
         }
 
-        if (!InstallationLocal && result.plugin?.length) {
+        if (project && !InstallationLocal && result.plugin?.length) {
           deps.push(yield* dependencies.prepare().pipe(Effect.forkDetach))
         }
 
-        if (ignoredRunBudgets.length) yield* noticeIgnoredRunBudgets(workspace, ctx.project.id, ignoredRunBudgets)
-        announceHeldLocal()
+        if (project && ignoredRunBudgets.length)
+          yield* noticeIgnoredRunBudgets(workspace, project.id, ignoredRunBudgets)
+        if (project) announceHeldLocal()
 
         const settings = WorkspaceTrust.hasInputs(trustSnapshot)
         const desktop = Flag.VECTOR_CLIENT === "desktop"
@@ -2710,7 +2747,7 @@ const layer = Layer.effect(
         // formatters and MCP servers, would vanish or change with no explanation. The desktop app asks once about a
         // repository's own settings and remembers "Not now", so repeating it on every load would undo that answer;
         // it never asks about a repository without settings, where only the user's tools are held back.
-        if (!trusted && !Flag.VECTOR_PURE && (settings ? !desktop : startsInWorkspace(result))) {
+        if (project && !trusted && !Flag.VECTOR_PURE && (settings ? !desktop : startsInWorkspace(result))) {
           const held = settings
             ? "Vector is not loading this repository's vector.json or .vector settings until you trust it, and keeps your language servers, formatters and MCP servers out of it."
             : "Vector keeps your language servers, formatters and MCP servers out of this repository until you trust it."
@@ -2762,7 +2799,7 @@ const layer = Layer.effect(
           ctx,
         )
         yield* PromptTrust.record(prompts)
-        yield* announceHeldPrompts(yield* PromptTrust.held(prompts))
+        if (project) yield* announceHeldPrompts(yield* PromptTrust.held(prompts))
 
         return {
           // A copy of its own: a plugin's config hook changes this one in place, and the merges above share objects with
@@ -2798,6 +2835,7 @@ const layer = Layer.effect(
           },
           ownMcp,
           repositoryCommands,
+          sources,
         }
       },
       Effect.provideService(FSUtil.Service, fs),
@@ -2806,9 +2844,13 @@ const layer = Layer.effect(
 
     const state = yield* InstanceState.make<State>(
       Effect.fn("Config.state")(function* (ctx) {
-        return yield* loadInstanceState(ctx).pipe(Effect.orDie)
+        return yield* loadInstanceState(ctx, ctx.project).pipe(Effect.orDie)
       }),
     )
+
+    const settled = Effect.fn("Config.settled")(function* (place: Place) {
+      return yield* loadInstanceState(place).pipe(Effect.orDie)
+    })
 
     const get = Effect.fn("Config.get")(function* () {
       return yield* InstanceState.use(state, (s) => s.config)
@@ -3112,6 +3154,7 @@ const layer = Layer.effect(
       researchDomains,
       repositoryCommands: repositoryCommandNames,
       localPolicy,
+      settled,
     })
   }),
 )

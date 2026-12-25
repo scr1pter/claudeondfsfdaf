@@ -64,6 +64,9 @@ const ids = { contents: 0, request: 0 }
 // While set, a new tab's debugger cannot attach, as when developer tools hold it.
 const debuggers = { refuse: false }
 const zooms = new Map<string, number>()
+// Addresses that give no page: an error page comes instead, or the page there stays, as for a download. These hold for
+// every page made while they are set; a page may be given its own.
+const gives = new Map<string, "error" | "nothing">()
 
 // The debugger a tab's file chooser interception drives: it records what it was sent and can deliver an event.
 class FakeDebugger extends Emitter {
@@ -87,7 +90,29 @@ class FakeDebugger extends Emitter {
     if (/^Emulation\.set(Device|EmulatedMedia)/.test(method) && !this.hasPage())
       return new Promise<never>(() => undefined)
     this.sent.push({ method, ...(params === undefined ? {} : { params }) })
-    return {}
+    return method === "Page.addScriptToEvaluateOnNewDocument" ? { identifier: String(this.sent.length) } : {}
+  }
+  /** Which of a page's print and copy reach the system, by what the debugger has every page run before its scripts. */
+  reaches() {
+    const removed = this.sent.flatMap((item) =>
+      item.method === "Page.removeScriptToEvaluateOnNewDocument" ? [(item.params as { identifier: string }).identifier] : [],
+    )
+    const reached: string[] = []
+    class Document {
+      execCommand(command: string) {
+        return reached.push(command) > 0
+      }
+    }
+    const win: Record<string, unknown> = { Document, location: { href: "" }, print: () => void reached.push("print") }
+    win.top = win
+    this.sent.forEach((item, index) => {
+      if (item.method !== "Page.addScriptToEvaluateOnNewDocument" || removed.includes(String(index + 1))) return
+      expect(item.params).toMatchObject({ runImmediately: true })
+      new Function("window", (item.params as { source: string }).source)(win)
+    })
+    ;(win.print as () => void)()
+    new Document().execCommand("copy")
+    return reached
   }
 }
 
@@ -126,8 +151,7 @@ class FakeContents extends Emitter {
   setWindowOpenHandler(handler: Listener) {
     this.openHandler = handler
   }
-  /** Addresses that give no page: an error page comes instead, or the page there stays, as for a download. */
-  readonly gives = new Map<string, "error" | "nothing">()
+  readonly gives = new Map(gives)
   async loadURL(url: string) {
     this.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false, url })
     if (this.gives.get(url) === "nothing") throw new Error(`ERR_FAILED (-2) loading '${url}'`)
@@ -343,13 +367,15 @@ describe("hosting the agent browser", () => {
     const first = await run({ contextId: "ses_park", command: "openUrl", url: "http://localhost:3000/" })
     expect(first.ok).toBe(true)
     const view = latest()
-    // Pages keep running unseen; dialogs are answered at once; no File System Access picker opens.
+    // Pages keep running unseen; dialogs are answered at once; no File System Access picker opens; a page that goes full
+    // screen fills its own view and leaves the window it is in as it is.
     expect(view.options.webPreferences).toMatchObject({
       sandbox: true,
       contextIsolation: true,
       nodeIntegration: false,
       backgroundThrottling: false,
       disableDialogs: true,
+      disableHtmlFullscreenWindowResize: true,
       disableBlinkFeatures: "FileSystemAccessLocal",
     })
     const host = park()!
@@ -381,6 +407,16 @@ describe("hosting the agent browser", () => {
     // The park window lives only while it holds a view.
     await run({ contextId: "ses_park", command: "closeBrowser" })
     expect(host.destroyed).toBe(true)
+  })
+
+  test("a site that asks for a client certificate is told there is none", async () => {
+    await run({ contextId: "ses_certificate", command: "openUrl", url: "http://localhost:3000/" })
+    const asked = preventable({})
+    const callback = mock()
+    latest().webContents.emit("select-client-certificate", asked, "https://asks.example.com/", [{}], callback)
+    expect(asked.prevented()).toBe(true)
+    expect(callback.mock.calls).toEqual([[null]])
+    await run({ contextId: "ses_certificate", command: "closeBrowser" })
   })
 
   test("the hidden window closing as Vector quits opens no other for the pages still there", async () => {
@@ -851,13 +887,14 @@ describe("tabs", () => {
     const { event } = panel()
     const contextId = "ses_focus"
     await run({ contextId, command: "attach", bounds: BOUNDS }, event)
-    await run({ contextId, command: "openUrl", url: "http://localhost:3000/one" }, event)
+    await run({ contextId, command: "openUrl", url: "http://localhost:3000/one" })
     const page = latest().webContents
     const focused: number[] = []
     page.focus = () => void focused.push(page.id)
-    // A dev server that was found opens by itself, and Vector's own opening never asks.
-    await run({ contextId, command: "openUrl", url: "http://localhost:3000/found" }, event)
+    // Vector's own opening never asks, and a dev server that was found opens by itself.
     await run({ contextId, command: "openUrl", url: "http://localhost:3000/agent", focus: true })
+    expect(page.url).toBe("http://localhost:3000/agent")
+    await run({ contextId, command: "openUrl", url: "http://localhost:3000/found" }, event)
     expect(focused).toEqual([])
     await run({ contextId, command: "openUrl", url: "http://localhost:3000/typed", focus: true }, event)
     expect(focused).toEqual([page.id])
@@ -1457,9 +1494,88 @@ describe("tabs", () => {
     const refused = await run(scroll)
     expect(refused.ok).toBe(false)
     expect(refused.error).toContain("Another tab is in front")
+    expect((await run({ ...scroll, command: "reload" })).error).toContain("Another tab is in front")
     await run({ ...id, command: "inspectDom" })
     expect(await run(scroll)).toMatchObject({ ok: true, activeTab: "tab_1" })
     await run({ ...id, command: "closeBrowser" })
+  })
+
+  test("an address the agent opens leaves the page the user opened or last used as it is, in a tab of its own", async () => {
+    const { event } = panel()
+    const id = { contextId: "ses_own_tab" }
+    const compose = "https://mail.example.com/compose"
+    const opens = (url: string) =>
+      run({ ...id, command: "openUrl", url, allowExternal: url.startsWith("https:"), settle: false })
+    await run({ ...id, command: "attach", bounds: BOUNDS }, event)
+    await opens("http://localhost:3000/one")
+    const vectors = latest().webContents
+    await run({ ...id, command: "openTab", url: compose, allowExternal: true }, event)
+    const mail = latest().webContents
+    expect(await opens("https://docs.example.org/")).toMatchObject({
+      ok: true,
+      url: "https://docs.example.org/",
+      activeTab: "tab_3",
+    })
+    expect([vectors.url, mail.url]).toEqual(["http://localhost:3000/one", compose])
+    // The agent goes on in the tab that is its own.
+    expect(await opens("http://localhost:3000/two")).toMatchObject({ ok: true, activeTab: "tab_3" })
+    // The user puts theirs in front again and does nothing there, or uses one of the agent's.
+    await run({ ...id, command: "switchTab", tabId: "tab_2" }, event)
+    expect(await opens("http://localhost:3000/three")).toMatchObject({ ok: true, activeTab: "tab_4" })
+    expect(mail.url).toBe(compose)
+    await run({ ...id, command: "switchTab", tabId: "tab_1" }, event)
+    await Bun.sleep(AUTOMATION_SETTLE_MS + 50)
+    vectors.emit("input-event", {}, { type: "keyDown" })
+    expect(await opens("http://localhost:3000/four")).toMatchObject({ ok: true, activeTab: "tab_5" })
+    expect(vectors.url).toBe("http://localhost:3000/one")
+    // Once the agent does something there, it is the agent's again.
+    await run({ ...id, command: "switchTab", tabId: "tab_1" }, event)
+    await run({ ...id, command: "scroll", settle: false })
+    expect(await opens("http://localhost:3000/five")).toMatchObject({ ok: true, activeTab: "tab_1" })
+    // With every tab in use there is none to open it in.
+    for (const at of [6, 7, 8]) await run({ ...id, command: "openTab", url: `http://localhost:3000/${at}` }, event)
+    const full = await opens("http://localhost:3000/nine")
+    expect(full).toMatchObject({ ok: false, url: "http://localhost:3000/8" })
+    expect(full.error).toBe(
+      "The page in front is the user's, so Vector opens this in a tab of its own. This browser already has 8 tabs open, the most it holds. Close one first.",
+    )
+    await run({ ...id, command: "closeBrowser" }, event)
+  })
+
+  test("the agent's close leaves the tabs the user opened or last used, and closes with the session all of them", async () => {
+    const { event } = panel()
+    const id = { contextId: "ses_leaves" }
+    const compose = "https://mail.example.com/compose"
+    await run({ ...id, command: "attach", bounds: BOUNDS }, event)
+    await run({ ...id, command: "openUrl", url: "http://localhost:3000/", settle: false })
+    await run({ ...id, command: "openTab", url: compose, allowExternal: true, settle: false }, event)
+    const mail = latest().webContents
+    await run({ ...id, command: "openTab", url: "http://localhost:3000/two", settle: false })
+    // Told as a page that is not the agent's: the report of a close reads nothing of it.
+    const closed = await run({ ...id, command: "closeBrowser" })
+    expect(closed).toMatchObject({ ok: true, url: "", title: "", browserStatus: "running" })
+    expect(JSON.stringify(closed)).not.toContain("mail.example.com")
+    expect(await run({ ...id, command: "listTabs" }, event)).toMatchObject({
+      activeTab: "tab_2",
+      tabs: [{ id: "tab_2", url: compose }],
+    })
+    expect(mail.destroyed).toBe(false)
+    const refused = await run({ ...id, command: "closeTab", tabId: "tab_2" })
+    expect(refused).toMatchObject({ ok: false, error: agent.USERS_TAB })
+    expect(mail.destroyed).toBe(false)
+    // One the user was the last to do something in is as much theirs, until the agent goes on in it.
+    await run({ ...id, command: "openTab", url: "http://localhost:3000/form", settle: false })
+    const form = latest().webContents
+    await Bun.sleep(AUTOMATION_SETTLE_MS + 50)
+    form.emit("input-event", {}, { type: "keyDown" })
+    expect(await run({ ...id, command: "closeTab", tabId: "tab_4" })).toMatchObject({ ok: false })
+    await run({ ...id, command: "scroll", settle: false })
+    expect(await run({ ...id, command: "closeTab", tabId: "tab_4" })).toMatchObject({ ok: true, activeTab: "tab_2" })
+    expect(form.destroyed).toBe(true)
+    // The session is gone, and with it the panel its tabs could be found in.
+    await run({ ...id, command: "closeBrowser", sessionEnded: true })
+    expect(mail.destroyed).toBe(true)
+    expect((await run({ ...id, command: "listTabs" }, event)).tabs).toEqual([])
   })
 
   test("the browser's own window keeps its page from a panel that starts anew, and closes it when nothing is left to take it", async () => {
@@ -1603,6 +1719,7 @@ describe("tabs", () => {
     expect(tools.attached).toBe(true)
     expect(tools.sent).toEqual([
       { method: "Page.enable" },
+      { method: "Page.addScriptToEvaluateOnNewDocument", params: expect.anything() },
       { method: "Page.setInterceptFileChooserDialog", params: { enabled: true } },
     ])
     // A chooser the page's own script opens is dropped, and the next report says so.
@@ -2408,10 +2525,10 @@ describe("navigation rules", () => {
 
   // The user's own page, which the agent was not let onto, with something to tell in every place a report has for it.
   const MAIL = "https://mail.example.org/salary?thread=7"
-  const theirs = async (contextId: string) => {
+  const theirs = async (contextId: string, who: "user" | "agent" = "user") => {
     const { event } = panel()
     await run({ contextId, command: "attach", bounds: BOUNDS }, event)
-    await run({ contextId, command: "openUrl", url: MAIL, allowExternal: true }, event)
+    await run({ contextId, command: "openUrl", url: MAIL, allowExternal: true }, who === "user" ? event : undefined)
     const page = latest().webContents
     page.title = "Your salary"
     page.emit("console-message", { level: "error", message: "salary", sourceId: MAIL, lineNumber: 1 })
@@ -2425,8 +2542,9 @@ describe("navigation rules", () => {
   test("an address that does not answer leaves nothing of the page before it", async () => {
     const contextId = "ses_refused"
     const dead = "http://localhost:4999/"
-    for (const who of ["agent", "user"]) {
-      const { event, page } = await theirs(contextId)
+    // The agent's address takes the place of its own page only, so there the page before is one it was let onto.
+    for (const who of ["agent", "user"] as const) {
+      const { event, page } = await theirs(contextId, who)
       page.gives.set(dead, "error")
       const opened = await run({ contextId, command: "openUrl", url: dead }, who === "user" ? event : undefined)
       expect(opened).toMatchObject({ ok: false, url: dead })
@@ -2600,6 +2718,7 @@ describe("navigation rules", () => {
     ])
     // Once the agent asked for that site itself, it is told the whole address.
     await run({ contextId, command: "clearLogs" })
+    await run({ contextId, command: "scroll", settle: false })
     await run({ contextId, command: "openUrl", url: file, allowExternal: true, settle: false })
     downloads()
     expect((await errors())?.map((item) => item.url)).toEqual([file, file])
@@ -2612,12 +2731,15 @@ describe("navigation rules", () => {
     const login = "https://login.example.org/salary?user=t0p"
     await run({ contextId, command: "openTab", url: "https://login.example.org/", allowExternal: true }, event)
     await run({ contextId, command: "switchTab", tabId: "tab_1" }, event)
-    page.gives.set("http://localhost:3000/report.csv", "nothing")
+    gives.set("http://localhost:3000/report.csv", "nothing")
     expect(await run({ contextId, command: "openUrl", url: "http://localhost:3000/report.csv" })).toMatchObject({
       ok: false,
-      url: MAIL,
+      url: "http://localhost:3000/report.csv",
+      activeTab: "tab_3",
     })
-    await run({ contextId, command: "openTab", url: "http://localhost:3000/" })
+    gives.clear()
+    expect(page.url).toBe(MAIL)
+    await run({ contextId, command: "openUrl", url: "http://localhost:3000/" })
     const goes = (url: string) => {
       const move = preventable({})
       page.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false, url, initiator: {} })
@@ -2890,7 +3012,7 @@ describe("navigation rules", () => {
       run({ contextId, command, allowExternal, settle: false })
     await run({ contextId, command: "attach", bounds: BOUNDS }, event)
     await run({ contextId, command: "openUrl", url: mail, allowExternal: true, settle: false }, event)
-    await run({ contextId, command: "openUrl", url: "http://localhost:3000/", settle: false })
+    await run({ contextId, command: "openUrl", url: "http://localhost:3000/", settle: false }, event)
     const page = latest().webContents
     const refused = await step("goBack")
     expect(refused).toMatchObject({ ok: false, url: "http://localhost:3000/" })
@@ -3020,6 +3142,36 @@ describe("navigation rules", () => {
 })
 
 describe("dialogs", () => {
+  test("a page Vector opened or used last neither prints nor copies, and the user's own does", async () => {
+    const { event } = panel()
+    const contextId = "ses_print"
+    await run({ contextId, command: "openUrl", url: "http://localhost:3000/invoice" })
+    const vectors = latest().webContents
+    expect(vectors.debugger.reaches()).toEqual([])
+    // The user takes to the page, so its Print and its Copy button are theirs.
+    await run({ contextId, command: "attach", bounds: BOUNDS }, event)
+    await Bun.sleep(AUTOMATION_SETTLE_MS + 50)
+    vectors.emit("input-event", {}, { type: "mouseDown" })
+    await Bun.sleep(5)
+    expect(vectors.debugger.reaches()).toEqual(["print", "copy"])
+    // Vector's next key could press them: the page is held before the key is sent.
+    const reached: string[][] = []
+    const send = vectors.sendInputEvent.bind(vectors)
+    vectors.sendInputEvent = (input) => {
+      reached.push(vectors.debugger.reaches())
+      return send(input)
+    }
+    expect((await run({ contextId, command: "press", key: "Tab", settle: false })).ok).toBe(true)
+    expect(reached.length).toBeGreaterThan(0)
+    expect(reached.flat()).toEqual([])
+    // An address the user enters is theirs from the start.
+    await run({ contextId, command: "openTab", url: "http://localhost:3000/mine" }, event)
+    expect(latest().webContents).not.toBe(vectors)
+    await Bun.sleep(5)
+    expect(latest().webContents.debugger.reaches()).toEqual(["print", "copy"])
+    await run({ contextId, command: "closeBrowser" }, event)
+  })
+
   test("what a page asked is reported once, and a page that asks before it is left is left", async () => {
     await run({ contextId: "ses_dialogs", command: "openUrl", url: "http://localhost:3000/" })
     const page = latest().webContents
@@ -3027,7 +3179,7 @@ describe("dialogs", () => {
       issues: [],
       dialogs: [
         { type: "confirm", message: "Delete this project?", url: "http://localhost:3000/?token=abc123", at: "now" },
-        { type: "print", message: "not a dialog Vector reports" },
+        { type: "find", message: "not a dialog Vector reports" },
         null,
       ],
     }
