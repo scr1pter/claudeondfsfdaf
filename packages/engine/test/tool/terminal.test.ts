@@ -2255,6 +2255,23 @@ describe("tool.terminal input safety", () => {
       ],
     ],
     [
+      "to the folder that a command of it surely runs in",
+      (outside: string, directory: string): (readonly [string[], string])[] => [
+        [[`cd ${outside}`, `cd ${directory} && ${cat}`], "typed"],
+        [[`cd ${outside}`, `cd ${directory} && ls && ${cat} | sort`], "typed"],
+        [[`cd ${outside}`, `cd ${directory} && ${cat} && cd open && cat ../private/a.txt`], "typed"],
+        // A change of folder may fail, and what comes behind `&&` then does not run.
+        [[`cd ${outside}`, `cd ${directory}; ${cat}`], "refused"],
+        [[`cd ${outside}`, `cd ${directory} && ls; ${cat}`], "refused"],
+        [[`cd ${outside}`, `cd ${directory} || ${cat}`], "refused"],
+        [[`cd ${outside}`, `${cat} && cd ${directory}`], "refused"],
+        [[`cd ${outside}`, `cd ${directory} && ls && cat ${outside}/private/a.txt`], "refused"],
+        [[`cd ${outside}`, `cd ${directory} && bash -c 'cd ${outside}; ${cat}'`], "refused"],
+        [[`cd ${outside}`, `cd ${directory} && env -C ${outside} ${cat}`], "refused"],
+        [[`cd ${outside}`, `cd ${directory} && cd - && ${cat}`], "refused"],
+      ],
+    ],
+    [
       "to the folders that the lines before it set, link and open",
       (outside: string, directory: string): (readonly [string[], string])[] => [
         [[`HOME=${outside}`, "cat ~/private/a.txt"], "refused"],

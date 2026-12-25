@@ -205,13 +205,15 @@ export type Standing = {
 export const MOST_STANDING = 16
 /**
  * What the lines before one, or the line that starts its shell, give it. `values`: those of variables as they are
- * written. `links`: each link they make and where it leads.
+ * written. `links`: each link they make and where it leads. `renamed`: they may have given a name of the shell, such as
+ * `cd`, another meaning. More than that may have changed (Scan.lasting).
  */
 export type Given = {
   readonly values: ReadonlyMap<string, readonly string[]>
   readonly links: readonly (readonly [link: string, to: string])[]
+  readonly renamed: boolean
 }
-const NOTHING: Given = { values: new Map(), links: [] }
+const NOTHING: Given = { values: new Map(), links: [], renamed: true }
 /** No more of a line that is not whole is kept: one as long stays so. */
 const MOST_OPEN = 20_000
 /** `unknown`: a word may name any folder, as only a run of the line tells what it is. */
@@ -1592,8 +1594,14 @@ function withGiven(own: ReadonlyMap<string, readonly string[]>, given: Given["va
 
 const MOST_VALUES = 32
 // What a line hands on: the values and links it is given, with its own.
-function passedOn(given: Given, own: ReadonlyMap<string, readonly string[]>, links: Given["links"]): Given {
+function passedOn(
+  given: Given,
+  own: ReadonlyMap<string, readonly string[]>,
+  links: Given["links"],
+  renamed: boolean,
+): Given {
   return {
+    renamed,
     values: new Map([
       ...given.values,
       ...[...own].map(([name, values]) => {
@@ -2618,6 +2626,8 @@ const scanner = Effect.gen(function* () {
   // or that a link leads outside, counts for the rules that name its folder.
   const outside = Effect.fn("ShellTool.outside")(function* (input: {
     line: string
+    /** The line without the paths that `words` has with the folder they are surely read in. */
+    loose: string
     /** `from`: the folder the word is surely read in. Without one it may be any of the places. */
     // `script`: text for the command itself, such as what sed and awk do, which names a file only where it is spelled out.
     // `beside`: a word that find reads where it found something, which counts only for what is there.
@@ -2771,28 +2781,25 @@ const scanner = Effect.gen(function* () {
       input.lost ||
       whole.some((word) => !word.script && (word.opens ? /^(?:\0|~[\w-])/ : /^(?:\0|~[\w-]+)[\\/]/).test(word.text))
     // The rest as text: as written, without its quotes, and without what is escaped.
-    const pieces = [
-      input.line,
-      input.line.replace(/["'\\]/g, ""),
-      ...(input.win ? [] : [input.line.replace(/\\[\s\S]/g, " ")]),
-    ].flatMap((line) => line.split(/[\s'"`;&|()<>]+/))
-    const partial = [...new Set(pieces)].flatMap((piece) =>
-      braces(piece).flatMap((text) =>
-        [text, ...text.split(/[=,:]/)]
-          .flatMap(input.complete)
-          .map(spelled)
-          .filter((item) => /[\\/]/.test(item) && item !== "/"),
-      ),
-    )
+    const partial = (line: string) => {
+      const texts = [line, line.replace(/["'\\]/g, ""), ...(input.win ? [] : [line.replace(/\\[\s\S]/g, " ")])]
+      return [...new Set(texts.flatMap((text) => text.split(/[\s'"`;&|()<>]+/)))]
+        .flatMap(braces)
+        .flatMap((text) => [text, ...text.split(/[=,:]/)])
+        .flatMap(input.complete)
+        .map(spelled)
+        .filter((item) => /[\\/]/.test(item) && item !== "/")
+    }
+    const absolute = [...new Set(partial(input.line))].filter((text) => path.isAbsolute(text))
+    const relative = [...new Set(partial(input.loose))].filter((text) => !path.isAbsolute(text))
     for (const [index, from] of input.places.entries()) {
       for (const word of whole)
         if (index === 0 || (!word.from && !path.isAbsolute(word.text)))
           for (const text of [word.text, ...overLinks(input.links, word.text, word.from ?? from)])
             yield* look(text, word.from ?? from, { ...word, whole: !word.beside })
-      for (const text of new Set(partial))
-        if (index === 0 || !path.isAbsolute(text))
-          for (const file of [text, ...overLinks(input.links, text, from)])
-            yield* look(file, from, { whole: false, through: false })
+      for (const text of index === 0 ? [...absolute, ...relative] : relative)
+        for (const file of [text, ...overLinks(input.links, text, from)])
+          yield* look(file, from, { whole: false, through: false })
     }
     // A name can also start from a folder the line names elsewhere: `git -C ~ -C private`, `CDPATH=~ cd private`.
     for (const from of [...visited].slice(0, 16))
@@ -2984,7 +2991,8 @@ const scanner = Effect.gen(function* () {
       const folder = yield* argPath(tokens[0], cwd, ps, shell)
       return folder && (yield* fs.isDir(folder)) ? folder : undefined
     })
-    const renamed = win || changed || renames(root)
+    const meant = !(changed && given.renamed) && !renames(root)
+    const renamed = win || !meant
     // Variables that leave a search the program it is may stand beside it.
     const steered = win || changed || renames(root, true)
     const settings = shellKind === "bash" ? settled(root) : new Map<string, string>()
@@ -3398,8 +3406,24 @@ const scanner = Effect.gen(function* () {
     scan.reaches = (yield* Effect.forEach(list, inside)).includes(false)
     // What a command prints names files once another one takes it for its words.
     const handing = list.some((item) => !!item.cmd && ["xargs", "parallel"].includes(path.basename(item.cmd)))
+    const settledWords = list.flatMap((item, index) =>
+      starts[index] && !change(item)
+        ? item.node.namedChildren.filter(
+            (word) => word?.type === "word" && /^[\w.@%+-]+(?:\/[\w.@%+-]+)+$/.test(word.text),
+          )
+        : [],
+    )
     scan.names = outside({
       line: root.text,
+      loose: settledWords.reduce(
+        (text, word) =>
+          word
+            ? text.slice(0, word.startIndex - root.startIndex) +
+              " ".repeat(word.text.length) +
+              text.slice(word.endIndex - root.startIndex)
+            : text,
+        root.text,
+      ),
       words: list.flatMap((item, position) => {
         // `find x -exec cat {} +` goes through x as `find x` does, and `timeout 5 grep -r a` as grep does.
         const programs = CloudCli.chain(item.tokens, shellKind === "bash").map((run, index) => {
@@ -3830,7 +3854,7 @@ const scanner = Effect.gen(function* () {
     // What a command does with input that is not part of its text is known only for those that print whatever they get.
     // With any other, nothing of the line is saved. bash's `coproc` takes its input from the rest of the line.
     scan.leaves = { folders: [...places.left], last: places.end, lost: places.untold, made: places.made }
-    scan.given = passedOn(given, own, links)
+    scan.given = passedOn(given, own, links, !meant)
     scan.from = (node) => stands(node).pipe(Effect.map((folder) => (folder ? [folder] : [...places.all])))
     const open = (item: (typeof list)[number]) => item.cmd === "coproc" || input.fed(item.node)
     if (!list.some((item) => open(item) && !BashArity.always(item.tokens, ps))) return scan

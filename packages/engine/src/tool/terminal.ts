@@ -670,14 +670,16 @@ export const TerminalTool = Tool.define<
               const names = functions.get(info.id) ?? new Set<string>()
               functions.set(info.id, names)
               for (const [, word, name = word] of line.text.matchAll(DEFINES)) names.add(name)
+              const shared = !own(info, ctx) || (yield* pty.typed(info.id))
+              const given = gives.get(info.id)
               const scan = yield* permission.ask(ctx, {
                 command: line.text,
                 cwd: info.cwd,
                 shell,
-                changed: changed.has(info.id) || !own(info, ctx) || (yield* pty.typed(info.id)),
+                changed: changed.has(info.id) || shared,
                 unread: !line.exact || recalled || reader === "foreign" || (manual && line.quoted === true),
                 standing: from,
-                given: gives.get(info.id),
+                given: given && { ...given, renamed: given.renamed || shared },
                 // A word of an unknown line that tab completion may have finished as a cloud CLI's name (`verc` and
                 // tab).
                 recalled:
@@ -688,7 +690,7 @@ export const TerminalTool = Tool.define<
                       .some((word) => word !== "" && CLOUD_CLIS.some((cli) => cli.startsWith(word.toLowerCase())))),
               })
               if (scan.lasting || !line.exact || recalled) changed.add(info.id)
-              gives.set(info.id, scan.given)
+              gives.set(info.id, { ...scan.given, renamed: scan.given.renamed || !line.exact || recalled })
               if (stands && scan.leaves) {
                 const { folders, lost } = stands.behind ?? { folders: [], lost: false }
                 const all = [...new Set([...scan.leaves.folders, ...folders])]
