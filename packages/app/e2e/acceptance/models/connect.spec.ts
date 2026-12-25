@@ -1,5 +1,14 @@
 import type { Locator, Page } from "@playwright/test"
-import { expect, newSession, openProject, openSettings, restartEngine, sendPrompt, test, waitForReply } from "../helpers"
+import {
+  expect,
+  newSession,
+  openProject,
+  openSettings,
+  restartEngine,
+  sendPrompt,
+  test,
+  waitForReply,
+} from "../helpers"
 import {
   catalogWith,
   globalConfigFile,
@@ -30,7 +39,10 @@ function connectedRow(settings: Locator, name: string) {
 
 /** A notice the app shows, by its title (the app renders either toast style). */
 function toast(page: Page, title: string) {
-  return page.locator('[data-component="toast"], [data-component="toast-v2"], [data-vxs="toast"]').filter({ hasText: title }).first()
+  return page
+    .locator('[data-component="toast"], [data-component="toast-v2"], [data-vxs="toast"]')
+    .filter({ hasText: title })
+    .first()
 }
 
 /** Opens Show more providers from Settings and picks `name` after searching for `search`. */
@@ -100,7 +112,7 @@ test("an API key from Show more providers connects DeepSeek; its model answers w
   await expect(toast(page, "DeepSeek disconnected")).toBeVisible()
   await expect(connectedRow(last, "DeepSeek")).toHaveCount(0)
   expect(savedKeys().deepseek).toBeUndefined()
-  expect((await providerList()).connected).not.toContain("deepseek")
+  await expect.poll(async () => (await providerList()).connected).not.toContain("deepseek")
   await page.keyboard.press("Escape")
   // The page reads the project's models again once the engine has reloaded for the removed key.
   await expect.poll(() => pickerRows(page, "deepseek")).toEqual([])
@@ -171,7 +183,8 @@ test("a custom OpenAI-compatible provider: the form checks its fields, saves key
     options: { baseURL: `${standIn.url}/v1`, headers: { "X-Acme-Team": "acceptance" } },
     models: { "acme-coder": { name: "Acme Coder", limit: { context: 32768, output: 8192 } } },
   })
-  expect((await providerList()).connected).toContain("acme-local")
+  // The engine answers the save first and reloads its folders after it.
+  await expect.poll(async () => (await providerList()).connected).toContain("acme-local")
   const listed = await openSettings(page, "Providers & keys")
   await expect(connectedRow(listed, "Acme Local")).toContainText("Custom")
   await page.keyboard.press("Escape")
@@ -194,7 +207,7 @@ test("a custom OpenAI-compatible provider: the form checks its fields, saves key
   await expect(connectedRow(last, "Acme Local")).toHaveCount(0)
   expect(savedKeys()["acme-local"]).toBeUndefined()
   expect(globalConfigFile().disabled_providers).toContain("acme-local")
-  expect((await providerList()).connected).not.toContain("acme-local")
+  await expect.poll(async () => (await providerList()).connected).not.toContain("acme-local")
   await page.keyboard.press("Escape")
   await expect.poll(() => pickerRows(page, "acme")).toEqual([])
 
@@ -226,14 +239,14 @@ test("OpenRouter offers its own sign-in and an API key; the key connects it and 
   await dialog.getByRole("button", { name: "Continue" }).click()
   await expect(toast(page, "OpenRouter connected")).toBeVisible()
   expect(savedKeys().openrouter).toEqual({ type: "api", key: "sk-or-acceptance" })
-  expect((await providerList()).connected).toContain("openrouter")
+  await expect.poll(async () => (await providerList()).connected).toContain("openrouter")
 
   const last = await openSettings(page, "Providers & keys")
   await expect(connectedRow(last, "OpenRouter")).toContainText("API key")
   await connectedRow(last, "OpenRouter").getByRole("button", { name: "Disconnect" }).click()
   await expect(toast(page, "OpenRouter disconnected")).toBeVisible()
   expect(savedKeys().openrouter).toBeUndefined()
-  expect((await providerList()).connected).not.toContain("openrouter")
+  await expect.poll(async () => (await providerList()).connected).not.toContain("openrouter")
 
   await standIn.close()
   await restore()
