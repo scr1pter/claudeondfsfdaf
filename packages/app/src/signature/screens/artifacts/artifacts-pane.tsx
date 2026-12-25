@@ -22,6 +22,7 @@ import { ArtifactRow } from "./artifact-row"
 import { groupItems, KINDS, matches, step, timeLabel, type Scope, type TypeFilter } from "./artifacts-model"
 import { clearRequestedArtifact, requestedArtifact } from "./open"
 import { useArtifactSource, type ArtifactSource } from "./use-artifact-source"
+import { shownTitle } from "../../data/session-title"
 import { useOtherFolders } from "./use-artifacts"
 
 const TYPES = ["all", ...KINDS] as const
@@ -424,7 +425,9 @@ export function ArtifactsView(props: {
                             <span data-part="turn" aria-hidden="true">
                               <Chevron />
                             </span>
-                            <span data-part="name">{group()?.session.title}</span>
+                            <span data-part="name">
+                              {shownTitle(group()?.session.title ?? "", language.t("vxs.frame.newSession"))}
+                            </span>
                             <Show when={id === sessionID()}>
                               <span data-part="tag">{t("vxs.artifacts.scope.session")}</span>
                             </Show>
