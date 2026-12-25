@@ -1,6 +1,7 @@
 export * as PermissionV2 from "./permission"
 
 import { makeLocationNode } from "./effect/app-node"
+import { LocationPending } from "./effect/location-pending"
 import { Context, Deferred, Effect as EffectRuntime, Layer, Schema } from "effect"
 import { Permission } from "@vectordevai/schema/permission"
 import { PermissionPolicy } from "@vectordevai/schema/permission-policy"
@@ -173,19 +174,10 @@ const layer = Layer.effect(
     const sessions = yield* SessionStore.Service
     const saved = yield* PermissionSaved.Service
     const { db } = yield* Database.Service
-    const pending = new Map<ID, Pending>()
-
-    yield* EffectRuntime.addFinalizer(() =>
-      EffectRuntime.forEach(pending.values(), (item) => Deferred.fail(item.deferred, new RejectedError()), {
-        discard: true,
-      }).pipe(
-        EffectRuntime.ensuring(
-          EffectRuntime.sync(() => {
-            pending.clear()
-          }),
-        ),
-      ),
+    const waiting = yield* LocationPending.open<ID, Pending>("permission", (item) =>
+      Deferred.fail(item.deferred, new RejectedError()),
     )
+    const pending = waiting.items
 
     const savedRules = EffectRuntime.fnUntraced(function* () {
       const items = yield* saved.list({ projectID: location.project.id })
@@ -260,6 +252,7 @@ const layer = Layer.effect(
           const item = { request, agent, deferred }
           if (pending.has(request.id)) return yield* EffectRuntime.die(`Duplicate pending permission ID: ${request.id}`)
           pending.set(request.id, item)
+          waiting.own.add(item)
           yield* events
             .publish(Event.Asked, request)
             .pipe(EffectRuntime.onError(() => EffectRuntime.sync(() => pending.delete(request.id))))
