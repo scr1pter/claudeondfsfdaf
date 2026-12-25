@@ -884,7 +884,8 @@ function createLayer(input: StreamInput) {
 
         const applyEvent = Effect.fn("RunStreamTransport.applyEvent")(function* (event: Event) {
           if (event.type === "message.part.delta" && event.properties.sessionID === input.sessionID) {
-            if (replayedParts.has(event.properties.partID)) {
+            // An engine that says where the words belong needs no guess.
+            if (event.properties.at === undefined && replayedParts.has(event.properties.partID)) {
               const seen = state.data.text.get(event.properties.partID) ?? ""
               if (seen.endsWith(event.properties.delta)) {
                 return

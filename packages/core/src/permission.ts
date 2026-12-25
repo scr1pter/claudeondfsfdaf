@@ -101,17 +101,38 @@ export class CorrectedError extends Schema.TaggedErrorClass<CorrectedError>()("P
   feedback: Schema.String,
 }) {}
 
+// What a refusal is about, for the agent and the person who read it: the action, and those of its resources that a rule
+// denies or asks about. Commands may be long, and are in the chat already.
+const Refused = {
+  action: Schema.String.pipe(Schema.optional),
+  resources: Schema.Array(Schema.String).pipe(Schema.optional),
+}
+
+function refused(error: { readonly action?: string; readonly resources?: readonly string[] }) {
+  if (error.action === undefined) return "this"
+  const resources = error.resources?.map((item) => `"${item.length > 200 ? `${item.slice(0, 200)}…` : item}"`) ?? []
+  return [error.action, resources.join(", ")].filter(Boolean).join(" ")
+}
+
 export class DeniedError extends Schema.TaggedErrorClass<DeniedError>()("PermissionV2.DeniedError", {
   rules: Permission.Ruleset,
-  action: Schema.String.pipe(Schema.optional),
-  /** The first of the resources asked about that a rule refuses. */
-  resource: Schema.String.pipe(Schema.optional),
-}) {}
+  ...Refused,
+}) {
+  override get message() {
+    return `A permission rule denies ${refused(this)}. Do not retry it.`
+  }
+}
 
 /** Something a rule asks about, where nobody can be asked. The agent and the person both read the message. */
-export class UnansweredError extends Schema.TaggedErrorClass<UnansweredError>()("PermissionV2.UnansweredError", {}) {
+export class UnansweredError extends Schema.TaggedErrorClass<UnansweredError>()(
+  "PermissionV2.UnansweredError",
+  Refused,
+) {
   override get message() {
-    return "Your settings ask before this. An agent that works on its own cannot ask you, so it was not done."
+    const who = PermissionPolicy.requiresApproval(this.action, undefined, this.resources)
+      ? "Vector asks"
+      : "Your settings ask"
+    return `${who} before ${refused(this)}. An agent that works on its own cannot ask you, so it was not done.`
   }
 }
 
@@ -221,12 +242,12 @@ const layer = Layer.effect(
       return rules.flat().filter((rule) => Wildcard.match(input.action, rule.action))
     }
 
-    function refusal(input: AssertInput, rules: Permission.Ruleset[]) {
-      return new DeniedError({
-        rules: relevant(input, rules),
-        action: input.action,
-        resource: input.resources.find((resource) => evaluate(input.action, resource, ...rules).effect === "deny"),
-      })
+    // Where Vector asks whatever the rules say, no rule names one of the resources, so it is about all of them.
+    function named(input: AssertInput, rules: Permission.Ruleset[], effect: Permission.Effect) {
+      const resources = input.resources.filter(
+        (resource) => evaluate(input.action, resource, ...rules).effect === effect,
+      )
+      return { action: input.action, resources: resources.length ? resources : input.resources }
     }
 
     const evaluateInput = EffectRuntime.fnUntraced(function* (input: AssertInput) {
@@ -282,9 +303,13 @@ const layer = Layer.effect(
       EffectRuntime.uninterruptibleMask((restore) =>
         EffectRuntime.gen(function* () {
           const result = yield* evaluateInput(input)
-          if (result.effect === "deny") return yield* refusal(input, result.rules)
+          if (result.effect === "deny")
+            return yield* new DeniedError({
+              rules: relevant(input, result.rules),
+              ...named(input, result.rules, "deny"),
+            })
           if (result.effect === "allow") return
-          if (unattended()) return yield* new UnansweredError()
+          if (unattended()) return yield* new UnansweredError(named(input, result.rules, "ask"))
           const item = yield* create(request(input), input.agent)
           return yield* restore(Deferred.await(item.deferred)).pipe(
             EffectRuntime.ensuring(
@@ -347,7 +372,13 @@ const layer = Layer.effect(
             EffectRuntime.catchTag("Session.NotFoundError", () => EffectRuntime.succeed([missingAgentPermissions])),
           )
           if (denied(existing.request, rules)) {
-            yield* Deferred.fail(existing.deferred, refusal(existing.request, rules))
+            yield* Deferred.fail(
+              existing.deferred,
+              new DeniedError({
+                rules: relevant(existing.request, rules),
+                ...named(existing.request, rules, "deny"),
+              }),
+            )
             pending.delete(input.requestID)
             return
           }

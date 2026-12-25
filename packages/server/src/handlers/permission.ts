@@ -73,6 +73,8 @@ export const PermissionHandler = HttpApiBuilder.group(Api, "server.permission", 
           const permission = yield* PermissionV2.Service
           const request = yield* permission.get(ctx.params.requestID)
           if (!request || request.sessionID !== ctx.params.sessionID) return yield* missingRequest(ctx.params.requestID)
+          // An approval is checked against the agent's rules, and the agents come with the plugins.
+          if (ctx.payload.reply !== "reject") yield* pluginsLoaded
           yield* permission.reply({ requestID: ctx.params.requestID, ...ctx.payload }).pipe(
             Effect.catchTag("PermissionV2.NotFoundError", () => missingRequest(ctx.params.requestID)),
             Effect.catchTag(

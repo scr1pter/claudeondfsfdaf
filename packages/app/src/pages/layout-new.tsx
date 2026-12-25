@@ -6535,7 +6535,10 @@ export default function NewLayout(props: ParentProps) {
             {/* Outside the part that scrolls, beside the button it is about. */}
             <Show
               when={
-                (parallelLaunchMode() === "swarm" || (!parallelCompareRuntimes() && parallelRuntime() === "vector")) &&
+                (parallelLaunchMode() === "swarm" ||
+                  (parallelCompareRuntimes()
+                    ? readyComparisonRuntimes().includes("vector")
+                    : parallelRuntime() === "vector")) &&
                 (launcherUnused().servers.length > 0 || launcherUnused().plugins)
               }
             >
