@@ -190,7 +190,7 @@ export async function serviceRoleKey(context: SupabaseContext): Promise<string> 
   if (!key) {
     throw new SupabaseSetupError(
       `Supabase did not give Vector a service key for ${context.projectName}.`,
-      "Tell the user that Vector's Supabase connection may not read the project's API keys.",
+      "Tell the user that Vector's connection may not read this Supabase project's API keys.",
     )
   }
   context.secrets.push(key)
