@@ -34,6 +34,7 @@ mock.module("./store", () => ({
     }
   },
   removeStoreFileIfEmpty: () => undefined,
+  removeStoreFile: () => undefined,
 }))
 
 const { encryptCloudCredential } = await import("./cloud-credential-vault")
