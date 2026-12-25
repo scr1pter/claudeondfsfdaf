@@ -1431,7 +1431,8 @@ const execute = Effect.fn("Review.run")(function* (input: RunInput) {
 
       // The model refused this conversation as too long, and it was not shortened: with the finalize prompt behind it, it
       // would be refused again.
-      if (tooLong(yield* sessions.messages({ sessionID: session.id })))
+      const asked = yield* sessions.messages({ sessionID: session.id }).pipe(Effect.catch(() => Effect.succeed([])))
+      if (tooLong(asked))
         return done(undefined, "stopped", track.stop ?? "steps", track.stop ?? "steps")
 
       // The first prompt is now idle. Unknown exposure stays in the review's ledger; only unused future work is

@@ -282,7 +282,7 @@ function isWord(node: Node) {
   return ARGUMENTS.has(node.type) || node.type === "variable_assignment" || node.type.endsWith("_redirect")
 }
 
-function parts(node: Node) {
+function parts(node: Node): Part[] {
   const out: Part[] = []
   for (let i = 0; i < node.childCount; i++) {
     const child = node.child(i)
