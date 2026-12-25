@@ -441,6 +441,13 @@ for (const old of [false, true])
     await expect.poll(() => listed(page)).toEqual(Array.from({ length: 8 }, (_, index) => `Older ${index + 1}, Done`))
   })
 
+test("a repository whose only session is an older one offers to show 1 session", async ({ page }) => {
+  await open(page, serve([session("ses_x_old", "Older", 9000)]))
+  await expect(more(page)).toHaveText("Show 1 session")
+  await more(page).getByRole("button").click()
+  await expect.poll(() => listed(page)).toEqual(["Older, Done"])
+})
+
 test("Pinned leaves out an archived session and follows one that changes elsewhere", async ({ page }) => {
   const server = serve(
     [

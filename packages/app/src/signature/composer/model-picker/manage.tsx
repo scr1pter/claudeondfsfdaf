@@ -4,6 +4,7 @@
 
 import { Dialog } from "@kobalte/core/dialog"
 import { FREE_MODELS_TITLE, freeModelRegionLabel, freeModelTrainingLabel } from "@vectordevai/core/free-model-choice"
+import { useDialog } from "@vectordevai/ui/context/dialog"
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { VxsDialogBody, VxsDialogHeader } from "@vectordevai/ui/signature/recipes/dialog"
@@ -33,6 +34,7 @@ import { dropStrayClicks } from "./stray-click"
 
 export function SignatureManageModels() {
   const language = useLanguage()
+  const dialog = useDialog()
   const manage = useManageModels()
   const providers = useProviders(manage.directory)
   const off = useOffInLocal(manage.directory)
@@ -352,7 +354,11 @@ export function SignatureManageModels() {
             onFocus={(event: FocusEvent & { currentTarget: HTMLElement }) =>
               event.currentTarget.matches(":focus-visible") && event.currentTarget.scrollIntoView({ block: "nearest" })
             }
-            onClick={manage.connect}
+            onClick={() =>
+              void import("../../screens/onboarding/dialog-connect").then((module) =>
+                dialog.show(() => <module.DialogConnectModel directory={manage.directory} />),
+              )
+            }
           >
             {language.t("vxs.manage.connect")}
           </VxsButton>

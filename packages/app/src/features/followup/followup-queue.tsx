@@ -105,7 +105,7 @@ export type DrainEnv = {
   notFound(error: unknown, sessionID: string): boolean
   failed(item: FollowupItem, error: unknown): void
   paused(sessionID: string, reason: PauseReason, lastRunID: string | undefined): void
-  messageID(sessionID: string): string
+  messageID(sessionID: string): Promise<string> | string
   now(): number
 }
 
@@ -197,7 +197,7 @@ export function createFollowupDrain(input: {
       }
       messageID = head.claim.messageID
     } else {
-      const fresh = env.messageID(session)
+      const fresh = await env.messageID(session)
       let claimed = false
       await update(session, (current) => {
         const item = current?.items.find((entry) => entry.id === head.id)
@@ -355,6 +355,8 @@ export async function sendQueued(input: {
     draft: input.item,
     messageID: input.messageID,
     optimisticBusy: !steering,
+    // Asked once more where it waited for the message before it.
+    leave: () => mayLeave(input.allowed, input.changing),
     stop: input.stop,
   })
 }
@@ -717,7 +719,11 @@ function ServerDrain() {
         ],
       })
     },
-    messageID: (sessionID) => Identifier.next(serverSync().session.data.message[sessionID]),
+    messageID: async (sessionID) => {
+      const session = serverSync().session
+      await session.readLastID(sessionID)
+      return session.nextID(sessionID)
+    },
     now: () => Date.now(),
   }
 

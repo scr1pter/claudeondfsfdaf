@@ -21,6 +21,22 @@ test("the whole catalog is read as its schema decodes it, into a copy", () => {
   expect(providers?.openai.models["gpt-5"].limit).not.toBe(catalog.openai.models["gpt-5"].limit)
 })
 
+// A package of a model's own that names no address asks the company it is made for, with the key of the provider.
+test("a model with OpenAI's or Anthropic's package has an address, unless its provider is that company", async () => {
+  const shipped = await Bun.file(new URL("../../web/public/models/api.json", import.meta.url)).json()
+  const unaddressed = Object.entries(ModelCatalog.normalizePackages(shipped)).flatMap(([id, provider]) =>
+    Object.entries(provider.models).flatMap(([model, info]) => {
+      const npm = info.provider?.npm ?? provider.npm
+      const own = { "@ai-sdk/openai": "openai", "@ai-sdk/anthropic": "anthropic" }[npm ?? ""]
+      return own && own !== id && !(info.provider?.api ?? provider.api) ? [`${id}/${model}`] : []
+    }),
+  )
+  expect(unaddressed).toEqual([])
+  expect(ModelCatalog.normalizePackages(shipped)["cloudflare-ai-gateway"].models["openai/gpt-4.1"].provider?.npm).toBe(
+    undefined,
+  )
+})
+
 // One of everything a catalog can hold, with a property the schema does not name at every level.
 const cost = { extra: 1, input: 1, output: 2.5, cache_read: 0, cache_write: 3 }
 const everything = {

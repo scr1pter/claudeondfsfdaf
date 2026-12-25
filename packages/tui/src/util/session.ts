@@ -1,5 +1,6 @@
 import { CodiumUsage } from "@vectordevai/core/codium-usage"
-import type { Session } from "@vectordevai/sdk/v2"
+import { MessageOrder } from "@vectordevai/core/session/message-order"
+import type { Message, Session } from "@vectordevai/sdk/v2"
 import { Locale } from "./locale"
 
 export function isDefaultTitle(title: string) {
@@ -15,6 +16,16 @@ export function isInternalSession(session: Pick<Session, "internal" | "title"> |
       // "Vecbot review · #12 · review", and `vector review` put the seven-character commit in the middle.
       /^(Vector|Vecbot) review · (#\d+|[0-9a-f]{7}) · (review|security|verify)$/.test(session?.title ?? ""),
   )
+}
+
+/** Whether an undo that starts at a message takes back another one of its conversation, itself included. */
+export function undoneBy(messages: readonly Message[], messageID: string | undefined) {
+  if (!messageID) return () => false
+  const order = MessageOrder.to(
+    messages.map((info) => ({ info })),
+    messageID,
+  )
+  return (message: Message) => order({ info: message }) >= 0
 }
 
 // Helpers are absent from list snapshots after reconnect. Resolve an unknown session before showing any attention

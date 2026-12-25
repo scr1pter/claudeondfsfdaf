@@ -70,7 +70,11 @@ export function RemoveDialog(props: { id: string; name: string; onClose: () => v
   // What the desktop asked instead of removing, such as the ignored files that would go. It takes only the text back.
   const [question, setQuestion] = createSignal<string>()
   let settle: ReturnType<typeof setTimeout> | undefined
-  onCleanup(() => clearTimeout(settle))
+  let gone = false
+  onCleanup(() => {
+    gone = true
+    clearTimeout(settle)
+  })
   const read = () =>
     bridge.workspaces.refresh(props.id).then(
       (done) => (done ? "read" : "failed"),
@@ -97,7 +101,7 @@ export function RemoveDialog(props: { id: string; name: string; onClose: () => v
     if (question()) return question()
     // It just left the list.
     if (busy() && !record()) return undefined
-    if (check() === "reading") return language.t("vxs.agents.remove.checking")
+    if (check() === "reading" || busy()) return language.t("vxs.agents.remove.checking")
     if (!removable() && item() && ["needs review", "complete"].includes(record()?.status ?? "") && count())
       return count() === 1
         ? language.t("vxs.agents.remove.review.one")
@@ -118,6 +122,8 @@ export function RemoveDialog(props: { id: string; name: string; onClose: () => v
     const warned = check()
     setBusy(true)
     const now = await read()
+    // Cancelled while it looked: nothing is removed.
+    if (gone) return
     setCheck(now)
     // What this last look found was not in the question that was answered: ask again with it.
     if (!removable() || (now === "failed" && warned !== "failed")) {
@@ -135,7 +141,7 @@ export function RemoveDialog(props: { id: string; name: string; onClose: () => v
       settle = setTimeout(() => setBusy(false), 400)
       return
     }
-    props.onClose()
+    if (!gone) props.onClose()
     done()
   }
   return (

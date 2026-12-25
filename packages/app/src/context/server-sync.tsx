@@ -144,6 +144,8 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
 
   const sdkCache = new Map<string, VectorClient>()
   const booting = new Map<string, Promise<void>>()
+  // Directories whose engine was reloaded, until their next load.
+  const reloaded = new Set<string>()
   const sessionLoads = new Map<string, Promise<void>>()
   const sessionMeta = new Map<string, { limit: number }>()
   const sessionLoadToastAt = new Map<string, number>()
@@ -290,6 +292,7 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
     onDispose: (directory) => {
       const key = directoryKey(directory)
       queue.clear(key)
+      reloaded.delete(key)
       sessionMeta.delete(key)
       watched.delete(key)
       activityRead.delete(key)
@@ -565,6 +568,7 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
         mcp: children.mcp(key),
         providers: () => children.providersShown(key),
         references: () => children.referencesShown(key),
+        reloaded: reloaded.delete(key),
         global: {
           config: globalStore.config,
           path: globalStore.path,
@@ -639,6 +643,7 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
       if (event.type === "server.connected" || event.type === "global.disposed") {
         if (recent) return
         for (const directory of Object.keys(children.children)) {
+          if (event.type === "global.disposed" || reconnected) reloaded.add(directoryKey(directory))
           queue.push(directory)
         }
       }
@@ -657,6 +662,7 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
     const existing = children.children[key]
     if (!existing) return
     children.mark(key)
+    if (event.type === "server.instance.disposed") reloaded.add(key)
     const [store, setStore] = existing
     // To answer, the engine would load a folder it is deleting anew, and fail. One that stays is read whole again.
     const unlessLeft = (read: () => void) => () => {
