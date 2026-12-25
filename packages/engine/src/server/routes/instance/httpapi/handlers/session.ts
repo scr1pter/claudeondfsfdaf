@@ -13,6 +13,7 @@ import { SessionShare } from "@/share/session"
 import { Session } from "@/session/session"
 import { SessionCompaction } from "@/session/compaction"
 import { MessageV2 } from "@/session/message-v2"
+import { SessionLive } from "@/session/live"
 import { V2Transcript } from "@/session/v2-transcript"
 import { NotFoundError } from "@/storage/storage"
 import { PlanMessage } from "@/session/plan-message"
@@ -232,7 +233,7 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       const info = yield* requireSession(ctx.params.sessionID)
       if (ctx.query.limit === undefined || ctx.query.limit === 0) {
         const classic = yield* SessionError.mapStorageNotFound(session.messages({ sessionID: ctx.params.sessionID }))
-        return yield* V2Transcript.all(info, classic)
+        return SessionLive.read(yield* V2Transcript.all(info, classic))
       }
 
       const page = yield* SessionError.mapStorageNotFound(
@@ -242,7 +243,8 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
           before: ctx.query.before,
         }),
       )
-      if (!page.cursor) return page.items
+      const items = SessionLive.read(page.items)
+      if (!page.cursor) return items
 
       const request = yield* HttpServerRequest.HttpServerRequest
       // toURL() honors the Host + x-forwarded-proto headers, so the Link
@@ -250,7 +252,7 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       const url = Option.getOrElse(HttpServerRequest.toURL(request), () => new URL(request.url, "http://localhost"))
       url.searchParams.set("limit", ctx.query.limit.toString())
       url.searchParams.set("before", page.cursor)
-      return HttpServerResponse.jsonUnsafe(page.items, {
+      return HttpServerResponse.jsonUnsafe(items, {
         headers: {
           "Access-Control-Expose-Headers": "Link, X-Next-Cursor",
           Link: `<${url.toString()}>; rel="next"`,
@@ -263,7 +265,7 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       params: { sessionID: SessionID; messageID: MessageID }
     }) {
       const info = yield* requireSession(ctx.params.sessionID)
-      return yield* SessionError.mapStorageNotFound(
+      const found = yield* SessionError.mapStorageNotFound(
         MessageV2.get({ sessionID: ctx.params.sessionID, messageID: ctx.params.messageID }).pipe(
           Effect.catchIf(NotFoundError.isInstance, (error) =>
             V2Transcript.get(info, ctx.params.messageID).pipe(
@@ -272,6 +274,7 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
           ),
         ),
       )
+      return SessionLive.read([found])[0]
     })
 
     const create = Effect.fn("SessionHttpApi.create")(function* (ctx: { payload?: Session.CreateInput }) {

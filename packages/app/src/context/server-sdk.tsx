@@ -55,7 +55,9 @@ export function coalesceServerEvents(events: QueuedServerEvent[]) {
       previous.directory !== event.directory ||
       previous.payload.properties.messageID !== props.messageID ||
       previous.payload.properties.partID !== props.partID ||
-      previous.payload.properties.field !== props.field
+      previous.payload.properties.field !== props.field ||
+      (props.at !== undefined &&
+        props.at !== (previous.payload.properties.at ?? 0) + previous.payload.properties.delta.length)
     ) {
       output.push({
         directory: event.directory,
@@ -67,7 +69,7 @@ export function coalesceServerEvents(events: QueuedServerEvent[]) {
       directory: event.directory,
       payload: {
         ...event.payload,
-        properties: { ...props, delta: previous.payload.properties.delta + props.delta },
+        properties: { ...previous.payload.properties, delta: previous.payload.properties.delta + props.delta },
       },
     }
   })
