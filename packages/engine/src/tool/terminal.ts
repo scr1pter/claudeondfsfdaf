@@ -25,7 +25,7 @@ import { Plugin } from "@/plugin"
 import { TaskNotify } from "@/task/notify"
 import { TaskPlace } from "@/task/place"
 import type { TaskPromptOps } from "./task"
-import { ShellPermission, type Standing } from "./shell"
+import { MOST_STANDING, ShellPermission, type Standing } from "./shell"
 import { Sandbox } from "./shell/sandbox"
 import { Tool } from "./tool"
 import DESCRIPTION from "./terminal.txt"
@@ -285,7 +285,7 @@ const standingOf = (info: Pty.Info): Standing => {
     (typed.lost ? PtyProcess.prompting(info.pid, Shell.name(info.command)) : now.includes(FSUtil.realpath(typed.last)))
   if (now.length > 0 && ran) return { folders: now, last: now[0], lost: false }
   if (!typed) return { folders: [info.cwd], last: info.cwd, lost: changed.has(info.id) }
-  return { ...typed, folders: [...new Set([typed.last, ...now, ...typed.folders])].slice(0, 16) }
+  return { ...typed, folders: [...new Set([typed.last, ...now, ...typed.folders])].slice(0, MOST_STANDING) }
 }
 // The watch with that forgetting added: an ended terminal takes no more input, however it ended.
 const remembered = (id: PtyID, watch: PtyHold.Watch): PtyHold.Watch => ({

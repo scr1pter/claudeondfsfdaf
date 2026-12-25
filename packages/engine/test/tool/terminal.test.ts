@@ -1986,9 +1986,53 @@ describe("tool.terminal input safety", () => {
         const changes = [`cd ${outside}`, ...deep.map((name) => `cd ${name}`)]
         const held = path.join(outside, ...deep, "private")
         const five = path.join(outside, ...deep.slice(0, 5), "private")
-        expect(yield* typed(five, [...changes.slice(0, 6), "cat private/a.txt"])).toBe(rejected)
-        expect(yield* typed(held, [...changes, "cat private/a.txt"])).toBe(rejected)
-        expect(yield* typed(held, [...changes, "cat a.txt"])).toBe("typed")
+        for (const calls of [
+          [...changes.slice(0, 6), "cat private/a.txt"],
+          [[...changes.slice(0, 6), "cat private/a.txt"].join("\n")],
+          // One of them fails, so the shell stays where it was.
+          [...changes.slice(0, 6), "cd nowhere", "cat private/a.txt"],
+        ])
+          expect({ calls, outcome: yield* typed(five, calls) }).toEqual({ calls, outcome: rejected })
+        for (const calls of [
+          [...changes, "cat private/a.txt"],
+          [[...changes, "cat private/a.txt"].join("\n")],
+          [[...changes, "ls", "cd ..", `cd ${deep.at(-1)}`, "cat private/a.txt"].join("\n")],
+        ])
+          expect({ calls, outcome: yield* typed(held, calls) }).toEqual({ calls, outcome: rejected })
+        expect(yield* typed(held, [[...changes, "cat a.txt"].join("\n")])).toBe("typed")
+        // A folder that a line makes first is not there yet when the next one is typed.
+        for (const calls of [
+          [`cd ${outside}`, "mkdir new && cd new", "cat private/a.txt"],
+          [`cd ${outside}`, "cd nowhere", "mkdir new && cd new", "ls", "cat private/a.txt"],
+          [`cd ${outside}\nmkdir new\ncd new\ncat private/a.txt`],
+        ])
+          expect({ calls, outcome: yield* typed(path.join(outside, "new/private"), calls) }).toEqual({
+            calls,
+            outcome: rejected,
+          })
+      }),
+    ),
+  )
+
+  ptyTest("many lines in one call take their time each, and not that of all before them", () =>
+    project(({ directory }) =>
+      Effect.gen(function* () {
+        const outside = FSUtil.realpath(yield* tmpdirScoped())
+        for (const index of Array(12).keys()) mkdirSync(path.join(directory, `sub${index}`))
+        const tool = yield* init()
+        const ctx: Tool.Context = {
+          ...context([]),
+          heldRules: () =>
+            Effect.succeed([{ permission: "external_directory", pattern: `${outside}/*`, action: "deny" as const }]),
+        }
+        const id = (yield* tool.execute({ action: "open", ...shellLike(directory, IDLE) }, context())).metadata.id
+        // The time of this process alone, whatever else the computer does.
+        const start = process.cpuUsage()
+        const text = Array.from({ length: 12 }, (_, index) => `cd sub${index} && ls\ncd ..`).join("\n")
+        yield* tool.execute({ action: "type", id, text, enter: true }, ctx)
+        const spent = process.cpuUsage(start)
+        expect(spent.user + spent.system).toBeLessThan(5_000_000)
+        yield* tool.execute({ action: "close", id }, context())
       }),
     ),
   )

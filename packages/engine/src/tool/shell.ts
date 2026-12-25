@@ -183,6 +183,8 @@ type OutsideName = CommandScan.Line["names"][number]
  * The folders a shell may be in, `last` the likeliest. `lost`: a change of folder led where only a run of it tells.
  */
 export type Standing = { readonly folders: readonly string[]; readonly last: string; readonly lost: boolean }
+/** Each line is read once for each of them, so no more are kept. */
+export const MOST_STANDING = 16
 /** `unknown`: a word may name any folder, as only a run of the line tells what it is. */
 type OutsideNames = { readonly names: readonly OutsideName[]; readonly unknown: boolean }
 
@@ -218,8 +220,8 @@ type Scan = {
   reaches?: boolean
   /** The folders the line may be in by the time a command of it runs. */
   from?: (node: Node) => Effect.Effect<readonly string[]>
-  /** Where the line may leave its shell. */
-  leaves?: Standing
+  /** Where the line may leave its shell. `made`: those of the folders that a command before the change may make. */
+  leaves?: Standing & { readonly made?: ReadonlySet<string> }
   /** The whole line, where "always" is saved and answered only by that, with the folder (ShellPermission.ask). */
   exact?: string
   /** Vercel and Supabase CLI calls that act on a cloud account, by permission pattern. */
@@ -2633,7 +2635,15 @@ const scanner = Effect.gen(function* () {
       return instance.files?.some((rule) => Wildcard.match(name, rule)) ?? false
     }
     // Where a plain word is looked for: the command's folder and each one it changes to, from there and from the last.
-    const places = { all: new Set([cwd]), last: cwd, lost: false, unknown: false, untold: false }
+    const places = {
+      all: new Set([cwd]),
+      last: cwd,
+      lost: false,
+      unknown: false,
+      untold: false,
+      works: false,
+      made: new Set<string>(),
+    }
     // fish changes to a folder whose name stands alone, and so do zsh and bash where they are set to, unless a program
     // has that name.
     const enters = Effect.fnUntraced(function* (tokens: readonly string[]) {
@@ -2762,6 +2772,7 @@ const scanner = Effect.gen(function* () {
         if (!containsPath(entered, instance)) scan.dirs.add(entered)
       }
       const moved = change(item)
+      places.works ||= !moved
       if (!moved) continue
       const goes = win ? item.cmd : bashWord(moved[0].text)
       if (moved.length === 1 && goes !== "popd") places.lost = true
@@ -2781,6 +2792,7 @@ const scanner = Effect.gen(function* () {
             argPath(to, from, ps, shell),
           )
           for (const folder of next) if (folder) places.all.add(led(folder))
+          if (places.works) for (const folder of next) if (folder) places.made.add(led(folder))
           const spreads = yield* spread(to, item.node)
           for (const folder of spreads) places.all.add(folder)
           places.last = spreads[0] ?? next.at(-1) ?? places.last
@@ -3373,7 +3385,7 @@ const scanner = Effect.gen(function* () {
 
     // What a command does with input that is not part of its text is known only for those that print whatever they get.
     // With any other, nothing of the line is saved. bash's `coproc` takes its input from the rest of the line.
-    scan.leaves = { folders: [...places.all], last: places.last, lost: places.untold }
+    scan.leaves = { folders: [...places.all], last: places.last, lost: places.untold, made: places.made }
     scan.from = (node) => stands(node).pipe(Effect.map((folder) => (folder ? [folder] : [...places.all])))
     const open = (item: (typeof list)[number]) => item.cmd === "coproc" || input.fed(item.node)
     if (!list.some((item) => open(item) && !BashArity.always(item.tokens, ps))) return scan
@@ -3564,9 +3576,17 @@ export const ShellPermission = Effect.gen(function* () {
             )
             scan.names = names.reduce(both, Effect.succeed({ names: opened, unknown: standing.lost }))
             const left = reads.flatMap((read) => read.leaves ?? [])
+            const last = reads[standing.folders.indexOf(standing.last)]?.leaves?.last ?? standing.last
+            // The likeliest first: where the line leads, then the folders that are there, the ones reached last before
+            // the others, then those that this line or an earlier one may make. No change leads to any other.
+            const reached = [...new Set(left.flatMap((item) => [item.last, ...item.folders.toReversed()]))]
+            const there = reached.filter((folder) => kindOf(folder) === "folder")
+            const made = reached.filter(
+              (folder) => standing.folders.includes(folder) || left.some((item) => item.made?.has(folder)),
+            )
             scan.leaves = {
-              folders: [...new Set(left.flatMap((item) => item.folders))],
-              last: reads[standing.folders.indexOf(standing.last)]?.leaves?.last ?? standing.last,
+              folders: [...new Set([last, ...there, ...made])].slice(0, MOST_STANDING),
+              last,
               lost: standing.lost || left.some((item) => item.lost),
             }
           }
