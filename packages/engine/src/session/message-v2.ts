@@ -795,17 +795,20 @@ export function filterCompacted(msgs: Iterable<WithParts>) {
 }
 
 // A compaction whose summary failed or was stopped has replaced nothing and is not tried again, so the conversation goes
-// on as if it had not been asked for. One that is still needed is asked for anew, on the model in use by then.
+// on as if it had not been asked for, and neither had an earlier one that left its summary to it. One that is still
+// needed is asked for anew, on the model in use by then.
 function withoutFailedCompactions(msgs: WithParts[]) {
   const summaries = msgs.flatMap((msg) => (msg.info.role === "assistant" && msg.info.summary ? [msg.info] : []))
   const written = new Set(summaries.flatMap((info) => (info.finish && !info.error ? [info.parentID] : [])))
-  const failed = new Set(
-    summaries.flatMap((info) => (info.error && !written.has(info.parentID) ? [info.parentID] : [])),
-  )
+  const last = summaries
+    .flatMap((info) => (info.error && !written.has(info.parentID) ? [info.parentID] : []))
+    .toSorted()
+    .at(-1)
+  const failed = (id: MessageID) => last !== undefined && id <= last && !written.has(id)
   return msgs.flatMap((msg) => {
     if (msg.info.role === "assistant")
-      return msg.info.summary && (msg.info.error || failed.has(msg.info.parentID)) ? [] : [msg]
-    if (!failed.has(msg.info.id)) return [msg]
+      return msg.info.summary && (msg.info.error || failed(msg.info.parentID)) ? [] : [msg]
+    if (!failed(msg.info.id) || !msg.parts.some((part) => part.type === "compaction")) return [msg]
     const parts = msg.parts.filter((part) => part.type !== "compaction")
     return parts.length > 0 ? [{ ...msg, parts }] : []
   })
@@ -841,11 +844,14 @@ export function latest(msgs: WithParts[]) {
     if (info.role === "assistant" && (!assistant || info.id > assistant.id)) assistant = info
     if (info.role === "assistant" && info.finish && (!finished || info.id > finished.id)) finished = info
   }
-  const tasks = msgs.flatMap((m) =>
-    finished && answered && m.info.id <= finished.id && m.info.id <= answered
-      ? []
-      : m.parts.filter((p): p is CompactionPart | SubtaskPart => p.type === "compaction" || p.type === "subtask"),
-  )
+  // The oldest first: what is done for one names its message, and all up to that message counts as done.
+  const tasks = msgs
+    .toSorted((a, b) => (a.info.id < b.info.id ? -1 : 1))
+    .flatMap((m) =>
+      finished && answered && m.info.id <= finished.id && m.info.id <= answered
+        ? []
+        : m.parts.filter((p): p is CompactionPart | SubtaskPart => p.type === "compaction" || p.type === "subtask"),
+    )
   return { user, assistant, finished, answered, tasks }
 }
 

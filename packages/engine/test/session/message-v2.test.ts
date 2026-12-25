@@ -1797,6 +1797,9 @@ describe("session.message-v2.asRead", () => {
       answered: ids[0],
       tasks: [],
     })
+    // Nor is one before it, which left its summary to it.
+    const both = [...turns, compaction(ids[3], ids[2]), compaction(ids[4], ids[2]), summary(ids[5], ids[4], stopped)]
+    expect(order(MessageV2.filterCompacted(both.toReversed()))).toEqual([ids[0], ids[1], ids[2]])
     // One that a later try wrote after all.
     expect(order(MessageV2.filterCompacted([...failed, summary(ids[5], ids[3]), user(ids[6])].toReversed()))).toEqual([
       ids[3],

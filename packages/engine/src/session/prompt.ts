@@ -475,6 +475,10 @@ function formatMcpResourceBytes(value: number) {
   return `${Math.ceil(value / (1024 * 1024))} MB`
 }
 
+function compacts(part: SessionV1.Part) {
+  return part.type === "compaction"
+}
+
 function isOrphanedInterruptedTool(part: SessionV1.ToolPart) {
   // cleanup() marks abandoned tool_use blocks this way after retries/aborts.
   // They are not pending work and must not trigger an assistant-prefill request.
@@ -1100,7 +1104,7 @@ const layer = Layer.effect(
       const assistantMessage: SessionV1.Assistant = yield* sessions.updateMessage({
         id: yield* nextMessageID(sessionID),
         role: "assistant",
-        parentID: lastUser.id,
+        parentID: task.messageID,
         sessionID,
         mode: task.agent,
         agent: task.agent,
@@ -3700,7 +3704,11 @@ const layer = Layer.effect(
         const planning = yield* planningOf(live, agentName, msgs)
         const above = planning === "helper" ? yield* rootSession(live) : undefined
         const approved = above !== undefined && !PlanHold.waits(above.metadata) && !(yield* plans(above))
-        const task = tasks.pop()
+        // A request that was too long is summarised first, and puts back the message before it, a command as well. Of the
+        // others the oldest goes first, where the newest compaction covers what one before it would.
+        const task =
+          tasks.find((item) => item.type === "compaction" && item.overflow) ??
+          tasks.find((item, index) => !compacts(item) || !tasks.slice(index + 1).some(compacts))
         // The request a root session's subagent launches count against (5.B.2): the message that opened it, or for a
         // Chat message a completion note made work, the request that launched that subagent.
         const delegationContext: TaskLimits.Context | undefined =

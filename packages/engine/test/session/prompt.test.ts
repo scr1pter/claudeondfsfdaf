@@ -3775,6 +3775,131 @@ for (const work of ["finished", "left where it was"] as const)
     }),
   )
 
+for (const order of [
+  ["command", "compaction"],
+  ["compaction", "command"],
+  ["compaction", "command", "compaction"],
+])
+  it.instance(`a command for a subagent runs beside a compaction asked for during the same reply: ${order.join(", ")}`, () =>
+    Effect.gen(function* () {
+      const { llm } = yield* useServerConfig((url) => ({
+        ...providerCfg(url),
+        command: { look: { template: "LOOK AT IT", subtask: true, agent: "general" } },
+      }))
+      const prompt = yield* SessionPrompt.Service
+      const sessions = yield* Session.Service
+      const compaction = yield* SessionCompaction.Service
+      const chat = yield* sessions.create({ title: "Pinned" })
+      for (const text of ["zero", "one"]) {
+        yield* llm.text(`reply ${text}`)
+        yield* prompt.prompt({ sessionID: chat.id, agent: "build", model: ref, parts: [{ type: "text", text }] })
+      }
+      let go = () => {}
+      yield* llm.push(
+        raw({
+          head: [{ choices: [{ delta: { content: "at work" } }] }],
+          wait: new Promise<void>((resolve) => (go = resolve)),
+          tail: [{ choices: [{ delta: {}, finish_reason: "stop" }] }],
+        }),
+      )
+      const last = order.lastIndexOf("compaction") > order.indexOf("command")
+      for (const text of last ? ["it looks fine", "the summary"] : ["the summary", "it looks fine"]) yield* llm.text(text)
+      yield* llm.text("the answer")
+      yield* llm.text("never requested")
+      const running = yield* prompt
+        .prompt({ sessionID: chat.id, agent: "build", model: ref, parts: [{ type: "text", text: "count" }] })
+        .pipe(Effect.forkChild)
+      yield* llm.wait(3)
+      const asked = yield* Effect.forEach(order, (what) =>
+        what === "compaction"
+          ? compaction.create({ sessionID: chat.id, agent: "build", model: ref, auto: false }).pipe(Effect.as([]))
+          : Effect.gen(function* () {
+              const fiber = yield* prompt
+                .command({ sessionID: chat.id, command: "look", arguments: "", model: "lmstudio/test-model" })
+                .pipe(Effect.forkChild)
+              yield* pollWithTimeout(
+                sessions
+                  .messages({ sessionID: chat.id })
+                  .pipe(
+                    Effect.map((messages) =>
+                      messages.some((message) => message.parts.some((part) => part.type === "subtask"))
+                        ? true
+                        : undefined,
+                    ),
+                  ),
+                "the command was never stored",
+              )
+              return [fiber]
+            }),
+      )
+      go()
+      const answer = yield* Fiber.join(running)
+      yield* Effect.all(asked.flat().map(Fiber.await))
+
+      expect(answer.parts).toContainEqual(expect.objectContaining({ type: "text", text: "the answer" }))
+      expect(yield* sessions.children(chat.id)).toHaveLength(1)
+      const inputs = yield* llm.inputs
+      expect(inputs).toHaveLength(6)
+      const wire = JSON.stringify(inputs[5]!.messages)
+      expect(wire).toContain("the summary")
+      expect(wire).not.toContain("reply zero")
+      expect(wire).toContain("it looks fine")
+    }),
+  )
+
+it.instance("a command for a subagent runs once when the request it joined turns out too long", () =>
+  Effect.gen(function* () {
+    const { llm } = yield* useServerConfig((url) => ({
+      ...providerCfg(url),
+      command: { look: { template: "LOOK AT IT", subtask: true, agent: "general" } },
+    }))
+    const prompt = yield* SessionPrompt.Service
+    const sessions = yield* Session.Service
+    const chat = yield* sessions.create({ title: "Pinned" })
+    const send = (text: string) =>
+      prompt.prompt({ sessionID: chat.id, agent: "build", model: ref, parts: [{ type: "text", text }] })
+    for (const text of ["zero", "one"]) {
+      yield* llm.text(`reply ${text}`)
+      yield* send(text)
+    }
+    let go = () => {}
+    const refused = JSON.stringify({ type: "error", error: { code: "context_length_exceeded" } })
+    yield* llm.push(
+      raw({
+        head: [{ choices: [{ delta: { role: "assistant" } }] }],
+        wait: new Promise<void>((resolve) => (go = resolve)),
+        tail: [{ error: { message: refused } }],
+      }),
+    )
+    for (const text of ["the summary", "it looks fine", "the answer", "never requested"]) yield* llm.text(text)
+    const running = yield* send("count").pipe(Effect.forkChild)
+    yield* llm.wait(3)
+    const command = yield* prompt
+      .command({ sessionID: chat.id, command: "look", arguments: "", model: "lmstudio/test-model" })
+      .pipe(Effect.forkChild)
+    yield* pollWithTimeout(
+      sessions
+        .messages({ sessionID: chat.id })
+        .pipe(
+          Effect.map((messages) =>
+            messages.some((message) => message.parts.some((part) => part.type === "subtask")) ? true : undefined,
+          ),
+        ),
+      "the command was never stored",
+    )
+    go()
+    expect((yield* Fiber.join(running)).parts).toContainEqual(
+      expect.objectContaining({ type: "text", text: "the answer" }),
+    )
+    yield* Fiber.await(command)
+    expect(yield* sessions.children(chat.id)).toHaveLength(1)
+    const inputs = yield* llm.inputs
+    expect(inputs).toHaveLength(6)
+    expect(JSON.stringify(inputs[5]!.messages)).toContain("the summary")
+    expect(JSON.stringify(inputs[5]!.messages)).toContain("it looks fine")
+  }),
+)
+
 it.instance("the last step an agent may take ends its request with a message, not with a reply", () =>
   Effect.gen(function* () {
     const { llm } = yield* useServerConfig((url) => ({ ...providerCfg(url), agent: { build: { steps: 2 } } }))
