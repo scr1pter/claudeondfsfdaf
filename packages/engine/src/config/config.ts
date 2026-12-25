@@ -660,7 +660,10 @@ export type Source = {
 }
 
 /** What loading a folder settles, as the second engine is handed it (SettledSettings). */
-export type Settled = Pick<State, "config" | "directories" | "trust" | "trusted" | "ceiling" | "sources">
+export type Settled = Pick<
+  State,
+  "config" | "directories" | "trust" | "trustInputs" | "trustInputWorkspace" | "trusted" | "ceiling" | "sources"
+>
 
 /**
  * The sites research prefers and avoids by the user's own config and the company's, without any a repository added. A

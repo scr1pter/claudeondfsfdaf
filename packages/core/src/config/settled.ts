@@ -44,6 +44,9 @@ export interface Settings {
     readonly project: boolean
   }[]
   readonly trust: WorkspaceTrust.Snapshot
+  /** The files `trust` was taken of, and the workspace it was taken in. */
+  readonly trustInputs: readonly string[]
+  readonly trustInputWorkspace: string
   /** The settings of the repository are in use, under the person's approval. */
   readonly trusted: boolean
   /** Whether a saved key may be sent where these settings send it (Config.Interface.current). */
