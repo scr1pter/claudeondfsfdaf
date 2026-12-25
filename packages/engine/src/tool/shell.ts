@@ -1188,10 +1188,10 @@ export function dropsMarker(command: string) {
     )
   return (
     command.includes(AGENT_MARKER) ||
-    /(?:^|[\s;&|(`/"'])env["']?(?:\s+(?:-[uC]\s+\S+|-\S+|\w+=\S*))*?\s+(?:-[0v]*i\w*|--ignore-environment|-)(?=[\s"']|$)/.test(
+    /(?:^|[\s;&|(`/"'])env["']?(?:\s+(?:-[uC]\s+[^-\s]\S*|-\S+|\w+=\S*))*?\s+(?:-[0v]*i\w*|--ignore-environment|-)(?=[\s"']|$)/.test(
       said,
     ) ||
-    /(?:^|[;&|({`\n"']|\b(?:then|do|else|time|command|builtin)\s)\s*(?:\w+=\S*\s+)*exec(?:\s+(?:-a\s+\S+|-\S+))*?\s+-[cl]*c[cl]*(?=\s|$)/.test(
+    /(?:^|[;&|({`\n"']|\b(?:then|do|else|time|command|builtin)\s)\s*(?:\w+=\S*\s+)*exec(?:\s+(?:-a\s+[^-\s]\S*|-\S+))*?\s+-[cl]*c[cl]*(?=\s|$)/.test(
       said,
     ) ||
     /-UseNewEnvironment\b/i.test(command)

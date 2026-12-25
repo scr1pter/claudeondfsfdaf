@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { flatten, resolveTemplate, translator } from "@solid-primitives/i18n"
-import type { Agent } from "@vectordevai/sdk/v2/client"
+import type { Agent, PermissionActionConfig } from "@vectordevai/sdk/v2/client"
 import { dict as en } from "@/i18n/en"
 import { PERMISSION_TOOLS, permissionAgent, permissionTitle, toolDefaults } from "./permissions-model"
 
@@ -67,5 +67,20 @@ describe("toolDefaults", () => {
         { pattern: "secrets/*", action: "ask" },
       ],
     })
+  })
+
+  test("a row says of each command what the engine does with it", () => {
+    const row = (rules: Record<string, PermissionActionConfig>) => {
+      const list = Object.entries(rules).map(([pattern, action]) => ({ permission: "bash", pattern, action }))
+      return toolDefaults(list).find((item) => item.tool === "bash")!.rules
+    }
+    // An exception to an exception is listed after it.
+    expect(row({ "*": "allow", "git *": "deny", "git log *": "allow", "rm *": "allow" })).toEqual([
+      { pattern: "git *", action: "deny" },
+      { pattern: "git log *", action: "allow" },
+    ])
+    // A rule that a later, wider one replaces is not.
+    expect(row({ "*": "ask", "git push *": "allow", "git *": "deny" })).toEqual([{ pattern: "git *", action: "deny" }])
+    expect(row({ "*": "ask", "git push *": "deny", "*push*": "ask" })).toEqual([])
   })
 })

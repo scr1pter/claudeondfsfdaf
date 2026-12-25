@@ -34,6 +34,7 @@ import { useServerSync } from "@/context/server-sync"
 import type { ServerConnection } from "@/context/server"
 import { showToast } from "@/utils/toast"
 import type { ServerScope } from "@/utils/server-scope"
+import { agentRepository } from "@/signature/data/agent-folders"
 import { useSignature } from "@/signature/flag"
 import { TrustQuestion } from "@/signature/screens/onboarding/trust-question"
 
@@ -94,7 +95,13 @@ export function ProjectTrustPrompt() {
     // Another dialog keeps the screen; this one waits until it closes.
     if (!prompt || dialog.active) return
     untrack(() => {
-      const parent = projectTrustParent(serverSync().data.project, current.workspace, directory.directory)
+      const projects = serverSync().data.project
+      const source = agentRepository(current.workspace) ?? agentRepository(directory.directory)
+      const parent =
+        projectTrustParent(projects, current.workspace, directory.directory) ??
+        (source
+          ? (projects.find((project) => project.worktree === source) ?? { worktree: source, name: undefined })
+          : undefined)
       ask({
         client: directory.client,
         scope: directory.scope,

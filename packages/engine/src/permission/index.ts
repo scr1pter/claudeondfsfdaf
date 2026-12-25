@@ -78,7 +78,9 @@ export function evaluate(permission: string, pattern: string, ...rulesets: Permi
     .findLast(
       (rule) =>
         Wildcard.match(permission, rule.permission) &&
-        (Wildcard.match(command, rule.pattern) || (rule.action !== "allow" && Wildcard.match(folded, rule.pattern))),
+        (Wildcard.match(command, rule.pattern) ||
+          (rule.action !== "allow" && Wildcard.match(folded, rule.pattern)) ||
+          (rule.action === "deny" && PermissionV2.holdsFolder(permission, command, rule.pattern))),
     ) ?? {
     action: "ask" as const,
     permission,
@@ -446,7 +448,7 @@ export function hold(rules: PermissionV1.Ruleset, company: PermissionV1.Ruleset)
 // with capitals keeps all, since a file means more than one spelling there.
 function needed(rules: PermissionV1.Ruleset, part: PermissionV1.Rule) {
   const whole = rules.findLastIndex(
-    (rule) => covers(rule.pattern, part.pattern) && covers(rule.permission, part.permission),
+    (rule) => Wildcard.covers(rule.pattern, part.pattern) && Wildcard.covers(rule.permission, part.permission),
   )
   if (whole === -1 || holdbackSpelling(part.pattern) !== part.pattern) return rules
   const left = rules.slice(whole)
@@ -502,18 +504,10 @@ export function disabled(tools: string[], ruleset: PermissionV1.Ruleset): Set<st
         .every(
           (rule, at, later) =>
             rule.action === "deny" ||
-            later.slice(at + 1).some((deny) => deny.action === "deny" && covers(deny.pattern, rule.pattern)),
+            later.slice(at + 1).some((deny) => deny.action === "deny" && Wildcard.covers(deny.pattern, rule.pattern)),
         )
     }),
   )
-}
-
-// Whether a pattern matches all that another one does: it matches its text then, but a "?" is one character only, and
-// "ls *" matches "ls" alone too.
-function covers(pattern: string, other: string) {
-  if (pattern === "*" || pattern === other) return true
-  if (pattern.includes("?") && other.includes("*")) return false
-  return Wildcard.match(other, pattern) && (!other.endsWith(" *") || Wildcard.match(other.slice(0, -2), pattern))
 }
 
 export const node = LayerNode.make({ service: Service, layer: layer, deps: [EventV2Bridge.node] })

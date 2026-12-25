@@ -1580,6 +1580,56 @@ test.describe("restart to update", () => {
     expect(await installs(page)).toBe(1)
   })
 
+  test("asked in Settings, its Escape and its Later leave Settings open and give the focus back", async ({ page }) => {
+    await open(page, { agents: 3, before: updater })
+    // The stand-in for the updater stands on every object, the page's sample as well: that one needs a state of its own.
+    await page.evaluate(([key, sample]) => localStorage.setItem(key, sample), [
+      SAMPLE_KEY,
+      JSON.stringify({ updater: { state: { status: "ready", version: "2.0.1" }, version: "2.0.0" } }),
+    ] as const)
+    await page.locator("[data-vxs-sidebar]").getByRole("button", { name: "Settings", exact: true }).click()
+    const place = page.locator('[data-vxs-place="settings"]')
+    await place.getByRole("button", { name: "Updates & about", exact: true }).click()
+    // The question stands still as it fades out, so what follows always comes in that time.
+    await page.emulateMedia({ reducedMotion: "no-preference" })
+    await page.addStyleTag({
+      content: `html[data-shell="signature"] [data-vxs][data-closed] { animation-play-state: paused !important }`,
+    })
+    const button = place.getByRole("button", { name: "Restart to update" })
+    const dialog = page.getByRole("dialog", { name: /^Restart to update/ })
+    const gone = page.locator('[data-vxs="dialog"][data-closed]')
+    const ask = async () => {
+      await button.press("Enter")
+      await expect.poll(() => inside(dialog)).toBe(true)
+      // Closed before its first frame it would go without a fade.
+      await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))
+    }
+    const finish = async () => {
+      await page.evaluate(() => document.getAnimations().forEach((animation) => animation.finish()))
+      await expect(page.locator('[data-vxs="dialog"], [data-vxs="scrim"]')).toHaveCount(0)
+    }
+    for (const leave of [
+      () => page.keyboard.press("Escape"),
+      () => dialog.getByRole("button", { name: "Later" }).press("Enter"),
+      () => dialog.getByRole("button", { name: "Later" }).click(),
+    ]) {
+      await ask()
+      await leave()
+      await expect(gone).toHaveCount(1)
+      await expect(button).toBeFocused()
+      await expect(place).toHaveCount(1)
+      await finish()
+      await expect(button).toBeFocused()
+    }
+    // The Escape right behind the question's own is that of Settings.
+    await ask()
+    await page.keyboard.press("Escape")
+    await expect(gone).toHaveCount(1)
+    await page.keyboard.press("Escape")
+    await expect(place).toHaveCount(0)
+    expect(await installs(page)).toBe(0)
+  })
+
   test("a key pressed before the dialog has the focus is the dialog's", async ({ page }) => {
     // Timers for the next turn wait while they are held, as they do behind the keys on a busy computer.
     await page.addInitScript(() => {

@@ -14,6 +14,7 @@ import { decode64 } from "@/utils/base64"
 import { EventSessionError } from "@vectordevai/sdk/v2"
 import { Persist, persisted } from "@/utils/persist"
 import { isPluginFailure } from "@/signature/screens/session-dialogs/plugin-failures"
+import { deniedError } from "@/signature/session/denied-turn"
 import { playSoundById } from "@/utils/sound"
 import { useGlobal } from "./global"
 import { ServerConnection, useServer } from "./server"
@@ -420,6 +421,9 @@ function createServerNotificationState(input: {
   ) => {
     // The engine reports a stopped run this way too. That is no error: the person stopped it, and the chat says so.
     if (event.properties.error?.name === "MessageAbortedError") return
+    // Nor is the person's own Deny, which the chat says in its own words.
+    const reason = event.properties.error?.data?.message
+    if (settings.shell.signature() && typeof reason === "string" && deniedError(reason)) return
     const sessionID = event.properties.sessionID
     void lookup(directory, sessionID).then((session) => {
       if (meta.disposed) return

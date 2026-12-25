@@ -1,6 +1,7 @@
 export * as ConfigPermissionV1 from "./permission"
 
 import { Schema, SchemaGetter } from "effect"
+import { Wildcard } from "../../util/wildcard"
 
 export const Action = Schema.Literals(["ask", "allow", "deny"]).annotate({ identifier: "PermissionActionConfig" })
 export type Action = Schema.Schema.Type<typeof Action>
@@ -49,3 +50,24 @@ export const Info = InputSchema.pipe(
 ).annotate({ identifier: "PermissionConfig" })
 type _Info = Schema.Schema.Type<typeof InputObject>
 export type Info = { -readonly [K in keyof _Info]: _Info[K] }
+
+/**
+ * The older tools and the permission, merged with the tools first, in the order they count: the tools come before all
+ * other rules, and one the permission names too has its place there. A tool switched off after a wider one the
+ * permission names, such as "*", still comes after that one.
+ */
+export function afterTools(merged: Info, permission: Info): Info {
+  const names = globalThis.Object.keys(merged)
+  const named = (tool: string) => globalThis.Object.hasOwn(permission, tool)
+  const tools = names.filter((tool) => !named(tool))
+  const wider = (tool: string) =>
+    merged[tool] === "deny"
+      ? names.slice(0, names.indexOf(tool)).findLast((name) => named(name) && Wildcard.match(tool, name))
+      : undefined
+  return globalThis.Object.fromEntries(
+    [
+      ...tools.filter((tool) => !wider(tool)),
+      ...globalThis.Object.keys(permission).flatMap((name) => [name, ...tools.filter((tool) => wider(tool) === name)]),
+    ].map((name) => [name, merged[name]!]),
+  )
+}

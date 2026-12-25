@@ -1078,7 +1078,11 @@ console.log(JSON.stringify(await Effect.runPromise(read.pipe(Effect.provide(Laye
         const held = path.join(home, "private")
         expect(yield* first("head ~/private/a.txt", [deny(`${held}/*`)])).toEqual(["external_directory", `${held}/*`])
         expect(yield* first("head ~/private/a.txt", [ask(`${held}/*`)])).toEqual(["external_directory", `${held}/*`])
-        expect(yield* first("cat ~/private/a.txt", [allow("*"), deny(held)])).toEqual(["external_directory", held])
+        expect(yield* first("cat ~/private/a.txt", [allow("*"), deny(held)])).toEqual([
+          "external_directory",
+          `${held}/*`,
+          held,
+        ])
         // What only a run of the line tells is asked about as it is written, and only under such a rule.
         const untold = 'cd "$(cat where.txt)" && cat b'
         const bash = { permission: "bash", pattern: "*", action: "allow" as const }

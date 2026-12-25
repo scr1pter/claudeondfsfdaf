@@ -68,6 +68,7 @@ export function AutomationForm(props: {
   /** The engine refuses every run: zero data retention is on, or could not be read. */
   refused?: "on" | "unread"
   modelIn?: Parameters<typeof useAutomationForm>[0]["modelIn"]
+  heldIn?: Parameters<typeof useAutomationForm>[0]["heldIn"]
   fill?: { suggestion: Suggestion }
   /** The person changed the task or the name: whether words of theirs stand there now. */
   onWritten: (written: boolean) => void
