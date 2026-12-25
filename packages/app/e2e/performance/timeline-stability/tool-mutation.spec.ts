@@ -27,7 +27,7 @@ test("adds a task child-session link without replacing the task row", async ({ p
     cpuRate: 4,
   })
   const regions = defineVisualRegions({
-    task: { selector: `[data-timeline-part-id="${taskID}"] [data-slot="collapsible-trigger"]` },
+    task: { selector: '[data-timeline-row="AssistantPart"] button[aria-label^="Inspect child"]' },
   })
   await startVisualProbe(page, regions)
   await timeline.send(
@@ -49,9 +49,7 @@ test("adds a task child-session link without replacing the task row", async ({ p
       { type: "label-stability", regions: "all" },
     ]),
   )
-  await expect(
-    page.locator(`a[href$="/session/${childID}"]`, { has: page.locator('[data-component="task-tool-card"]') }),
-  ).toBeVisible()
+  await expect(page.getByRole("button", { name: /^Inspect child.* 1 done\. Show in Background tasks$/ })).toBeVisible()
 })
 
 test("changes generic tool arguments without replacing the row", async ({ page }, testInfo) => {

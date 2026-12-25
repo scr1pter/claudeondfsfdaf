@@ -517,8 +517,11 @@ test("a session that fails shows the error page in its own panel; the sidebar st
   const panel = (await screen(page, "crash").boundingBox())!
   expect(panel.x).toBeGreaterThanOrEqual(sidebar.x + sidebar.width)
   expect(panel.x + panel.width).toBeLessThanOrEqual(1360)
-  // The web build offers what it has: no logs and no updater.
-  await expect(screen(page, "crash").locator('[data-part="actions"]').getByRole("button")).toHaveText(["Restart"])
+  // The web build offers what it has: another try and a restart, no logs and no updater.
+  await expect(screen(page, "crash").locator('[data-part="actions"]').getByRole("button")).toHaveText([
+    "Try again",
+    "Restart",
+  ])
 })
 
 test("a session the list has opens whole although its own read fails", async ({ page }) => {

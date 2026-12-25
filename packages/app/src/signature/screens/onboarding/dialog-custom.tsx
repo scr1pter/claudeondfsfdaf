@@ -3,13 +3,69 @@
 import { Dialog } from "@kobalte/core/dialog"
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { VxsDialogBody, VxsDialogFooter } from "@vectordevai/ui/signature/recipes/dialog"
-import { createSignal, createUniqueId, For, Show, type Accessor } from "solid-js"
+import { createEffect, createSignal, createUniqueId, For, Show, type Accessor } from "solid-js"
 import { createCustomProvider } from "@/components/dialog-custom-provider"
-import { COPY, identity, PRESETS } from "@/components/dialog-custom-provider-form"
+import { COPY, type FormState, identity, PRESETS } from "@/components/dialog-custom-provider-form"
 import { useLanguage } from "@/context/language"
 import { showToast } from "@/utils/toast"
 import { Field, Panel, StepHeader, TextLink } from "./dialog-parts"
 import { BinGlyph, LinkGlyph, PlusGlyph, TickGlyph } from "./glyphs"
+
+/**
+ * What was filled in for a provider that is not saved, by the computer it is for: one Escape or a press beside the dialog
+ * closes it, and opened again it is all there. Never the key, nor what a header says, which can be one. It lives as long
+ * as the window.
+ */
+const drafts = new Map<string, Draft>()
+type Draft = Pick<FormState, "kind" | "providerID" | "name" | "baseURL" | "concurrency"> & {
+  models: Pick<FormState["models"][number], "id" | "name" | "context" | "output" | "tools" | "vision">[]
+  headers: string[]
+}
+
+function keepFilledIn(custom: ReturnType<typeof createCustomProvider>) {
+  const key = custom.place()
+  const filled = (): Draft => ({
+    kind: custom.form.kind,
+    providerID: custom.form.providerID,
+    name: custom.form.name,
+    baseURL: custom.form.baseURL,
+    concurrency: custom.form.concurrency,
+    models: custom.form.models.map((row) => ({
+      id: row.id,
+      name: row.name,
+      context: row.context,
+      output: row.output,
+      tools: row.tools,
+      vision: row.vision,
+    })),
+    headers: custom.form.headers.map((row) => row.key),
+  })
+  const opened = JSON.stringify(filled())
+  const left = drafts.get(key)
+  if (left) {
+    const preset = PRESETS.find((item) => item.kind === left.kind)
+    if (preset) custom.pickPreset(preset)
+    for (const field of ["providerID", "name", "baseURL", "concurrency"] as const)
+      custom.setField(field, left[field] ?? "")
+    left.models.forEach((row, index) => {
+      if (index > 0) custom.addModel()
+      for (const field of ["id", "name", "context", "output"] as const) custom.setModel(index, field, row[field] ?? "")
+      for (const field of ["tools", "vision"] as const)
+        if (row[field] !== undefined) custom.setModelFlag(index, field, row[field])
+    })
+    left.headers.forEach((name, index) => {
+      if (index > 0) custom.addHeader()
+      custom.setHeader(index, "key", name)
+    })
+  }
+  createEffect(() => {
+    const now = filled()
+    // On its way it is no draft: the dialog can be closed before the answer.
+    if (custom.saveMutation.isPending || custom.saveMutation.isSuccess || JSON.stringify(now) === opened)
+      return void drafts.delete(key)
+    drafts.set(key, now)
+  })
+}
 
 export function DialogCustomModel(props: { directory?: Accessor<string | undefined>; onBack: () => void }) {
   const language = useLanguage()
@@ -39,6 +95,7 @@ export function DialogCustomModel(props: { directory?: Accessor<string | undefin
       if (header >= 0) fields.headers?.querySelectorAll<HTMLElement>("[data-secret]")[header]?.focus()
     },
   })
+  keepFilledIn(custom)
   const id = createUniqueId()
   const looking = () => custom.search.status === "looking"
   return (

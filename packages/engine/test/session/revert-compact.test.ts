@@ -467,6 +467,58 @@ describe("revert + compact workflow", () => {
   )
 
   it.live(
+    "a compaction that was stopped does not come back with an undo or in a copy that ends there",
+    provideTmpdirInstance(
+      (dir) =>
+        Effect.gen(function* () {
+          const session = yield* Session.Service
+          const revert = yield* SessionRevert.Service
+          const { id } = yield* session.create({})
+          const compact = Effect.fnUntraced(function* () {
+            const message = yield* user(id)
+            yield* session.updatePart({
+              id: PartID.ascending(),
+              messageID: message.id,
+              sessionID: id,
+              type: "compaction",
+              auto: false,
+            })
+            return message
+          })
+          const first = yield* user(id)
+          const reply = yield* assistant(id, first.id, dir)
+          yield* compact()
+          const next = yield* user(id)
+          // The one summary for both, which was stopped.
+          const summary = yield* assistant(id, (yield* compact()).id, dir)
+          yield* session.updateMessage({
+            ...summary,
+            summary: true,
+            finish: undefined,
+            error: new SessionV1.AbortedError({ message: "Aborted" }).toObject(),
+          })
+
+          const copy = yield* session.fork({ sessionID: id, messageID: next.id })
+          expect((yield* session.messages({ sessionID: copy.id })).map((message) => message.info.role)).toEqual([
+            "user",
+            "assistant",
+          ])
+          yield* session.setRevert({
+            sessionID: id,
+            revert: { messageID: next.id },
+            summary: { additions: 0, deletions: 0, files: 0 },
+          })
+          yield* revert.cleanup(yield* session.get(id))
+          expect((yield* session.messages({ sessionID: id })).map((message) => message.info.id)).toEqual([
+            first.id,
+            reply.id,
+          ])
+        }),
+      { git: true },
+    ),
+  )
+
+  it.live(
     "cleanup stops background commands that the removed messages started, and leaves earlier ones running",
     provideTmpdirInstance(
       (dir) =>

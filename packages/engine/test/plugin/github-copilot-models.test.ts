@@ -330,3 +330,41 @@ test("does not expose Copilot sign-in, loaders, or credential-based model discov
   expect(hooks.auth?.loader).toBeUndefined()
   expect(hooks.provider).toBeUndefined()
 })
+
+test("Claude's thoughts are asked for where it leaves them out, and a greeting never gets the largest budget", async () => {
+  const entry = (id: string, supports: Record<string, unknown>) => ({
+    model_picker_enabled: true,
+    id,
+    name: id,
+    version: `${id}-2026-11-01`,
+    supported_endpoints: ["/v1/messages"],
+    capabilities: {
+      family: "claude",
+      limits: { max_context_window_tokens: 200000, max_output_tokens: 64000, max_prompt_tokens: 128000 },
+      supports: { streaming: true, tool_calls: true, ...supports },
+    },
+  })
+  const adaptive = { adaptive_thinking: true, reasoning_effort: ["low", "medium", "high"] }
+  globalThis.fetch = mock(() =>
+    Promise.resolve(
+      new Response(
+        JSON.stringify({
+          data: [
+            entry("claude-opus-4.6", adaptive),
+            entry("claude-opus-4.8", adaptive),
+            entry("claude-opus-5.5", adaptive),
+            entry("claude-haiku-4.5", { max_thinking_budget: 32000 }),
+          ],
+        }),
+        { status: 200 },
+      ),
+    ),
+  ) as unknown as typeof fetch
+
+  const models = (await CopilotModels.get("https://api.githubcopilot.com")).models
+  const thinking = (id: string) => models[id]!.variants!.low!.thinking
+  expect(thinking("claude-opus-4.6")).toEqual({ type: "adaptive" })
+  expect(thinking("claude-opus-4.8")).toEqual({ type: "adaptive", display: "summarized" })
+  expect(thinking("claude-opus-5.5")).toEqual({ type: "adaptive", display: "summarized" })
+  expect(Object.keys(models["claude-haiku-4.5"]!.variants!)).toEqual(["high", "max"])
+})

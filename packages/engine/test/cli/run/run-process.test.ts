@@ -6,8 +6,9 @@
 import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
 import { realpath } from "node:fs/promises"
-import { reply } from "../../lib/llm-server"
+import { raw, reply } from "../../lib/llm-server"
 import { cliIt } from "../../lib/cli-process"
+import { testProviderConfig } from "../../lib/test-provider"
 import { runPermissionReply } from "../../../src/cli/cmd/run"
 import { PermissionPolicy } from "@vectordevai/schema/permission-policy"
 
@@ -150,6 +151,45 @@ describe("vector run (non-interactive subprocess)", () => {
         const plain = yield* vector.run("think again")
         vector.expectExit(plain, 0)
         expect(plain.stdout).toBe("visible\n")
+      }),
+    60_000,
+  )
+
+  cliIt.concurrent(
+    "--continue prints the new reply alone, also when the engine writes the earlier one again",
+    ({ home, llm, vector }) =>
+      Effect.gen(function* () {
+        const config = testProviderConfig(llm.url)
+        const lmstudio = config.provider.lmstudio
+        const model = { ...lmstudio.models["test-model"], reasoning: true, cost: { input: 5, output: 25 } }
+        const provider = { ...lmstudio, npm: "@openrouter/ai-sdk-provider", models: { "test-model": model } }
+        const env = {
+          VECTOR_CONFIG_CONTENT: JSON.stringify({ ...config, provider: { lmstudio: provider } }),
+          // The tests' own database is in memory and goes with each process.
+          VECTOR_AGENT_DB: `${home}/chats.db`,
+        }
+        const thought = { type: "reasoning.text", text: "One is first", signature: "signed", index: 0 }
+        const delta = { role: "assistant", reasoning: thought.text, reasoning_details: [thought] }
+        yield* llm.push(
+          raw({
+            chunks: [
+              { choices: [{ index: 0, delta }] },
+              { choices: [{ index: 0, delta: { content: "one" } }] },
+              { choices: [{ index: 0, delta: {}, finish_reason: "stop" }] },
+            ].map((chunk) => ({ id: "answer", object: "chat.completion.chunk", ...chunk })),
+          }),
+        )
+        const first = yield* vector.run("Say a number", { env, extraArgs: ["--thinking"] })
+        vector.expectExit(first, 0)
+        expect(first.stdout).toBe("Thinking: One is first\none\n")
+
+        // The model refuses the thought it signed, so it is stored again without the signature.
+        yield* llm.error(400, { error: { code: 400, message: "The block is bound to a different conversation." } })
+        yield* llm.text("two")
+        const next = yield* vector.run("Say the next", { env, extraArgs: ["--thinking", "--continue"] })
+        vector.expectExit(next, 0)
+        expect(yield* llm.calls).toBe(3)
+        expect(next.stdout).toBe("two\n")
       }),
     60_000,
   )
