@@ -73,7 +73,7 @@ export function nested(words: readonly string[]) {
 export function started(words: readonly string[], posix = false): readonly (readonly string[])[] {
   return starts(words, posix).flatMap((command) => {
     const inner = started(command, posix)
-    return inner.length ? inner : [command]
+    return inner.length && !ASKED_TOO.has(program(command[0])) ? inner : [command, ...inner]
   })
 }
 
@@ -90,15 +90,18 @@ function starts(words: readonly string[], posix: boolean): readonly (readonly st
   const inner = wrapper ? skipOptions(rest, wrapper.values, wrapper.line).slice(wrapper.positional ?? 0) : []
   const commands =
     name === "find" ? executed(rest, words.slice(1)) : [[inner[0], ...words.slice(words.length - inner.length + 1)]]
-  return commands.filter((command): command is string[] => /^[\w./:@+~-]+$/.test(command[0] ?? ""))
+  return commands.filter((command): command is string[] => /^[\w./:@+~][\w./:@+~-]*$/.test(command[0] ?? ""))
 }
 
 // The options with which these change to a folder before they start their command.
 const CHANGES: Record<string, RegExp> = {
   env: /^(?:--c[a-z]*(?:=|$)|-[0iv]*C)(.*)$/s,
   sudo: /^(?:--chd[a-z]*(?:=|$)|-[ABbEeHiKklNnPSsVv]*D)(.*)$/s,
+  unshare: /^(?:--wd?(?:=|$)|-[CTUcfimnpru]*w)(.*)$/s,
+  // The folder stands in the option's own word.
+  nsenter: /^(?:--wd(?:ns)?=|-[FZae]*[Ww])(.+)$/s,
 }
-/** The folders that `env -C` and `sudo -D` change to before what they start, in order and as they are written. */
+/** The folders that `env -C`, `sudo -D` and `unshare -w` change to before what they start, in order and as they are written. */
 export function moved(words: readonly string[]): readonly string[] {
   return chain(words, true).flatMap(([first, ...written]) => {
     const name = program(word(first ?? ""))
@@ -223,6 +226,16 @@ const WRAPPERS: Record<string, { values: Set<string>; positional?: number; line?
     values: new Set(["-p", "--pid", "-T", "--sched-runtime", "-P", "--sched-period", "-D", "--sched-deadline"]),
     positional: 1,
   },
+  prlimit: { values: new Set(["-p", "--pid", "-o", "--output"]) },
+  unshare: {
+    values: new Set(
+      (
+        "-S --setuid -G --setgid -R --root -w --wd -l --load-interp --propagation --setgroups --map-user --map-group " +
+        "--map-users --map-groups --monotonic --boottime"
+      ).split(" "),
+    ),
+  },
+  nsenter: { values: new Set(["-t", "--target", "-S", "--setuid", "-G", "--setgid"]) },
   // Command Prompt's `call vercel --prod`.
   call: { values: new Set() },
   // Run the command under another architecture, a tracer or a package manager shim:
@@ -239,6 +252,8 @@ const WRAPPERS: Record<string, { values: Set<string>; positional?: number; line?
   bunx: { values: new Set(["-p", "--package"]) },
   pnpx: { values: new Set(["-p", "--package"]) },
 }
+// What starts these may be held to a rule about them, so they are named beside what they start.
+const ASKED_TOO = new Set(["taskset", "chrt", "prlimit", "unshare", "nsenter"])
 // Package managers that run a project or package binary after a verb, with the
 // options that may come before or after the verb and take a value:
 // `pnpm --filter web exec vercel`, `npm --prefix web exec vercel`.
@@ -430,8 +445,8 @@ function skipOptions(tokens: string[], values: ReadonlySet<string>, line?: RegEx
   const [first, ...rest] = tokens
   if (first === undefined) return []
   if (first === "--") {
-    // Behind it env still takes names.
-    const command = line ? rest.findIndex((item) => !NAMED.test(item)) : 0
+    // Behind it env and sudo still take names.
+    const command = rest.findIndex((item) => !NAMED.test(item))
     return command === -1 ? [] : rest.slice(command)
   }
   // For env a lone `-` is `-i`.

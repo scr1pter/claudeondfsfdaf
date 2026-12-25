@@ -1234,6 +1234,16 @@ console.log(JSON.stringify(await Effect.runPromise(read.pipe(Effect.provide(Laye
       "cd {outside} && find -name b.txt",
       "cd {outside} && du -sh",
       "cd {outside} && rg x",
+      // The program that starts a shell can give it a folder of its own.
+      "env -C {outside} sh -c 'cat private/b.txt'",
+      "env -C{outside} bash -c 'cat pri*/b.txt'",
+      "env --chdir={outside} sh -c 'grep -r x'",
+      "env -iC {outside}/open sh -c 'cat ../private/b.txt'",
+      "env -S '-C {outside} cat private/b.txt'",
+      "env -S '-C {outside} sh -c \"cat private/b.txt\"'",
+      "sudo -D {outside} sh -c 'cat private/b.txt'",
+      "sudo --chd {outside} env -C open sh -c 'cat ../private/b.txt'",
+      "unshare -r --wd={outside} sh -c 'cat private/b.txt'",
       // `-execdir` starts its command beside what was found.
       "find {outside}/open -maxdepth 0 -execdir cat private/b.txt \\;",
       "find {outside}/open -maxdepth 0 -okdir cat ./private/b.txt \\;",
@@ -1330,6 +1340,10 @@ console.log(JSON.stringify(await Effect.runPromise(read.pipe(Effect.provide(Laye
       "cd {outside} && ls | rg x",
       "cd {outside} && cat a.txt | less -R",
       "cd {outside} && rg x a.txt",
+      "env -C {outside} sh -c 'cat a.txt'",
+      "env -C {outside}/open sh -c 'grep -r x'",
+      "env -C src sh -c 'cat private/b.txt'",
+      "sudo -C 5 -u bob sh -c 'cat private/b.txt'",
       "find {outside}/open -execdir cat a.txt \\;",
       "find {outside}/open -exec cat private/b.txt \\;",
       "find {outside}/open -exec cat {}/a.txt {} \\;",
@@ -1435,6 +1449,37 @@ console.log(JSON.stringify(await Effect.runPromise(read.pipe(Effect.provide(Laye
         'time "sudo" "-u" bob rm a',
         'find . "-exec" rm a \\;',
         "find . '-execdir' rm a ';'",
+        "env - rm a",
+        "env -i -- FOO=1 rm a",
+        "sudo -- FOO=1 rm a",
+        "env -S 'FOO=1 rm a'",
+        "env -S '-i rm a'",
+        "env -S '-u FOO -i' rm a",
+        "env --split-string='-C /srv FOO=\"a b\" rm' a",
+        "env --split 'rm a'",
+        "env -S 'sudo -u bob rm a'",
+        "xargs --max-lines rm a",
+        "xargs --max-lines=1 rm a",
+        "xargs --eof rm a",
+        "xargs --max-a 1 rm a",
+        "flock list -c 'rm a'",
+        "flock -n list --command 'rm a'",
+        "flock --wait 5 list rm a",
+        "taskset 1 rm a",
+        "taskset -c 0,1 rm a",
+        "chrt -f 10 rm a",
+        "chrt --sched-runtime 5 -d 0 rm a",
+        "prlimit --nofile=10 rm a",
+        "unshare -r --wd /srv rm a",
+        "nsenter -t 1 -m rm a",
+        "nsenter --target 1 --mount rm a",
+        "nice --adj 5 rm a",
+        "timeout --kill 1 5 rm a",
+        "timeout --kill-after=1 5 rm a",
+        "sudo --us root rm a",
+        "sudo --user=root rm a",
+        "env -C \"$(somewhere)\" sh -c 'rm a'",
+        "env -C src sh -c 'rm a'",
       ]) {
         const commands = yield* commandsOf(command)
         expect({ command, named: commands.includes("rm a") }).toEqual({ command, named: true })
@@ -1442,6 +1487,10 @@ console.log(JSON.stringify(await Effect.runPromise(read.pipe(Effect.provide(Laye
       // The words behind its name stay as they are written.
       for (const [command, inner] of [
         ["sudo ls", "ls"],
+        ["sudo --login ls", "ls"],
+        ["flock list git -c a=b status", "git -c a=b status"],
+        ["taskset -c 0 ls -la", "ls -la"],
+        ["env -S 'ls -la' src", "ls -la src"],
         ["find . -exec ls ';'", "ls"],
         ['sudo "-u" bob rm "a b" $X', 'rm "a b" $X'],
         ['find . "-exec" rm "a b" {} +', 'rm "a b" {}'],
@@ -1452,6 +1501,15 @@ console.log(JSON.stringify(await Effect.runPromise(read.pipe(Effect.provide(Laye
         ["taskset 0x3 ls 5", "ls 5"],
       ])
         expect((yield* commandsOf(command)).filter((item) => item !== command)).toEqual([inner])
+      // A rule about one of these holds behind another program too.
+      for (const inner of [
+        "nsenter -t 1 rm a",
+        "unshare -r rm a",
+        "prlimit --nofile=9 rm a",
+        "taskset 1 rm a",
+        "chrt 1 rm a",
+      ])
+        expect(yield* commandsOf(`timeout 5 ${inner}`)).toEqual([`timeout 5 ${inner}`, inner, "rm a"])
       // These start none: they look at or change a program that runs already, or only take the lock.
       for (const command of ["taskset -p 0x3 1234", "taskset -cp 0,1 1234", "chrt -p 10 1234", "flock -s 9", "env -i"])
         expect(yield* commandsOf(command)).toEqual([command])

@@ -152,6 +152,12 @@ describe("cloud CLI commands in the shell", () => {
       ["env git -C src log", []],
       ["sudo -u bob make -C src", []],
       ["sudo -C 5 ls", []],
+      ["unshare -r --wd src sh -c ls", ["src"]],
+      ["unshare -rw src sh -c ls", ["src"]],
+      ["unshare --wd=src sudo -D lib ls", ["src", "lib"]],
+      ["unshare -R src ls", []],
+      ["nsenter -t 1 --wd=src ls", ["src"]],
+      ["nsenter -t 1 --wd ls", []],
       ["git -C src log", []],
     ] as const)
       expect({ command, folders: CloudCli.moved(command.split(" ")) }).toEqual({ command, folders: [...folders] })
