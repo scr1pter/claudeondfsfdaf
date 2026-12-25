@@ -72,7 +72,7 @@ import type { WaitingAuthority } from "./local-certificates"
 import { readLocalMemory } from "./local-memory"
 import { readDesktopLocal, readDesktopZdr } from "./local-policy"
 import { Egress } from "@vectordevai/core/local-mode/egress"
-import { cleanupStoreFiles, removeLegacyAccessFiles } from "./store-cleanup"
+import { cleanupStoreFiles, removeLegacyAccessFiles, setAsideDamagedStores } from "./store-cleanup"
 import { startBrowserBridge, stopBrowserBridge } from "./browser-bridge"
 import { setActivityTargets, setLeaving } from "./browser-agent"
 import { forgetSignIns, watchOrigins } from "./browser-data"
@@ -82,6 +82,7 @@ import { startCloudBridge, stopCloudBridge } from "./cloud-bridge"
 import { setupSecureRuntimeSecrets } from "./secure-runtime"
 import { loggedAddress } from "./security-redaction"
 import { forgetRetiredCloudProviders, handleCloudOAuthDeepLinks } from "./cloud-connections"
+import { CLOUD_STORES } from "./cloud-overview"
 import { registerManagedVectorAccount, vectorAccount } from "./vector-account-runtime"
 import {
   clearQuitRequest,
@@ -241,6 +242,8 @@ const main = Effect.gen(function* () {
   app.setPath("sessionData", join(userDataPath, "session"))
   logger = initLogging()
   initCrashReporter()
+  const damaged = setAsideDamagedStores(userDataPath, CLOUD_STORES)
+  if (damaged.length) logger.warn("set aside stores that could not be read", { names: damaged })
 
   const wslServers = createWslServersController(
     import.meta.env.VECTOR_REQUIRED_CLI_VERSION,
