@@ -6,6 +6,8 @@ import { describe, expect } from "bun:test"
 import { Context, Duration, Effect, Layer, Option } from "effect"
 import { HttpBody, HttpClient, HttpClientRequest, HttpRouter } from "effect/unstable/http"
 import { HttpApiBuilder } from "effect/unstable/httpapi"
+import { LayerNode } from "@vectordevai/core/effect/layer-node"
+import { EventV2 } from "@vectordevai/core/event"
 import { MoveSession } from "@vectordevai/core/control-plane/move-session"
 import { FreeModels } from "@vectordevai/core/free-models"
 import { ModelPlans } from "@vectordevai/core/model-plans"
@@ -42,6 +44,7 @@ const apiLayer = HttpRouter.serve(
     Layer.mock(Auth.Service)({
       set: (key) => Effect.sync(() => void saved.push(key)),
       create: (key) => Effect.sync(() => void saved.push(key)),
+      remove: () => Effect.void,
     }),
   ),
   Layer.provide(
@@ -60,6 +63,7 @@ const apiLayer = HttpRouter.serve(
   ),
   Layer.provide(Layer.mock(Teams.Service)({})),
   Layer.provide(buildLocationServiceMap()),
+  Layer.provideMerge(LayerNode.compile(EventV2.node)),
   Layer.provide(Layer.mock(Config.Service)({})),
   Layer.provide(Layer.mock(Installation.Service)({})),
   Layer.provide(Layer.mock(MoveSession.Service)({})),
@@ -89,6 +93,21 @@ describe("writing an auth credential", () => {
       expect(other.status).toBe(200)
       expect(saved).toEqual(["vector", "anthropic"])
       expect(plans.reads).toHaveLength(1)
+    }),
+  )
+
+  it.live("tells every open folder that a key was saved or removed, and nothing of the key", () =>
+    Effect.gen(function* () {
+      const events = yield* EventV2.Service
+      const seen: unknown[] = []
+      yield* Effect.acquireRelease(
+        events.listen((event) => Effect.sync(() => void seen.push([event.type, event.location, event.data]))),
+        (unlisten) => unlisten,
+      )
+      yield* write("anthropic")
+      expect(seen).toEqual([["integration.updated", undefined, {}]])
+      yield* HttpClient.execute(HttpClientRequest.delete("/auth/anthropic"))
+      expect(seen).toHaveLength(2)
     }),
   )
 

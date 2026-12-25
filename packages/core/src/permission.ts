@@ -7,6 +7,7 @@ import { PermissionPolicy } from "@vectordevai/schema/permission-policy"
 import { EventV2 } from "./event"
 import { Location } from "./location"
 import { AgentV2 } from "./agent"
+import { Flag } from "./flag/flag"
 import { SessionV2 } from "./session"
 import { SessionStore } from "./session/store"
 import { internalSessionPermissions } from "./session/permission"
@@ -26,6 +27,16 @@ const manualPermissions: Permission.Ruleset = ["edit", "shell", "bash"].map((act
   resource: "*",
   effect: "deny",
 }))
+
+// No window of the desktop app shows this runner's questions yet: an agent in its own workspace, a scheduled run and a
+// planner all work out of sight, so an answer would never come. There a question a rule asks is refused at once, and
+// the agent's own question tool is off. Other clients of this runner, such as its TUI, show what it asks.
+const unattended = () => Flag.VECTOR_CLIENT === "desktop"
+
+/** What a session loses where nobody can answer: the question tool. Nothing elsewhere. */
+export function unattendedPermissions(): Permission.Ruleset {
+  return unattended() ? [{ action: "question", resource: "*", effect: "deny" }] : []
+}
 
 export const ID = Permission.ID
 export type ID = typeof ID.Type
@@ -93,6 +104,13 @@ export class DeniedError extends Schema.TaggedErrorClass<DeniedError>()("Permiss
   rules: Permission.Ruleset,
 }) {}
 
+/** Something a rule asks about, where nobody can be asked. The agent and the person both read the message. */
+export class UnansweredError extends Schema.TaggedErrorClass<UnansweredError>()("PermissionV2.UnansweredError", {}) {
+  override get message() {
+    return "Your settings ask before this. An agent that works on its own cannot ask you, so it was not done."
+  }
+}
+
 export class NotFoundError extends Schema.TaggedErrorClass<NotFoundError>()("PermissionV2.NotFoundError", {
   requestID: ID,
 }) {}
@@ -106,7 +124,7 @@ export class ConfirmationRequiredError extends Schema.TaggedErrorClass<Confirmat
   }
 }
 
-export type Error = DeniedError | RejectedError | CorrectedError
+export type Error = DeniedError | RejectedError | CorrectedError | UnansweredError
 
 export function evaluate(action: string, resource: string, ...rulesets: Permission.Ruleset[]): Permission.Rule {
   const pattern = PermissionPolicy.commandPattern(action, resource)
@@ -187,8 +205,10 @@ const layer = Layer.effect(
       const agent = yield* agents.resolve(agentID ?? session.agent, session.internal !== undefined)
       const mode = yield* SessionMode.stored(db, sessionID)
       return [
+        ...(agent ? yield* agents.held(agent.id) : []),
         agent?.permissions ?? missingAgentPermissions,
         internalSessionPermissions(session.internal),
+        unattendedPermissions(),
         ...(mode?.mode === "manual" ? [manualPermissions] : []),
       ]
     })
@@ -264,6 +284,7 @@ const layer = Layer.effect(
             })
           }
           if (result.effect === "allow") return
+          if (unattended()) return yield* new UnansweredError()
           const item = yield* create(request(input), input.agent)
           return yield* restore(Deferred.await(item.deferred)).pipe(
             EffectRuntime.ensuring(

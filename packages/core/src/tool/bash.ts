@@ -162,12 +162,10 @@ const layer = Layer.effectDiscard(
                   source,
                 })
               const entries = yield* config.entries()
-              const selectedShell = Object.assign(
-                {},
-                ...entries.flatMap((entry) =>
-                  entry.type === "document" && config.executable?.(entry) !== false ? [entry.info] : [],
-                ),
-              ).shell
+              const selectedShell = Config.latest(
+                entries.filter((entry) => config.executable?.(entry) !== false),
+                "shell",
+              )
               const shell = selectedShell ? yield* configuredShell(selectedShell, target.canonical, fs) : defaultShell()
               if (selectedShell)
                 yield* permission.assert({
@@ -259,7 +257,7 @@ const layer = Layer.effectDiscard(
               Effect.mapError((error) =>
                 error instanceof ToolFailure
                   ? error
-                  : new ToolFailure({ message: `Unable to execute command: ${input.command}` }),
+                  : Tool.failure(`Unable to execute command: ${input.command}`)(error),
               ),
             ),
         }),

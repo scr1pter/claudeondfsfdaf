@@ -14,7 +14,7 @@ import { Session } from "@/session/session"
 import { SubagentLifecycle } from "@/tool/subagent-lifecycle"
 import { ZdrState } from "@/zdr/state"
 import { trustWorkspace } from "../fixture/fixture"
-import { testEffect } from "../lib/effect"
+import { awaitWithTimeout, pollWithTimeout, testEffect } from "../lib/effect"
 import { reply, TestLLMServer } from "../lib/llm-server"
 import { approve, layer, model, offered, planned, project, saved, say, step, text, view } from "../lib/plan"
 
@@ -552,6 +552,47 @@ describe("the plan in the session's metadata", () => {
         expect(JSON.stringify(exits)).toContain("already approved")
         const stored = yield* sessions.messages({ sessionID: chat.id })
         expect(stored.filter((message) => Plan.opOf(message.parts)?.op === "approve").length).toBe(1)
+      }),
+    { git: true },
+  )
+
+  it.instance(
+    "a message about the plan that takes its time holds up no approval",
+    () =>
+      Effect.gen(function* () {
+        const { directory, llm } = yield* project()
+        // A plugin that keeps one message until the test lets it go, as a slow file or MCP server would.
+        yield* Effect.promise(async () => {
+          await Bun.write(
+            path.join(directory, ".vector", "plugin", "slow.ts"),
+            `import { existsSync, writeFileSync } from "node:fs"
+export const Slow = async ({ directory }) => ({
+  "chat.message": async (_input, output) => {
+    if (!output.parts.some((part) => part.text === "Take your time")) return
+    writeFileSync(directory + "/begun", "")
+    while (!existsSync(directory + "/go")) await new Promise((done) => setTimeout(done, 10))
+  },
+})`,
+          )
+          await trustWorkspace(directory)
+        })
+        const sessions = yield* Session.Service
+        const chat = yield* sessions.create({ title: "Slow" })
+        const plan = yield* planned(chat.id)
+        yield* llm.reset
+        yield* llm.text("done")
+        const slow = yield* say(chat.id, "Take your time", { ...request, noReply: true }).pipe(Effect.forkChild)
+        yield* pollWithTimeout(
+          Effect.promise(async () => ((await Bun.file(path.join(directory, "begun")).exists()) ? true : undefined)),
+          "the slow message never began",
+          "20 seconds",
+        )
+        yield* awaitWithTimeout(approve(chat.id, plan.version), "the approval waited for the message", "20 seconds")
+        yield* Effect.promise(() => Bun.write(path.join(directory, "go"), ""))
+        yield* Fiber.join(slow)
+        const stored = yield* sessions.messages({ sessionID: chat.id })
+        expect(stored.filter((message) => Plan.opOf(message.parts)?.op === "approve").length).toBe(1)
+        expect(JSON.stringify(stored)).toContain("Take your time")
       }),
     { git: true },
   )

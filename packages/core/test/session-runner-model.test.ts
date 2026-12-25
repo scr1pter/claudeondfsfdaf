@@ -445,6 +445,62 @@ describe("SessionRunnerModel", () => {
     }),
   )
 
+  it.effect("completes an address with the account saved beside its key, and with nothing else", () =>
+    Effect.gen(function* () {
+      const at = (url: string) => model({ type: "aisdk", package: "@ai-sdk/openai-compatible", url })
+      const workers = at("https://api.cloudflare.example/accounts/${CLOUDFLARE_ACCOUNT_ID}/ai/v1")
+      const resolved = yield* SessionRunnerModel.fromCatalogModel(
+        workers,
+        Credential.Key.make({ type: "key", key: "secret", metadata: { accountId: "a/b", tenant: "work" } }),
+      )
+      expect(resolved.route.endpoint).toMatchObject({ baseURL: "https://api.cloudflare.example/accounts/a%2Fb/ai/v1" })
+      expect(resolved.route.defaults.http?.body).not.toHaveProperty("accountId")
+      expect(resolved.route.defaults.http?.body).toHaveProperty("tenant", "work")
+      expect(SessionRunnerModel.supported(workers)).toBe(true)
+
+      const refused = (input: ModelV2.Info) =>
+        SessionRunnerModel.fromCatalogModel(input, Credential.Key.make({ type: "key", key: "must-not-send" })).pipe(
+          Effect.flip,
+          Effect.map((failure) => failure._tag),
+        )
+      expect(yield* refused(workers)).toBe("SessionRunnerModel.UnsafeEndpointError")
+      // Whatever else an address asks for is not filled in.
+      const other = at("https://api.example.test/${HOME}/v1")
+      expect(yield* refused(other)).toBe("SessionRunnerModel.UnsafeEndpointError")
+      expect(SessionRunnerModel.supported(other)).toBe(false)
+    }),
+  )
+
+  it.effect("sends an Azure key to the resource of the settings, then of the key, then of the environment", () =>
+    Effect.gen(function* () {
+      const url = "https://${AZURE_RESOURCE_NAME}.services.ai.azure.com/anthropic/v1"
+      const at = (settings?: Record<string, unknown>, metadata?: Record<string, string>) =>
+        SessionRunnerModel.fromCatalogModel(
+          model({ type: "aisdk", package: "@ai-sdk/anthropic", url, settings }),
+          Credential.Key.make({ type: "key", key: "secret", metadata }),
+        ).pipe(Effect.map((resolved) => String(resolved.route.endpoint.baseURL).split(".")[0]))
+      const saved = { resourceName: "with-the-key" }
+      yield* Effect.acquireUseRelease(
+        Effect.sync(() => {
+          const before = process.env.AZURE_RESOURCE_NAME
+          process.env.AZURE_RESOURCE_NAME = "environment"
+          return before
+        }),
+        () =>
+          Effect.gen(function* () {
+            expect(yield* at({ resourceName: "settings" }, saved)).toBe("https://settings")
+            expect(yield* at(undefined, saved)).toBe("https://with-the-key")
+            expect(yield* at()).toBe("https://environment")
+          }),
+        (before) =>
+          Effect.sync(() => {
+            if (before === undefined) delete process.env.AZURE_RESOURCE_NAME
+            else process.env.AZURE_RESOURCE_NAME = before
+          }),
+      )
+    }),
+  )
+
   it.effect("keeps an HTTP endpoint on the user's own network, such as a LAN Ollama host", () =>
     Effect.gen(function* () {
       for (const url of ["http://192.168.1.20:11434/v1", "http://100.101.102.103:1234/v1", "http://gpu-box:8080/v1"]) {
