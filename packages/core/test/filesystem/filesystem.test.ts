@@ -349,6 +349,28 @@ describe("FSUtil", () => {
         )
       }),
     )
+
+    it(
+      "stops at the folder it is given, however that is written",
+      Effect.gen(function* () {
+        const fs = yield* FSUtil.Service
+        const filesys = yield* FileSystem.FileSystem
+        const tmp = path.resolve(yield* filesys.makeTempDirectoryScoped())
+        const repository = path.join(tmp, "repository")
+        const child = path.join(repository, "child")
+        yield* filesys.makeDirectory(child, { recursive: true })
+        yield* Effect.forEach([tmp, repository], (folder) =>
+          filesys.writeFileString(path.join(folder, "notes.md"), "notes"),
+        )
+        const inside = [path.join(repository, "notes.md")]
+        // As git prints a folder on Windows, with a slash at its end, and by a longer way.
+        for (const stop of [repository.replaceAll("\\", "/"), `${repository}/`, `${child}/..`]) {
+          expect(yield* fs.globUp("*.md", child, stop)).toEqual(inside)
+          expect(yield* fs.findUp("notes.md", child, stop)).toEqual(inside)
+          expect(yield* fs.up({ targets: ["notes.md"], start: child, stop })).toEqual(inside)
+        }
+      }),
+    )
   })
 
   describe("built-in passthrough", () => {

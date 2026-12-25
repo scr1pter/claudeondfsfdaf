@@ -786,6 +786,8 @@ export type ParallelWorkspaceRecord = {
   id: string
   revision?: number
   name: string
+  /** How the last run ended when it did not finish and left changes, which make the status "needs review". */
+  cutShort?: "failed" | "stopped"
   taskPrompt: string
   runtime: "vector" | ExternalAgent.ChatId
   provider: string
