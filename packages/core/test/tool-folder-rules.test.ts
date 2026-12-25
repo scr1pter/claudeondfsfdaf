@@ -4,10 +4,12 @@ import { beforeAll, describe, expect } from "bun:test"
 import { Effect, Layer } from "effect"
 import { AppNodeBuilder } from "@vectordevai/core/effect/app-node-builder"
 import { LayerNode } from "@vectordevai/core/effect/layer-node"
+import { Config } from "@vectordevai/core/config"
 import { Location } from "@vectordevai/core/location"
 import { PermissionV2 } from "@vectordevai/core/permission"
 import { SessionV2 } from "@vectordevai/core/session"
 import { ApplyPatchTool } from "@vectordevai/core/tool/apply-patch"
+import { BashTool } from "@vectordevai/core/tool/bash"
 import { EditTool } from "@vectordevai/core/tool/edit"
 import { GlobTool } from "@vectordevai/core/tool/glob"
 import { GrepTool } from "@vectordevai/core/tool/grep"
@@ -32,6 +34,7 @@ const it = testEffect(
       ToolRegistry.node,
       ToolRegistry.toolsNode,
       ApplyPatchTool.node,
+      BashTool.node,
       EditTool.node,
       GlobTool.node,
       GrepTool.node,
@@ -40,6 +43,7 @@ const it = testEffect(
     ]),
     [
       [Location.node, tempLocationLayer],
+      [Config.node, Layer.succeed(Config.Service, Config.Service.of({ entries: () => Effect.succeed([]) }))],
       [
         PermissionV2.node,
         Layer.mock(PermissionV2.Service, {
@@ -99,6 +103,7 @@ const calls = (folder: string): Record<string, readonly [string, Record<string, 
   grep: ["grep", { pattern: "Words", path: folder }],
   "grep a file": ["grep", { pattern: "Words", path: path.join(folder, "a.txt") }],
   glob: ["glob", { pattern: "**/*", path: folder }],
+  bash: ["bash", { command: "pwd", workdir: folder }],
   edit: ["edit", { path: path.join(folder, "a.txt"), oldString: "Words", newString: "New" }],
   write: ["write", { path: path.join(folder, "new.txt"), content: "New" }],
   apply_patch: [
