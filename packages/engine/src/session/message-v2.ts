@@ -176,11 +176,14 @@ function providerOwned(metadata: Record<string, unknown> | undefined) {
 }
 
 // Whether a failed turn is left out of the history. An aborted or budget-stopped turn stays in it: its tool calls
-// already ran, and a model that never sees them repeats them, re-spending what tripped the cap.
+// already ran, and a model that never sees them repeats them, re-spending what tripped the cap. One that was stopped
+// while it thought said nothing yet, whatever marks its steps left.
 export function withheld(info: Assistant, parts: readonly Part[]) {
   if (!info.error) return false
   if (!AbortedError.isInstance(info.error) && !SessionV1.BudgetStopError.isInstance(info.error)) return true
-  return !parts.some((part) => part.type !== "step-start" && part.type !== "reasoning")
+  return !parts.some(
+    (part) => part.type === "tool" || part.type === "file" || (part.type === "text" && part.text !== ""),
+  )
 }
 
 export const toModelMessagesEffect = Effect.fnUntraced(function* (

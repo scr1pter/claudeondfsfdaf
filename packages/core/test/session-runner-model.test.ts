@@ -43,6 +43,35 @@ const model = (api: Api, variants: ModelV2.Info["variants"] = []) =>
   })
 
 describe("SessionRunnerModel", () => {
+  it.effect("reads the environment's key first where the other engine does", () => {
+    const at = (providerID: string, url: string) =>
+      SessionRunnerModel.environmentKey({
+        ...model({ type: "aisdk", package: "@ai-sdk/openai-compatible", url }),
+        providerID: ProviderV2.ID.make(providerID),
+      })
+    const names = ["CLOUDFLARE_API_KEY", "SNOWFLAKE_CORTEX_TOKEN", "SNOWFLAKE_CORTEX_PAT"]
+    const before = names.map((name) => process.env[name])
+    return Effect.acquireUseRelease(
+      Effect.sync(() => names.forEach((name) => (process.env[name] = name))),
+      () =>
+        Effect.sync(() => {
+          expect(at("cloudflare-workers-ai", "https://cloudflare.example/${CLOUDFLARE_ACCOUNT_ID}/v1")).toBe(names[0])
+          expect(at("cloudflare-workers-ai", "https://proxy.example/v1")).toBeUndefined()
+          expect(at("snowflake-cortex", "https://snowflake.example/v1")).toBe(names[1])
+          delete process.env.SNOWFLAKE_CORTEX_TOKEN
+          expect(at("snowflake-cortex", "https://snowflake.example/v1")).toBe(names[2])
+          expect(at("test-provider", "https://compatible.example/v1")).toBeUndefined()
+        }),
+      () =>
+        Effect.sync(() =>
+          names.forEach((name, index) => {
+            if (before[index] === undefined) delete process.env[name]
+            else process.env[name] = before[index]
+          }),
+        ),
+    )
+  })
+
   it.effect("keeps computer screenshot policy with resolved catalog models and free routes", () =>
     Effect.gen(function* () {
       const privateModel = yield* SessionRunnerModel.fromCatalogModel(

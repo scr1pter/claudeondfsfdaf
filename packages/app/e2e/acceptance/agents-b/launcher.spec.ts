@@ -282,7 +282,16 @@ desktopTest("a launched Vector agent's session shows its work in Vector's chat",
   await expect(popup).toContainText("No breakdown for this session.")
   await expect(popup.getByRole("button")).toHaveText(["Session details"])
 
-  // The engine cannot continue this history yet. It says so, sends nothing, and the page keeps the message.
+  // The engine cannot continue this history yet. The new design has no message box there: one line says how the agent
+  // stands, and what can be done.
+  if (await signature(page)) {
+    const notice = page.getByRole("note").filter({ hasText: "This agent is done." })
+    await expect(notice).toContainText("its changes wait for your review")
+    await expect(notice.getByRole("button", { name: /^Review & merge/ })).toBeVisible()
+    await expect(composer(page)).toHaveCount(0)
+    return
+  }
+  // Today's says so once a message is sent, sends nothing, and the page keeps the message.
   const followUp = `And one more line ${token("follow-up")}`
   await composer(page).click()
   await page.keyboard.type(followUp)
