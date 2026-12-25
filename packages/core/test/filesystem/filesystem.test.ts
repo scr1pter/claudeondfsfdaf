@@ -330,6 +330,25 @@ describe("FSUtil", () => {
         expect(result).toContain(path.join(tmp, "root.md"))
       }),
     )
+
+    it(
+      "lists the files of a folder by name, the nearest folder first",
+      Effect.gen(function* () {
+        const fs = yield* FSUtil.Service
+        const filesys = yield* FileSystem.FileSystem
+        const tmp = yield* filesys.makeTempDirectoryScoped()
+        const child = path.join(tmp, "child")
+        yield* filesys.makeDirectory(child)
+        const names = ["f", "b", "h", "d", "a", "g", "c", "e"].map((name) => `${name}.md`)
+        yield* Effect.forEach([tmp, child], (folder) =>
+          Effect.forEach(names, (name) => filesys.writeFileString(path.join(folder, name), name)),
+        )
+
+        expect(yield* fs.globUp("*.md", child, tmp)).toEqual(
+          [child, tmp].flatMap((folder) => names.toSorted().map((name) => path.join(folder, name))),
+        )
+      }),
+    )
   })
 
   describe("built-in passthrough", () => {

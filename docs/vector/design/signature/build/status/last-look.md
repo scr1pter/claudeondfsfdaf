@@ -3,7 +3,7 @@
 Asked for on 2026-12-25: take all boards with their screens once more and compare each one with the app on the joined
 version, the drawing by program and the pictures by eye. Done on branch `redesign-u48`.
 
-**Next step:** the drawing of each board with `signature-run.ts`.
+**Next step:** none here. What is left stands under "Still different", with its file.
 
 ## How it was done
 
@@ -11,6 +11,10 @@ version, the drawing by program and the pictures by eye. Done on branch `redesig
   starts where the board starts, presses what the board's walk pressed (in the app's own words) and takes a picture of
   the same size. Where the sample's server or desktop cannot go on, the screen is opened in the board's own state.
 - Each pair was then looked at by eye, board left and app right, on sheets that show the part a press changed.
+- The drawing by program (`signature-run.ts`, the whole window) ran over Chat, Plan, Artifacts, Tasks, Workflows and
+  Browser A to C and was stopped there: between 0.34% and 25% of the pixels differ, because the samples do (other sessions
+  in the sidebar, "Artifacts" where the board has "On-call", a conversation at its end), so it says nothing about a
+  single part. The measurements by part in the units' own status files stand.
 - What `HOW-TO.md` or a status file calls decided is not listed, nor what only the sample data makes different.
 - App: `redesign-batch-two` as of 8661474a5, a production build, Chrome, 1520 x 900, sidebar 383.
 
@@ -73,6 +77,9 @@ version, the drawing by program and the pictures by eye. Done on branch `redesig
 | Settings-More 210–222                                    | The error under the workflow limits stayed while one wrote again                                               |
 | Settings-More 028                                        | Vector Hands: the check of an allowed app too large                                                            |
 | Brain 040                                                | "Nothing in memory matches." 4 px high                                                                         |
+| Changes 028                                              | A comment's menu was 161 px wide and 4 px off its place                                                        |
+| Browser-B 028, 066                                       | The chat did not say "Paused on a private page", in its row and in the line over the box                       |
+| Browser-C 050                                            | A lone chip left the message's line when a picture was added                                                   |
 
 ## Still different
 
@@ -83,7 +90,6 @@ One line for each. "Large" means more than a line or a size.
 | Chat 028; Changes 006, 030, 034, 035, 036   | nothing → "There is no block of text to undo in this file." under a file of which only a part of the changes is known              | `packages/session-ui/src/v2/components/session-review-blocks-v2.tsx:287`                | small; shared with today's app                          |
 | Chat 070–072, 081, 088, 096–098             | "+318 −32" in the agent's own sentence is green and red → plain                                                                    | none, the agent's text                                                                  | left: words of the agent are not coloured               |
 | Changes 028, 050                            | the line of a comment keeps its ground → it is lit by pointing at the card and stays lit                                           | `packages/session-ui/src/v2/components/line-comment-annotations-v2.tsx:154`             | small; shared with today's app                          |
-| Changes 028                                 | the comment's menu 141 px wide, 8 px from the edge → 161 px, 12 px                                                                 | `signature/panels/changes.css`                                                          | small                                                   |
 | Changes 001, Tasks 010                      | file rows in the chat shorten the folder and keep the name → they cut the name, as the Chat board does                             | the chat's file rows                                                                    | two boards disagree                                     |
 | Artifacts 006                               | the panel's own tabs stay when Browser is open → they give way to the browser's page tabs, as on the Browser board                 | the panel's tab line                                                                    | two boards disagree                                     |
 | Walkthrough 002 and after stop 4            | the tour ends with the Help menu open → it closes, and the keyboard goes back to where it was, as `features/walkthrough.md` 4 says | `signature/overlays/walkthrough.overlay.tsx:101`                                        | left: the plan is the newer word                        |
@@ -103,9 +109,7 @@ One line for each. "Large" means more than a line or a size.
 | Models, "Connect a provider…" in both menus | (Onboarding's new dialog) → the old one                                                                                            | `signature/composer/model-picker/body.tsx:273`, `components/manage-models-parts.tsx:32` | small; three tests of today's dialog hold it            |
 | Settings-More 261                           | "Preview workflow" is off until a secret's name is written → it can be pressed with the model alone                                | `features/github-agents/use-setup.ts:101`                                               | small; shared with today's app                          |
 | Browser-B 099, 102                          | the ask to act on a site says "Click and type on vectordev.ai" → only its address                                                  | `signature/composer/asked-site.ts:10`                                                   | small; a test holds today's words                       |
-| Browser-B 028, 066                          | a private page: the chat's row says "Paused on a private page" → it goes on turning, only the bar says it                          | `signature/screens/browser/browser-group.tsx:99`                                        | small                                                   |
 | Browser-B 031                               | the card's context usage is a menu of 172 px → the header's pop-up, 360 px, over the card's edge                                   | `components/session/session-context-popup.css:3`                                        | small; the shared pop-up is decided                     |
-| Browser-C 050                               | a chip stays in the message's line when a picture is added → it moves over the picture                                             | `signature/composer/box.tsx:79`                                                         | small                                                   |
 | AgentDashboard 002, 011–014                 | the open agent's row in the sidebar is lit → unlit, with the unread dot                                                            | `signature/sidebar/tree/use-tree.ts:155`                                                | small; the address names the workspace, not the session |
 | Vectorscope-Home 005, 014                   | the sign-out arrow stays bright during a review → dimmed, it is off then                                                           | `signature/screens/vectorscope/screen.tsx:372`                                          | on purpose                                              |
 | Brain 046                                   | after Reset the table keeps "last 20 runs" → only the size's name                                                                  | `signature/screens/brain/insights.tsx:246`                                              | on purpose: there are no runs then                      |
