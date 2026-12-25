@@ -3347,6 +3347,8 @@ describe("the first send of a draft", () => {
     for (const [info, writes] of [
       [{ id: "session-1", metadata }, [{ sessionID: "session-1", metadata: { kept: true } }]],
       [{ id: "session-1", metadata: { kept: true } }, []],
+      // It has the name of an agent, and so its row. The mark stays: by it the first message still names the session.
+      [{ id: "session-1", metadata: { vector: { kind: "agent-launch", name: "Footer links" } } }, []],
     ] as const) {
       sentShell.length = 0
       sessionUpdates.length = 0

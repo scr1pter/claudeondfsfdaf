@@ -18,6 +18,13 @@ export function madeForLaunch(session: Pick<Session, "metadata"> | undefined) {
 }
 
 /**
+ * Its mark alone leaves it out of the lists. Once it has an agent's name, which stands in the mark too, it has a row, and
+ * by the mark the engine knows that the first message may still name it.
+ */
+export const leftOutForLaunch = (session: Pick<Session, "metadata"> | undefined) =>
+  madeForLaunch(session) && !(session?.metadata?.vector as { name?: unknown }).name
+
+/**
  * Nothing was ever said in it and it was not renamed. The first message writes its agent and model into the session. When
  * it changed says nothing: the desktop writes to it as well.
  */

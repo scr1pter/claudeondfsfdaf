@@ -63,7 +63,7 @@ type CompletedCompaction = {
 
 type ImageSize = { width: number; height: number }
 
-/** Preflight estimate: image pixels consume visual tokens, not the text tokens of their base64 transport. */
+/** Preflight estimate: image pixels and files consume tokens of their own, not those of their base64 transport. */
 export const estimate = Effect.fn("SessionCompaction.estimate")(function* (input: {
   messages: SessionV1.WithParts[]
   model: Provider.Model
@@ -85,17 +85,20 @@ export const estimate = Effect.fn("SessionCompaction.estimate")(function* (input
       }
     }
   }
-  const images: number[] = []
-  const withoutImage = (part: unknown) => {
+  const attached: number[] = []
+  const withoutFile = (part: unknown) => {
     if (typeof part !== "object" || part === null || !("type" in part)) return part
     if (part.type !== "image" && part.type !== "file" && part.type !== "media") return part
-    if (
-      part.type !== "image" &&
-      (!("mediaType" in part) || typeof part.mediaType !== "string" || !part.mediaType.startsWith("image/"))
-    )
-      return part
+    const kind =
+      part.type === "image" ? "image/" : "mediaType" in part && typeof part.mediaType === "string" ? part.mediaType : ""
     const data = "image" in part ? part.image : "data" in part ? part.data : undefined
-    images.push(imageTokens(input.model, imageSize(data) ?? (typeof data === "string" ? hints.get(data) : undefined)))
+    if (!kind.startsWith("image/")) {
+      const tokens = fileTokens(kind, data)
+      if (tokens === undefined) return part
+      attached.push(tokens)
+      return { ...part, data: "[file]" }
+    }
+    attached.push(imageTokens(input.model, imageSize(data) ?? (typeof data === "string" ? hints.get(data) : undefined)))
     return "image" in part ? { ...part, image: "[image]" } : { ...part, data: "[image]" }
   }
   const text = msgs.map((message) =>
@@ -104,13 +107,39 @@ export const estimate = Effect.fn("SessionCompaction.estimate")(function* (input
       : {
           ...message,
           content: message.content.map((part) => {
-            if (part.type !== "tool-result" || part.output.type !== "content") return withoutImage(part)
-            return { ...part, output: { ...part.output, value: part.output.value.map(withoutImage) } }
+            if (part.type !== "tool-result" || part.output.type !== "content") return withoutFile(part)
+            return { ...part, output: { ...part.output, value: part.output.value.map(withoutFile) } }
           }),
         },
   )
-  return Token.estimate(JSON.stringify(text)) + images.reduce((total, tokens) => total + tokens, 0)
+  return Token.estimate(JSON.stringify(text)) + attached.reduce((total, tokens) => total + tokens, 0)
 })
+
+// What a page of a PDF takes, whose text and picture are both read, and how many bytes of one make a token where its
+// pages cannot be counted. Sound and video take far fewer tokens for their size.
+const PDF_PAGE_TOKENS = 3_000
+const PDF_TOKEN_BYTES = 25
+const MEDIA_TOKEN_BYTES = 500
+
+// A file's tokens by what is in it, not by the length of its base64. Undefined for one that is sent as text or by link.
+function fileTokens(kind: string, data: unknown) {
+  const pdf = kind === "application/pdf"
+  if (!pdf && !kind.startsWith("audio/") && !kind.startsWith("video/")) return undefined
+  const bytes =
+    typeof data === "string" && !/^https?:/i.test(data)
+      ? Buffer.from(data.startsWith("data:") ? data.slice(data.indexOf(",") + 1) : data, "base64")
+      : data instanceof Uint8Array
+        ? Buffer.from(data.buffer, data.byteOffset, data.byteLength)
+        : undefined
+  if (!bytes) return undefined
+  if (!pdf) return Math.ceil(bytes.length / MEDIA_TOKEN_BYTES)
+  const text = bytes.toString("latin1")
+  // A PDF made for the web names its pages at its beginning; others can hold their list compressed.
+  const pages =
+    text.match(/\/Type\s*\/Page(?![A-Za-z])/g)?.length ??
+    Number(/\/Linearized\b[^>]*\/N\s+(\d+)/.exec(text.slice(0, 2_048))?.[1] ?? 0)
+  return pages > 0 ? pages * PDF_PAGE_TOKENS : Math.ceil(bytes.length / PDF_TOKEN_BYTES)
+}
 
 // These are preflight visual-token estimates; exact usage is reported by the provider after the request.
 // Unknown dimensions use the ordinary attachment limit, without fetching remote media or decoding image pixels.
@@ -826,6 +855,7 @@ const layer = Layer.effect(
         }).toObject()
         processor.message.finish = "error"
         yield* session.updateMessage(processor.message)
+        yield* events.publish(Session.Event.Error, { sessionID: input.sessionID, error: processor.message.error })
         return "stop"
       }
 

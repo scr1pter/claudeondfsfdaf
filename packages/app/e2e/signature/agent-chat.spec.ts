@@ -64,6 +64,19 @@ const messages = (error?: string) => [
   },
 ]
 
+const CORS = { "access-control-allow-origin": "*", "access-control-allow-headers": "*" }
+
+/** The session an agent works for, which the app has not read since its start. */
+const task = (directory: string) => ({
+  id: "ses_old",
+  slug: "ses_old",
+  projectID: "proj_vector",
+  directory,
+  title: "Sign the nightly build",
+  version: "2",
+  time: { created: Date.now() - 900_000_000, updated: Date.now() - 900_000_000 },
+})
+
 /** A folder as the desktop makes it for an agent. */
 const OWN = "/home/dev/.vector/parallel-workspace-runs/11111111-2222-3333-4444-555555555555/workspace"
 
@@ -310,6 +323,71 @@ test("an agent's row says that it is ready, and leads to Review & merge, also fr
   await page.keyboard.press("Escape")
   await expect(review(page)).toHaveCount(0)
   await expect(notice(page)).toContainText("its changes wait for your review")
+})
+
+/** From a page without a session, by the menu of the agent's row. */
+async function reviewFromElsewhere(page: Page) {
+  const sidebar = page.locator("[data-vxs-sidebar]")
+  await sidebar.getByRole("button", { name: "New session", exact: true }).first().click()
+  await expect(page).not.toHaveURL(new RegExp(CHAT))
+  await sidebar.getByRole("button", { name: "Show 10 more" }).click()
+  const row = page.locator(`[data-vxs-key="${CHAT}"]`).first()
+  await row.hover()
+  await row.getByRole("button", { name: /^More for/ }).click()
+  await page.getByRole("menuitem", { name: "Review & merge" }).click()
+}
+
+for (const where of ["in the repository", "in a folder of it"])
+  test(`the review opens from another page also when its agent's task, opened ${where}, was not loaded`, async ({
+    page,
+  }) => {
+    const folder = `${boardRecord.sourcePath}/packages/app`
+    const inside = where === "in a folder of it"
+    await open(page, { parentSessionId: "ses_old", ...(inside ? { openedPath: folder } : {}) }, { every: true })
+    await page.route(/\/session\/ses_old(?:\?|$)/, (route) =>
+      route.fulfill({ json: task(inside ? folder : boardRecord.sourcePath), headers: CORS }),
+    )
+    await reviewFromElsewhere(page)
+    await expect(page).toHaveURL(new RegExp(`/session/${CHAT}`))
+    await expect(review(page)).toBeVisible()
+  })
+
+test("the review of an agent whose task is gone is refused in one notice, on the page where it was asked for", async ({
+  page,
+}) => {
+  await open(page, { parentSessionId: "ses_old" }, { every: true })
+  await page.route(/\/session\/ses_old(?:\?|$)/, (route) =>
+    route.fulfill({ status: 404, json: { name: "NotFoundError", data: { message: "No session" } }, headers: CORS }),
+  )
+  await reviewFromElsewhere(page)
+  await expect(page.getByText("The session this agent was started from can't be opened", { exact: true })).toHaveCount(
+    1,
+  )
+  await expect(page).not.toHaveURL(new RegExp(CHAT))
+  await expect(review(page)).toHaveCount(0)
+})
+
+test("whoever goes on to another page while a review is being opened stays there", async ({ page }) => {
+  await open(page, {}, { every: true })
+  await page.evaluate(() => {
+    const asked = Promise.withResolvers<void>()
+    const answer = Promise.withResolvers<boolean>()
+    Object.assign((window as unknown as { api: object }).api, {
+      pathExists: () => {
+        asked.resolve()
+        return answer.promise
+      },
+    })
+    Object.assign(window, { asked: asked.promise, answer: () => answer.resolve(true) })
+  })
+  await reviewFromElsewhere(page)
+  await page.evaluate(() => (window as unknown as { asked: Promise<void> }).asked)
+  await page.locator('[data-vxs-part="sidebar-verbs"]').getByText("Automations", { exact: true }).click()
+  await expect(page).toHaveURL(/automations/)
+  await page.evaluate(() => (window as unknown as { answer: () => void }).answer())
+  await page.waitForTimeout(1_000)
+  await expect(page).toHaveURL(/automations/)
+  await expect(review(page)).toHaveCount(0)
 })
 
 test("from another page a worker of a coordinated run is reviewed with its run", async ({ page }) => {

@@ -149,7 +149,7 @@ type Model = {
 export function compactsAt(model: Model, config: { reserved?: number; max_context?: number } = {}) {
   const context = model.limit.context
   if (context === 0) return 0
-  const output = Math.min(model.limit.output || Math.max(1, Math.floor(context / 4)), 32_000)
+  const output = Math.min(model.limit.output || Infinity, Math.max(1, Math.floor(context / 4)), 32_000)
   const buffer = Math.min(20_000, output)
   const window = model.limit.input
     ? model.limit.input - (config.reserved ?? buffer)

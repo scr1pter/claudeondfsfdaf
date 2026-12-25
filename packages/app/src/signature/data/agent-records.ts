@@ -2,6 +2,7 @@
 // the task on screen, and a sidebar row is there on every page.
 import type { Session } from "@vectordevai/sdk/v2/client"
 import { batch, createSignal } from "solid-js"
+import type { ServerConnection } from "@/context/server"
 import type { ParallelWorkspaceRecord } from "@/pages/layout-new"
 
 const WORKING = ["queued", "planning", "editing", "running commands", "testing"]
@@ -51,15 +52,18 @@ export const noteAgentRecords = (some: readonly ParallelWorkspaceRecord[]) =>
 
 export const agentRecord = (id: string) => records().get(id)
 
-/** The agent whose own chat this session is, and how it stands. */
-export function agentOfSession(sessionID: string) {
-  const record = bySession().get(sessionID)
+/** The server the agents and their sessions are on: this computer's own, whichever one is selected. */
+export const [agentServer, setAgentServer] = createSignal<ServerConnection.Key>()
+
+/** The agent whose own chat this session of that server is, and how it stands. Another server can have the same ID. */
+export function agentOfSession(server: ServerConnection.Key, sessionID: string) {
+  const record = server === agentServer() ? bySession().get(sessionID) : undefined
   return record && { record, state: agentState(record) }
 }
 
 /** How many files wait for a review: an agent's work waits in its own folder until it is merged or discarded. */
-export function filesToReview(session: Pick<Session, "id" | "summary">) {
-  const agent = agentOfSession(session.id)
+export function filesToReview(server: ServerConnection.Key, session: Pick<Session, "id" | "summary">) {
+  const agent = agentOfSession(server, session.id)
   if (agent?.state === "review") return agent.record.changedFilesCount
   if (agent && agent.record.mergeState !== "none") return 0
   return session.summary?.files

@@ -55,10 +55,15 @@ export function usable(input: { cfg: ConfigV1.Info; model: Provider.Model; outpu
   const context = input.model.limit.context
   if (context === 0) return 0
 
-  const output = ProviderTransform.maxOutputTokens(input.model, input.outputTokenMax)
+  // Some models are listed with a reply as long as their window. Kept free for that, nothing would be left for the
+  // conversation, so a reply has at most a quarter of the window for certain, and what is free beyond that.
+  const output = Math.min(
+    ProviderTransform.maxOutputTokens(input.model, input.outputTokenMax),
+    Math.max(1, Math.floor(context / 4)),
+  )
   const configured = input.cfg.compaction?.reserved
   const buffer = Math.min(COMPACTION_BUFFER, output)
-  // Without an input limit the window keeps room for a full reply; a larger configured reserve only compacts earlier.
+  // Without an input limit the window keeps room for that reply; a larger configured reserve only compacts earlier.
   const window = input.model.limit.input
     ? Math.max(0, input.model.limit.input - (configured ?? buffer))
     : Math.max(0, context - Math.max(output, configured ?? 0))

@@ -179,21 +179,34 @@ const CALLS =
     ? { read: 63, select: [72], poll: -1, ppoll: 73 }
     : { read: 0, select: [23, 270], poll: 7, ppoll: 271 }
 
-// Whether a process on Linux sleeps in a read of a terminal, or in a wait for input that has no time limit: readline's
-// has none, that of `read -t` has. Undefined where the system does not say.
-function listening(pid: number) {
+// What a process on Linux sleeps in: a read of a terminal, by the most it takes, or a wait for input that has no time
+// limit, as readline's has none and that of `read -t` has one. Undefined where the system does not say.
+function listening(pid: number): number | "wait" | false | undefined {
   const call = attempt(() => readFileSync(`/proc/${pid}/syscall`, "utf8"))
     ?.trim()
     .split(" ")
   if (!call) return
   const [number, first, , third, , fifth] = call
+  const limitless = (free: boolean) => free && "wait"
   // Not asleep in one.
   if (fifth === undefined) return false
   if (Number(number) === CALLS.read)
-    return /^\/dev\/(?:pts\/|tty)/.test(attempt(() => readlinkSync(`/proc/${pid}/fd/${Number(first)}`)) ?? "")
-  if (CALLS.select.includes(Number(number))) return Number(fifth) === 0
-  if (Number(number) === CALLS.ppoll) return Number(third) === 0
-  return Number(number) === CALLS.poll && BigInt.asIntN(32, BigInt(third)) < 0n
+    return (
+      /^\/dev\/(?:pts\/|tty)/.test(attempt(() => readlinkSync(`/proc/${pid}/fd/${Number(first)}`)) ?? "") &&
+      Number(third)
+    )
+  if (CALLS.select.includes(Number(number))) return limitless(Number(fifth) === 0)
+  if (Number(number) === CALLS.ppoll) return limitless(Number(third) === 0)
+  return limitless(Number(number) === CALLS.poll && BigInt.asIntN(32, BigInt(third)) < 0n)
+}
+
+/**
+ * Whether a shell waits for a line as it does at its prompt: with a line editor, or as dash, which has none, for 8,192
+ * letters at once. `read x` takes fewer, and `read -e` has the editor too. Undefined but on Linux.
+ */
+export function editing(pid: number) {
+  const listens = process.platform === "linux" && usable(pid) ? listening(pid) : undefined
+  return listens === undefined ? undefined : listens === "wait" || (listens !== false && listens >= 8_192)
 }
 
 /**

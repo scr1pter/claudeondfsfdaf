@@ -247,7 +247,7 @@ export function useTree(options: { archived?: () => boolean; cloud?: CloudHost; 
       updated: session.time.updated ?? session.time.created,
       additions: session.summary?.additions,
       deletions: session.summary?.deletions,
-      files: filesToReview(session),
+      files: filesToReview(home(), session),
       working: sync.session.data.session_working(session.id),
       asks: askLine(language, ask, sync.session.data.question[session.id]?.[0], sync.session.data.part),
       failed: failedLine(language, unseen, ended),
