@@ -719,3 +719,51 @@ test("a folder the person opened that is away for a moment is asked for again, a
   await sync.project.loadSessions("/drive/notes", { refresh: true })
   expect(count(sync, "/drive/notes")).toBe(1)
 })
+
+/** A chat in the folder is open and says that it is not there, while one read of the folder's start has no answer yet. */
+async function starting(directory: string) {
+  localStorage.setItem("vector.signature.v1", "1")
+  const from = engine([session("ses_notes", directory)])
+  from.state.gone.push(directory)
+  const last = { asked: Promise.withResolvers<void>(), answer: Promise.withResolvers<void>() }
+  const away = { name: "DirectoryUnavailableError", data: { message: "The requested directory is unavailable." } }
+  from.state.answers["/agent"] = async () => {
+    from.state.answers["/agent"] = undefined
+    last.asked.resolve()
+    await last.answer.promise
+    return Response.json(away, { status: 500 })
+  }
+  const sync = await mount(from)
+  cleanups.push(
+    solid.createRoot((dispose) => {
+      solid.createMemo(() => sync.child(directory, { mcp: true }))
+      return dispose
+    }),
+  )
+  await last.asked.promise
+  await Bun.sleep(50)
+  return { from, sync, answer: last.answer.resolve }
+}
+
+test("a folder that is back before its failed start has ended is started again when the person asks for that", async () => {
+  const { from, sync, answer } = await starting("/drive/notes")
+  from.state.gone.length = 0
+  await sync.project.open("/drive/notes", { again: true })
+  answer()
+  await Bun.sleep(500)
+  expect(sync.child("/drive/notes", { bootstrap: false })[0].status).toBe("complete")
+  expect(said()).not.toContain(RELOAD_FAILED)
+})
+
+test("a folder that is still away when the person asks again says so once, and comes with the next try", async () => {
+  const { from, sync, answer } = await starting("/drive/notes")
+  await sync.project.open("/drive/notes", { again: true })
+  answer()
+  await Bun.sleep(500)
+  expect(said().filter((title) => title === RELOAD_FAILED)).toHaveLength(1)
+  expect(sync.child("/drive/notes", { bootstrap: false })[0].status).toBe("partial")
+  from.state.gone.length = 0
+  await sync.project.open("/drive/notes", { again: true })
+  await Bun.sleep(500)
+  expect(sync.child("/drive/notes", { bootstrap: false })[0].status).toBe("complete")
+})
