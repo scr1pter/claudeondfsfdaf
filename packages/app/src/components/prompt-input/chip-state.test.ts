@@ -9,6 +9,7 @@ import {
   createComposerMode,
   createEffort,
   createSpeed,
+  type SpeedPick,
   draftBlank,
   effortFill,
   effortIndex,
@@ -259,6 +260,70 @@ describe("speed", () => {
     expect(other.known()).toBe(false)
     other.set("quick")
     expect(other.known()).toBe(true)
+  })
+
+  // A phone or another window can go on in the same conversation while this one shows another page.
+  describe("a speed kept for a conversation whose page is built again", () => {
+    type Said = { id: string; agent: string; size?: string }
+    const conversation = (said: Said[]) => {
+      const kept: { pick?: SpeedPick } = {}
+      const open = (sessionID?: string) =>
+        createSpeed({
+          sessionID: () => sessionID,
+          directory: () => "/repo-kept",
+          hosted: () => false,
+          research: () => true,
+          messages: () => said.map((item) => ({ role: "user", ...item })) as unknown as Message[],
+          shell: () => false,
+          storage: () => undefined,
+          left: { on: () => true, get: () => kept.pick, set: (pick) => (kept.pick = pick) },
+        })
+      return { open: () => open("ses_kept"), draft: () => open() }
+    }
+
+    test("stays while nothing newer was sent there, and when it was sent from here", () => {
+      const said: Said[] = [{ id: "msg_1", agent: "build" }]
+      const chat = conversation(said)
+      chat.open().set("research")
+      expect(chat.open().value()).toBe("research")
+      expect(chat.open().known()).toBe(true)
+      said.push({ id: "msg_2", agent: "research" })
+      expect(chat.open().value()).toBe("research")
+      chat.open().set("fast")
+      expect(chat.open().value()).toBe("fast")
+      said.push({ id: "msg_3", agent: "build" })
+      expect(chat.open().value()).toBe("fast")
+      // A greeting that the quick lane answered says nothing about the speed.
+      chat.open().set("research")
+      said.push({ id: "msg_4", agent: "quick" })
+      expect(chat.open().value()).toBe("research")
+    })
+
+    test("gives way to a newer message from elsewhere, into Deep research and out of it", () => {
+      const said: Said[] = [{ id: "msg_1", agent: "build" }]
+      const chat = conversation(said)
+      const here = chat.open()
+      here.set("research")
+      said.push({ id: "msg_2", agent: "research" }, { id: "msg_3", agent: "build" })
+      expect(chat.open().value()).toBe("normal")
+      expect(chat.open().known()).toBe(false)
+      chat.open().set("normal")
+      said.push({ id: "msg_4", agent: "research" })
+      expect(chat.open().value()).toBe("research")
+    })
+
+    test("the speed a conversation was started with gives way in the same manner", () => {
+      const said: Said[] = []
+      const chat = conversation(said)
+      chat.draft().begin("ses_kept")
+      const draft = chat.draft()
+      draft.set("research")
+      draft.begin("ses_kept")
+      said.push({ id: "msg_1", agent: "research" })
+      expect(chat.open().value()).toBe("research")
+      said.push({ id: "msg_2", agent: "build" })
+      expect(chat.open().value()).toBe("normal")
+    })
   })
 })
 

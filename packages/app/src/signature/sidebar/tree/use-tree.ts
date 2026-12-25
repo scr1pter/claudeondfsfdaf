@@ -304,7 +304,11 @@ export function useTree(options: { archived?: () => boolean; cloud?: CloudHost; 
     reading.delete(changed)
     // The sidebar was closed and hears no events any more, or another server is selected: these are not its sessions.
     if (gone || sdk !== serverSDK()) return
-    if ("error" in answer && isFolderGoneError(answer.error) && serverSync().project.lose(directory)) return
+    if ("error" in answer && isFolderGoneError(answer.error) && serverSync().project.lose(directory)) {
+      // An agent's folder is gone for good. A worktree may be back in a moment: its archived sessions are read again as
+      // those of any folder that failed, which says nothing of a worktree. "Show N more" would say it.
+      if (!archived || serverSync().project.gone(directory)) return
+    }
     if ("error" in answer) return answer
     if (turn < (merged.get(key) ?? 0)) return
     merged.set(key, turn)

@@ -1,11 +1,12 @@
 // What was picked beside a message box, for when its page is built again: Settings and the other places are pages in
 // this design, and today's Settings, a dialog, leaves the page behind it alone. For this window only.
+import type { SpeedPick } from "@/components/prompt-input/chip-state"
 import type { useLocal } from "@/context/local"
-import type { Depth, Mode } from "@/features/research/research-model"
+import type { Depth } from "@/features/research/research-model"
 import type { Research } from "@vectordevai/schema/research"
 
 type Picks = {
-  speed?: Mode
+  speed?: SpeedPick
   depth?: Depth
   scope?: Research.Scope
   /** A draft's agent, model and effort. A conversation keeps its own. */

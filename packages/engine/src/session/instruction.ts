@@ -436,14 +436,15 @@ const layer: Layer.Layer<
       const sources = yield* Effect.filter(found, (item) =>
         held(job, item.path, true).pipe(Effect.map((value) => !value)),
       )
-      const trust = yield* cfg.trust()
+      const running = yield* cfg.running()
       return {
         // Every worktree and Parallel Workspace of a repository shares its memory; a folder outside git has its own.
         repository: ctx.project.id === Project.ID.global ? BrainPaths.folderKey(ctx.directory) : ctx.project.id,
         root: ctx.worktree === "/" ? ctx.directory : ctx.worktree,
         sources,
-        // Memory a repository ships waits for review while its own settings are untrusted.
-        held: !trust.trusted && trust.settings,
+        // Memory a repository ships waits for review while its own settings are untrusted, those there now: the first ones
+        // can come together with it.
+        held: !running.trusted && (yield* cfg.trust()).settings,
       } satisfies Brain.Place
     })
 

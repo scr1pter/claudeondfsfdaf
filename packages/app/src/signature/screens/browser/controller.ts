@@ -52,6 +52,7 @@ import { uuid } from "@/utils/uuid"
 import { handFocus } from "../../frame/hand-focus"
 import type { VxsKey } from "../../i18n"
 import type { PanelContext } from "../../registry/context"
+import { onlyReads } from "../../composer/asked-site"
 import { addressParts, applyPage, browserPhase, failure, failureCode, pages, tabTitle } from "./browser-state"
 import {
   askCopies,
@@ -271,11 +272,14 @@ export function createBrowserController(input: {
     const url = ask()?.metadata.url
     return typeof url === "string" ? addressParts(url).host : ""
   }
+  const wanted = () => {
+    const request = ask()
+    if (request?.permission === "browser_external") return "waitingOpen"
+    return request && onlyReads(request) ? "waitingRead" : "waitingUse"
+  }
   const asks = () => {
     const host = askedHost()
-    if (!host) return t("vxs.browser.run.waiting")
-    const opens = ask()?.permission === "browser_external"
-    return t(opens ? "vxs.browser.steps.waitingOpen" : "vxs.browser.steps.waitingUse", { host })
+    return host ? t(`vxs.browser.steps.${wanted()}`, { host }) : t("vxs.browser.run.waiting")
   }
 
   /** What the full view says over the page: the step Vector is on, or why it stands still. */
@@ -287,12 +291,7 @@ export function createBrowserController(input: {
       return {
         tone: "waiting" as const,
         step: t("vxs.browser.pill.step", { n: steps().length + 1 }),
-        text: host
-          ? t(
-              ask()?.permission === "browser_external" ? "vxs.browser.pill.waitingOpen" : "vxs.browser.pill.waitingUse",
-              { host },
-            )
-          : t("vxs.browser.run.waiting"),
+        text: host ? t(`vxs.browser.pill.${wanted()}`, { host }) : t("vxs.browser.run.waiting"),
       }
     }
     if (held()) return { tone: "paused" as const, step: "", text: t("vxs.browser.pill.private") }

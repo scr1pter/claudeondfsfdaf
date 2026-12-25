@@ -6,7 +6,7 @@ import type { useLanguage } from "@/context/language"
 import type { Notification } from "@/context/notification"
 import { readable } from "@/context/permission-policy"
 import { planCard, planPart } from "@/features/research/research-model"
-import { actedSite, askedSite } from "../../composer/asked-site"
+import { siteAsk } from "../../composer/asked-site"
 import { deniedError } from "../../session/denied-turn"
 
 export function askLine(
@@ -22,10 +22,9 @@ export function askLine(
     // "prompt_source": a file that shapes the agent's own instructions.
     if (["edit", "prompt_source"].includes(ask.permission) && first && ask.patterns.length === 1)
       return language.t("vxs.tree.row.wants.edit", { path: readable(first) })
-    const site = askedSite(ask)
-    if (site) return language.t("vxs.tree.row.wants.site", { host: site })
-    const acted = actedSite(ask)
-    return acted ? language.t("vxs.tree.row.wants.act", { host: acted }) : language.t("vxs.tree.row.permission")
+    const asked = siteAsk(ask)
+    if (!asked) return language.t("vxs.tree.row.permission")
+    return language.t(`vxs.tree.row.wants.${asked.words}`, { host: asked.site })
   }
   if (!question) return undefined
   const part = planPart(parts[question.tool?.messageID ?? ""], question.tool)

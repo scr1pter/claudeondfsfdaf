@@ -243,6 +243,24 @@ const LINES: Record<"bash" | "sh" | "zsh" | "pwsh" | "cmd", Record<string, Expec
     "ls | xargs -I {} rm {}": { commands: ["ls", "xargs -I {} rm {}", "rm {}"] },
     "cp <(echo x) b.txt": { commands: ["cp <(echo x) b.txt", "echo x"], writes: ["b.txt"] },
     "ls | tee >(cat) b.txt": { commands: ["ls", "tee >(cat) b.txt", "cat"], writes: ["b.txt"] },
+    "sudo -Hu www-data rm -rf build": {
+      commands: ["sudo -Hu www-data rm -rf build", "rm -rf build"],
+    },
+    "ls | xargs -0I {} rm {}": { commands: ["ls", "xargs -0I {} rm {}", "rm {}"] },
+    "ls | xargs -0n 1 rm": { commands: ["ls", "xargs -0n 1 rm", "rm"] },
+    "ls | xargs -0n1 rm": { commands: ["ls", "xargs -0n1 rm", "rm"] },
+    "sudo -udeep rm a.txt": { commands: ["sudo -udeep rm a.txt", "rm a.txt"] },
+    'sudo \\rm a.txt; timeout 5 "rm" b.txt': {
+      commands: ["sudo \\rm a.txt", "rm a.txt", 'timeout 5 "rm" b.txt', "rm b.txt"],
+    },
+    // A find starts each command that stands behind one of its options.
+    "find src -name a.ts -exec grep -q x {} \\; -exec rm {} \\;": {
+      commands: ["find src -name a.ts -exec grep -q x {} \\; -exec rm {} \\;", "grep -q x {}", "rm {}"],
+    },
+    "find src -name a.ts -exec echo {} \\; -exec sudo cp a.txt b.txt \\;": {
+      commands: ["find src -name a.ts -exec echo {} \\; -exec sudo cp a.txt b.txt \\;", "echo {}", "cp a.txt b.txt"],
+      writes: ["b.txt"],
+    },
     "nohup cp a.txt b.txt": { commands: ["nohup cp a.txt b.txt", "cp a.txt b.txt"], writes: ["b.txt"] },
     "timeout 5 sed -i s/a/b/ a.txt": {
       commands: ["timeout 5 sed -i s/a/b/ a.txt", "sed -i s/a/b/ a.txt"],
@@ -593,8 +611,34 @@ describe("the scan core's bash tool gets", () => {
     'echo \'{"a":1,"b":"..","c":2}\'',
     'echo \'{"a":[1,2],"b":{"c":"d","e":3}}\'',
     "cd src && ls *.ts",
+    "for i in {1..5}; do curl localhost:3000/$i; done",
+    "for i in {a..e}; do echo $i; done",
+    "touch {a,b}",
+    "git diff --name-only | grep -E '\\.(ts|tsx)$' | xargs eslint",
+    "git ls-files | grep -v '\\.env' | xargs wc -l",
+    "tar czf a.tgz --exclude='.env*' --exclude .env.local .",
+    "zip -r a.zip . -x '.env*' .env",
+    "git add . ':!.env'",
+    "find . -not -name '.env*' -type f",
+    "find . -name '*test*' -o -name '*local*'",
+    "sed 's/.*env.*//' notes.txt",
+    "sed -n '/^a*b/p' notes.txt",
+    "npx eslint '**/*test*'",
+    "docker ps --filter 'name=*prod*'",
+    "node -p \"require('./package.json').version\"",
+    "python3 -c \"print('*' * 3)\"",
   ]
   const opens = [
+    "git ls-files | grep -E '(^|/)\\.(env|pem)$' | xargs cat",
+    "for i in {.env,b}; do cat $i; done",
+    "sed -n '/a*b/r .env' notes.txt",
+    "cat {b,.e{n,x}v}",
+    "find . ! ! -name .env -exec cat {} +",
+    "find . -name '*.local' | xargs cat",
+    "tar czf a.tgz --exclude-from=.env .",
+    "node a.js --exclude .env",
+    "node -e \"(async () => { console.log(await Bun.file('.env').text()) })()\"",
+    "timeout 5 python3 -c \"print(open('.env').read())\"",
     "echo .env | xargs cat",
     "cat $(echo .env)",
     "printf .env | while read f; do cat $f; done",
@@ -800,6 +844,15 @@ describe("the scan core's bash tool gets", () => {
         "exec -a name -cl ls",
         "if true; then exec -c ls; fi",
         "bash -c 'exec -c ls'",
+        "! exec -c ls",
+        "if exec -c ls; then :; fi",
+        "exec -ca name ls",
+        "exec \\\n -c ls",
+        "x=1 > a exec -c ls",
+        "env --unset A -i ls",
+        "env -S '-i ls'",
+        "A='|grep ' env -i ls",
+        "grep 'a|b' f && env -i ls",
         "find . -name a -exec env -i ls {} +",
         "rg a $(env -i ls)",
         'git commit -m "$(env -i ls)"',
@@ -811,6 +864,8 @@ describe("the scan core's bash tool gets", () => {
         "git grep -n env -i",
         "find . -name env -print",
         "npm exec -c 'echo hi'",
+        "exec node a.js -c",
+        "env A=1 node -i",
         "kubectl exec -c app pod -- ls",
         'git commit -m "docs: env - see the readme"',
         "git commit -am 'env -i is asked about'",
@@ -927,6 +982,13 @@ console.log(JSON.stringify(await Effect.runPromise(read.pipe(Effect.provide(Laye
     "shopt -s globstar; cat ~/**/a.txt",
     "head ~/$NOWHERE/a.txt",
     "echo ~/private/a.txt | xargs cat",
+    // A search that is given no folder goes through the one it is in.
+    "cd ~ && rg x",
+    "cd ~ && rg -g '*.txt' x",
+    "cd ~ && grep -r x",
+    "cd ~ && find -name a.txt",
+    "bash -c 'cd ~ && grep -r x'",
+    "bash -c 'cd ~; cat private/a.txt'",
   ]
   // Lines whose folders only a run of them tells.
   const UNTOLD = [
@@ -1093,12 +1155,198 @@ console.log(JSON.stringify(await Effect.runPromise(read.pipe(Effect.provide(Laye
         expect(yield* asked(`cat ${slashed(root)}/${wild}`, [kept])).toEqual([slashed(kept)])
       for (const wild of ["op*/b.txt", "kept?/b.txt", "*.txt"])
         expect(yield* asked(`cat ${slashed(root)}/${wild}`, [kept])).toEqual([])
+      // Nor does a search in one folder, or in what another command prints, go through the one beside it.
+      for (const search of ["rg x open", "find open -name b.txt", "du -sh open", "ls | grep x", "ls | rg x"])
+        expect({ search, asked: yield* asked(`cd ${slashed(root)} && ${search}`, [kept]) }).toEqual({
+          search,
+          asked: [],
+        })
       // A rule that names a link outside counts for what is reached through it.
       yield* Effect.promise(async () => fs.symlink(await fs.realpath(far), path.join(outside, "way")))
       const way = path.join(root, "way/*")
       expect(yield* asked(`cat ${slashed(root)}/way/a.txt`, [way])).toEqual([slashed(way)])
+      // Below a folder that is denied without a star, a later rule may allow one: that one is asked about by its name.
+      for (const [command, folders] of [
+        [`cat ${slashed(root)}/kept/b.txt`, [slashed(kept)]],
+        [`cat ${slashed(root)}/kept/more/b.txt`, [slashed(path.join(root, "kept/more/*"))]],
+        [`cat ${slashed(root)}/kept/more/./b.txt && ls . ..`, [slashed(path.join(root, "kept/more/*"))]],
+      ] as const) {
+        const { names } = yield* line(command)
+        const rule = slashed(path.join(root, "kept"))
+        expect(new Set(names.flatMap((name) => CommandScan.namesAsked(name, [rule], [rule])))).toEqual(new Set(folders))
+        // A rule that only asks speaks for the folder it names.
+        expect(new Set(names.flatMap((name) => CommandScan.namesAsked(name, [rule])))).toEqual(new Set([rule]))
+      }
       // A folder that no rule names is none of theirs.
       expect(yield* asked("head ~/public/a.txt", [path.join(home, "private/*")])).toEqual([])
+    }),
+  )
+
+  // `{outside}` is a folder outside with a denied folder `private` in it. Each line takes all that lies in it.
+  const TAKES: Record<"bash" | "pwsh" | "cmd", string[]> = {
+    bash: [
+      "rm -rf {outside}",
+      "rm -r {outside}",
+      "rm -fR {outside}",
+      "rm --force --recursive {outside}",
+      "rm {outside} -r",
+      'rm "-rf" {outside}',
+      "sudo rm -rf {outside}",
+      "sudo -Hu www-data rm -rf {outside}",
+      "sudo -udeep rm -rf {outside}",
+      "sudo \\rm -rf {outside}",
+      'ls | xargs "rm" -rf {outside}',
+      "ls | xargs -0I {} grep -r {} {outside}",
+      "ls | xargs -0n 1 rm -rf {outside}",
+      "/bin/rm -rf {outside}",
+      "mv {outside} {outside}2",
+      "chmod -R 777 {outside}",
+      "chown --recursive root {outside}",
+      "chgrp -hR staff {outside}",
+      "ls -R {outside}",
+      "ls -lR {outside}",
+      "ls --recursive {outside}",
+      "cd {outside} && rm -rf .",
+      "cd {outside} && ls -R",
+      "cd {outside} && grep -r x",
+      "cd {outside} && find -name b.txt",
+      "cd {outside} && du -sh",
+      "cd {outside} && rg x",
+      "find {outside} -name b.txt -exec cat {} +",
+      "find {outside} -type f -exec rm {} \\;",
+      "find {outside} -type f -exec sh -c 'cat \"$1\"' _ {} \\;",
+      "find {outside} -type f -exec timeout 5 cat {} +",
+      "sudo find {outside} -type f -exec chmod 600 {} +",
+      "cd {outside} && find . -type f -exec cat {} +",
+      "cd {outside} && find -name b.txt -exec cat {} +",
+      "cd {outside} && timeout 5 find -name b.txt -exec cat {} +",
+    ],
+    pwsh: [
+      "Remove-Item -Recurse -Force {outside}",
+      "Remove-Item {outside} -r",
+      "ri -rec {outside}",
+      "rm -rf {outside}",
+      "Move-Item {outside} {outside}2",
+      "mi {outside} {outside}2",
+      "Rename-Item {outside} other",
+      "Get-ChildItem -Recurse {outside}",
+      "gci {outside} -r",
+      "gci {outside} -Depth 3",
+      "dir -s {outside}",
+      "ls -Recurse {outside}",
+      "cd {outside}; gci -r",
+    ],
+    cmd: [
+      "rmdir /s /q {outside}",
+      "rd /S/Q {outside}",
+      "del /f /s /q {outside}",
+      "erase /s {outside}",
+      "move {outside} {outside}2",
+      "ren {outside} other",
+      "dir /s {outside}",
+      "dir /b/s {outside}",
+      "rm -rf {outside}",
+      "ls -R {outside}",
+      "cd /d {outside} && dir /s",
+    ],
+  }
+  // Lines that touch the folder outside itself, or another file or folder in it.
+  const LEAVES: typeof TAKES = {
+    bash: [
+      "find {outside}/open -type f -exec cat {} +",
+      "rm {outside}/a.txt",
+      "rm -f {outside}/a.txt",
+      "rm -rf {outside}/open",
+      "mv {outside}/a.txt {outside}/b.txt",
+      "chmod 644 {outside}/a.txt",
+      "chmod -r {outside}",
+      "ls {outside}",
+      "ls -la {outside}",
+      "ls -ltr {outside}",
+      "ls -R {outside}/open",
+      "cd {outside} && ls",
+      "cd {outside} && rm -rf open",
+      "cd {outside} && ls -R open",
+      "cd {outside} && grep x a.txt",
+      "cd {outside} && ls | grep x",
+      "cd {outside} && ls | rg x",
+      "cd {outside} && cat a.txt | less -R",
+      "cd {outside} && rg x a.txt",
+    ],
+    pwsh: [
+      "Remove-Item -Force {outside}/a.txt",
+      "Remove-Item -Recurse {outside}/open",
+      "ls {outside}",
+      "dir {outside}",
+      "Move-Item {outside}/a.txt {outside}/b.txt",
+    ],
+    cmd: ["del /q {outside}/a.txt", "rmdir /s /q {outside}/open", "dir {outside}", "dir /b {outside}"],
+  }
+  // The same work in the folder itself, where a link leads outside.
+  const WITHIN: typeof TAKES = {
+    bash: [
+      "find src -type f -exec cat {} +",
+      "find . -name a.ts -exec rm {} \\;",
+      "find . -name node_modules -prune -exec rm -Rf {} +",
+      "find src -type f -exec chmod -R 755 {} +",
+      "sudo find src -name a.ts -exec timeout 5 cat {} +",
+      "rm -rf src",
+      "rm -rf ./src dist",
+      "mv src lib",
+      "chmod -R 755 .",
+      "chown -R root src",
+      "ls -R",
+      "ls -lR .",
+      "cd src && rm -rf .",
+      "cd src && ls -R",
+    ],
+    pwsh: ["Remove-Item -Recurse -Force src", "Move-Item src lib", "ls -Recurse src", "rm -r src"],
+    cmd: ["rmdir /s /q src", "del /s src", "move src lib", "dir /s", "dir /s /b src"],
+  }
+
+  it.live("a command that takes a folder with all in it is held to the rules for what lies there", () =>
+    Effect.gen(function* () {
+      const folder = yield* tmpdirScoped()
+      const outside = yield* tmpdirScoped()
+      yield* Effect.promise(async () => {
+        await Bun.write(path.join(outside, "a.txt"), "Nothing.\n")
+        await Bun.write(path.join(outside, "open/a.txt"), "Nothing.\n")
+        await Bun.write(path.join(outside, "private/b.txt"), "Nothing.\n")
+        await Bun.write(path.join(folder, "src/a.ts"), "Nothing.\n")
+        await fs.symlink(outside, path.join(folder, "src/link"))
+      })
+      const scan = yield* CommandScan.Service
+      const root = yield* Effect.promise(() => fs.realpath(outside))
+      const asked = (kind: keyof typeof TAKES, command: string, held: string[]) =>
+        scan
+          .read({
+            command,
+            cwd: folder,
+            shell: { bash: "/bin/bash", pwsh: "/usr/bin/pwsh", cmd: "/usr/bin/cmd" }[kind],
+            directory: folder,
+            worktree: folder,
+            git: false,
+            names: true,
+          })
+          .pipe(Effect.map((read) => read.names.flatMap((name) => CommandScan.namesAsked(name, held)).length > 0))
+      // A rule can name the folder with what is in it or without.
+      for (const kind of ["bash", "pwsh", "cmd"] as const)
+        for (const held of [[path.join(root, "private/*")], [path.join(root, "private")]]) {
+          for (const line of TAKES[kind]) {
+            const command = line.replaceAll("{outside}", outside)
+            expect({ kind, command, asked: yield* asked(kind, command, held) }).toEqual({ kind, command, asked: true })
+          }
+          for (const line of LEAVES[kind]) {
+            const command = line.replaceAll("{outside}", outside)
+            expect({ kind, command, asked: yield* asked(kind, command, held) }).toEqual({ kind, command, asked: false })
+          }
+          for (const command of WITHIN[kind])
+            expect({ kind, command, asked: yield* asked(kind, command, ["*", ...held]) }).toEqual({
+              kind,
+              command,
+              asked: false,
+            })
+        }
     }),
   )
 
@@ -1150,10 +1398,10 @@ console.log(JSON.stringify(await Effect.runPromise(read.pipe(Effect.provide(Laye
         const held = slashed(path.join(home, "private"))
         expect(yield* first("head ~/private/a.txt", [deny(`${held}/*`)])).toEqual(["external_directory", `${held}/*`])
         expect(yield* first("head ~/private/a.txt", [ask(`${held}/*`)])).toEqual(["external_directory", `${held}/*`])
+        // The folder that is opened is the one asked about, so a later rule can allow one below.
         expect(yield* first("cat ~/private/a.txt", [allow("*"), deny(held)])).toEqual([
           "external_directory",
           `${held}/*`,
-          held,
         ])
         // What only a run of the line tells is asked about as it is written, and only under such a rule.
         const untold = 'cd "$(cat where.txt)" && cat b'

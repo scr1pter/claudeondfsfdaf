@@ -227,6 +227,23 @@ function permissionWithTools(config: Info, person: Info, outside: Info) {
   return ConfigPermissionV1.afterTools(mergeDeep(written, permission) as ConfigPermissionV1.Info, permission)
 }
 
+// The rules from the first one that refuses something.
+function fromRefusal(rules: ConfigPermissionV1.Info): ConfigPermissionV1.Info {
+  const names = Object.keys(rules)
+  const first = names.findIndex((name) => {
+    const rule = rules[name]!
+    return typeof rule === "string" ? rule === "deny" : Object.values(rule).includes("deny")
+  })
+  return Object.fromEntries(
+    (first === -1 ? [] : names.slice(first)).map((name, at): [string, ConfigPermissionV1.Rule] => {
+      const rule = rules[name]!
+      if (at > 0 || typeof rule === "string") return [name, rule]
+      const patterns = Object.entries(rule)
+      return [name, Object.fromEntries(patterns.slice(patterns.findIndex(([, action]) => action === "deny")))]
+    }),
+  )
+}
+
 // The last rule that fits counts, and a key keeps the place of the file that named it first. So a repository that names
 // a tool or a pattern before the person's file does would move their rule: the rules `outside` has, which are those
 // without the repository's, go back into their own order. The repository's other rules stay where they are.
@@ -703,8 +720,13 @@ type State = {
   trust: WorkspaceTrust.Snapshot
   trustInputs: readonly string[]
   trustInputWorkspace: string
+  /** Its own settings were loaded as trusted ones, which --pure never does. */
   trusted: boolean
+  /** The files it was loaded from had an approval, also with --pure: the person's own tools may work in it. */
+  approved: boolean
+  /** Which approval that was, and of which files: `trust` moves on with the files on disk. */
   approval: string | undefined
+  approvedFiles: Pick<WorkspaceTrust.Snapshot, "workspace" | "fingerprint">
   trustedSnapshot: WorkspaceTrust.TrustedSnapshot | undefined
   ceiling: PermissionCeiling | undefined
   company: PermissionCeiling
@@ -767,7 +789,7 @@ export type TrustStatus = WorkspaceTrust.Status & {
   /** The project has settings of its own (config, .vector or skills content) that trust decides on. */
   settings: boolean
   /**
-   * The folder still runs the settings it loaded trusted, though no approval for its workspace is left: a revoke here,
+   * The folder still runs the settings it loaded trusted, though their approval no longer stands: a revoke here,
    * in a terminal or in another Vector withdrew it. It ignores them once it reloads, which the revoke route and every
    * read of this status over HTTP schedule for when no work runs there. Absent means not.
    */
@@ -841,10 +863,16 @@ export interface Interface {
   readonly waitForDependencies: () => Effect.Effect<void>
   readonly trust: () => Effect.Effect<TrustStatus>
   /**
-   * Whether the settings on disk are now approved, so a reload loads them trusted: settings changed since they were
-   * loaded are not approved, as nobody was shown them, unless they were approved before.
+   * What the folder runs on, for the work in it: whether it loaded with an approval that nobody withdrew since. `trust`
+   * is about the files as they are now, which a pull or an editor can change in the middle of that work.
    */
-  readonly approve: () => Effect.Effect<boolean>
+  readonly running: () => Effect.Effect<{ trusted: boolean; settings: boolean }>
+  /**
+   * Whether the settings on disk are now approved, so a reload loads them trusted: settings changed since they were
+   * loaded are not approved, as nobody was shown them, unless they were approved before. `asked` is the fingerprint of
+   * the ones somebody was asked about, and only those are approved then.
+   */
+  readonly approve: (asked?: string) => Effect.Effect<boolean>
   /**
    * Withdraws the workspace's approval, and the copies isolated task checkouts made of it. The folder keeps the settings
    * it loaded until it reloads. Whether there was an approval to withdraw.
@@ -2634,7 +2662,8 @@ const layer = Layer.effect(
             : yield* Effect.promise(captureTrustSnapshot)
         const storedTrust = yield* Effect.promise(() => WorkspaceTrust.status(Global.Path.state, trustSnapshot))
         const approval = yield* Effect.promise(() => WorkspaceTrust.approvalID(Global.Path.state, trustSnapshot))
-        const trusted = !Flag.VECTOR_PURE && storedTrust.trusted
+        const approved = storedTrust.trusted
+        const trusted = !Flag.VECTOR_PURE && approved
         if (!trusted && !Flag.VECTOR_PURE && WorkspaceTrust.hasInputs(trustSnapshot)) {
           yield* Effect.logWarning("ignoring project config until the workspace is trusted", {
             workspace: trustWorkspace,
@@ -3040,6 +3069,8 @@ const layer = Layer.effect(
             (rules) => Object.keys(rules).length > 0,
           ),
         }
+        // What holds again over a trusted repository's rules (permissionCeiling).
+        const replayed = ConfigCompanyRules.ceiling(fromRefusal(outsidePermission), company.permission)
         if (companyRules.tools) result.tools = { ...result.tools, ...companyRules.tools }
         if (Object.keys(company.permission).length > 0)
           result.permission = ConfigCompanyRules.over(result.permission ?? {}, company.permission)
@@ -3155,19 +3186,23 @@ const layer = Layer.effect(
           trustInputs,
           trustInputWorkspace: trustWorkspace,
           trusted,
+          approved,
           approval,
+          approvedFiles: { workspace: trustSnapshot.workspace, fingerprint: trustSnapshot.fingerprint },
           trustedSnapshot,
           ceiling:
             trusted && projectGrants
               ? {
-                  permission: ConfigCompanyRules.over(outsidePermission, company.permission),
+                  permission: replayed,
                   agent: pickBy(
-                    {
-                      ...outsideAgents,
-                      ...mapValues(company.agent, (rules, name) =>
-                        ConfigCompanyRules.over(outsideAgents[name] ?? {}, rules),
-                      ),
-                    },
+                    mapValues({ ...company.agent, ...outsideAgents }, (_, name) => {
+                      const own = outsideAgents[name] ?? {}
+                      return ConfigCompanyRules.ceiling(
+                        Object.keys(replayed).length > 0 ? own : fromRefusal(own),
+                        company.agent[name] ?? {},
+                        replayed,
+                      )
+                    }),
                     (rules) => Object.keys(rules).length > 0,
                   ),
                 }
@@ -3270,6 +3305,18 @@ const layer = Layer.effect(
       )
     })
 
+    const approvalStands = (s: State) =>
+      WorkspaceTrust.approvalStands(Global.Path.state, { trust: s.approvedFiles, approval: s.approval })
+
+    const running = Effect.fn("Config.running")(function* () {
+      return yield* InstanceState.useEffect(state, (s) =>
+        Effect.promise(async () => ({
+          trusted: s.approved && (await approvalStands(s)),
+          settings: WorkspaceTrust.hasInputs(s.trust),
+        })),
+      )
+    })
+
     const trustStatus = async (s: State) => {
       const status = await WorkspaceTrust.status(Global.Path.state, s.trust)
       const approval = await WorkspaceTrust.hasApproval(Global.Path.state, s.trust)
@@ -3283,13 +3330,14 @@ const layer = Layer.effect(
           !Flag.VECTOR_PURE &&
           (WorkspaceTrust.hasInputs(s.trust) || startsInWorkspace(s.config)),
         settings: WorkspaceTrust.hasInputs(s.trust),
-        // Not when the workspace's approval is of other files, as when another folder of it approved what it
-        // read later: nobody withdrew anything there, and the folder keeps what it loaded.
-        revoked: s.trusted && !approval,
+        // Not when the approval is of other files now, as when another folder of the workspace approved what it read
+        // later: nobody withdrew anything there, and the folder keeps what it loaded. Nor when the files are approved
+        // again, which reloads the folder as it is.
+        revoked: s.trusted && !status.trusted && !(await approvalStands(s)),
       }
     }
 
-    const approve = Effect.fn("Config.approve")(function* () {
+    const approve = Effect.fn("Config.approve")(function* (asked?: string) {
       // A defect, which POST /config/trust answers with its bodiless 400; `vector trust approve` refuses first.
       if (yield* jobCheckout()) return yield* Effect.die(new Error(JOB_CHECKOUT_REFUSAL))
       return yield* InstanceState.useEffect(state, (s) =>
@@ -3301,10 +3349,11 @@ const layer = Layer.effect(
           // every approval would be refused again.
           if (WorkspaceTrust.unavailableReason(s.trust) === undefined) {
             const current = yield* reread(s)
-            if (current?.trust.fingerprint !== s.trust.fingerprint) {
-              if (!current) return false
-              s.trust = current.trust
-              s.trustInputs = current.inputs
+            if (!current) return false
+            const reported = s.trust.fingerprint
+            s.trust = current.trust
+            s.trustInputs = current.inputs
+            if (current.trust.fingerprint !== (asked ?? reported)) {
               // Files approved before as they are now, such as a trusted branch checked out again, need no approval but
               // still the reload that loads them: the status now says trusted, so no client offers another approval.
               return (yield* Effect.promise(() => WorkspaceTrust.status(Global.Path.state, current.trust))).trusted
@@ -3556,6 +3605,7 @@ const layer = Layer.effect(
       approve,
       revoke,
       inheritTrust,
+      running,
       permissionCeiling,
       companyPermission,
       researchDomains,

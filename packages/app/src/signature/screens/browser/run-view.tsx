@@ -58,9 +58,9 @@ export function BrowserRunView(props: { browser: BrowserController }) {
 
   // A popped-out Tasks pane would lie under the desktop's page. It docks beside the page, also
   // when it opens later, and pops out again after.
-  const floated = backgroundTasksPane.floating()
+  const floated = backgroundTasksPane.poppedOut()
   createEffect(() => {
-    if (backgroundTasksPane.floating()) backgroundTasksPane.setFloating(false)
+    if (backgroundTasksPane.poppedOut()) backgroundTasksPane.setFloating(false)
   })
   onCleanup(() => {
     if (floated) backgroundTasksPane.setFloating(true)

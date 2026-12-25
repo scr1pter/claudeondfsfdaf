@@ -439,8 +439,10 @@ jobs:
     name: Test (${{ matrix.name }})
     needs: prepare
     runs-on: ubuntu-24.04
-    # The engine suite runs in four shards: whole, it took past 30 minutes for 1.99.111, and Bun 1.3.14 crashed twice
-    # (a segmentation fault in Bun itself) after 25 minutes of it in one process.
+    # The engine suite runs in eight shards: whole, it took past 30 minutes for 1.99.111, and Bun 1.3.14 crashed twice
+    # (a segmentation fault in Bun itself) after 25 minutes of it in one process. The first of four had grown to 35
+    # minutes in December 2026. These are the test workflow's eight, so a release runs the files of a shard together as
+    # every run of main does.
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -458,18 +460,30 @@ jobs:
           - name: desktop
             directory: packages/desktop
             command: bun run test
-          - name: vector 1/4
+          - name: vector 1/8
             directory: packages/engine
-            command: bun test --timeout 30000 --only-failures --max-concurrency 4 --shard=1/4
-          - name: vector 2/4
+            command: bun test --timeout 30000 --only-failures --max-concurrency 4 --shard=1/8
+          - name: vector 2/8
             directory: packages/engine
-            command: bun test --timeout 30000 --only-failures --max-concurrency 4 --shard=2/4
-          - name: vector 3/4
+            command: bun test --timeout 30000 --only-failures --max-concurrency 4 --shard=2/8
+          - name: vector 3/8
             directory: packages/engine
-            command: bun test --timeout 30000 --only-failures --max-concurrency 4 --shard=3/4
-          - name: vector 4/4
+            command: bun test --timeout 30000 --only-failures --max-concurrency 4 --shard=3/8
+          - name: vector 4/8
             directory: packages/engine
-            command: bun test --timeout 30000 --only-failures --max-concurrency 4 --shard=4/4
+            command: bun test --timeout 30000 --only-failures --max-concurrency 4 --shard=4/8
+          - name: vector 5/8
+            directory: packages/engine
+            command: bun test --timeout 30000 --only-failures --max-concurrency 4 --shard=5/8
+          - name: vector 6/8
+            directory: packages/engine
+            command: bun test --timeout 30000 --only-failures --max-concurrency 4 --shard=6/8
+          - name: vector 7/8
+            directory: packages/engine
+            command: bun test --timeout 30000 --only-failures --max-concurrency 4 --shard=7/8
+          - name: vector 8/8
+            directory: packages/engine
+            command: bun test --timeout 30000 --only-failures --max-concurrency 4 --shard=8/8
           - name: sdk-next
             directory: packages/sdk-next
             command: bun run test

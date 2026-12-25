@@ -2236,7 +2236,7 @@ export class Trust extends HeyApiClient {
   /**
    * Trust project
    *
-   * Approve the project's config and .vector content as the folder last reported them, so Vector loads them once no work runs in the folder. If they changed since, nothing is approved and the reply reports them untrusted as they are now, which approving again covers. Any later change to anything that can run needs approval again.
+   * Approve the project's config and .vector content in the version `fingerprint` names, or without one as the folder last reported them, so Vector loads them once no work runs in the folder. If they are others by now, nothing is approved and the reply reports them untrusted as they are now, which approving again covers. Any later change to anything that can run needs approval again.
    */
   public approve<ThrowOnError extends boolean = false>(options?: Options<ConfigTrustApproveData, ThrowOnError>) {
     return (options?.client ?? this.client).post<ConfigTrustApproveResponses, ConfigTrustApproveErrors, ThrowOnError>({
