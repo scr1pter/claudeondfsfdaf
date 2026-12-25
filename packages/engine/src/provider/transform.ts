@@ -880,13 +880,16 @@ function openaiReasoningEfforts(apiId: string, releaseDate: string) {
   return efforts
 }
 
-function openaiCompatibleReasoningEfforts(id: string) {
+// `listed` is what the catalog says the model takes. "none" alone names no effort, only that reasoning can be switched off.
+function openaiCompatibleReasoningEfforts(id: string, listed?: readonly string[]) {
   const apiId = id.toLowerCase()
   if (requiresGpt6Reasoning(apiId)) return [...WIDELY_SUPPORTED_EFFORTS, "xhigh"]
   const chatEfforts = gpt5ChatReasoningEfforts(apiId)
   if (chatEfforts) return chatEfforts
   if (GPT5_PRO_RE.test(apiId)) return OPENAI_GPT5_PRO_EFFORTS
-  return gpt5CodexReasoningEfforts(apiId) ?? versionedGpt5ReasoningEfforts(apiId) ?? OPENAI_EFFORTS
+  const known = gpt5CodexReasoningEfforts(apiId) ?? versionedGpt5ReasoningEfforts(apiId)
+  if (known) return known
+  return listed?.some((effort) => effort !== "none") ? listed : OPENAI_EFFORTS
 }
 
 // The name in the settings tells what an address without one, such as a Bedrock inference profile, stands for.
@@ -961,6 +964,7 @@ type Traits = {
   readonly api: Pick<Provider.Model["api"], "id" | "npm">
   readonly capabilities: Pick<Provider.Model["capabilities"], "reasoning">
   readonly release_date: string
+  readonly efforts?: Provider.Model["efforts"]
   readonly limit: Pick<Provider.Model["limit"], "output">
 }
 
@@ -1116,7 +1120,7 @@ export function variants(model: Traits): Record<string, Record<string, any>> {
       return Object.fromEntries(
         (model.api.id.startsWith("openai/")
           ? openaiReasoningEfforts(model.api.id, model.release_date)
-          : openaiCompatibleReasoningEfforts(model.api.id)
+          : openaiCompatibleReasoningEfforts(model.api.id, model.efforts)
         ).map((effort) => [effort, { reasoningEffort: effort }]),
       )
 

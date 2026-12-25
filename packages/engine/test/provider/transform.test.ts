@@ -4929,6 +4929,43 @@ test("ProviderTransform.smallOptions keeps an OpenRouter model thinking when its
     expect(small(id, options), id).toEqual({ reasoning: { effort: "none" } })
 })
 
+test("a model behind the Vercel gateway offers the efforts its entry lists", () => {
+  const gateway = (id: string, reasoning_options?: unknown) =>
+    Provider.fromModelCatalogProvider({
+      id: "vercel",
+      name: "Vercel AI Gateway",
+      env: [],
+      npm: "@ai-sdk/gateway",
+      models: {
+        [id]: { id, name: id, reasoning: true, limit: { context: 200_000, output: 32_000 }, reasoning_options },
+      },
+    } as unknown as ModelCatalog.Provider).models[id]
+  const effort = (...values: string[]) => [{ type: "effort", values }]
+
+  for (const [id, options, levels, small] of [
+    ["stepfun/step-3.7-flash", effort("low", "medium", "high"), ["low", "medium", "high"], { reasoningEffort: "low" }],
+    ["meta/muse-spark-1.3", effort("high", "minimal"), ["minimal", "high"], { reasoningEffort: "minimal" }],
+    ["sakana/fugu-max", effort("high", "xhigh"), ["high", "xhigh"], {}],
+    ["zai/glm-5.2", effort("none", "high", "max"), ["none", "high", "max"], { reasoningEffort: "none" }],
+  ] as const) {
+    const model = gateway(id, options)
+    expect(Object.keys(model.variants ?? {}), id).toEqual([...levels])
+    expect(model.variants?.high, id).toEqual({ reasoningEffort: "high" })
+    expect(ProviderTransform.smallOptions(model), id).toEqual(small)
+  }
+
+  // One that lists no effort, only that its reasoning can be switched, keeps the usual ones.
+  for (const options of [[{ type: "toggle" }], undefined])
+    expect(Object.keys(gateway("poolside/laguna-s-2.1", options).variants ?? {})).toEqual([
+      "none",
+      "minimal",
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+    ])
+})
+
 test("ProviderTransform.smallOptions runs budget-thinking Anthropic models without thinking", () => {
   const model = {
     id: "anthropic/claude-haiku-4-5",
