@@ -20,6 +20,8 @@ import { USER, useResearchNetwork } from "./research-proxy"
 const guard = NetworkGuard.use()
 // Over the 20 MB a page load may receive, sent in chunks with no Content-Length.
 const BIG = 21 * 1024 * 1024
+/** What the endless answer had handed over when its reader went away. */
+const endless = { sent: 0 }
 const web = FakeWeb.start({
   sites: {
     ...FakeWeb.sites(),
@@ -43,7 +45,10 @@ const web = FakeWeb.start({
             pull: (controller) =>
               new Promise<void>((resolve) =>
                 setTimeout(() => {
-                  if (state.open) controller.enqueue(new Uint8Array(1024 * 1024).fill(121))
+                  if (state.open) {
+                    controller.enqueue(new Uint8Array(1024 * 1024).fill(121))
+                    endless.sent += 1024 * 1024
+                  }
                   resolve()
                 }, 10),
               ),
@@ -1275,9 +1280,10 @@ describe("research browsers that misbehave", () => {
         )
         .on("error", () => resolve(state.bytes))
     })
-    // Cut soon after the bound: the check runs a few times a second. The proxy counts what it hands the client, chunk
-    // framing included, so the cut can come right after the piece that brought the body itself to 40 MB.
-    expect(received).toBeGreaterThanOrEqual(research.MAX_PAGE_BYTES)
+    // Cut soon after the bound: the check runs a few times a second. The proxy counts what it hands the client, and the
+    // cut drops what is still on its way there, so the site's own count says that 40 MB had been let through.
+    expect(endless.sent).toBeGreaterThanOrEqual(research.MAX_PAGE_BYTES)
+    expect(received).toBeGreaterThan(research.MAX_SUBRESOURCE_BYTES)
     expect(received).toBeLessThan(research.MAX_PAGE_BYTES + 32 * 1024 * 1024)
     expect((await send({ command: "research.scroll", sessionID: "ses_lead" })).refused).toEqual([
       { url: ARTICLE, reason: research.PAGE_CUT },
