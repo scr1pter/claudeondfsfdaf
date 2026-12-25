@@ -14,6 +14,7 @@ import { useShellBridge } from "../../frame/shell-bridge"
 import type { VxsKey } from "../../i18n"
 import { SettingsCard, SettingsPage, SettingsStatus } from "../parts"
 import { useSettingsRepository, useTaskDirectory } from "../page-data"
+import { HOME } from "./keep-focus"
 import "./trust.css"
 
 /** Today's sentences are written with straight apostrophes. */
@@ -51,7 +52,9 @@ export default function TrustPage() {
     setSettled(undefined)
     answered = Date.now()
     setTimeout(() => {
-      if (document.activeElement && document.activeElement !== document.body) return
+      // Settings may already have rested the focus on a heading (keep-focus.ts), as the button that had it went away.
+      const held = document.activeElement
+      if (held && held !== document.body && !held.matches(HOME)) return
       const card = [...(root?.querySelectorAll<HTMLElement>("[data-workspace]") ?? [])].find(
         (item) => item.dataset.workspace === path,
       )
