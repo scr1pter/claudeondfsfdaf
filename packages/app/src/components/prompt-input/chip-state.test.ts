@@ -9,6 +9,7 @@ import {
   createComposerMode,
   createEffort,
   createSpeed,
+  sentHere,
   type SpeedPick,
   draftBlank,
   effortFill,
@@ -354,6 +355,18 @@ describe("speed", () => {
       early.open().set("normal")
       state.read = true
       expect(early.open().value()).toBe("normal")
+    })
+
+    test("holds when a message queued here before it leaves with the speed it was queued in", () => {
+      const said: Said[] = [{ id: "msg_1", agent: "build" }]
+      const chat = conversation(said)
+      chat.open().set("normal")
+      sentHere.add("msg_queued")
+      said.push({ id: "msg_queued", agent: "research" })
+      expect(chat.open().value()).toBe("normal")
+      // One from elsewhere after it is still the newest word.
+      said.push({ id: "msg_phone", agent: "research" })
+      expect(chat.open().value()).toBe("research")
     })
 
     test("the speed a conversation was started with gives way in the same manner", () => {
