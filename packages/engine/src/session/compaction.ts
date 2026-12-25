@@ -297,12 +297,15 @@ export const helps = Effect.fn("SessionCompaction.helps")(function* (input: {
 // The reply a request leaves room for in the window: what the provider counted, and what we estimated a third higher,
 // since code, JSON and some languages take more tokens than we count. A reply cut a little short is better than a
 // request that is refused. Where nothing was counted it takes no more than a quarter of the window, which is free as long
-// as the conversation is not due for a summary.
+// as the conversation is not due for a summary, and no less than an eighth: an estimate alone may be far too high, and
+// some models think out of the reply, of which nothing would be left.
 function left(model: Provider.Model, size: { counted: number; estimated: number }) {
   const context = model.limit.context
+  const rest = context - size.counted - Math.ceil((size.estimated * 4) / 3)
+  if (size.counted > 0) return { room: Math.max(HEADROOM, rest) }
   return {
-    room: Math.max(HEADROOM, context - size.counted - Math.ceil((size.estimated * 4) / 3)),
-    ...(size.counted > 0 ? {} : { most: Math.max(HEADROOM, Math.floor(context / 4)) }),
+    room: Math.max(HEADROOM, Math.floor(context / 8), rest),
+    most: Math.max(HEADROOM, Math.floor(context / 4)),
   }
 }
 
