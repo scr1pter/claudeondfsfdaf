@@ -1835,6 +1835,16 @@ function lookups(instance: Pick<ScanPlace, "directory" | "worktree">) {
   const found = NetworkPath.lookups([instance.directory, instance.worktree])
   const away = (file: string) => found.away(file) !== undefined
   const lands = found.lands
+  const names = new Map<string, string>()
+  const named = (file: string): string => {
+    const before = names.get(file)
+    if (before !== undefined) return before
+    const above = path.dirname(file)
+    const own = found.link(file) || !found.there(file) ? file : FSUtil.normalizePath(file)
+    const name = above === file ? file : path.join(named(above), path.basename(own))
+    names.set(file, name)
+    return name
+  }
   // As a program opens it: `..` goes up from where the link before it leads.
   const reached = (text: string, from: string) => {
     if (!text.includes("/..")) return path.resolve(from, text)
@@ -1862,6 +1872,8 @@ function lookups(instance: Pick<ScanPlace, "directory" | "worktree">) {
       process.platform === "win32" && !away(file) && found.there(path.dirname(file))
         ? FSUtil.normalizePath(file)
         : file,
+    // The same, but for a link on the way, which keeps its own name.
+    named: (file: string) => (process.platform === "win32" && !away(file) ? named(file) : file),
   }
 }
 
@@ -3344,10 +3356,30 @@ const scanner = Effect.gen(function* () {
     }
     const real = (item: string | undefined) => item && (lands(item) ?? item)
     const { folder, own } = belongings(instance, lands)
+    // Windows spells a file behind a link by where that leads. The name the line gives it counts for a rule as well.
+    const links = new Map<string, Set<string>>()
+    const named = (file: string) => {
+      const found = spelled(file)
+      const name = lookup.named(file)
+      if (name.toLowerCase() !== found.toLowerCase()) links.set(found, (links.get(found) ?? new Set()).add(name))
+      return found
+    }
+    // The names the line has for a file, or for a folder it is in, other than that.
+    const typed = (file: string, at = file): string[] => {
+      if (links.size === 0) return []
+      const above = path.dirname(at)
+      return [
+        ...[...(links.get(at) ?? [])].map((name) => path.join(name, path.relative(at, file))),
+        ...(above === at ? [] : typed(file, above)),
+      ]
+    }
     // Asks about the folder of a file outside. By another name of the project's own folder it counts only for a rule
     // that names it so.
     const others = new Set<string>()
     const opens = (file: string, folder = path.dirname(file), into = scan.dirs) => {
+      for (const name of typed(file))
+        if (!containsPath(name, instance) && containsPath(own(name), instance))
+          others.add(folder === file ? name : path.dirname(name))
       if (containsPath(file, instance)) return
       const asked = containsPath(own(file), instance) ? others : into
       asked.add(folder)
@@ -3355,20 +3387,23 @@ const scanner = Effect.gen(function* () {
     // What the edit rules may call a file: its name in the project, and that of the file a link on its way leads to.
     const editNames = (file: string) => {
       const target = lands(file)
-      return new Set([
-        path.relative(instance.worktree, own(file)),
+      const names = [
+        ...[...typed(file), file].map((name) => path.relative(instance.worktree, own(name))),
         ...(target !== undefined && containsPath(target, folder) ? [path.relative(folder.worktree, target)] : []),
-      ])
+      ]
+      // Windows tells no letter from its capital.
+      const key = (name: string) => (process.platform === "win32" ? name.toLowerCase() : name)
+      return names.filter((name, index) => names.findIndex((other) => key(other) === key(name)) === index)
     }
     // Where a command stands once the line is in `at`: a link that leads outside is the folder it leads to.
     const led = (at: string) => {
       const target = lands(at)
-      return target && !containsPath(target, folder) ? target : spelled(at)
+      return target && !containsPath(target, folder) ? target : named(at)
     }
     // As the shell names it: `cd ..` goes back over a link by the way it came.
     const towards = (to: string, from: string) => wordPath(shellWord(to, from, ps, shell), from, ps, shell, namedPath)
     // As resolvePath, for the many names of a long line.
-    const spelledPath: typeof namedPath = (text, root, shell) => namedPath(text, root, shell).pipe(Effect.map(spelled))
+    const spelledPath: typeof namedPath = (text, root, shell) => namedPath(text, root, shell).pipe(Effect.map(named))
     const reachedPath: typeof namedPath = (text, root, shell) =>
       process.platform === "win32" ? namedPath(text, root, shell) : Effect.succeed(reached(text, root))
     const directories = new Map<string, FSUtil.DirEntry[]>()
@@ -3791,7 +3826,7 @@ const scanner = Effect.gen(function* () {
         for (const resolved of new Set([...named, ...others.filter((file) => ruled(real(file) ?? file))])) {
           const opened = lands(resolved)
           if (!opened) continue
-          const target = [...new Set([resolved, opened])]
+          const target = [...new Set([resolved, ...typed(resolved), opened])]
             .map((file) => path.relative(instance.worktree, own(file)))
             .find((file) => known(file) || ruled(path.join(instance.worktree, file)))
           if (target && (known(target) === "file" || ["file", "away"].includes(kind(opened) ?? "")))

@@ -81,11 +81,12 @@ export function within(folder: string) {
  * on the way is looked up once, and nothing in a folder that is not there.
  */
 export function lookups(folders: readonly string[]) {
+  type State = { readonly there: boolean; readonly away?: string; readonly link?: boolean }
   const found = new Map<string, string | undefined>()
-  const seen = new Map<string, { there: boolean; away?: string }>()
+  const seen = new Map<string, State>()
   // Whether a name is there, before a link of that name is followed. `away`: where it lies on another computer, which a
   // link may lead to as well.
-  const at = (file: string): { there: boolean; away?: string } => {
+  const at = (file: string): State => {
     const before = seen.get(file)
     if (before) return before
     const above = path.dirname(file)
@@ -97,11 +98,11 @@ export function lookups(folders: readonly string[]) {
     seen.set(file, state)
     return state
   }
-  const below = (file: string, folder: { there: boolean; away?: string }) => {
+  const below = (file: string, folder: State): State => {
     if (folder.away) return { there: false, away: path.join(folder.away, path.basename(file)) }
     return folder.there ? entry(file) : folder
   }
-  const entry = (file: string) => {
+  const entry = (file: string): State => {
     try {
       const own = lstatSync(file, { throwIfNoEntry: false })
       if (process.platform !== "win32" || !own?.isSymbolicLink()) return { there: own !== undefined }
@@ -109,7 +110,7 @@ export function lookups(folders: readonly string[]) {
       seen.set(file, { there: true })
       const to = readlinkSync(file).replace(/^\\\?\?\\/, "\\\\?\\")
       const from = path.dirname(file)
-      return { there: true, away: at(path.resolve(lands(from) ?? from, to)).away }
+      return { there: true, link: true, away: at(path.resolve(lands(from) ?? from, to)).away }
     } catch {
       // It may not be looked at, and what lies in it still opens.
       return { there: true }
@@ -125,7 +126,13 @@ export function lookups(folders: readonly string[]) {
       return undefined
     }
   }
-  return { lands, there: (file: string) => at(file).there, away: (file: string) => at(file).away }
+  return {
+    lands,
+    there: (file: string) => at(file).there,
+    away: (file: string) => at(file).away,
+    // Whether a name on Windows is that of a link.
+    link: (file: string) => at(file).link === true,
+  }
 
   // Where a path lands once the links on its way are followed, also where nothing is there yet. Undefined where they
   // lead in a circle.
