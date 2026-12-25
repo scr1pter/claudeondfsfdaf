@@ -39,5 +39,8 @@ provideSettingsCount("memory", () => {
 export default defineSettingsPage({
   ...settingsEntry("memory"),
   component: lazy(() => import("../../screens/brain/page")),
-  search: BRAIN_SECTIONS.map((item) => ({ section: item.section, keywords: item.keywords })),
+  search: BRAIN_SECTIONS.flatMap((item) => [
+    { section: item.section, keywords: item.keywords },
+    ...(item.rows ?? []).map((row) => ({ section: item.section, row, keywords: item.keywords })),
+  ]),
 })

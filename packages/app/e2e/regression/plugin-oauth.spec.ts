@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "../utils/test"
 import { base64Encode } from "@vectordevai/core/util/encode"
 import { mockVectorServer } from "../utils/mock-server"
+import { tabReachesBack } from "../utils/provider-dialogs"
 
 const directory = "C:/Vector/PluginConsent"
 const sessionID = "ses_plugin_consent"
@@ -73,6 +74,11 @@ test("an older server cannot expose the paused built-in Copilot sign-in", async 
   await expect(providers).toBeVisible()
   await expect(providers.locator('[data-slot="list-item"][data-key="github-copilot"]')).toHaveCount(0)
   await expect(providers.locator('[data-slot="list-item"][data-key="openai"]')).toBeVisible()
+})
+
+test("Tab reaches Back and the link in the forms that connect a provider", async ({ page }) => {
+  await setup(page, false)
+  await tabReachesBack(page, { row: "OpenAI", form: "Connect OpenAI" })
 })
 
 test("a runtime-approved community plugin can complete its supplied OAuth method", async ({ page }) => {

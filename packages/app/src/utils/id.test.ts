@@ -37,3 +37,19 @@ test("in a conversation from before the time in an ID started over, a new messag
   expect(message(now).id < last.id).toBe(true)
   expect(at(now, () => Identifier.next([last])) > last.id).toBe(true)
 })
+
+test("the message that sorts last counts, wherever it stands in the conversation", () => {
+  const now = Date.UTC(2026, 11, 25)
+  const last = message(Date.UTC(2026, 6, 20))
+  expect(at(now, () => Identifier.next([last, message(Date.UTC(2026, 9, 1))])) > last.id).toBe(true)
+})
+
+test("after the last time an ID can hold, there is still one", () => {
+  expect(Identifier.next([{ id: "msg_ffffffffffffaaaaaaaaaaaaaa" }])).toMatch(/^msg_ffffffffffffz[0-9A-Za-z]{13}$/)
+})
+
+test("two messages made in the same moment have different IDs", () => {
+  const last = message(Date.UTC(2026, 6, 20))
+  const ids = Array.from({ length: 100 }, () => Identifier.next([last]))
+  expect(new Set(ids).size).toBe(100)
+})

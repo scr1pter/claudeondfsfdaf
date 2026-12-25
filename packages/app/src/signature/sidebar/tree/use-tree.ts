@@ -61,6 +61,7 @@ import {
   readRootSessions,
   type ReadPatch,
 } from "./read-sessions"
+import { launchOnly, shownTitle } from "../../data/session-title"
 import { RETRY_MS } from "./catch-up"
 
 export type TreeGroup = {
@@ -232,7 +233,7 @@ export function useTree(options: { archived?: () => boolean; cloud?: CloudHost; 
     const failure = unseen.find((item) => item.type === "error")?.error ?? ended
     return {
       id: session.id,
-      title: session.title,
+      title: shownTitle(session.title, language.t("vxs.frame.newSession")),
       parentID: session.parentID,
       archived: !!session.time.archived,
       archivedAbove: archivedAbove(session),
@@ -511,6 +512,9 @@ export function useTree(options: { archived?: () => boolean; cloud?: CloudHost; 
     }
   }
 
+  /** Not while it is on screen: then its row says where the person is. */
+  const hidden = (session: Session) => launchOnly(session) && !location.pathname.endsWith(`/session/${session.id}`)
+
   const projects = createMemo((): TreeGroup[] => {
     const sync = serverSync()
     return layout.projects.list().map((project): TreeGroup => {
@@ -521,7 +525,7 @@ export function useTree(options: { archived?: () => boolean; cloud?: CloudHost; 
       const sessions = directories.flatMap((directory) => {
         const [store] = sync.child(directory, { bootstrap: false })
         return (store.session ?? [])
-          .filter((session) => !isInternalSession(session) && isActive(session))
+          .filter((session) => !isInternalSession(session) && isActive(session) && !hidden(session))
           .map((session) => entry(session, directory))
       })
       const held = new Set(sessions.map((item) => item.id))
@@ -532,7 +536,9 @@ export function useTree(options: { archived?: () => boolean; cloud?: CloudHost; 
         ...atWork,
         ...[...keys]
           .flatMap((key) => readByFolder().get(key) ?? [])
-          .filter((session) => !held.has(session.id) && (!session.time.archived || view().archived)),
+          .filter(
+            (session) => !held.has(session.id) && !hidden(session) && (!session.time.archived || view().archived),
+          ),
       ]
       const rest = directories.map(older)
       return {

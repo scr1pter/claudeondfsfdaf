@@ -1,9 +1,9 @@
-import { expect, test } from "bun:test"
+import { afterEach, describe, expect, test } from "bun:test"
 import { createHash } from "node:crypto"
 import { chmod, mkdtemp, mkdir, readdir, rm, symlink, unlink } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
-import { shellEscape, wslInstallScript, wslToolsProbeScript, wslResolveScript } from "./scripts"
+import { shellEscape, wslInstallScript, wslToolsProbeScript, wslResolveScript, wslServerScript } from "./scripts"
 import { requireWslAuthentication } from "./startup"
 
 const shellTest = process.platform === "win32" ? test.skip : test
@@ -258,6 +258,66 @@ shellTest("a failed rollback retains the old executable in the reported private 
   )
   expect(retained).toHaveLength(1)
   expect(await Bun.file(path.join(instance.home, ".vector/bin", retained[0], "previous")).text()).toBe(old)
+})
+
+describe("Vector Beta beside the published Vector in one distro", () => {
+  const channel = process.env.VECTOR_CHANNEL
+  afterEach(() => {
+    if (channel === undefined) delete process.env.VECTOR_CHANNEL
+    if (channel !== undefined) process.env.VECTOR_CHANNEL = channel
+  })
+
+  shellTest("installs, finds and runs an engine of its own, with data of its own", async () => {
+    await using instance = await fixture()
+    const theirs = path.join(instance.home, ".vector/bin/vector-native")
+    await Bun.write(theirs, "#!/bin/sh\nprintf '1.16.1\\n'\n")
+    await chmod(theirs, 0o755)
+
+    process.env.VECTOR_CHANNEL = "beta"
+    expect((await instance.run(wslResolveScript())).stdout).toBe("")
+    const result = await instance.run(wslInstallScript("1.16.2"))
+    expect(result.code, result.stderr).toBe(0)
+    const own = path.join(instance.home, ".vector-beta/bin/vector-native")
+    expect((await instance.run(wslResolveScript())).stdout.trim()).toBe(own)
+    // The published app's engine is as it was, and is still the one that app finds.
+    expect(await Bun.file(theirs).text()).toContain("1.16.1")
+    expect(await Bun.file(path.join(instance.home, ".vector/bin/.vector-vector-native/receipt.tsv")).exists()).toBe(
+      false,
+    )
+
+    const home = instance.home
+    // In the engine's place, a program that says what it was started with.
+    const binary = path.join(home, "engine")
+    await Bun.write(binary, `#!/bin/sh\nexec ${Bun.which("env")}\n`)
+    await chmod(binary, 0o755)
+    const folders = async () => {
+      // Its open input is what keeps the server running.
+      const child = Bun.spawn(["/bin/bash", "-c", wslServerScript({ binary, port: 1, logLevel: "WARN", env: {} })], {
+        env: { HOME: home, PATH: instance.bin },
+        stdin: "pipe",
+        stdout: "pipe",
+        stderr: "ignore",
+      })
+      const given = new Map(
+        (await new Response(child.stdout).text())
+          .split("\n")
+          .map((line) => [line.split("=")[0], line.split("=")[1]] as const),
+      )
+      return ["XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "XDG_CONFIG_HOME", "VECTOR_AGENT_CONFIG_DIR"].map(
+        (key) => given.get(key),
+      )
+    }
+    expect(await folders()).toEqual([
+      `${home}/.vector-beta/xdg-data`,
+      `${home}/.vector-beta/xdg-cache`,
+      `${home}/.vector-beta/xdg-state`,
+      `${home}/.vector-beta/xdg-config`,
+      `${home}/.vector-beta/config/vector`,
+    ])
+    process.env.VECTOR_CHANNEL = "prod"
+    expect((await instance.run(wslResolveScript())).stdout.trim()).toBe(theirs)
+    expect(await folders()).toEqual([undefined, undefined, `${home}/.local/state`, undefined, undefined])
+  })
 })
 
 shellTest("the bootstrap rejects redirects before executing an installer", async () => {
