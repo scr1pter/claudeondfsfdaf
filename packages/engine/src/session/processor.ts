@@ -1238,8 +1238,8 @@ const layer = Layer.effect(
             yield* status.set(ctx.sessionID, { type: "idle" })
             return
           }
+          // Not told yet: the caller goes on with a shorter reply or a summary, and tells it where the turn ends with it.
           ctx.needsCompaction = true
-          yield* events.publish(Session.Event.Error, { sessionID: ctx.sessionID, error })
           return
         }
         ctx.assistantMessage.error = hosted ? explain(error, ctx.model.id, hosted) : error

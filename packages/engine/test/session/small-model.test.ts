@@ -499,6 +499,56 @@ describe("a model whose reply may be as long as its window", () => {
 
 describe("a request the provider refuses as too long", () => {
   it.instance(
+    "is told to nobody where the next one is answered, and once where the turn ends with it",
+    () =>
+      Effect.gen(function* () {
+        const test = yield* setup()
+        test.state.strict = true
+        // Refused, and answered with a shorter reply.
+        const first = yield* test.send(work(1))
+        expect(first.sent.map((item) => item.refused)).toEqual([true, false])
+        expect(test.told).toEqual([])
+        // Refused, summarised and answered.
+        test.state.strict = false
+        const turned = { away: false }
+        test.state.refuses = (request) => {
+          if (turned.away || request.summary) return false
+          return (turned.away = true)
+        }
+        const second = yield* test.send(work(2, 20_000))
+        expect(second.sent.map((item) => [item.summary, item.refused])).toEqual([
+          [false, true],
+          [true, false],
+          [false, false],
+        ])
+        expect(failure(second.reply)).toBeUndefined()
+        expect(test.told).toEqual([])
+        // Refused for good.
+        test.state.refuses = (request) => !request.summary
+        const third = yield* test.send(work(3))
+        expect(failure(third.reply)).toBeDefined()
+        expect(test.told).toEqual([third.reply.info.role === "assistant" ? third.reply.info.error : undefined])
+      }),
+    { git: true },
+    60_000,
+  )
+
+  it.instance(
+    "is told once where not even the summary fits",
+    () =>
+      Effect.gen(function* () {
+        const test = yield* setup()
+        yield* test.send(work(1))
+        test.state.refuses = () => true
+        const { reply } = yield* test.send(work(2, 20_000))
+        expect(failure(reply)).toContain("too long for the model to summarize")
+        expect(test.told).toEqual([reply.info.role === "assistant" ? reply.info.error : undefined])
+      }),
+    { git: true },
+    60_000,
+  )
+
+  it.instance(
     "again after the summary ends the turn with what the agent needs, and another model goes on with everything",
     () =>
       Effect.gen(function* () {
