@@ -196,7 +196,8 @@ for (const on of [false, true])
     }) => {
       const project = await newProject(name("elsewhere"))
       await model.queue(
-        { tools: [command("sleep 8; touch first.txt")] },
+        // Works until Manual is picked, however long the page takes to open.
+        { tools: [command("until [ -e picked.txt ]; do sleep 0.1; done; touch first.txt")] },
         { tools: [command("cd . && touch second.txt")] },
         { text: "Both are there." },
       )
@@ -213,6 +214,7 @@ for (const on of [false, true])
       await expect(mode(page)).toContainText("Full access")
       await pickMode(page, "Manual")
       expect(existsSync(path.join(project, "first.txt"))).toBe(false)
+      await writeFile(path.join(project, "picked.txt"), "")
       await expect(question(page)).toContainText("cd . && touch second.txt")
       expect(existsSync(path.join(project, "first.txt"))).toBe(true)
       expect(existsSync(path.join(project, "second.txt"))).toBe(false)
