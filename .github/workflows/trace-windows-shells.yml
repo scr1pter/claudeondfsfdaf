@@ -65,6 +65,36 @@ jobs:
         shell: powershell
         run: Add-Type -TypeDefinition 'public static class VectorCompilerWarmup { public static int Run() { return 0; } }' -ReferencedAssemblies System.Web.Extensions
 
+      - name: Time each line of the scan test
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 5
+        working-directory: packages/engine
+        run: |
+          cat > timed.mjs <<'JS'
+          import { readFileSync, writeFileSync } from "node:fs"
+          const text = readFileSync("test/tool/command-scan.test.ts", "utf8")
+          const from = text.indexOf('it.live("names what lies outside for each word of a line')
+          const read = text.indexOf("        scan.read({", from)
+          const end = text.indexOf("        })\n", read) + "        })".length
+          const body = text.slice(read, end).trim()
+          const timed = `        Effect.gen(function* () {
+            const start = performance.now()
+            const found = yield* ${body}
+            const names = Effect.sync(() => console.log("LINE", Math.round(performance.now() - start), command.length, JSON.stringify(command.slice(0, 90))))
+            yield* names
+            return found
+          })`
+          writeFileSync("test/tool/zz-timed.test.ts", text.slice(0, read) + timed + text.slice(end))
+          JS
+          node timed.mjs
+          GITHUB_ACTIONS=false bun test --preload=./script/windows-holder-ci.ts --timeout 120000 ./test/tool/zz-timed.test.ts -t "names what lies outside" || true
+          rm timed.mjs test/tool/zz-timed.test.ts
+        env:
+          VECTOR_WINDOWS_HOLDER_BUILD_RUN: ${{ steps.build.outputs.build_run_id }}
+          VECTOR_WINDOWS_HOLDER_REVISION: ${{ steps.build.outputs.source_revision }}
+          VECTOR_WINDOWS_HOLDER_MANIFEST_SHA256: ${{ steps.build.outputs.manifest_digest }}
+          VECTOR_EXPERIMENTAL_DISABLE_FILEWATCHER: "true"
+
       - name: Run the scan and permission tests
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         timeout-minutes: 15
