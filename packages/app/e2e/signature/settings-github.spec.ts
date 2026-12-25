@@ -281,6 +281,28 @@ for (const [state, answer, says, link] of [
   })
 }
 
+test("flag off: Run in GitHub opens above today's Settings and takes the keyboard", async ({ page }) => {
+  await open(page, { on: false })
+  const settings = await today(page)
+  await settings.getByRole("button", { name: "Run in GitHub", exact: true }).click()
+  const run = page.getByRole("dialog", { name: "Run in GitHub" })
+  const task = run.getByRole("textbox", { name: "What should Vector do?" })
+  await expect(task).toBeFocused()
+  await task.click()
+  await page.keyboard.type("Fix the flaky test")
+  await run.getByRole("button", { name: "Start run" }).click()
+  await expect(run.getByText("Run dispatched.")).toBeVisible()
+  expect(await calls(page, "run")).toHaveLength(1)
+  await run.getByRole("button", { name: "Close" }).click()
+  await expect(run).toHaveCount(0)
+  await expect(settings.getByRole("button", { name: "Run in GitHub", exact: true })).toBeFocused()
+  await page.keyboard.press("Enter")
+  await expect(task).toBeFocused()
+  await page.keyboard.press("Escape")
+  await expect(run).toHaveCount(0)
+  await expect(settings.getByRole("button", { name: "Run in GitHub", exact: true })).toBeFocused()
+})
+
 test("flag off: a pending binding says so and keeps its link too", async ({ page }) => {
   const runUrl = "https://github.com/example/vector/actions/runs/7"
   await open(page, { step: "bind", bind: { state: "pending", runUrl }, on: false })
