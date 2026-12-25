@@ -250,7 +250,7 @@ function SessionRouteErrorBoundary(
           on(
             () => props.serverKey && servers.health[props.serverKey]?.healthy,
             (healthy, before) => {
-              if (healthy && before === false) reset()
+              if (signature() && healthy && before === false) reset()
             },
           ),
         )
