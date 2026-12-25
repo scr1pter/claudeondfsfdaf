@@ -43,6 +43,7 @@ A working list, kept by the lead while units are joined. The wording is the owne
 - Where another branch is checked out than the one an agent started from, the first Merge names both branches and waits for a second press. The same goes for approved parts and coordinated runs. (both)
 - An agent whose work was merged while its folder was kept can be removed later.
 - A turn that changed one file can be reviewed and rewound from its row.
+- Opening a repository no longer makes Vector pause while Git answers, and Stop works at once even when Git is slow. (both)
 - Vector also asks before a command that names a key, certificate or password file, not only .env. (both)
 - Buttons that delete or stop need a second, real press. (both)
 - Automations follow this computer's time zone. A one-time run that was paused past its time needs "Run now". (both)
