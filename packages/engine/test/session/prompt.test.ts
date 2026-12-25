@@ -3540,6 +3540,8 @@ const twoModels = (url: string) => {
   }
 }
 const full = { input: 99_000, output: 900 }
+// A conversation that a summary can shorten: under 4,096 tokens none is written, whatever the provider counts.
+const zero = `zero ${"and more ".repeat(2_500)}`
 
 for (const auto of [false, true])
   it.instance(
@@ -3554,8 +3556,8 @@ for (const auto of [false, true])
         const send = (text: string, model = ref) =>
           prompt.prompt({ sessionID: chat.id, agent: "build", model, parts: [{ type: "text", text }] })
         // The summary would cover the first turn and keep the later ones.
-        for (const text of ["zero", "one"]) {
-          yield* llm.text(`reply ${text}`)
+        for (const text of [zero, "one"]) {
+          yield* llm.text(`reply ${text.slice(0, 4)}`)
           yield* send(text)
         }
         if (auto) yield* llm.push(reply().text("reply two").tool("glob", { pattern: "*" }).usage(full))
@@ -3598,7 +3600,7 @@ it.instance("a message ends with the reason when the conversation is too long an
     const send = (text: string) =>
       prompt.prompt({ sessionID: chat.id, agent: "build", model: ref, parts: [{ type: "text", text }] })
     yield* llm.text("reply zero")
-    yield* send("zero")
+    yield* send(zero)
     yield* llm.push(reply().text("reply one").tool("glob", { pattern: "*" }).usage(full))
     for (const _ of [0, 1, 2]) yield* llm.error(402, { error: { message: "no credit for this model" } })
     yield* llm.text("never requested")
@@ -3657,8 +3659,8 @@ it.instance("a message refused as too long goes out once behind the summary", ()
     const send = (text: string) =>
       prompt.prompt({ sessionID: chat.id, agent: "build", model: ref, parts: [{ type: "text", text }] })
     // Enough turns for the summary to keep the newest ones word for word.
-    for (const text of ["zero", "one", "two"]) {
-      yield* llm.text(`reply ${text}`)
+    for (const text of [zero, "one", "two"]) {
+      yield* llm.text(`reply ${text.slice(0, 4)}`)
       yield* send(text)
     }
     yield* llm.error(400, tooLong)
@@ -3715,8 +3717,8 @@ it.instance("a conversation that the model keeps refusing as too long ends after
     const send = (text: string) =>
       prompt.prompt({ sessionID: chat.id, agent: "build", model: ref, parts: [{ type: "text", text }] })
     yield* llm.push(reply().text("at work ".repeat(100)).tool("glob", { pattern: "*" }))
-    for (const text of ["zero", "one"]) {
-      yield* llm.text(`reply ${text}`)
+    for (const text of [zero, "one"]) {
+      yield* llm.text(`reply ${text.slice(0, 4)}`)
       yield* send(text)
     }
     yield* llm.respond((hit) =>
@@ -3736,7 +3738,7 @@ it.instance("a finished answer over the limit is left at that, and the next mess
     const send = (text: string) =>
       prompt.prompt({ sessionID: chat.id, agent: "build", model: ref, parts: [{ type: "text", text }] })
     yield* llm.push(reply().text("reply zero").usage(full).stop())
-    expect(texts(yield* send("zero"))).toEqual(["reply zero"])
+    expect(texts(yield* send(zero))).toEqual(["reply zero"])
     expect(yield* llm.calls).toBe(1)
     yield* llm.text("the summary")
     yield* llm.text("the answer")
@@ -3891,8 +3893,8 @@ for (const overflow of [false, true])
         const chat = yield* sessions.create({ title: "Pinned" })
         const send = (text: string) =>
           prompt.prompt({ sessionID: chat.id, agent: "build", model: ref, parts: [{ type: "text", text }] })
-        for (const text of ["zero", "one"]) {
-          yield* llm.text(`reply ${text}`)
+        for (const text of [zero, "one"]) {
+          yield* llm.text(`reply ${text.slice(0, 4)}`)
           yield* send(text)
         }
         if (overflow) yield* llm.error(400, { type: "error", error: { code: "context_length_exceeded" } })
@@ -4118,8 +4120,8 @@ it.instance("a command for a subagent runs once when the request it joined turns
     const chat = yield* sessions.create({ title: "Pinned" })
     const send = (text: string) =>
       prompt.prompt({ sessionID: chat.id, agent: "build", model: ref, parts: [{ type: "text", text }] })
-    for (const text of ["zero", "one"]) {
-      yield* llm.text(`reply ${text}`)
+    for (const text of [zero, "one"]) {
+      yield* llm.text(`reply ${text.slice(0, 4)}`)
       yield* send(text)
     }
     let go = () => {}

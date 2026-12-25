@@ -3792,7 +3792,8 @@ const layer = Layer.effect(
         if (
           lastFinished &&
           lastFinished.summary !== true &&
-          (yield* compaction.isOverflow({ tokens: lastFinished.tokens, model }))
+          (yield* compaction.isOverflow({ tokens: lastFinished.tokens, model })) &&
+          (yield* SessionCompaction.helps({ messages: msgs, reply: lastFinished, model }))
         ) {
           yield* compaction.create({
             sessionID,
@@ -4432,8 +4433,14 @@ const layer = Layer.effect(
             )
               return "break"
           }
+          // A review measures its requests itself, and sends nothing more once one was refused as too long.
+          const reviews = session.internal?.startsWith(VECTORSCOPE) === true
+          const room = reviews
+            ? undefined
+            : yield* SessionCompaction.room({ messages: history, agent: stepAgent.name, model })
           const result = yield* handle.process({
             user: lastUser,
+            ...(room === undefined ? {} : { room }),
             agent: warm?.agent ?? stepAgent,
             explore: warm ? warm.explore : explore,
             effort: warm ? warm.effort : sizedEffort,
@@ -4536,7 +4543,6 @@ const layer = Layer.effect(
 
           if (result === "stop") return "break" as const
           const refused = result === "compact" && !handle.message.finish
-          overflows = refused ? overflows + 1 : 0
           // A summary makes no room when all there is besides an earlier one is the message, with no picture to leave out.
           const alone =
             refused &&
@@ -4545,9 +4551,10 @@ const layer = Layer.effect(
               if (msg.info.id !== lastUser.id) return msg.parts.some((part) => part.type === "compaction")
               return !msg.parts.some((part) => part.type === "file" && MessageV2.isMedia(part.mime))
             })
+          overflows = refused ? overflows + 1 : 0
           // A second summary can still help, since the first keeps recent turns word for word. A third would not. A review
           // goes on to its summary, which its own rules allow or refuse with their reason.
-          if ((alone && !session.internal?.startsWith(VECTORSCOPE)) || overflows > 2) {
+          if ((alone && !reviews) || overflows > 2) {
             handle.message.error = new SessionV1.ContextOverflowError({
               message: "This is too long for the model. Shorten your message or choose a model with more room.",
             }).toObject()
@@ -4556,15 +4563,16 @@ const layer = Layer.effect(
             yield* events.publish(Session.Event.Error, { sessionID, error: handle.message.error })
             return "break" as const
           }
-          // A reply cut off directly behind a summary ends the run, since another summary makes no more room for it.
-          if (result === "compact" && !(handle.message.finish === "length" && lastFinished?.summary)) {
+          // A step that calls tools goes on, and is summarised ahead of the next one where that makes room. A reply cut off
+          // directly behind a summary ends the run, since another summary makes no more room for it.
+          if (refused || (result === "compact" && handle.message.finish === "length" && !lastFinished?.summary)) {
             yield* compaction.create({
               sessionID,
               agent: lastUser.agent,
               model: lastUser.model,
               ...(lastUser.selected ? { selected: lastUser.selected } : {}),
               auto: true,
-              overflow: !handle.message.finish,
+              overflow: refused,
             })
           }
           return "continue" as const

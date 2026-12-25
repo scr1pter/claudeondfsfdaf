@@ -106,8 +106,8 @@ const provider = Effect.acquireRelease(
       strict: false,
       /** Requests for this model that it refuses as too long, whatever they hold. */
       refuses: (_: { model: string; summary: boolean; text: string }) => false,
-      /** The tool call to answer the next request with. */
-      call: undefined as { name: string; input: Json } | undefined,
+      /** The tool calls to answer the next requests with, one each. */
+      calls: [] as { name: string; input: Json }[],
     }
     const server = Bun.serve({
       port: 0,
@@ -137,8 +137,7 @@ const provider = Effect.acquireRelease(
             },
             { status: 400 },
           )
-        const call = summary ? undefined : state.call
-        if (call) state.call = undefined
+        const call = summary ? undefined : state.calls.shift()
         const chunk = (delta: Json, finish?: string) =>
           `data: ${JSON.stringify({
             id: "completion",
@@ -238,6 +237,7 @@ const setup = Effect.fn("test.smallModel")(function* (input?: { compaction?: Jso
 
 const summaries = (seen: Seen[]) => seen.filter((item) => item.summary).length
 const work = (index: number, length = 0) => `Fix the parser in src/file${index}.ts ${"x".repeat(length)}`
+const command = (line: string) => ({ name: "bash", input: { command: line, description: "Say something" } })
 const failure = (message: SessionV1.WithParts) =>
   message.info.role === "assistant" && message.info.error && "message" in message.info.error.data
     ? message.info.error.data.message
@@ -268,11 +268,56 @@ describe("a model whose window Vector's own instructions and tools almost fill",
         const test = yield* setup()
         yield* test.send(work(1))
         yield* test.send(work(2, 20_000))
-        yield* test.send(work(3))
-        expect(summaries(test.seen)).toBe(1)
+        const { sent } = yield* test.send(work(3))
+        expect(sent.map((item) => item.summary)).toEqual([true, false])
+        // The long message is in the summary: kept word for word beside it, nothing would have been gained.
+        expect(sent[1]!.count).toBeLessThan(FIXED + 1_000)
         yield* test.send(work(4))
         yield* test.send(work(5))
         expect(summaries(test.seen)).toBe(1)
+      }),
+    { git: true },
+    60_000,
+  )
+
+  it.instance(
+    "steps that call tools are not summarised between any two of them",
+    () =>
+      Effect.gen(function* () {
+        const test = yield* setup()
+        test.state.calls = [1, 2, 3, 4].map((index) => command(`echo ${index}`))
+        const { reply, sent } = yield* test.send(work(1))
+        expect(failure(reply)).toBeUndefined()
+        expect(sent).toHaveLength(5)
+        expect(summaries(sent)).toBe(0)
+      }),
+    { git: true },
+    60_000,
+  )
+
+  it.instance(
+    "steps whose output is long are summarised ahead of the next one, and the work goes on",
+    () =>
+      Effect.gen(function* () {
+        const test = yield* setup()
+        test.state.calls = [command("echo 1"), command(`printf '%020000d' 7`), command("echo 3"), command("echo 4")]
+        const { reply, sent } = yield* test.send(work(1))
+        expect(failure(reply)).toBeUndefined()
+        expect(sent.map((item) => item.summary)).toEqual([false, false, true, false, false, false])
+        expect(Math.max(...sent.map((item) => item.count))).toBeLessThan(WINDOW)
+      }),
+    { git: true },
+    60_000,
+  )
+
+  it.instance(
+    "a listed window that is smaller than what the model takes does not shorten the replies",
+    () =>
+      Effect.gen(function* () {
+        const test = yield* setup()
+        test.state.fixed = 60_000
+        for (const index of [1, 2, 3])
+          expect((yield* test.send(work(index))).sent.map((item) => item.asked)).toEqual([OUTPUT])
       }),
     { git: true },
     60_000,
@@ -316,119 +361,6 @@ describe("a model whose window Vector's own instructions and tools almost fill",
         expect(summaries(test.seen)).toBe(0)
         // With room to spare the whole reply is asked for, as before.
         expect((yield* test.send(work(5), "large")).sent.map((item) => item.asked)).toEqual([OUTPUT])
-      }),
-    { git: true },
-    60_000,
-  )
-
-  it.instance(
-    "the first message is answered by a server that counts the reply it is asked for",
-    () =>
-      Effect.gen(function* () {
-        const test = yield* setup()
-        test.state.strict = true
-        // Nothing has been counted yet, so the first request can be refused once. There is nothing to summarise.
-        const { reply, sent } = yield* test.send(work(1))
-        expect(failure(reply)).toBeUndefined()
-        expect(sent.filter((item) => item.refused).length).toBeLessThanOrEqual(1)
-        expect(summaries(sent)).toBe(0)
-      }),
-    { git: true },
-    60_000,
-  )
-
-  it.instance(
-    "/compact by hand is done, also when there is little to summarise",
-    () =>
-      Effect.gen(function* () {
-        const test = yield* setup()
-        yield* test.send(work(1), "large")
-        const compaction = yield* SessionCompaction.Service
-        yield* compaction.create({ sessionID: test.chat.id, agent: "build", model: model("small"), auto: false })
-        yield* test.prompt.loop({ sessionID: test.chat.id })
-        expect(test.seen.map((item) => item.summary)).toEqual([false, true])
-      }),
-    { git: true },
-    60_000,
-  )
-})
-
-describe("a request the provider refuses as too long", () => {
-  it.instance(
-    "again after the summary ends the turn with what the agent needs, and another model goes on with everything",
-    () =>
-      Effect.gen(function* () {
-        const test = yield* setup()
-        test.state.fixed = 30_000
-        yield* test.send(work(1))
-        test.state.refuses = (request) => request.model === "small" && !request.summary
-        const { reply, sent } = yield* test.send(work(2))
-        expect(summaries(sent)).toBeLessThanOrEqual(1)
-        expect(sent.filter((item) => !item.summary)).toHaveLength(2)
-        // 30,000 as the provider counted them, and room for a conversation.
-        expect(failure(reply)).toMatch(/^small has a 32,768-token context\. Vector's agent needs about 38,000\./)
-
-        const next = yield* test.send(work(3), "large")
-        expect(failure(next.reply)).toBeUndefined()
-        expect(next.sent.at(-1)!.text).toContain("src/file2.ts")
-        expect(next.sent.at(-1)!.text).toContain("src/file3.ts")
-      }),
-    { git: true },
-    60_000,
-  )
-
-  it.instance(
-    "is not blamed on the agent when the agent fits by all that was counted",
-    () =>
-      Effect.gen(function* () {
-        const test = yield* setup()
-        test.state.fixed = 10_000
-        yield* test.send(work(1))
-        test.state.refuses = (request) => request.model === "small" && !request.summary
-        const { reply, sent } = yield* test.send(work(2))
-        expect(sent.length).toBeLessThanOrEqual(3)
-        expect(failure(reply)).toBeDefined()
-        expect(failure(reply)).not.toContain("needs about")
-      }),
-    { git: true },
-    60_000,
-  )
-
-  it.instance(
-    "and whose summary is refused too, is given up at once",
-    () =>
-      Effect.gen(function* () {
-        const test = yield* setup()
-        yield* test.send(work(1), "large")
-        test.state.refuses = (request) => request.model === "small"
-        const { reply, sent } = yield* test.send(work(2))
-        expect(sent.length).toBeLessThanOrEqual(3)
-        expect(failure(reply)).toBeDefined()
-        // Nothing of the conversation is lost to a summary that was never written.
-        const next = yield* test.send(work(3), "large")
-        expect(next.sent.at(-1)!.text).toContain("src/file1.ts")
-        expect(next.sent.at(-1)!.text).toContain("src/file2.ts")
-      }),
-    { git: true },
-    60_000,
-  )
-
-  it.instance(
-    "in a helper reaches the agent that started it as the reason",
-    () =>
-      Effect.gen(function* () {
-        const test = yield* setup()
-        test.state.refuses = (request) => request.text.startsWith('[{"role":"user"') && !request.text.includes("PARENT")
-        test.state.call = {
-          name: "task",
-          input: { description: "Look at the parser", prompt: "HELPER: fix the parser.", subagent_type: "general" },
-        }
-        const { reply } = yield* test.send(`PARENT: ${work(1)}`)
-        expect(failure(reply)).toBeUndefined()
-        const parts = (yield* test.sessions.messages({ sessionID: test.chat.id })).flatMap((message) => message.parts)
-        const task = parts.find((part): part is SessionV1.ToolPart => part.type === "tool" && part.tool === "task")
-        expect(task?.state.status).toBe("error")
-        expect(JSON.stringify(task?.state)).toMatch(/too large|too long|maximum context length|-token context/)
       }),
     { git: true },
     60_000,

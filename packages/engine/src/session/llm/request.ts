@@ -33,6 +33,7 @@ type PrepareInput = {
   readonly system: string[]
   readonly messages: ModelMessage[]
   readonly small?: boolean
+  readonly room?: number
   // Reasoning effort from the request's task size. The user's own pick wins, except that a greeting ("off") never
   // reasons at whatever effort the user chose for real work.
   readonly effort?: TaskSize.Effort
@@ -305,6 +306,10 @@ export const prepare = Effect.fn("LLMRequestPrep.prepare")(function* (input: Pre
       params.options.systemMessageMode = "developer"
     }
   }
+
+  // A provider that counts the reply it is asked for as part of the window refuses one there is no room for.
+  if (input.room !== undefined && params.maxOutputTokens !== undefined)
+    params.maxOutputTokens = Math.min(params.maxOutputTokens, input.room)
 
   // Provider hooks may omit a normal task's limit. An automatic title must keep its smaller ceiling afterwards.
   if (input.small && input.agent.name === "title")
