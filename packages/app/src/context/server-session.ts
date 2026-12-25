@@ -279,14 +279,33 @@ export function createServerSession(client: VectorClient, options?: { retry?: ty
     return session
   }
 
-  const resolve = (sessionID: string, options?: { force?: boolean }) => {
+  // How many wait for each read of a session.
+  const waiting = new WeakMap<Promise<Session>, { count: number; stop: AbortController }>()
+  /** Waits for a read until `signal`: then the next one starts anew, and this one ends unless somebody else waits. */
+  const wait = (sessionID: string, request: Promise<Session>, signal?: AbortSignal) => {
+    const read = waiting.get(request)
+    if (read) read.count++
+    signal?.addEventListener(
+      "abort",
+      () => {
+        if (requests.get(sessionID) === request) requests.delete(sessionID)
+        if (read && --read.count === 0) read.stop.abort()
+      },
+      { once: true },
+    )
+    return request
+  }
+
+  const resolve = (sessionID: string, options?: { force?: boolean; signal?: AbortSignal }): Promise<Session> => {
     const cached = data.info[sessionID]
     if (cached && !options?.force) return Promise.resolve(cached)
+    if (options?.signal?.aborted) return Promise.reject(options.signal.reason)
     const pending = requests.get(sessionID)
-    if (pending) return pending
+    if (pending) return wait(sessionID, pending, options?.signal)
+    const stop = new AbortController()
     const active = generation(sessionID)
     const revision = infoRevisions.get(sessionID)
-    const request = client.session.get({ sessionID }).then((result) => {
+    const request = client.session.get({ sessionID }, { signal: stop.signal }).then((result) => {
       if (!result.data) throw sessionNotFoundError(sessionID)
       if (generations.get(sessionID) !== active) return result.data
       // Title and archive events can keep the same timestamp. Prefer an event that arrived during the read when
@@ -301,6 +320,7 @@ export function createServerSession(client: VectorClient, options?: { retry?: ty
       return remember(result.data)
     })
     requests.set(sessionID, request)
+    waiting.set(request, { count: 0, stop })
     const cleanup = () => {
       if (requests.get(sessionID) === request) requests.delete(sessionID)
       if (
@@ -315,7 +335,7 @@ export function createServerSession(client: VectorClient, options?: { retry?: ty
         generations.delete(sessionID)
     }
     void request.then(cleanup, cleanup)
-    return request
+    return wait(sessionID, request, options?.signal)
   }
 
   const peekLineage = (sessionID: string) => {

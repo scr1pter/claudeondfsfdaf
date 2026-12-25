@@ -256,6 +256,33 @@ describe("server session", () => {
     expect(store.data.message.child?.map((message) => message.id)).toEqual(["msg_1", "msg_2", "msg_3"])
   })
 
+  test("a read of a session ends once all who wait for it gave it up, and the next one starts anew", async () => {
+    const reads: { signal?: AbortSignal; answer: (value: { data: Session }) => void }[] = []
+    const store = createServerSession({
+      session: {
+        get: (_: unknown, options?: { signal?: AbortSignal }) =>
+          new Promise((resolve, reject) => {
+            reads.push({ signal: options?.signal, answer: resolve })
+            options?.signal?.addEventListener("abort", () => reject(options.signal?.reason))
+          }),
+      },
+    } as unknown as VectorClient)
+    const [first, second] = [new AbortController(), new AbortController()]
+    const alone = store.resolve("root", { signal: first.signal }).catch(() => "ended")
+    first.abort()
+    expect(await alone).toBe("ended")
+    expect(await store.resolve("root", { signal: first.signal }).catch(() => "ended")).toBe("ended")
+    expect(reads).toHaveLength(1)
+
+    // Another one waits for this read too, so it goes on.
+    void store.resolve("root", { signal: second.signal }).catch(() => undefined)
+    const other = store.resolve("root")
+    second.abort()
+    expect(reads.map((read) => read.signal?.aborted)).toEqual([true, false])
+    reads[1].answer({ data: session("root") })
+    expect((await other).id).toBe("root")
+  })
+
   test("ancillary spend re-reads only that session's metadata", async () => {
     const sessions = { root: session("root") }
     const ctx = setup(sessions)
