@@ -1,6 +1,7 @@
 import { execFile, type ExecFileException } from "node:child_process"
 import { untrustedChildEnvironment } from "@vectordevai/core/child-environment"
 import { GitGuard } from "@vectordevai/core/git-guard"
+import { GitPrograms } from "@vectordevai/core/git-programs"
 import { GitStage } from "@vectordevai/core/git-stage"
 import { Egress } from "@vectordevai/core/local-mode/egress"
 import { OpenFolders } from "@vectordevai/core/open-folders"
@@ -52,7 +53,7 @@ const WRITES = new Set(["add", "update-index", "commit", "push"])
 const CONNECTS = new Set(["fetch", "pull", "push", "clone", "ls-remote"])
 
 /**
- * How to start a git command in `cwd`: the git, or undefined where there is none outside the repository, with its
+ * How to start a git command in `cwd`, which may ask git first (GitPrograms.aside): the git, or undefined where there is none outside the repository, with its
  * arguments and environment. Or why it may not start (`refused`), in words for the person. For a caller that starts git
  * itself; every other one uses execGit.
  */
@@ -118,19 +119,23 @@ async function remotes(
 export async function execGit(args: readonly string[], options: GitOptions): Promise<GitResult> {
   const blocked = options.decided ? undefined : await connectRefusal(args, options)
   if (blocked) return held(blocked)
-  return new Promise<GitResult>((resolve, reject) => {
-    const command = gitCommand(args, options.cwd, options.env, options.file)
-    if (command.refused !== undefined) return reject(new GitGuard.Refused(command.refused))
-    if (!command.file)
-      return resolve({
-        stdout: "",
-        stderr: GIT_MISSING,
-        failed: true,
-        code: null,
-        error: Object.assign(new Error(GIT_MISSING), { code: "ENOENT" }),
-      })
+  const command = await GitPrograms.aside(
+    () => gitCommand(args, options.cwd, options.env, options.file),
+    options.signal,
+  )
+  if (command.refused !== undefined) throw new GitGuard.Refused(command.refused)
+  const file = command.file
+  if (!file)
+    return {
+      stdout: "",
+      stderr: GIT_MISSING,
+      failed: true,
+      code: null,
+      error: Object.assign(new Error(GIT_MISSING), { code: "ENOENT" }),
+    }
+  return new Promise<GitResult>((resolve) => {
     const child = execFile(
-      command.file,
+      file,
       command.args,
       {
         cwd: options.cwd,

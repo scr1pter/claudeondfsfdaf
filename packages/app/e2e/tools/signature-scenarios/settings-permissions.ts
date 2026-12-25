@@ -46,7 +46,11 @@ export const permissionAgents = [
   { name: "research", mode: "all", permission: buildRules, options: {} },
 ]
 
-type Options = Parameters<typeof settingsScenario>[0] & { server?: PermissionsServer; folder?: boolean }
+type Options = Parameters<typeof settingsScenario>[0] & {
+  server?: PermissionsServer
+  folder?: boolean
+  modes?: boolean
+}
 
 export default function scenario(options: Options = {}): Scenario {
   const server = options.server ?? permissionsServer()
@@ -56,6 +60,7 @@ export default function scenario(options: Options = {}): Scenario {
     mock: {
       ...inner.mock,
       agents: permissionAgents,
+      ...(options.modes === false ? {} : { capabilities: { permissionMode: true } }),
     },
     storage: {
       ...inner.storage,

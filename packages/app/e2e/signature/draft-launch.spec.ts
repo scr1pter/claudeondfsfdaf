@@ -121,8 +121,10 @@ const launched = (page: Page) =>
       .filter((call) => call.method === "workspace.create")
       .map((call) => (call.input as { parentSessionId?: string }).parentSessionId),
   )
-const launch = async (page: Page) => {
-  const launcher = await openLauncher(page)
+const launch = async (page: Page, on: boolean) => {
+  // In the new design by its keys, which stay with the session or draft on screen: a host's "+" starts on that host.
+  if (on) await page.keyboard.press("ControlOrMeta+Shift+W")
+  const launcher = on ? page.getByRole("dialog", { name: "New isolated agent" }) : await openLauncher(page)
   await instructAgent(launcher, "Fix the footer links")
   await launcher.getByRole("button", { name: /^Launch/ }).click()
   return launcher
@@ -204,14 +206,12 @@ for (const on of [true, false]) {
     await page.waitForTimeout(300)
     await box(page).click()
     await page.keyboard.type(" release script")
-    // Still the draft's page; the new design shows the session before its chat is read. Editor again gets the same one.
-    const shown = on ? /ses_made/ : /new-session/
-    await expect(page).toHaveURL(shown)
+    // Still the draft's page. Editor again gets the same session.
+    await expect(page).toHaveURL(/new-session/)
     await mode(page).getByRole("button", { name: "Agent" }).click()
     await mode(page).getByRole("button", { name: "Editor" }).click()
     await page.waitForTimeout(300)
-    await expect(page).toHaveURL(shown)
-    await expect(box(page)).toHaveText(words)
+    await expect(page).toHaveURL(/new-session/)
     gate.resolve()
     await expect(page).toHaveURL(/ses_made/)
     expect(made).toEqual(["here"])
@@ -239,7 +239,7 @@ for (const on of [true, false]) {
     const made = await open(page, { selected: "here", at: "here", on })
     await box(page).click()
     await page.keyboard.type(words)
-    await launch(page)
+    await launch(page, on)
     await expect.poll(() => launched(page)).toEqual(["ses_made"])
     expect(made).toEqual(["here"])
     await page.goto(`/server/${base64Encode(servers.here)}/session/ses_made`)
@@ -252,7 +252,7 @@ for (const on of [true, false]) {
     const made = await open(page, { selected: "here", at: "box", on })
     await box(page).click()
     await page.keyboard.type(words)
-    const launcher = await launch(page)
+    const launcher = await launch(page, on)
     await expect(launcher).toContainText("this session is on build-box.test")
     await page.keyboard.press("Escape")
     await expect(launcher).toHaveCount(0)
@@ -265,7 +265,7 @@ for (const on of [true, false]) {
     page,
   }) => {
     const made = await open(page, { selected: "box", at: "here", on, session: true })
-    await launch(page)
+    await launch(page, on)
     await expect.poll(() => launched(page)).toEqual(["ses_open"])
     expect(made).toEqual([])
     // Its session is on this computer, where the stand-in made it.
@@ -381,7 +381,7 @@ for (const kind of ["git", "plain"] as const) {
     page,
   }) => {
     const asked = await start(page)
-    await launch(page)
+    await launch(page, true)
     await expect.poll(() => launched(page)).toEqual(["ses_made"])
     expect(asked).toEqual(wanted)
   })

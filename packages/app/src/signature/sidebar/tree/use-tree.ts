@@ -78,6 +78,8 @@ export type TreeGroup = {
   beyond?: number
   /** The server may have more than `beyond` says: the last read came back full, or the first one failed. */
   uncounted?: boolean
+  /** Its sessions were read and there is none, not even an archived one that is known. */
+  none?: boolean
 }
 
 export type TreeHost = {
@@ -559,6 +561,10 @@ export function useTree(options: { archived?: () => boolean; cloud?: CloudHost; 
         sessions: [...sessions, ...own.map((session) => entry(session, session.directory))],
         beyond: rest.reduce((total, folder) => total + folder.count, 0),
         uncounted: rest.some((folder) => folder.uncounted),
+        none:
+          !held.size &&
+          directories.every(sync.project.listed) &&
+          ![...keys].some((key) => readByFolder().get(key)?.length),
       }
     })
   })
@@ -652,15 +658,13 @@ export function useTree(options: { archived?: () => boolean; cloud?: CloudHost; 
       return view().group === "project" ? groups : [groups.flat()]
     })
   })
-  const wanted = createMemo(() => drawLive(live.summary(), lists(), input()))
+  const wanted = createMemo(() => drawLive(live.show() ? live.summary() : { shown: [], more: 0 }, lists(), input()))
   const [drawn, setDrawn] = createSignal<LiveDrawn>(untrack(wanted))
   const rowInput = () => ({ ...input(), second: drawn().second })
   const hold = createHold({ first: untrack(drawn), same: sameDrawn, draw: setDrawn })
   createComputed(() => hold.want(wanted()))
   onCleanup(hold.dispose)
-  const liveRow = createMemo(() =>
-    stripOpen() && live.show() ? liveRows(drawn(), live.items(), lists(), rowInput()) : [],
-  )
+  const liveRow = createMemo(() => (stripOpen() ? liveRows(drawn(), live.items(), lists(), rowInput()) : []))
   const inLive = createMemo(() => liveIDs(liveRow()))
 
   const everySession = createMemo(() => projects().flatMap((group) => group.sessions))
@@ -760,6 +764,8 @@ export function useTree(options: { archived?: () => boolean; cloud?: CloudHost; 
     live,
     /** What the Live strip draws of the tree. */
     strip: {
+      /** Whether it is there: it goes with the last item, but not from under the pointer. */
+      shown: () => drawn().rows.length > 0,
       open: stripOpen,
       setOpen: setStripOpen,
       rows: liveRow,

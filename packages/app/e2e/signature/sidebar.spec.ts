@@ -158,6 +158,9 @@ function live() {
         always: [],
         metadata: {},
       }),
+    /** The one sample question that waits, in the second repository, is answered. */
+    answered: () =>
+      send("permission.replied", { sessionID: "ses_p8", requestID: "per_ses_p8", reply: "once" }, projects[1]!),
     /** The running session starts a helper, in its own project or in another. */
     helper: (id: string, title: string, project = projects[0]!) =>
       send(
@@ -773,6 +776,43 @@ test("a new helper or a second line in Live moves no row under the pointer", asy
     ])
   // A row of 28 px, and 16 more for the second line.
   await expect.poll(async () => (await row.boundingBox())!.y - rest.y).toBe(44)
+})
+
+test("Live goes with its last item, not from under the pointer, and is back with the next one", async ({ page }) => {
+  const feed = live()
+  await openTree(page, "expanded", feed.change)
+  const strip = page.locator('[data-vxs-part="live"]')
+  await expect.poll(() => names(page, LIVE_ROWS)).toEqual([P8, ...RECHECK])
+  await strip.getByRole("button", { name: "Collapse Live" }).focus()
+  await strip.getByText("Live", { exact: true }).hover()
+  feed.status("ses_recheck", "idle")
+  feed.status("ses_p8", "idle")
+  feed.answered()
+  await expect(strip.locator('[data-slot="count"]')).toHaveText("0")
+  await expect(strip.locator('[data-vxs-key="ses_p8"]')).toBeVisible()
+  await page.mouse.move(900, 400)
+  await expect(strip).toHaveCount(0)
+  // The keyboard goes on to the list, which now has what Live drew.
+  await expect(page.locator('[data-vxs-part="sidebar-scroller"] button').first()).toBeFocused()
+  await expect(page.locator(LISTED_ROWS).and(page.getByRole("button", { name: /^Fix Codium P8 CI, / }))).toHaveCount(1)
+  feed.status("ses_recheck", "busy")
+  await expect(strip.locator('[data-slot="count"]')).toHaveText("1")
+  await expect.poll(() => names(page, LIVE_ROWS)).toEqual(RECHECK)
+})
+
+test("the rail's Live goes with the last item, also while its list is open", async ({ page }) => {
+  const feed = live()
+  await openTree(page, "rail", feed.change)
+  const button = page.locator('[data-vxs-rail-button][data-rail="live"]')
+  await button.focus()
+  await page.keyboard.press("Enter")
+  await expect(page.locator("[data-vxs-rail-live]")).toBeVisible()
+  feed.status("ses_recheck", "idle")
+  feed.status("ses_p8", "idle")
+  feed.answered()
+  await expect(button).toHaveCount(0)
+  await expect(page.locator("[data-vxs-rail-live]")).toHaveCount(0)
+  await expect(page.locator('[data-vxs-rail-button][data-rail="search"]')).toBeFocused()
 })
 
 /** Archives a session by keyboard, with its row's button or from its menu. */
