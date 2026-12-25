@@ -109,7 +109,7 @@ export function createBodyLoader(source: BodySource) {
     if (svg !== undefined && !isPlainSvg(svg))
       return drawnPage(
         {
-          html: '<!doctype html><style>body{margin:0;background:#1f182d}img{display:block;max-width:100%}</style><img src="diagram.svg">',
+          html: '<!doctype html><style>body{margin:0;background:#191322}img{display:block;max-width:100%}</style><img src="diagram.svg">',
           width: 1024,
           assets: { "diagram.svg": { mime: "image/svg+xml", base64: toBase64(content) } },
         },

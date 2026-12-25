@@ -1021,7 +1021,7 @@ html[data-shell="signature"] [data-vxs-tasks] .vxs-tasks-computer-shot {
   overflow: hidden;
   border: 1px solid var(--vxs-hairline);
   border-radius: 6px;
-  background: #241d33;
+  background: #1e1829;
   transition: border-color 120ms;
 }
 html[data-shell="signature"] [data-vxs-tasks] .vxs-tasks-computer-shot:hover {

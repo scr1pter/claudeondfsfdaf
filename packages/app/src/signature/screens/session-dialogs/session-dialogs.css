@@ -870,7 +870,7 @@ html[data-shell="signature"] [data-part="hands-shot"] {
   overflow: hidden;
   border: 1px solid var(--vxs-hairline);
   border-radius: 6px;
-  background: #241d33;
+  background: #1e1829;
 }
 html[data-shell="signature"] [data-part="hands-shot"] img {
   display: block;
@@ -1023,7 +1023,7 @@ html[data-shell="signature"] [data-part="step-shot"] {
   overflow: hidden;
   border: 1px solid var(--vxs-hairline);
   border-radius: 6px;
-  background: #241d33;
+  background: #1e1829;
   cursor: default;
 }
 html[data-shell="signature"] button[data-part="step-shot"]:hover {

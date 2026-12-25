@@ -100,7 +100,7 @@ html[data-shell="signature"] [data-vxs-part="panel-chip"]:not([data-selected]):h
 }
 
 html[data-shell="signature"] [data-vxs-part="panel-chip"][data-selected] {
-  background: #2f2741;
+  background: #292037;
   color: #ebe7ee;
 }
 

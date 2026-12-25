@@ -163,7 +163,7 @@ export const signatureDiffOptions = {
 }
 
 [data-diff] [data-separator='custom'] {
-  background: #251e35;
+  background: #1f182b;
   box-shadow:
     inset 0 1px 0 rgba(226, 213, 237, 0.06),
     inset 0 -1px 0 rgba(226, 213, 237, 0.06);

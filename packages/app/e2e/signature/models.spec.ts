@@ -1146,8 +1146,8 @@ test("flag on: a short model name is never cut, and the chips fit their row at e
       steps.add(drawn.step)
     }).toPass({ timeout: 2000 })
   }
-  // From whole chips to Speed's glyph: in a smaller window the sidebar gives way, and the row keeps its 356 px.
-  expect([Math.min(...steps), Math.max(...steps)]).toEqual([0, 1])
+  // Whole chips all the way: in a smaller window the sidebar gives way, and with one ring they fit the narrowest row.
+  expect([...steps]).toEqual([0])
   // The glyph alone comes with Deep research, which keeps its name at every step.
   await page.locator('[data-action="prompt-execution-mode"]').click()
   await page.getByRole("menuitemradio", { name: /^Deep research/ }).click()

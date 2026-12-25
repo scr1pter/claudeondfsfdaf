@@ -9,8 +9,8 @@ import { seedSignature } from "./flag"
 
 const SIDEBAR_KEY = "vector.global.dat:shell.sidebar"
 const FRAME_KEY = "vector.shell.window-frame.v1"
-const TINT = { vibrancy: [42, 33, 60, 219], mica: [42, 33, 60, 214] } as const
-const SOLID = [42, 33, 60, 255]
+const TINT = { vibrancy: [36, 27, 50, 219], mica: [36, 27, 50, 214] } as const
+const SOLID = [36, 27, 50, 255]
 
 type Mode = "expanded" | "rail" | "hidden"
 type Material = "vibrancy" | "mica" | "solid"
@@ -122,17 +122,17 @@ test("solid paints the sidebar and everything else, without a filter", async ({ 
   const found = await seen(page, [EDGE])
   expect(found.box).toBeUndefined()
   expectColour(found.points[0], SOLID)
-  expect(await styles(page)).toEqual({ background: "rgb(42, 33, 60)", filter: "none" })
+  expect(await styles(page)).toEqual({ background: "rgb(36, 27, 50)", filter: "none" })
 })
 
 test("the web build keeps its own fill and blur and is opaque", async ({ page }) => {
   await open(page)
   await expect(page.locator("html")).not.toHaveAttribute("data-vxs-material")
-  expect(await styles(page)).toEqual({ background: "rgba(42, 33, 60, 0.86)", filter: "blur(20px) saturate(1.15)" })
+  expect(await styles(page)).toEqual({ background: "rgba(36, 27, 50, 0.86)", filter: "blur(20px) saturate(1.15)" })
   expect((await seen(page)).box).toBeUndefined()
   // The page's own word, before the window's: today's solid set.
   await page.evaluate(() => document.documentElement.setAttribute("data-vxs-glass", "off"))
-  expect(await styles(page)).toEqual({ background: "rgb(42, 33, 60)", filter: "none" })
+  expect(await styles(page)).toEqual({ background: "rgb(36, 27, 50)", filter: "none" })
 })
 
 for (const route of ["home", "new-session"] as const)
@@ -270,7 +270,7 @@ test.describe("where translucency would hurt, the sidebar is solid under a mater
       for (const colorScheme of ["dark", "light"] as const) {
         await page.emulateMedia({ colorScheme })
         expect((await seen(page)).box).toBeUndefined()
-        expect((await styles(page)).background).toBe("rgb(42, 33, 60)")
+        expect((await styles(page)).background).toBe("rgb(36, 27, 50)")
       }
     })
 
@@ -285,7 +285,7 @@ test.describe("where translucency would hurt, the sidebar is solid under a mater
       for (const material of ["vibrancy", "mica"] as const) {
         await wear(page, material)
         expect((await seen(page)).box).toBeUndefined()
-        expect((await styles(page)).background).toBe("rgb(42, 33, 60)")
+        expect((await styles(page)).background).toBe("rgb(36, 27, 50)")
       }
       const token = await page.evaluate(() =>
         getComputedStyle(document.documentElement).getPropertyValue("--vxs-text-3"),
@@ -380,7 +380,7 @@ test("on a light system the tint is stronger", async ({ page }) => {
   await page.emulateMedia({ colorScheme: "light" })
   await open(page)
   await wear(page, "vibrancy")
-  expectColour((await seen(page, [EDGE])).points[0], [42, 33, 60, 242])
+  expectColour((await seen(page, [EDGE])).points[0], [36, 27, 50, 242])
   await wear(page, "mica")
-  expectColour((await seen(page, [EDGE])).points[0], [42, 33, 60, 242])
+  expectColour((await seen(page, [EDGE])).points[0], [36, 27, 50, 242])
 })

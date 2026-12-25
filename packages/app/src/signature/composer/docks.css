@@ -763,7 +763,7 @@ html[data-shell="signature"] [data-vxs-composer="box"] > [data-slot="drop"] {
   box-sizing: border-box;
   border: 1px dashed var(--vxs-focus);
   border-radius: inherit;
-  background: rgba(45, 37, 62, 0.94);
+  background: rgba(39, 30, 53, 0.94);
   font: 400 13px/18px var(--vxs-font-ui);
   color: var(--vxs-text);
   pointer-events: none;

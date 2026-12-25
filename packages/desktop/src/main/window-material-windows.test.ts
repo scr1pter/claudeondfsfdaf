@@ -178,7 +178,7 @@ describe("with the new design", () => {
     system("win32")
     expect(open("next").options).toMatchObject({ backgroundMaterial: "mica", titleBarOverlay: buttons })
     system("linux")
-    expect(open("third").options.backgroundColor).toBe("#1f182d")
+    expect(open("third").options.backgroundColor).toBe("#191322")
   })
 
   test("a Mac window takes vibrancy at run time, keeps it through a theme colour, and gives it back", () => {
@@ -236,7 +236,7 @@ describe("with the new design", () => {
     expect(taken(win)).toEqual([["overlay", { ...buttons, height: 30 }]])
     expect(open("next").options).toMatchObject({ backgroundMaterial: "mica", titleBarOverlay: buttons })
     machine.release = "10.0.19045"
-    expect(open("old").options).toMatchObject({ backgroundColor: "#1f182d", titleBarOverlay: buttons })
+    expect(open("old").options).toMatchObject({ backgroundColor: "#191322", titleBarOverlay: buttons })
     expect(open("old").options).not.toHaveProperty("backgroundMaterial")
     machine.release = "10.0.22631"
     win.zoom = 1
@@ -251,14 +251,14 @@ describe("with the new design", () => {
     const win = open()
     // The new design is dark on a light system too: until the page has said its mode, nothing white shows.
     say(win, { signature: true, translucent: false })
-    expect(taken(win)).toContainEqual(["color", "#1f182d"])
-    expect(open("next").options).toMatchObject({ backgroundColor: "#1f182d" })
+    expect(taken(win)).toContainEqual(["color", "#191322"])
+    expect(open("next").options).toMatchObject({ backgroundColor: "#191322" })
     main.setTitlebar(win as never, { mode: "light" })
     expect(taken(win)).toEqual([["color", "#FFFFFF"]])
     main.setTitlebar(win as never, { mode: "dark" })
-    expect(taken(win)).toEqual([["color", "#1f182d"]])
+    expect(taken(win)).toEqual([["color", "#191322"]])
     main.setBackgroundColor("#abcdef")
-    expect(taken(win)).toEqual([["color", "#1f182d"]])
+    expect(taken(win)).toEqual([["color", "#191322"]])
   })
 
   test("a change of the system's look reaches every main window", () => {
@@ -274,7 +274,7 @@ describe("with the new design", () => {
     theme.listeners.forEach((listener) => listener())
     const gone = [
       ["vibrancy", null],
-      ["color", "#1f182d"],
+      ["color", "#191322"],
       ["send", "window-material", "solid"],
     ]
     expect(taken(first)).toEqual(gone)
@@ -295,7 +295,7 @@ describe("with the new design", () => {
     })
     jest.advanceTimersByTime(5_000)
     jest.useRealTimers()
-    expect(shown).toEqual([["color", "#1f182d"], "shown"])
+    expect(shown).toEqual([["color", "#191322"], "shown"])
   })
 })
 
