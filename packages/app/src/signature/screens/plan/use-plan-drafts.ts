@@ -153,13 +153,16 @@ export function usePlanTidy(plan: UsePlan) {
     const session = plan.session()?.id
     if (!session || !read[session] || plan.loading() || plan.failed()) return
     const view = plan.view()
+    const whole = plan.whole()
     const comments = waiting()
     if (!comments) return
     untrack(() =>
       batch(() => {
         const edit = edits[session]
-        if (edit && (view.approved || !view.versions.some((item) => item.version === edit.base.version)))
-          setEdits(session, undefined)
+        // A reload reads the newest messages, and the version an edit began from may lie before them. Save says that
+        // the plan has changed since.
+        const dropped = whole && !view.versions.some((item) => item.version === edit?.base.version)
+        if (edit && (view.approved || !view.plan || dropped)) setEdits(session, undefined)
         if (!view.plan) {
           comments.items.forEach((item) => comments.remove(item.key))
           setNotes(session, undefined)

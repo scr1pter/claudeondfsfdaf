@@ -17,6 +17,8 @@ export type UsePlan = {
   view: Accessor<Plan.View>
   /** The messages that hold the plan are not here yet. */
   loading: Accessor<boolean>
+  /** Every message is here: a version the view does not hold is gone, and does not lie in older ones. */
+  whole: Accessor<boolean>
   /** Reading them went wrong. It is tried again when Vector is back, on the next visit, or with `retry`. */
   failed: Accessor<boolean>
   retry(): void
@@ -128,6 +130,10 @@ export function usePlan(session: Accessor<PlanSession | undefined>, options: { f
       // which says nothing about the plan yet.
       if (!messages() || !serverSync().session.whole(id)) return true
       return !!missing() && !failed() && sync().session.history.more(id)
+    }),
+    whole: createMemo(() => {
+      const id = session()?.id
+      return !!id && sync().session.history.complete(id)
     }),
     failed,
     retry: () => setUnread(undefined),
