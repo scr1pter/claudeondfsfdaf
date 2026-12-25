@@ -1501,8 +1501,9 @@ const layer = Layer.effect(
           )
 
           if (denied) return "stop"
-          if (ctx.needsCompaction) return "compact"
+          // A person's no ends the turn also when the conversation is due for a summary, behind which it would go on.
           if (ctx.blocked || ctx.assistantMessage.error) return "stop"
+          if (ctx.needsCompaction) return "compact"
           return "continue"
         })
       })
