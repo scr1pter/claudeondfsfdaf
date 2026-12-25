@@ -504,6 +504,8 @@ test("flag on: a double click on Stop stops that one task, not the next too", as
           stopped.includes(item.id) ? { ...item, status: "stopped", completedAt: Date.now() } : item,
         ),
         shells: [],
+        // As in the first answer: without them a line over the list goes, and the list moves up.
+        limits: { running: 3, queued: 1, maxRunning: 8, launched: 5, maxPerRequest: 12 },
         truncated: false,
       }),
     ),
@@ -512,6 +514,11 @@ test("flag on: a double click on Stop stops that one task, not the next too", as
   await expect(stops.nth(1)).toBeEnabled()
   const running = await stops.count()
   const next = await stops.nth(1).getAttribute("aria-label")
+  // The pane grows into its place; what breathes for as long as a task runs never ends.
+  await pane.evaluate(async (element) => {
+    const ends = element.getAnimations({ subtree: true }).filter((item) => item.effect?.getTiming().iterations === 1)
+    await Promise.allSettled(ends.map((item) => item.finished))
+  })
   const spot = (await stops.first().boundingBox())!
   await page.mouse.move(spot.x + spot.width / 2, spot.y + spot.height / 2)
   await page.mouse.down()
