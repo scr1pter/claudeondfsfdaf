@@ -3,9 +3,10 @@
 import type { Part, PermissionRequest, QuestionRequest } from "@vectordevai/sdk/v2/client"
 import { PermissionPolicy } from "@vectordevai/schema/permission-policy"
 import type { useLanguage } from "@/context/language"
+import type { Notification } from "@/context/notification"
 import { readable } from "@/context/permission-policy"
 import { planCard, planPart } from "@/features/research/research-model"
-import { askedSite } from "../../composer/asked-site"
+import { actedSite, askedSite } from "../../composer/asked-site"
 import { deniedError } from "../../session/denied-turn"
 
 export function askLine(
@@ -22,7 +23,9 @@ export function askLine(
     if (["edit", "prompt_source"].includes(ask.permission) && first && ask.patterns.length === 1)
       return language.t("vxs.tree.row.wants.edit", { path: readable(first) })
     const site = askedSite(ask)
-    return site ? language.t("vxs.tree.row.wants.site", { host: site }) : language.t("vxs.tree.row.permission")
+    if (site) return language.t("vxs.tree.row.wants.site", { host: site })
+    const acted = actedSite(ask)
+    return acted ? language.t("vxs.tree.row.wants.act", { host: acted }) : language.t("vxs.tree.row.permission")
   }
   if (!question) return undefined
   const part = planPart(parts[question.tool?.messageID ?? ""], question.tool)
@@ -37,4 +40,21 @@ export function failLine(language: Pick<ReturnType<typeof useLanguage>, "t">, er
   const message = data && typeof data === "object" && "message" in data ? data.message : undefined
   if (typeof message !== "string") return language.t("vxs.tree.row.failed")
   return deniedError(message) ? undefined : message
+}
+
+/**
+ * The same for a session with unseen notifications: its newest failure, whatever was denied before or after it.
+ * `ended` is the error that its last reply ended on.
+ */
+export function failedLine(
+  language: Pick<ReturnType<typeof useLanguage>, "t">,
+  unseen: readonly Notification[],
+  ended?: unknown,
+) {
+  return (
+    unseen
+      .toReversed()
+      .flatMap((item) => (item.type === "error" ? (failLine(language, item.error ?? {}) ?? []) : []))[0] ??
+    failLine(language, ended)
+  )
 }

@@ -99,7 +99,10 @@ test("buttons: heights, radii, fills, labels", async ({ page }) => {
   expect(await read("btn-primary-24")).toMatchObject({ height: "24px", "border-top-left-radius": "6px" })
   expect(await read("btn-secondary-22")).toMatchObject({ height: "22px", "font-size": "11px", "line-height": "14px", "padding-left": "8px" })
   expect(await read("btn-primary-20")).toMatchObject({ height: "20px" })
-  expect((await style(t(page, "btn-disabled"), "opacity")).opacity).toBe("0.4")
+  // An outline button that is off dims its word only.
+  const off = await style(t(page, "btn-disabled"), "opacity", "color", "border-top-color")
+  expect([off.opacity, off.color]).toEqual(["1", "rgb(93, 91, 99)"])
+  expect(off["border-top-color"]).toBe((await style(t(page, "btn-secondary"), "border-top-color"))["border-top-color"])
   await t(page, "btn-primary").hover()
   await expect.poll(async () => (await style(t(page, "btn-primary"), "background-color"))["background-color"]).toBe("rgb(255, 255, 255)")
   await t(page, "btn-secondary").hover()

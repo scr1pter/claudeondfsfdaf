@@ -27,6 +27,7 @@ import { buildRequestParts, withSyntheticText } from "./build-request-parts"
 import { getCursorPosition, setCursorPosition } from "./editor-dom"
 import { formatServerError } from "@/utils/server-errors"
 import { ScopedKey, ServerScope } from "@/utils/server-scope"
+import { sharedPageLocks } from "@/utils/page-locks"
 import { stopped, stopSignal, stopWaits } from "@/utils/stop-signal"
 import {
   blank,
@@ -1364,14 +1365,16 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     onCleanup(() => drafting.get(draftID) === take && drafting.delete(draftID))
   })
 
-  /** Copies of a session's messages that wait, where this browser can tell a page that is gone from one that waits. */
-  const copies = (scope: ServerScope, sessionID: string) => {
-    const locks = navigatorLocks()
-    return locks && waitingCopies({ backend: followupBackend(platform), locks, key: waitingKey(scope, sessionID) })
-  }
+  /** Copies of a session's messages that wait. */
+  const copies = (scope: ServerScope, sessionID: string) =>
+    waitingCopies({
+      backend: followupBackend(platform),
+      locks: navigatorLocks() ?? sharedPageLocks(),
+      key: waitingKey(scope, sessionID),
+    })
   // The conversation this box writes in, once both are read.
   const written = createMemo(() => {
-    if (!navigatorLocks() || !params.id || !prompt.ready() || !sync().data.message?.[params.id]) return undefined
+    if (!params.id || !prompt.ready() || !sync().data.message?.[params.id]) return undefined
     return params.id
   })
   // A message that waited when the app ended without a word stands in no box. Unless the engine got it, it comes back.
@@ -1380,7 +1383,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       if (!sessionID) return
       const box = prompt.capture()
       const client = sdk().client
-      void copies(sdk().scope, sessionID)?.left(async (message) => {
+      void copies(sdk().scope, sessionID).left(async (message) => {
         const answer = await client.session
           .message({ sessionID, messageID: message.messageID }, { throwOnError: false })
           .catch(() => undefined)
@@ -2435,7 +2438,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
         draft.replied || (sync().data.message?.[session.id] ?? []).some((message) => message.role === "assistant")
       const settled = replied
         ? undefined
-        : copies(destination.scope, session.id)?.keep({ messageID, prompt: currentPrompt, context: commentItems })
+        : copies(destination.scope, session.id).keep({ messageID, prompt: currentPrompt, context: commentItems })
       for (const item of commentItems) submission.target().context.remove(item.key)
       clearInput()
       return settled

@@ -396,6 +396,19 @@ export function sessionInPath(pathname: string) {
   return /\/session\/([^/?#]+)/.exec(pathname)?.[1]
 }
 
+/** The session an isolated agent works for, while the agent's own page is open. */
+export function sessionOfAgent(
+  at: { pathname: string; search: string },
+  records: readonly { id: string; parentSessionId?: string }[],
+) {
+  const page = /^\/(?:place\/agent-dashboard|parallel-workspaces)\/([^/?#]+)\/?$/.exec(at.pathname)?.[1]
+  if (!page) return undefined
+  return (
+    new URLSearchParams(at.search).get("parentSession") ??
+    records.find((record) => encodeURIComponent(record.id) === page || record.id === page)?.parentSessionId
+  )
+}
+
 /** An archived row that has another status: its title only looks quiet, so the word is added to what is read out. */
 const alsoArchived = (row: TreeRow) => row.archived === true && row.state !== "archived"
 

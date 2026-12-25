@@ -440,12 +440,12 @@ export interface Interface {
   // `carried` is a stopped run the new one carries on from: a budget the owner armed for it stays, as the owner's. One
   // that ran under a fallback starts under `fallback`, held to every budget tighten() gave it, or under the same budget
   // when none is given, and replaceFallback() may still move it. With `used`, the new run is the rest of that one: what
-  // it spent and the steps it took count on.
+  // it spent and the steps it took count on. Gives the number of the active run, which end() takes.
   readonly begin: (
     rootID: SessionID,
     fallback?: RunBudget.Info,
     carried?: Pick<Run, "budget" | "fallback"> & { readonly used?: Used },
-  ) => Effect.Effect<void>
+  ) => Effect.Effect<number>
   // Moves the active run of `sessionID`'s root from begin()'s fallback to `fallback`, held to every budget tighten()
   // gave it, such as research's default caps moving from Focused's to Deep's. A run the owner armed a budget for keeps
   // that budget, and a root with no run going is left alone.
@@ -482,8 +482,13 @@ export interface Interface {
   // Explicit user input was promoted: forget this Session's repeats and errors without renewing its budget.
   readonly resetLoops: (sessionID: SessionID) => Effect.Effect<void>
   readonly stopped: (sessionID: SessionID) => Effect.Effect<Stop | undefined>
-  // Moves the run into the finished runs, and drops a budget armed for a run that never began.
-  readonly end: (rootID: SessionID) => Effect.Effect<void>
+  // The active run was stopped and is on its way out, which can take a moment. What it still records counts on it, while
+  // a budget armed from here on is the next run's, and begin() starts that one without waiting for this one to end. One
+  // armed before goes: the message it came with is stopped too.
+  readonly leave: (rootID: SessionID) => Effect.Effect<void>
+  // Moves the active run into the finished runs, and drops a budget armed for a run that never began. With `run`, only
+  // when that run is the active one.
+  readonly end: (rootID: SessionID, run?: number) => Effect.Effect<void>
   // The active run of `sessionID`'s root, else its last finished run.
   readonly snapshot: (sessionID: SessionID) => Effect.Effect<Run | undefined>
 }
@@ -506,6 +511,8 @@ type Binding = { readonly run: number; readonly scopes: readonly number[]; reado
 type State = {
   readonly next: number
   readonly active: ReadonlyMap<SessionID, number>
+  // Active runs that were stopped and have not ended yet.
+  readonly leaving: ReadonlySet<number>
   readonly last: ReadonlyMap<SessionID, number>
   readonly ledgers: ReadonlyMap<number, Ledger>
   readonly roots: ReadonlyMap<SessionID, SessionID>
@@ -515,6 +522,16 @@ type State = {
   readonly pins: ReadonlyMap<number, number>
   // Delegated ledger keys by id, the most recently linked last.
   readonly delegations: ReadonlyMap<string, number>
+}
+
+// The run `key` of `rootID` as its last finished one.
+function finished(current: State, rootID: SessionID, key: number) {
+  const last = new Map(current.last)
+  last.delete(rootID)
+  return {
+    last: last.set(rootID, key),
+    leaving: new Set([...current.leaving].filter((run) => run !== key)),
+  }
 }
 
 // A live child pins its launch ledger even after the parent has answered or started another run. Completed
@@ -632,6 +649,7 @@ const layer = Layer.effect(
     const state = yield* Ref.make<State>({
       next: 1,
       active: new Map(),
+      leaving: new Set(),
       last: new Map(),
       ledgers: new Map(),
       roots: new Map(),
@@ -642,6 +660,11 @@ const layer = Layer.effect(
       delegations: new Map(),
     })
     const rootIn = (current: State, sessionID: SessionID) => current.roots.get(sessionID) ?? sessionID
+    // The active run of a root, unless it was stopped.
+    const going = (current: State, rootID: SessionID) => {
+      const key = current.active.get(rootID)
+      return key !== undefined && !current.leaving.has(key) ? key : undefined
+    }
     const runKey = (current: State, sessionID: SessionID, previous = false) =>
       current.bindings.get(sessionID)?.run ??
       current.active.get(rootIn(current, sessionID)) ??
@@ -781,7 +804,7 @@ const layer = Layer.effect(
       arm: Effect.fn("SpendGuard.arm")(function* (sessionID, budget) {
         yield* Ref.update(state, (current) => {
           const rootID = rootIn(current, sessionID)
-          const key = current.active.get(rootID)
+          const key = going(current, rootID)
           const ledger = key === undefined ? undefined : current.ledgers.get(key)
           if (!ledger || key === undefined)
             return { ...current, armed: new Map(current.armed).set(rootID, { budget, tighten: false }) }
@@ -800,7 +823,7 @@ const layer = Layer.effect(
         yield* Ref.update(state, (current) => {
           const rootID = rootIn(current, sessionID)
           const key = runKey(current, sessionID)
-          const ledger = key === undefined ? undefined : current.ledgers.get(key)
+          const ledger = key === undefined || current.leaving.has(key) ? undefined : current.ledgers.get(key)
           if (ledger && key !== undefined) {
             const next = tighter(ledger.run.budget, budget)
             const warned = ledger.run.warned && ledger.run.budget.usd === next.usd
@@ -824,8 +847,10 @@ const layer = Layer.effect(
         })
       }),
       begin: Effect.fn("SpendGuard.begin")(function* (rootID, fallback, carried) {
-        yield* Ref.update(state, (current) => {
-          if (current.active.has(rootID)) return current
+        return yield* Ref.modify(state, (current) => {
+          const active = going(current, rootID)
+          if (active !== undefined) return [active, current] as const
+          const left = current.active.get(rootID)
           const armed = new Map(current.armed)
           armed.delete(rootID)
           const held = current.armed.get(rootID)
@@ -851,34 +876,38 @@ const layer = Layer.effect(
             if (owner === rootID && !bindings.has(childID))
               bindings.set(childID, { run: current.next, scopes: [], live: true })
           })
-          return {
-            ...current,
-            next: current.next + 1,
-            armed,
-            bindings,
-            active: new Map(current.active).set(rootID, current.next),
-            ledgers: new Map(current.ledgers).set(current.next, {
-              kind: "run",
-              id: `run:${current.next}`,
-              lineage: current.next,
-              run: {
-                ...start(rootID, budget, !current.quiet.has(rootID)),
-                ...(carried?.used
-                  ? {
-                      spentUsd: carried.used.spentUsd,
-                      steps: carried.used.steps,
-                      unpricedSteps: carried.used.unpricedSteps,
-                      codiumSteps: carried.used.codiumSteps,
-                      costKind: carried.used.costKind,
-                      kinds: carried.used.kinds,
-                      // Another cap gets a warning of its own.
-                      warned: carried.used.warned && carried.used.budget.usd === budget.usd,
-                    }
-                  : {}),
-                ...(moves ? { fallback: moves } : {}),
-              },
-            }),
-          }
+          return [
+            current.next,
+            {
+              ...current,
+              next: current.next + 1,
+              armed,
+              bindings,
+              active: new Map(current.active).set(rootID, current.next),
+              ...(left === undefined ? {} : finished(current, rootID, left)),
+              ledgers: new Map(current.ledgers).set(current.next, {
+                kind: "run",
+                id: `run:${current.next}`,
+                lineage: current.next,
+                run: {
+                  ...start(rootID, budget, !current.quiet.has(rootID)),
+                  ...(carried?.used
+                    ? {
+                        spentUsd: carried.used.spentUsd,
+                        steps: carried.used.steps,
+                        unpricedSteps: carried.used.unpricedSteps,
+                        codiumSteps: carried.used.codiumSteps,
+                        costKind: carried.used.costKind,
+                        kinds: carried.used.kinds,
+                        // Another cap gets a warning of its own.
+                        warned: carried.used.warned && carried.used.budget.usd === budget.usd,
+                      }
+                    : {}),
+                  ...(moves ? { fallback: moves } : {}),
+                },
+              }),
+            },
+          ] as const
         })
       }),
       replaceFallback: Effect.fn("SpendGuard.replaceFallback")(function* (sessionID, fallback) {
@@ -1045,18 +1074,27 @@ const layer = Layer.effect(
           .map((key) => current.ledgers.get(key)?.run.stopped)
           .find((stop) => stop !== undefined)
       }),
-      end: Effect.fn("SpendGuard.end")(function* (rootID) {
+      leave: Effect.fn("SpendGuard.leave")(function* (rootID) {
         yield* Ref.update(state, (current) => {
+          const key = current.active.get(rootID)
           const armed = new Map(current.armed)
           armed.delete(rootID)
+          return key === undefined
+            ? { ...current, armed }
+            : { ...current, armed, leaving: new Set(current.leaving).add(key) }
+        })
+      }),
+      end: Effect.fn("SpendGuard.end")(function* (rootID, run) {
+        yield* Ref.update(state, (current) => {
           const key = current.active.get(rootID)
+          if (run !== undefined && run !== key) return current
+          const armed = new Map(current.armed)
+          // One armed since the run was stopped is the next run's.
+          if (key === undefined || !current.leaving.has(key)) armed.delete(rootID)
           if (key === undefined) return { ...current, armed }
           const active = new Map(current.active)
           active.delete(rootID)
-          const last = new Map(current.last)
-          last.delete(rootID)
-          last.set(rootID, key)
-          return prune({ ...current, armed, active, last })
+          return prune({ ...current, armed, active, ...finished(current, rootID, key) })
         })
       }),
       snapshot: Effect.fn("SpendGuard.snapshot")(function* (sessionID) {

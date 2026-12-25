@@ -489,16 +489,22 @@ test("Browser: the profile rows ask before clearing, and links open where chosen
   await expect.poll(() => app.engine.patches.at(-1)).toEqual({ experimental: { browser_check: false } })
 })
 
-test("Browser: the repository's dev server is listed, and only one Vector started offers Stop", async ({ page }) => {
+test("Browser: the repository's dev server is listed, stops and starts", async ({ page }) => {
   await open(page, "browser")
   const servers = page.getByRole("list", { name: "Local servers" })
   await expect(servers).toContainText("localhost:4321 · pnpm dev")
   await expect(servers).toContainText("Running")
-  // The sample stands in for a server Vector started; after Stop the row is no longer Vector's to stop.
+  // The sample stands in for a server Vector started.
   const stop = servers.getByRole("button", { name: "Stop vectordev.ai web" })
   await stop.focus()
   await page.keyboard.press("Enter")
-  await expect(stop).toHaveCount(0)
+  await expect(servers).toContainText("Stopped")
+  const start = servers.getByRole("button", { name: "Start vectordev.ai web" })
+  await expect(start).toBeFocused()
+  await page.keyboard.press("Enter")
+  await expect(servers).toContainText("Running")
+  await expect(stop).toBeFocused()
+  await expect(page.getByText("vectordev.ai web started on localhost:4321.")).toBeVisible()
 })
 
 /** Picks a row of the open menu by keyboard. A menu that has just opened still takes the focus to its checked row. */

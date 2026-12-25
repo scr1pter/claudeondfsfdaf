@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, mock, spyOn, test } from "bun:test"
 import { VectorClient, type GlobalEvent } from "@vectordevai/sdk/v2"
-import { createSessionTransport } from "@/cli/cmd/run/stream.transport"
+import { createSessionTransport, formatUnknownError } from "@/cli/cmd/run/stream.transport"
 import type { FooterApi, FooterEvent, LocalReplayRow, RunFilePart, StreamCommit } from "@/cli/cmd/run/types"
 
 type EventStream = Awaited<ReturnType<VectorClient["event"]["subscribe"]>>["stream"]
@@ -2125,6 +2125,60 @@ describe("run stream transport", () => {
       await transport.close()
     }
   })
+
+  for (const command of [undefined, { name: "review", arguments: "" }])
+    test(`a ${command ? "command" : "prompt"} the engine refuses ends its turn with the reason, and the next one runs`, async () => {
+      const src = eventFeed()
+      const ui = footer()
+      const refused = {
+        name: "SessionPromptMessageIDError",
+        data: { message: "The conversation went on while this message was on its way. Send it again." },
+      }
+      const answers = [
+        { data: undefined, error: refused },
+        { data: undefined, error: undefined },
+      ]
+      const answer = async () => {
+        const next = answers.shift()!
+        if (!next.error)
+          queueMicrotask(() => {
+            src.push(busy())
+            src.push(idle())
+          })
+        return { ...next, request: new Request("https://vector.test"), response: new Response() } as never
+      }
+      const client = sdk({ stream: src.stream, promptAsync: answer })
+      spyOn(client.session, "command").mockImplementation(answer)
+      const transport = await createSessionTransport({
+        sdk: client,
+        sessionID: "session-1",
+        thinking: true,
+        limits: () => ({}),
+        footer: ui.api,
+      })
+      const send = (text: string) =>
+        transport.runPromptTurn({
+          agent: undefined,
+          model: undefined,
+          variant: undefined,
+          prompt: { text, parts: [], command },
+          files: [],
+          includeFiles: false,
+        })
+
+      try {
+        const error = await send("first").then(
+          () => undefined,
+          (error: unknown) => error,
+        )
+        expect(formatUnknownError(error)).toBe(refused.data.message)
+        await send("second")
+        expect(answers).toEqual([])
+      } finally {
+        src.close()
+        await transport.close()
+      }
+    })
 
   test("carries the run budget on every prompt request", async () => {
     const src = eventFeed()

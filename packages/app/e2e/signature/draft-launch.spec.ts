@@ -30,11 +30,12 @@ async function open(
     making?: Promise<void>
     reading?: Promise<void>
     slowStart?: boolean
+    copy?: { folder: string; session: string }
     /** The person's own agents of another task wait in this repository. */
     agents?: boolean
   },
 ) {
-  const runs = scenario({ runs: "none", slowStart: input.slowStart, own: input.agents })
+  const runs = scenario({ runs: "none", slowStart: input.slowStart, copy: input.copy, own: input.agents })
   const setup = { ...runs, mock: { ...runs.mock, ...(input.model ? { directoryConfig: { model: input.model } } : {}) } }
   const made: Server[] = []
   let metadata: unknown
@@ -416,6 +417,41 @@ test("in the new design, an agent launched from a new session opens once its own
   await expect(row("ses_plain").first()).toContainText("New session")
   await expect(row("ses_plain").first()).not.toContainText("2026")
   await expect(row("ses_made")).toHaveCount(0)
+})
+
+test("in the new design, an agent in a plain copy has a row, and its trust question names the repository", async ({
+  page,
+}) => {
+  const copy = { folder: "/Users/you/copies/agent-1/workspace", session: "ses_copy" }
+  const answer = {
+    id: copy.session,
+    slug: copy.session,
+    projectID: "global",
+    directory: copy.folder,
+    title: "Fix the footer links",
+    version: "dev",
+    time: { created: Date.now(), updated: Date.now() },
+    metadata: { vector: { kind: "parallel-agent", sourcePath: directory } },
+  }
+  await page.route(`${servers.here}/session/${copy.session}{,?*}`, (route) => route.fulfill({ json: answer }))
+  await open(page, { selected: "here", at: "here", on: true, copy })
+  const inCopy = (url: URL) => url.searchParams.get("directory") === copy.folder
+  await page.route(
+    (url) => url.pathname === "/session" && inCopy(url),
+    (route) => (route.request().method() === "GET" ? route.fulfill({ json: [answer] }) : route.fallback()),
+  )
+  await page.route(
+    (url) => url.pathname === "/config/trust" && inCopy(url),
+    (route) =>
+      route.fulfill({
+        json: { workspace: copy.folder, trusted: false, ignored: true, settings: true, approvable: true },
+      }),
+  )
+  await launch(page, true)
+  const question = page.getByRole("dialog", { name: "Trust this workspace?" })
+  await expect(question).toContainText("This workspace of vector is a folder of its own", { timeout: 15_000 })
+  await question.getByRole("button", { name: "Not now" }).click()
+  await expect(page.locator('[data-vxs-key="ses_copy"]').first()).toContainText("Fix the footer links")
 })
 
 test("in the new design, the Agent Dashboard over a new session shows the repository's agents", async ({ page }) => {
