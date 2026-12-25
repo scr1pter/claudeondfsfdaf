@@ -295,12 +295,14 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
 
   // A read already on its way may have started before the servers changed, so it starts over.
   function loadCommands(directory: string, setStore: SetStoreFunction<State>) {
+    if (untrack(() => gone[directoryKey(directory)])) return
     void fetchLatest(queryClient, queryOptionsApi.commands(directoryKey(directory)), true)
       .then((commands) => {
         setStore("command", commands)
         setStore("known", { command: true })
       })
       .catch((err) => {
+        if (isFolderGoneError(err) && lose(directory)) return
         showToast({
           variant: "error",
           title: language.t("toast.project.reloadFailed.title", { project: getFilename(directory) }),
