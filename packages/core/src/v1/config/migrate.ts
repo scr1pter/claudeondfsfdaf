@@ -111,9 +111,15 @@ function agents(info: typeof ConfigV1.Info.Type) {
   return Object.fromEntries(entries.flatMap(([name, agent]) => (agent ? [[name, migrateAgent(agent)]] : [])))
 }
 
+const SAMPLING: ReadonlySet<string> = new Set(["temperature", "top_p"])
+
 export function migrateAgent(info: ConfigAgentV1.Info) {
+  const options = Object.entries(info.options ?? {})
+  // Among an agent's options these are told to a compatible server alone, so they stand apart from the agent's own.
+  const sampling = options.filter(([key]) => SAMPLING.has(key))
   const body = {
-    ...info.options,
+    ...Object.fromEntries(options.filter(([key]) => !SAMPLING.has(key))),
+    ...(sampling.length ? { option_sampling: Object.fromEntries(sampling) } : {}),
     ...(info.temperature === undefined ? {} : { temperature: info.temperature }),
     ...(info.top_p === undefined ? {} : { top_p: info.top_p }),
   }

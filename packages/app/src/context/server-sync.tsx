@@ -664,6 +664,10 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
     children.mark(key)
     if (event.type === "server.instance.disposed") reloaded.add(key)
     const [store, setStore] = existing
+    // To answer, the engine would load a folder it is deleting anew, and fail. One that stays is read whole again.
+    const unlessLeft = (read: () => void) => () => {
+      if (!queue.left(directory)) read()
+    }
     applyDirectoryEvent({
       event,
       directory,
@@ -677,24 +681,22 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
       wasArchived,
       active: active.get(key),
       vcsCache: children.vcsCache.get(key),
-      loadLsp: () => {
-        void queryClient.fetchQuery(queryOptionsApi.lsp(key))
-      },
-      // Invalidating reads the status again only where a view has the MCP query on, and cancels a read that started
-      // before the server changed.
-      loadMcp: () => {
+      // Invalidating reads again only where a view has the query on, and cancels a read that started before the change.
+      // The engine tells of both as it loads a folder: a workspace nothing shows, which may be deleted next, is not asked.
+      loadLsp: unlessLeft(() => {
+        void queryClient.invalidateQueries({ queryKey: queryOptionsApi.lsp(key).queryKey })
+      }),
+      loadMcp: unlessLeft(() => {
         void queryClient.invalidateQueries({ queryKey: queryOptionsApi.mcp(key).queryKey })
         void queryClient.invalidateQueries({ queryKey: queryOptionsApi.mcpResources(key).queryKey })
-      },
+      }),
       // Only a directory with MCP on has the command list; turning it on reads the list anew (onMcp).
-      loadCommands: () => {
+      loadCommands: unlessLeft(() => {
         if (children.mcp(key)) loadCommands(directory, setStore)
-      },
-      // fetchLatest: a reload after the engine changed cancels a references fetch in flight, and this would otherwise
-      // join that fetch and reject with nothing to catch it.
-      loadReferences: () => {
-        void fetchLatest(queryClient, queryOptionsApi.references(key))
-      },
+      }),
+      loadReferences: unlessLeft(() => {
+        void queryClient.invalidateQueries({ queryKey: queryOptionsApi.references(key).queryKey })
+      }),
     })
   })
 
@@ -741,7 +743,12 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
         .then((result) => result.data)
         .catch((error) => {
           queue.rejoin(directory)
-          if (children.children[directoryKey(directory)]) queue.push(directory)
+          const key = directoryKey(directory)
+          if (children.children[key]) {
+            queue.push(directory)
+            // The refresh leaves these out.
+            void queryClient.invalidateQueries({ queryKey: queryOptionsApi.lsp(key).queryKey })
+          }
           throw error
         })
     },
