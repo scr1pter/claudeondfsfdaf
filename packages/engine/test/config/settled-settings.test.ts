@@ -1503,6 +1503,26 @@ describe("the settings both engines answer from", () => {
         ["read", "README.md", "allow"],
       ] as Effects,
     })),
+    {
+      name: "a question of the person's about files beside a company's allow in capitals",
+      own: { permission: { read: { "docs/private/*": "ask", "config/.env": "ask" } } },
+      company: { permission: { read: { "secrets/*": "deny", "Docs/*": "allow", "Config/*": "allow" } } },
+      asked: [
+        ["read", "docs/private/a", "ask"],
+        ["read", "docs/a", "allow"],
+        ["read", "config/.env", "ask"],
+        ["read", "secrets/a", "deny"],
+      ],
+    },
+    {
+      name: "a question of the person's about files beside a company's refusal and its allow in capitals",
+      own: { permission: { read: { "docs/*": "ask" } } },
+      company: { permission: { read: { "docs/keys/*": "deny", "Docs/*": "allow" } } },
+      asked: [
+        ["read", "docs/keys/a", "deny"],
+        ["read", "docs/a", "ask"],
+      ],
+    },
   ] satisfies {
     name: string
     own: Settings

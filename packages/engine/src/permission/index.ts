@@ -460,7 +460,7 @@ export function hold(rules: PermissionV1.Ruleset, company: PermissionV1.Ruleset)
   const decided = covering([...refused])
   return merge(
     rules,
-    company.slice(first).flatMap((part) => {
+    company.slice(first).flatMap((part, at) => {
       if (part.action === "deny") return [part]
       if (decided(part)) return []
       // What the agent refuses first is refused before this part already. Repeated, a folder would take in what is in it.
@@ -470,7 +470,7 @@ export function hold(rules: PermissionV1.Ruleset, company: PermissionV1.Ruleset)
       const known = parts.get(part) ?? new WeakMap<PermissionV1.Rule, PermissionV1.Rule[]>()
       parts.set(part, known)
       return said.slice(lifted).flatMap((rule) => {
-        const left = known.get(rule) ?? within(rule, part)
+        const left = known.get(rule) ?? within(rule, part, () => company.slice(0, first + at))
         known.set(rule, left)
         return left
       })
@@ -560,9 +560,13 @@ function finder(rules: PermissionV1.Ruleset) {
 // Agents share most of their rules, and a list of sites holds thousands, so each is worked out once.
 const parts = new WeakMap<PermissionV1.Rule, WeakMap<PermissionV1.Rule, PermissionV1.Rule[]>>()
 
-// What is left of a rule in the part another one names. Where two patterns have too many wildcards to work that out,
-// the part keeps the company's deny.
-function within(rule: PermissionV1.Rule, part: PermissionV1.Rule): PermissionV1.Rule[] {
+// What is left of a rule in the part another one names, which the company's `earlier` rules come before. Where two
+// patterns have too many wildcards to work that out, the part keeps the company's deny.
+function within(
+  rule: PermissionV1.Rule,
+  part: PermissionV1.Rule,
+  earlier: () => PermissionV1.Ruleset,
+): PermissionV1.Rule[] {
   const permissions = Wildcard.overlap(rule.permission, part.permission)
   if (permissions?.length === 0) return []
   const patterns = Wildcard.overlap(rule.pattern, part.pattern)
@@ -575,7 +579,7 @@ function within(rule: PermissionV1.Rule, part: PermissionV1.Rule): PermissionV1.
   if (!permissions || !patterns || inside.includes(undefined))
     return rule.action === "allow" ? [] : [{ ...part, action: "deny" }]
   // A rule that refuses a file or asks for it means it in any case (evaluate), so also where the part has capitals. The
-  // file as the part spells it comes last, and is still asked for.
+  // part does not name it in small letters, so what the company refuses of it before holds there.
   const folded = holdbackSpelling(part.pattern)
   const reads = permissions.some((permission) => Wildcard.match("read", permission))
   const files = reads && folded !== part.pattern && rule.action !== "allow"
@@ -593,11 +597,13 @@ function within(rule: PermissionV1.Rule, part: PermissionV1.Rule): PermissionV1.
         }))
       : []),
     ...(files
-      ? (Wildcard.overlap(rule.pattern, folded) ?? [folded]).map((pattern) => ({
-          permission: "read",
-          pattern,
-          action: "deny" as const,
-        }))
+      ? (Wildcard.overlap(rule.pattern, folded) ?? [folded]).flatMap((small) => [
+          { permission: "read", pattern: small, action: rule.action },
+          ...earlier()
+            .filter((other) => other.action === "deny" && Wildcard.match("read", other.permission))
+            .flatMap((other) => Wildcard.overlap(holdbackSpelling(other.pattern), small) ?? [small])
+            .map((pattern) => ({ permission: "read", pattern, action: "deny" as const })),
+        ])
       : []),
     ...inside.flatMap((found) =>
       (found ?? []).map((pattern) => ({ permission: "external_directory", pattern, action: rule.action })),
