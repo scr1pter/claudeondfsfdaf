@@ -8,7 +8,8 @@ import { runInteractiveMode } from "@/cli/cmd/run/runtime"
 import type { LifecycleInput } from "@/cli/cmd/run/runtime.lifecycle"
 import type { SessionTurnInput } from "@/cli/cmd/run/stream.transport"
 import { RUN_THEME_FALLBACK } from "@/cli/cmd/run/theme"
-import type { FooterApi, RunProvider, StreamCommit } from "@/cli/cmd/run/types"
+import type { FooterApi, RunPrompt, RunProvider, StreamCommit } from "@/cli/cmd/run/types"
+import { MessageID } from "@/session/schema"
 import { createTuiResolvedConfig } from "../../fixture/tui-runtime"
 
 type SessionMessage = NonNullable<Awaited<ReturnType<VectorClient["session"]["messages"]>>["data"]>[number]
@@ -371,6 +372,71 @@ describe("run interactive runtime", () => {
     )
 
     expect(turns.map((turn) => [turn.prompt.text, turn.budget])).toEqual([["say hi", { usd: 2, steps: 60 }]])
+  })
+
+  test("in a new conversation a prompt typed while a reply was written goes out after that reply", async () => {
+    const sdk = new VectorClient()
+    spyOn(sdk.config, "providers").mockImplementation(() => ok({ providers: [provider], default: {} }))
+    spyOn(sdk.app, "agents").mockImplementation(() => ok([]))
+    spyOn(sdk.experimental.resource, "list").mockImplementation(() => ok({}))
+    spyOn(sdk.command, "list").mockImplementation(() => ok([]))
+    const stored: string[] = []
+    const asked = spyOn(sdk.session, "messages").mockImplementation(() =>
+      ok(stored.map((id) => ({ info: { id }, parts: [] }) as unknown as SessionMessage)),
+    )
+    const turns: string[] = []
+    const output = footer()
+    const type = defer<(prompt: RunPrompt) => void>()
+    spyOn(output, "onPrompt").mockImplementation((submit) => {
+      type.resolve(submit)
+      return () => {}
+    })
+
+    await runInteractiveMode(
+      {
+        sdk,
+        directory: "/tmp",
+        sessionID: "ses-1",
+        sessionTitle: "Session",
+        resume: false,
+        replay: false,
+        agent: "build",
+        model: { providerID: "openai", modelID: "gpt-5" },
+        variant: undefined,
+        files: [],
+        initialInput: "say hi",
+        thinking: true,
+        backgroundSubagents: false,
+      },
+      {
+        createRuntimeLifecycle: async () => ({
+          footer: output,
+          onResize: () => () => {},
+          refreshTheme: () => {},
+          resetForReplay: () => Promise.resolve(),
+          close: () => Promise.resolve(),
+        }),
+        streamTransport: Promise.resolve({
+          createSessionTransport: async () => ({
+            runPromptTurn: async (turn: SessionTurnInput) => {
+              turns.push(turn.prompt.messageID ?? "")
+              if (turns.length === 2) return output.close()
+              ;(await type.promise)({ text: "and then", parts: [] })
+              // The reply's second step begins after those words were typed.
+              stored.push(MessageID.ascending(), "msg_my-own")
+            },
+            selectSubagent: () => {},
+            replayOnResize: async () => false,
+            close: async () => {},
+          }),
+          formatUnknownError: (error: unknown) => (error instanceof Error ? error.message : String(error)),
+        }),
+      },
+    )
+
+    expect(turns).toHaveLength(2)
+    expect(turns[1] > stored[0]).toBe(true)
+    expect(asked).toHaveBeenCalledWith({ sessionID: "ses-1", limit: 20 })
   })
 })
 
