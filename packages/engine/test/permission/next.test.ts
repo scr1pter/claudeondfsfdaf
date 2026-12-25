@@ -595,7 +595,8 @@ test("hold - keeps a company's deny last, and the agent's own rules for what the
     ["bash", "git log --oneline", "allow"],
     ["read", "Public/notes", "allow"],
     ["read", "Public/a.env", "ask"],
-    ["read", "Public/A.ENV", "deny"],
+    // Windows opens the same file by both names.
+    ["read", "Public/A.ENV", process.platform === "win32" ? "ask" : "deny"],
     ["read", "Keys/a", "deny"],
     ["browser", "https://www.example.com/a", "deny"],
     ["browser", "https://www.example.org/a", "allow"],

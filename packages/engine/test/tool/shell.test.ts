@@ -697,7 +697,7 @@ describe("tool.shell permissions", () => {
                 ["while read line; do echo $line; done < .env.production", ".env.production"],
                 // cd adds no shell pattern of its own, but the substitution still reads the file. To cmd that is a
                 // folder's name and reads nothing (below); what reads a file there is a program that comes with Git.
-                sh() === "cmd" ? ["sh -c 'cat .env'", "cat .env"] : ['cd "$(<.env)"', ".env"],
+                sh() === "cmd" ? ["sh -c 'cat .env'", ".env"] : ['cd "$(<.env)"', ".env"],
               ] as const)
           for (const [command, file] of cases) {
             requests.length = 0
