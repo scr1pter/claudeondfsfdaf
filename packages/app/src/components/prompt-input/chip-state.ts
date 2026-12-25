@@ -272,9 +272,13 @@ export function createSpeed(input: {
     const sessionID = input.sessionID()
     const left = input.left
     if (!pick?.seen || !sessionID || !left?.on()) return pick?.speed
+    const seen = pick.seen
+    const messages = input.messages(sessionID) ?? []
+    // Older ones are read when the person scrolls up to them: only what stands behind the newest one seen is newer.
+    const newer = messages.slice(messages.findLastIndex((message) => seen.has(message.id)) + 1)
     // Its parts come after a message: until then nothing says who wrote it.
-    const last = modeMessage(input.messages(sessionID) ?? [], (id) => !sentHere.has(id) && asks(left.parts(id)))
-    if (!last || pick.seen.has(last.id)) return pick.speed
+    const last = modeMessage(newer, (id) => !sentHere.has(id) && asks(left.parts(id)))
+    if (!last) return pick.speed
     return (pick.speed === "research") === (last.agent === AGENT) ? pick.speed : undefined
   }
   const value = createMemo<Mode>(() => {
