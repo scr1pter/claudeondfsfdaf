@@ -230,7 +230,9 @@ async function bridge(page: Page, options: AgentSessionOptions) {
             // As the desktop: the workspaces of the task that is asked about, and no other's.
             list: async (scope?: { sourcePath?: string; parentSessionId?: string }) =>
               fake.state === "ready" &&
-              scope?.sourcePath === fake.record.sourcePath &&
+              // Also by the folder inside the repository that its task was opened in.
+              scope?.sourcePath &&
+              [fake.record.sourcePath, fake.record.openedPath].includes(scope.sourcePath) &&
               scope.parentSessionId === fake.record.parentSessionId
                 ? [structuredClone(fake.record)]
                 : [],
