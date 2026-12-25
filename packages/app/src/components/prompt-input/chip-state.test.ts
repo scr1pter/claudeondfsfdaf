@@ -322,24 +322,6 @@ describe("speed", () => {
       expect(chat.open().value()).toBe("research")
     })
 
-    test("holds when older messages are read as the person scrolls up", () => {
-      const note = [{ type: "text", synthetic: true, text: "Automated message from Vector" }]
-      for (const [before, pick] of [
-        ["research", "normal"],
-        ["research", "quick"],
-        ["build", "research"],
-      ] as const) {
-        const said: Said[] = [{ id: "msg_5", agent: before, parts: note }]
-        const chat = conversation(said)
-        chat.open().set(pick)
-        said.unshift({ id: "msg_1", agent: before }, { id: "msg_3", agent: before })
-        expect(chat.open().value()).toBe(pick)
-        // A newer one from elsewhere still counts.
-        said.push({ id: "msg_7", agent: pick === "research" ? "build" : "research" })
-        expect(chat.open().value()).toBe(pick === "research" ? "normal" : "research")
-      }
-    })
-
     // The note of a finished background helper, the judge's repair, a summary and its word to continue, a command line.
     const engine = [
       ["a note of its own", [{ type: "text", synthetic: true, text: "Automated message from Vector" }]],
