@@ -182,7 +182,7 @@ html[data-shell="signature"] .vxs-tasks-header h2 {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-html[data-shell="signature"] .vxs-tasks-header [aria-pressed="true"] {
+html[data-shell="signature"] .vxs-tasks-header [data-component][aria-pressed="true"] {
   background: var(--vxs-active-fill);
   color: var(--vxs-accent-text);
 }

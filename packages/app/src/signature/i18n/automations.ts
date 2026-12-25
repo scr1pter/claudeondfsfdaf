@@ -55,6 +55,10 @@ export const automations = {
   "vxs.automations.form.gone":
     "The session picked in {{name}} is not available any more, so each run there starts a new one.",
 
+  "vxs.automations.model.instead": "Runs use {{model}}, because {{last}} can’t run here. {{provider}}: {{why}}",
+  "vxs.automations.model.none":
+    "{{last}} can’t run an automation. {{provider}}: {{why}} Choose another model in a session first.",
+
   "vxs.automations.zdr.on": "Zero data retention is on. Until it is off, every run is refused before it starts.",
   "vxs.automations.zdr.unread":
     "Vector could not read zero data retention. While it is on, every run is refused before it starts.",

@@ -264,6 +264,14 @@ describe("sessions", () => {
     expect(apply("message.part.updated", { part: { id: "p1", sessionID: "ses_1", messageID: "msg_1", type: "text", text: "Hel" } })).toBe(false)
     expect(apply("message.part.delta", { sessionID: "ses_1", messageID: "msg_1", partID: "p1", field: "text", delta: "lo" })).toBe(false)
     expect(messages[0]!.parts).toEqual([{ id: "p1", kind: "text", text: "Hello" }])
+    // Words with their place: what the loaded session holds is not doubled, and a gap asks to load it again.
+    const words = (delta: string, at: number) =>
+      apply("message.part.delta", { sessionID: "ses_1", messageID: "msg_1", partID: "p1", field: "text", delta, at })
+    expect(words("lo", 3)).toBe(false)
+    expect(words("lo th", 3)).toBe(false)
+    expect(messages[0]!.parts).toEqual([{ id: "p1", kind: "text", text: "Hello th" }])
+    expect(words("later", 40)).toBe(true)
+    expect(messages[0]!.parts).toEqual([{ id: "p1", kind: "text", text: "Hello th" }])
     expect(apply("message.updated", { info: { id: "msg_2", sessionID: "ses_1", role: "user", time: { created: 2 } } })).toBe(false)
     expect(messages.map((message) => message.id)).toEqual(["msg_1", "msg_2"])
     // Another session's event changes nothing.

@@ -93,14 +93,15 @@ describe("deep link queue", () => {
     expect(queue.consume(page(2))).toEqual(["vector://open-project?directory=/d"])
   })
 
-  test("Windows and Linux pass the link that launches Vector in its arguments; macOS uses open-url", () => {
+  test("a launch opens the links in its arguments, on macOS those of the Vector that quit before it", () => {
     const argv = ["C:\\Program Files\\Vector\\Vector.exe", "--", "vector://open-project?directory=C:%5Cwork"]
-    expect(launchDeepLinks(argv, "win32")).toEqual(["vector://open-project?directory=C:%5Cwork"])
-    expect(launchDeepLinks(["/opt/Vector/vector", "vector://new-session?directory=/work"], "linux")).toEqual([
-      "vector://new-session?directory=/work",
-    ])
-    expect(launchDeepLinks(["/Applications/Vector.app/Contents/MacOS/Vector"], "linux")).toEqual([])
-    expect(launchDeepLinks(["/Applications/Vector.app/Contents/MacOS/Vector", "vector://x"], "darwin")).toEqual([])
+    expect(launchDeepLinks(argv)).toEqual(["vector://open-project?directory=C:%5Cwork"])
+    const mac = ["/Applications/Vector.app/Contents/MacOS/Vector"]
+    expect(launchDeepLinks(mac)).toEqual([])
+    const links = ["vector://new-session?directory=/work", "vector://open-project?directory=/other"]
+    expect(launchDeepLinks([...mac, ...links])).toEqual(links)
+    // As index.ts starts Vector again: this launch's own link was for it alone.
+    expect(relaunchOptions([...mac, "vector://old", ...links], links)).toEqual({ args: links })
   })
 
   test("a relaunch keeps the launch's arguments but not the links a page already handled", () => {
@@ -126,7 +127,7 @@ describe("deep link queue", () => {
     const queue = createDeepLinkQueue()
     const link = "vector://new-session?directory=/work&prompt=hi"
     const launched = ["/opt/Vector/vector-desktop", "--no-sandbox", link]
-    queue.emit(launchDeepLinks(launched, "linux"), null, send([]))
+    queue.emit(launchDeepLinks(launched), null, send([]))
 
     // The page takes the link when it loads, but startup fails before the app's layout opens it, and the person
     // presses Restart on the error page.
