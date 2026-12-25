@@ -16,7 +16,7 @@ import {
   waitForVisualSettle,
 } from "./fixture"
 
-test("adds patch files incrementally without resetting outer expansion", async ({ page }, testInfo) => {
+test("adds patch files incrementally without resetting outer expansion", async ({ page, design }, testInfo) => {
   const patchID = "prt_incremental_01_patch"
   const followingID = "prt_incremental_02_following"
   const first = patchFile("src/a.ts", "update")
@@ -35,11 +35,13 @@ test("adds patch files incrementally without resetting outer expansion", async (
     cpuRate: 4,
     seedHistory: true,
   })
-  const trigger = page.locator(`[data-timeline-part-id="${patchID}"] [data-slot="collapsible-trigger"]`).first()
-  await expect(trigger).toHaveAttribute("aria-expanded", "true")
-  await waitForVisualSettle(page, [`[data-timeline-part-id="${patchID}"]`, `[data-timeline-part-id="${followingID}"]`])
+  // The new design shows the patch as a row that names its file, and once it has ended as a card with every file.
+  const patch = `:is([data-timeline-part-id="${patchID}"], [data-timeline-part-ids="${patchID}"])`
+  const trigger = page.locator(`${patch} [data-slot="collapsible-trigger"]`).first()
+  if (design !== "new") await expect(trigger).toHaveAttribute("aria-expanded", "true")
+  await waitForVisualSettle(page, [patch, `[data-timeline-part-id="${followingID}"]`])
   const regions = defineVisualRegions({
-    patch: { selector: `[data-timeline-part-id="${patchID}"]`, closest: '[data-timeline-row="AssistantPart"]' },
+    patch: { selector: patch, closest: '[data-timeline-row="AssistantPart"]' },
     following: { selector: `[data-timeline-part-id="${followingID}"]`, closest: '[data-timeline-row="AssistantPart"]' },
   })
   await startVisualProbe(page, regions)
@@ -79,7 +81,7 @@ test("adds patch files incrementally without resetting outer expansion", async (
       [
         { type: "required", regions: ["patch", "following"] },
         { type: "unique", regions: ["patch", "following"] },
-        { type: "stable", regions: ["patch", "following"] },
+        { type: "stable", regions: design === "new" ? ["following"] : ["patch", "following"] },
         { type: "opacity", regions: "all" },
         { type: "continuity", regions: "all" },
         { type: "motion", regions: ["following"], maxPositionReversals: 0 },
@@ -90,6 +92,12 @@ test("adds patch files incrementally without resetting outer expansion", async (
       { perMarker: true },
     ),
   )
+  if (design === "new") {
+    await expect(
+      page.getByRole("region", { name: "Edited 3 files" }).getByRole("button", { expanded: true }),
+    ).toHaveText(["src/a.ts", "src/b.ts", "src/old.ts"])
+    return
+  }
   await expect(trigger).toHaveAttribute("aria-expanded", "true")
   await expect(page.locator('[data-scope="apply-patch"] [data-type="delete"]')).toBeVisible()
 })
@@ -103,6 +111,11 @@ function patchFile(filePath: string, type: "add" | "update" | "delete") {
     deletions: type === "add" ? 0 : 3,
     before: type === "add" ? undefined : source(false),
     after: type === "delete" ? undefined : source(true),
+    patch: [
+      `@@ -${type === "add" ? "0,0" : "1,12"} +${type === "delete" ? "0,0" : "1,12"} @@\n`,
+      type === "add" ? "" : source(false).replace(/^(?=.)/gm, "-"),
+      type === "delete" ? "" : source(true).replace(/^(?=.)/gm, "+"),
+    ].join(""),
   }
 }
 
