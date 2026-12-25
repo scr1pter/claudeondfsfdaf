@@ -225,8 +225,11 @@ export function chosenSpeed(input: {
   return sendMode(chosen, input.hosted)
 }
 
-/** A speed picked here. `seen`: the conversation's messages by then, if they had been read. */
-export type SpeedPick = { speed: Mode; seen?: ReadonlySet<string> }
+/**
+ * A speed picked here. `after`: when the engine had written the last message of the conversation by then, if they had
+ * been read. The time and not the ID: older ones are read later, the last can be undone, and an ID need not sort by time.
+ */
+export type SpeedPick = { speed: Mode; after?: number }
 
 /** The messages this window sends, noted before they are on screen: a queued one can leave after another pick. */
 export const sentHere = new Set<string>()
@@ -271,11 +274,15 @@ export function createSpeed(input: {
     const pick = picked[key()] ?? input.left?.get() ?? begun.get(key())
     const sessionID = input.sessionID()
     const left = input.left
-    if (!pick?.seen || !sessionID || !left?.on()) return pick?.speed
+    const after = pick?.after
+    if (after === undefined || !sessionID || !left?.on()) return pick?.speed
     // Its parts come after a message: until then nothing says who wrote it.
-    const last = modeMessage(input.messages(sessionID) ?? [], (id) => !sentHere.has(id) && asks(left.parts(id)))
-    if (!last || pick.seen.has(last.id)) return pick.speed
-    return (pick.speed === "research") === (last.agent === AGENT) ? pick.speed : undefined
+    const newer = modeMessage(
+      input.messages(sessionID) ?? [],
+      (message) => message.time.created > after && !sentHere.has(message.id) && asks(left.parts(message.id)),
+    )
+    if (!newer) return pick.speed
+    return (pick.speed === "research") === (newer.agent === AGENT) ? pick.speed : undefined
   }
   const value = createMemo<Mode>(() => {
     const sessionID = input.sessionID()
@@ -306,12 +313,16 @@ export function createSpeed(input: {
     /** Whether it holds before the session's messages are read, which can say that it is in Deep research. */
     known: () => chosen() !== undefined,
     /** The first message has made its session: the speed it goes out with stays. */
-    begin: (sessionID: string) =>
-      void begun.set(sessionID, { speed: picked[key()]?.speed ?? value(), seen: new Set() }),
+    begin: (sessionID: string) => void begun.set(sessionID, { speed: picked[key()]?.speed ?? value(), after: 0 }),
     set(mode: Mode) {
       const sessionID = input.sessionID()
       const messages = sessionID ? input.messages(sessionID) : []
-      const pick = { speed: mode, seen: messages && new Set(messages.map((message) => message.id)) }
+      // One of this window's own can still have the time of its clock, which need not be the engine's.
+      const after = messages?.reduce(
+        (last, message) => (sentHere.has(message.id) ? last : Math.max(last, message.time.created)),
+        0,
+      )
+      const pick = { speed: mode, after }
       begun.delete(key())
       setPicked(key(), pick)
       input.left?.set(pick)
