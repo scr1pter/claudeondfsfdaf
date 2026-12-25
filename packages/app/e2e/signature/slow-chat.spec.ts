@@ -1,7 +1,7 @@
 // A session whose chat is slow to arrive (U53): a click always gets its page. The session shows itself after a moment,
 // with its title and its message box, and its messages come in when they arrive. No other page waits for them.
 // Run: bunx playwright test e2e/signature/slow-chat.spec.ts (CI only).
-import { expect, test, type Locator, type Page } from "@playwright/test"
+import { expect, test, type Locator, type Page, type Route } from "@playwright/test"
 import { base64Encode, checksum } from "@vectordevai/core/util/encode"
 import { installScenario, minutes, projects, WARN_ID, WARN_TITLE } from "../tools/signature-scenarios/base"
 import { planMessages } from "../tools/signature-scenarios/plan"
@@ -227,19 +227,15 @@ for (const target of TARGETS)
     })
   })
 
-test("a session the app's list does not have says that it loads until its server answers", async ({ page }) => {
+/** Answers for a session that is not in the app's list, and opens it as a link does. `answer` gives what the engine says. */
+async function openElsewhere(page: Page, answer: (route: Route, session: object) => Promise<void>) {
   const id = "ses_elsewhere"
   const { setup, read } = await open(page, id)
   read.answer.resolve()
-  const answer = Promise.withResolvers<void>()
-  await page.route(new RegExp(`/session/${id}(?:\\?|$)`), async (route) => {
-    await answer.promise
-    const known = setup.mock.sessions.find((item) => item.id === READY.id)
-    await route.fulfill({
-      headers: { "access-control-allow-origin": "*" },
-      json: { ...known, id, title: "Made on another computer" },
-    })
-  })
+  const known = setup.mock.sessions.find((item) => item.id === READY.id)
+  await page.route(new RegExp(`/session/${id}(?:\\?|$)`), (route) =>
+    answer(route, { ...known, id, title: "Made on another computer" }),
+  )
   await page.evaluate(
     (to) => {
       history.pushState({}, "", to)
@@ -247,6 +243,14 @@ test("a session the app's list does not have says that it loads until its server
     },
     setup.paths.session.replace(WARN_ID, id),
   )
+}
+
+test("a session the app's list does not have says that it loads until its server answers", async ({ page }) => {
+  const answer = Promise.withResolvers<void>()
+  await openElsewhere(page, async (route, json) => {
+    await answer.promise
+    await route.fulfill({ headers: { "access-control-allow-origin": "*" }, json })
+  })
   await expect(loading(page)).toBeVisible()
   await expect(title(page)).toBeVisible()
   await expect(title(page)).not.toContainText(WARN_TITLE)
@@ -254,6 +258,26 @@ test("a session the app's list does not have says that it loads until its server
   await expect(title(page)).toContainText("Made on another computer")
   await expect(question(page, LAST)).toBeVisible()
   await expect(loading(page)).toHaveCount(0)
+})
+
+test("a session the app's list does not have comes by itself once its server is back", async ({ page }) => {
+  const engine = { away: true, refused: 0 }
+  await openElsewhere(page, (route, json) =>
+    engine.away
+      ? route.abort("connectionrefused")
+      : route.fulfill({ headers: { "access-control-allow-origin": "*" }, json }),
+  )
+  await page.route(/\/global\/health(?:\?|$)/, (route) => {
+    if (!engine.away) return route.fallback()
+    engine.refused++
+    return route.abort("connectionrefused")
+  })
+  await expect(page.getByRole("textbox", { name: "Error Details" })).toBeVisible()
+  await expect.poll(() => engine.refused, { timeout: 25_000 }).toBeGreaterThan(2)
+  await page.waitForTimeout(300)
+  engine.away = false
+  await expect(title(page)).toContainText("Made on another computer", { timeout: 20_000 })
+  await expect(question(page, LAST)).toBeVisible()
 })
 
 test("a read that is refused at once is said too, coming from a session that still loads", async ({ page }) => {
