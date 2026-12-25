@@ -1130,9 +1130,11 @@ describe("sessions at work", () => {
     await until(() => it.told.length === 1)
     server.failing.add("/repo")
     server.current().end()
-    await until(() => server.streams.length === 2 && reads.requests === 1)
+    await until(() => server.streams.length === 2 && reads.requests > 0)
     server.failing.clear()
-    await until(() => reads.requests > 1)
+    // Every read before this one failed; how many there were is the clock's to say.
+    const failed = reads.requests
+    await until(() => reads.requests > failed)
     await pause(40)
     server.current().push(server.event("permission.replied", { requestID: "per_1", sessionID: "ses_a" }))
     await pause(20)
