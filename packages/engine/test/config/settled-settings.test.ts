@@ -17,6 +17,7 @@ import { LocationServiceMap } from "@vectordevai/core/location-services"
 import { PermissionV2 } from "@vectordevai/core/permission"
 import { PluginInternal } from "@vectordevai/core/plugin/internal"
 import { ResearchPlan } from "@vectordevai/core/research/plan"
+import { VECTORSCOPE_AGENT } from "@vectordevai/core/review/prompt"
 import { AbsolutePath } from "@vectordevai/core/schema"
 import { SkillV2 } from "@vectordevai/core/skill"
 import { Effect } from "effect"
@@ -493,6 +494,59 @@ describe("the settings both engines answer from", () => {
       }).pipe(Effect.scoped),
     )
   }
+
+  it.live("hold what a company denies for every agent", () =>
+    Effect.gen(function* () {
+      const project = path.join(yield* tmpdirScoped(), "project")
+      yield* save(path.join(project, "README.md"), "Nothing here.\n")
+      ConfigManaged.useTestPolicies([
+        { source: "policy", text: JSON.stringify({ permission: { read: { "secrets/*": "deny" } } }) },
+      ])
+      const read = { read: { "*": "allow", "secrets/*": "allow" } }
+      yield* Effect.gen(function* () {
+        const names = yield* Agent.Service.use((agents) => agents.list()).pipe(
+          Effect.map((agents) => [...agents.map((agent) => agent.name), VECTORSCOPE_AGENT]),
+          provideInstance(project),
+        )
+        expect(names).toEqual(expect.arrayContaining(["build", "plan", "explore", "review"]))
+        yield* save(path.join(Global.Path.config, "vector.json"), {
+          permission: { "*": "allow" },
+          agent: Object.fromEntries(names.map((name) => [name, { permission: read }])),
+        })
+        return names
+      }).pipe(
+        Effect.provide(build()),
+        Effect.flatMap((names) =>
+          Effect.gen(function* () {
+            const ordinary = yield* Agent.Service.use((agents) =>
+              Effect.forEach(names, (name) =>
+                agents.helper(name, name === VECTORSCOPE_AGENT ? { reviewedPrompt: true } : undefined),
+              ),
+            ).pipe(provideInstance(project))
+            const workspace = yield* second(
+              project,
+              AgentV2.Service.use((agents) =>
+                agents
+                  .all()
+                  .pipe(
+                    Effect.flatMap(
+                      Effect.forEach((agent) =>
+                        agents.held(agent.id).pipe(Effect.map((held) => [...held, agent.permissions])),
+                      ),
+                    ),
+                  ),
+              ),
+            )
+            expect(workspace.length).toBeGreaterThan(1)
+            expect([
+              ...ordinary.map((agent) => Permission.evaluate("read", "secrets/a", agent!.permission).action),
+              ...workspace.map((rules) => PermissionV2.evaluate("read", "secrets/a", ...rules).effect),
+            ]).toEqual([...names, ...workspace].map(() => "deny"))
+          }).pipe(Effect.provide(build())),
+        ),
+      )
+    }).pipe(Effect.scoped),
+  )
 })
 
 describe("what the second engine takes from the settings", () => {
