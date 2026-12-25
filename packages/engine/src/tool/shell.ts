@@ -188,16 +188,23 @@ type Part = {
 type OutsideName = CommandScan.Line["names"][number]
 /**
  * The folders a shell may be in, `last` the likeliest. `lost`: a change of folder led where only a run of it tells.
- * `cut`: there are more than are kept. Either way it may be in any folder.
+ * `cut`: there are more than are kept. Either way it may be in any folder. `inside`: those of the folders where only a
+ * program that a line starts may read the next ones. `open`: what was typed since the last whole line, where the shell
+ * waits for the rest of it. `held`: a part of a line that may go on to another folder waits for input of its own.
  */
 export type Standing = {
   readonly folders: readonly string[]
   readonly last: string
   readonly lost: boolean
   readonly cut?: boolean
+  readonly inside?: readonly string[]
+  readonly open?: string
+  readonly held?: boolean
 }
 /** Each line is read once for each of them, so no more are kept. */
 export const MOST_STANDING = 16
+/** No more of a line that is not whole is kept: one as long stays so. */
+const MOST_OPEN = 20_000
 /** `unknown`: a word may name any folder, as only a run of the line tells what it is. */
 type OutsideNames = { readonly names: readonly OutsideName[]; readonly unknown: boolean }
 
@@ -233,8 +240,14 @@ type Scan = {
   reaches?: boolean
   /** The folders the line may be in by the time a command of it runs. */
   from?: (node: Node) => Effect.Effect<readonly string[]>
-  /** Where the line may leave its shell. `made`: those of the folders that a command before the change may make. */
-  leaves?: Standing & { readonly made?: ReadonlySet<string> }
+  /**
+   * Where the line may leave its shell. `made`: those of the folders that a command before the change may make. `reads`:
+   * where a program it starts may read the lines typed next.
+   */
+  leaves?: Standing & {
+    readonly made?: ReadonlySet<string>
+    readonly reads?: readonly string[]
+  }
   /** The whole line, where "always" is saved and answered only by that, with the folder (ShellPermission.ask). */
   exact?: string
   /** Vercel and Supabase CLI calls that act on a cloud account, by permission pattern. */
@@ -981,6 +994,21 @@ function spoken(node: Node, tokens: readonly string[], root: Node) {
   const only = commands(root).every((item) => WRITES_ONLY.has(item.childForFieldName("name")?.text ?? ""))
   return only && !/[<`]|[$>]\(/.test(root.text) ? all : []
 }
+
+// Programs that take nothing typed next for a line of their own, so that none of it is read in the folder they are in.
+const QUIET = new Set([
+  ...FILES,
+  ...TEXTS,
+  ...(
+    "[ basename cksum cmp comm cut date df diff dirname du egrep env exit export false fgrep file find grep head " +
+    "hostname id kill ln local ls md5sum nproc paste printenv ps pwd readlink realpath return rg rmdir seq set sha1sum " +
+    "sha256sum sleep sort stat tail tee test tree true uname uniq unset wait wc which whoami"
+  ).split(" "),
+])
+// Words before a group or a loop, behind which the grammar reads neither.
+const BEFORE_GROUPS = /(?<=^|[\s;&|(){}])(?:!|time(?:\s+-p)?|coproc(?:\s+\w+(?=\s*[{(]))?)(?=\s)/g
+// Words of a line that wait for one typed next, while the rest of the line has yet to run.
+const PAUSES = /(?:^|[\s;&|({"'`])(?:read|select|vared|mapfile|readarray)(?=$|[\s;&|)}"'`])/
 
 // What a search's pattern says as names, each side of a choice on its own (`\.(env|pem)$`), at most so many.
 function choices(pattern: string) {
@@ -3688,13 +3716,28 @@ const scanner = Effect.gen(function* () {
     left = { lines: 100 },
   ): Effect.fn.Return<Scan, Effect.Error<ReturnType<typeof collect>>> {
     const scan = yield* collect(root, cwd, ps, shell, instance, changed)
-    const settings = ShellID.toKind(Shell.name(shell)) === "bash" ? settled(root) : new Map<string, string>()
+    const kind = ShellID.toKind(Shell.name(shell))
+    const settings = kind === "bash" ? settled(root) : new Map<string, string>()
     const input = inputs(root, ps)
+    const reads = (folders: readonly string[], lost: boolean) => {
+      if (scan.leaves)
+        scan.leaves = {
+          ...scan.leaves,
+          reads: [...new Set([...(scan.leaves.reads ?? []), ...folders])],
+          lost: scan.leaves.lost || lost,
+        }
+    }
     for (const node of commands(root)) {
       const line = handed(node, cwd, ps, shell, settings, input.behind)
-      if (!line) continue
-      scan.reaches = true
       const folders = scan.from ? yield* scan.from(node) : [cwd]
+      if (!line) {
+        const words = parts(node).map((item) => shellWord(item.text, cwd, ps, shell))
+        const runs = CloudCli.started(words, true)
+        const quiet = (runs.length > 0 ? runs : [words]).every((run) => QUIET.has(path.basename(run[0] ?? "true")))
+        if (kind === "bash" && !quiet) reads(folders, false)
+        continue
+      }
+      scan.reaches = true
       left.lines -= folders.length
       if (line.open || left.lines < 0) unread(scan, source(node))
       if (!line.text.trim() || left.lines < 0) continue
@@ -3714,8 +3757,10 @@ const scanner = Effect.gen(function* () {
         scan.gitReads.push(...inner.gitReads)
         scan.fed ||= inner.fed
         scan.names = both(scan.names, inner.names)
+        if (inner.leaves?.reads) reads(inner.leaves.reads, inner.leaves.lost)
         if (line.stays && scan.leaves && inner.leaves)
           scan.leaves = {
+            ...scan.leaves,
             folders: [...new Set([...scan.leaves.folders, ...inner.leaves.folders])],
             last: inner.leaves.last === folder ? scan.leaves.last : inner.leaves.last,
             lost: scan.leaves.lost || inner.leaves.lost,
@@ -3868,23 +3913,48 @@ export const ShellPermission = Effect.gen(function* () {
               both,
               Effect.succeed({ names: opened, unknown: standing.lost || standing.cut === true }),
             )
-            const left = reads.flatMap((read) => read.leaves ?? [])
+            const left = reads.flatMap((read, index) =>
+              read.leaves ? [{ ...read.leaves, from: standing.folders[index] }] : [],
+            )
             const last = reads[standing.folders.indexOf(standing.last)]?.leaves?.last ?? standing.last
             // The ones that matter most first: where the line leads, then the folders that are there, the ones outside
             // before the others and the ones reached last before those before, then those that this line or an earlier
             // one may make. No change leads to any other.
-            const reached = [...new Set(left.flatMap((item) => [item.last, ...item.folders.toReversed()]))]
+            const reached = [
+              ...new Set(left.flatMap((item) => [item.last, ...(item.reads ?? []), ...item.folders.toReversed()])),
+            ]
             const there = reached.filter((folder) => kindOf(folder) === "folder")
             const made = reached.filter(
               (folder) => standing.folders.includes(folder) || left.some((item) => item.made?.has(folder)),
             )
             const beyond = there.filter((folder) => !containsPath(folder, instance))
             const folders = [...new Set([last, ...beyond, ...there, ...made])]
+            const own = new Set(
+              left.flatMap((item) => (standing.inside?.includes(item.from) ? [] : [item.last, ...item.folders])),
+            )
+            const lost = standing.lost || left.some((item) => item.lost)
+            // Read with what the shell still waits to have the rest of.
+            const text = standing.open === undefined ? input.command : `${standing.open}\n${input.command}`
+            const whole = yield* Effect.scoped(
+              Effect.acquireRelease(
+                parse(text.slice(0, MOST_OPEN).replace(BEFORE_GROUPS, " "), ps, kind === "cmd"),
+                (tree) => Effect.sync(() => tree.delete()),
+              ).pipe(Effect.map((tree) => !tree.rootNode.hasError)),
+            )
+            // A line that only goes to a folder that is there leaves none of those before it in doubt.
+            const to = /^\s*(?:cd|chdir|set-location|sl)\s+(?:\/d\s+)?(["']?)([^"'`$*?;&|<>(){}]+?)\1\s*$/i.exec(
+              input.command,
+            )
+            const goes = whole && to !== null && path.isAbsolute(to[2]) && kindOf(to[2]) === "folder"
             scan.leaves = {
               folders: folders.slice(0, MOST_STANDING),
               last,
-              lost: standing.lost || left.some((item) => item.lost),
-              cut: standing.cut || folders.length > MOST_STANDING,
+              lost,
+              cut: !goes && (standing.cut || folders.length > MOST_STANDING),
+              inside: folders.slice(0, MOST_STANDING).filter((folder) => !own.has(folder)),
+              open: whole ? undefined : text.slice(0, MOST_OPEN),
+              held:
+                standing.held || (PAUSES.test(input.command) && (lost || left.some((item) => item.folders.length > 1))),
             }
           }
           const line = PermissionPolicy.trimmed(input.command)

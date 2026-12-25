@@ -261,6 +261,9 @@ const changed = new Set<PtyID>()
 // Where the lines the agent typed may have left each terminal's shell, for the rules that hold a folder, and when the
 // last of them was typed.
 const standing = new Map<PtyID, Standing & { readonly at: number }>()
+// By the shells that lines started there and that still run: the folders the rest of those lines, or the shell above,
+// may be in once that shell ends.
+const above = new Map<PtyID, ReadonlyMap<number, Pick<Standing, "folders" | "lost">>>()
 // By then a shell at its prompt has begun to read what was typed.
 const READ_WITHIN = 250
 // Terminals the agent opened that the user let run outside the sandbox: asked as they opened while one was
@@ -275,21 +278,64 @@ const forget = (id: PtyID) => {
   tainted.delete(id)
   changed.delete(id)
   standing.delete(id)
+  above.delete(id)
   outside.delete(id)
   locks.delete(id)
 }
-// Where a terminal's shell may be now: where the system says it is, and as long as a line typed there may not have run
-// yet, wherever that leads. A shell that is where the last line leads may have been there before it came to any of them,
-// so it has to wait for the next one too.
-const standingOf = (info: Pty.Info): Standing => {
+// Where the shell that reads a terminal's next line may be now: where the system says it is, and as long as a line typed
+// there may not have run yet, wherever that leads. Only on Linux is it sure that the shell waits for a line. Elsewhere,
+// and where it may wait for the rest of one, it also has to be where the last line leads. `dropped`: ctrl-c comes first,
+// which leaves nothing of a line whose rest a shell waits for. `behind`: where the lines after the next one may be too, as
+// the shells above read on once that one ends.
+const standingOf = (
+  info: Pty.Info,
+  dropped: boolean,
+): Standing & { readonly behind?: Pick<Standing, "folders" | "lost"> } => {
   const typed = standing.get(info.id)
-  const waits =
-    !typed || (Date.now() - typed.at >= READ_WITHIN && PtyProcess.waiting(info.pid, Shell.name(info.command)))
-  // Read after that, so it is where the shell came to.
-  const now = PtyProcess.reader(info.pid, Shell.name(info.command)).places.flatMap((place) => place.folder ?? [])
-  const ran = waits && (!typed || typed.lost || now.includes(FSUtil.realpath(typed.last)))
-  if (now.length > 0 && ran) return { folders: now, last: now[0], lost: false }
-  if (!typed) return { folders: [info.cwd], last: info.cwd, lost: changed.has(info.id) }
+  const reader = PtyProcess.reader(info.pid, Shell.name(info.command))
+  const now = [...new Set(reader.places.flatMap((place) => place.folder ?? []))]
+  const { pid, folder } = reader.places[reader.places.length - 1]
+  if (!typed)
+    return now.length > 0
+      ? { folders: now, last: folder ?? now[0], lost: false }
+      : { folders: [info.cwd], last: info.cwd, lost: changed.has(info.id) }
+  const surely = reader.waits === "surely"
+  const rest = (typed.open !== undefined || typed.held === true) && !(surely && dropped)
+  const arrived = folder === FSUtil.realpath(typed.last)
+  if (
+    folder !== undefined &&
+    reader.waits !== "no" &&
+    Date.now() - typed.at >= READ_WITHIN &&
+    (rest ? arrived && !typed.lost : arrived || typed.lost || surely)
+  ) {
+    const shells = above.get(info.id)
+    const under =
+      pid === info.pid
+        ? { folders: [], lost: false }
+        : (shells?.get(pid) ?? {
+            folders: typed.folders.filter((item) => !typed.inside?.includes(item)),
+            lost: typed.lost,
+          })
+    above.set(
+      info.id,
+      new Map([...(shells ?? []), [pid, under] as const].filter(([pid]) => reader.places.some((at) => at.pid === pid))),
+    )
+    if (surely && !rest)
+      return {
+        folders: [folder],
+        last: folder,
+        lost: false,
+        behind: { folders: [...now, ...under.folders], lost: under.lost },
+      }
+    const folders = [...new Set([folder, ...now, ...under.folders])]
+    return {
+      folders: folders.slice(0, MOST_STANDING),
+      last: folder,
+      lost: under.lost,
+      cut: folders.length > MOST_STANDING,
+      open: rest ? typed.open : undefined,
+    }
+  }
   const folders = [...new Set([typed.last, ...now, ...typed.folders])]
   return { ...typed, folders: folders.slice(0, MOST_STANDING), cut: typed.cut || folders.length > MOST_STANDING }
 }
@@ -566,7 +612,8 @@ export const TerminalTool = Tool.define<
           const continuation = program ? undefined : Shell.ps(shell) ? "`" : Shell.name(shell) === "cmd" ? "^" : "\\"
           let line = pending.get(info.id) ?? EMPTY
           const held = !program && ctx.heldRules ? (yield* ctx.heldRules("external_directory")).length > 0 : false
-          let stands = held ? standingOf(info) : undefined
+          const stopped = strokes.slice(0, 1).some((stroke) => "key" in stroke && stroke.key === "ctrl-c")
+          let stands: ReturnType<typeof standingOf> | undefined = held ? standingOf(info, stopped) : undefined
           const typed = submit(line, strokes, continuation)
           const lines = manual ? inManual(line, strokes, continuation) : typed.lines
           const scans = yield* Effect.forEach(lines, (line) =>
@@ -593,7 +640,16 @@ export const TerminalTool = Tool.define<
                       .some((word) => word !== "" && CLOUD_CLIS.some((cli) => cli.startsWith(word.toLowerCase())))),
               })
               if (scan.lasting || !line.exact || recalled) changed.add(info.id)
-              if (stands) stands = scan.leaves
+              if (stands && scan.leaves) {
+                const { folders, lost } = stands.behind ?? { folders: [], lost: false }
+                const all = [...new Set([...scan.leaves.folders, ...folders])]
+                stands = {
+                  ...scan.leaves,
+                  folders: all.slice(0, MOST_STANDING),
+                  lost: scan.leaves.lost || lost,
+                  cut: scan.leaves.cut || all.length > MOST_STANDING,
+                }
+              }
               return scan
             }),
           )
@@ -607,6 +663,7 @@ export const TerminalTool = Tool.define<
             if (index > 0 && writes[index - 1] === "\x1b") yield* Effect.sleep("50 millis")
             yield* permission.beforeRun(scans)
             yield* pty.write(info.id, data)
+            if (stands) standing.set(info.id, { ...stands, at: Date.now() })
             // Retain only the prefix actually written if a later admission refuses the remaining strokes.
             line = writes.length === 1 ? typed.line : submit(line, strokes.slice(index, index + 1), continuation).line
             // What a program took is not on the shell's line, unless it ended before it read all of it.

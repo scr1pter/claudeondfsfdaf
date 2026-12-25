@@ -2181,6 +2181,115 @@ describe("tool.terminal input safety", () => {
     ),
   )
 
+  const cat = "cat private/a.txt"
+  const nested = "bash --norc"
+  const linux = process.platform === "linux"
+  for (const [name, lines] of [
+    [
+      "to the folders of the shell that reads it, and of those above that one",
+      (outside: string, directory: string): (readonly [string[], string])[] => [
+        // A program in brackets reads what is typed next, where the brackets lead.
+        [[`(cd ${outside} && ${nested})\n${cat}`], "refused"],
+        [[`bash -c "cd ${outside}; exec ${nested}"\n${cat}`], "refused"],
+        [[`(cd ${outside} && ${nested})`, cat], "refused"],
+        [[`(cd ${outside} && ls)\n${cat}`], "typed"],
+        [[`bash -c "cd ${outside} && ls"\n${cat}`], "typed"],
+        [[`(cd ${outside} && ${nested})`, `cd ${directory}`, cat], "typed"],
+        // Once the shell that a line started ends, the one above it reads on, first the rest of that line.
+        [[nested, `cd ${outside}`, `cd ${directory}`, cat], "typed"],
+        [[`cd ${outside}`, nested, `cd ${directory}`, `exit\n${cat}`], "refused"],
+        // The next line is surely that shell's.
+        ...(linux ? [[[`${nested}; cd ${outside}`, cat], "typed"] satisfies [string[], string]] : []),
+        [[`${nested}; cd ${outside}`, `exit\n${cat}`], "refused"],
+        [[nested, `cd ${outside}`, "exit", cat], "typed"],
+        [[`exec sh -i`, `cd ${outside}`, `cd ${directory}`, cat], "typed"],
+      ],
+    ],
+    [
+      "to one folder where the shell surely waits for it, and to more where one before is not whole",
+      (outside: string, directory: string, packages: string[]): (readonly [string[], string])[] => [
+        // Where the shell surely waits for a line, it is in no other folder.
+        ...(linux
+          ? ([
+              [[`cd ${outside}; cd ${directory}; cd nowhere`, cat], "typed"],
+              [["if true; then", `cd ${outside}`, "^C", cat], "typed"],
+              [
+                [
+                  `cd ${outside} && true; cd ${directory}`,
+                  packages.map((to) => `cd ${to} && true; cd -`).join("\n"),
+                  cat,
+                ],
+                "typed",
+              ],
+            ] satisfies [string[], string][])
+          : []),
+        // It waits for the rest of a line that is not whole too, and for what a part of it reads.
+        [["if true; then", `cd ${outside}`, cat], "refused"],
+        [["! {", `cd ${outside}`, cat], "refused"],
+        [["time while true; do", `cd ${outside}`, cat], "refused"],
+        [["! {", `cd ${outside}`, "}", `cd ${directory}`, cat], "typed"],
+        [[`cd ${outside} &&`, cat], "refused"],
+        [["bash <<EOF", `cd ${outside}`, cat], "refused"],
+        [[`read -e x; cd ${outside}`, `x\n${cat}`], "refused"],
+        [["if true; then", `cd ${outside}`, "fi", `cd ${directory}`, cat], "typed"],
+      ],
+    ],
+  ] as const)
+    ptyTest(`a line is held ${name}`, () =>
+      project(({ directory }) =>
+        Effect.gen(function* () {
+          const outside = FSUtil.realpath(yield* tmpdirScoped())
+          for (const folder of [outside, directory]) {
+            mkdirSync(path.join(folder, "private"))
+            writeFileSync(path.join(folder, "private/a.txt"), "Nothing.\n")
+          }
+          const packages = Array.from({ length: 17 }, (_, index) => `packages/p${index}`)
+          for (const folder of packages) mkdirSync(path.join(directory, folder), { recursive: true })
+          const rules = [{ permission: "external_directory", pattern: `${outside}/private/*`, action: "deny" as const }]
+          const cases = lines(outside, directory, packages)
+          const tool = yield* init()
+          const run = Effect.fnUntraced(function* (calls: readonly string[]) {
+            const asked: Ask[] = []
+            const ctx: Tool.Context = {
+              ...context(asked, {
+                reject: (ask) =>
+                  ask.permission === "external_directory" &&
+                  ask.patterns.some((item) => Permission.evaluate(ask.permission, item, rules).action === "deny"),
+              }),
+              heldRules: () => Effect.succeed(rules),
+            }
+            const opened = yield* tool.execute({ action: "open", command: "/bin/bash", args: [] }, context())
+            const id = opened.metadata.id
+            const exits = yield* Effect.forEach(calls, (text) =>
+              Effect.gen(function* () {
+                yield* tool.execute({ action: "wait", id, quiet: 600, timeout: 3_000 }, context())
+                return text === "^C"
+                  ? yield* tool.execute({ action: "keys", id, keys: ["ctrl-c"] }, ctx)
+                  : yield* tool.execute({ action: "type", id, text, enter: true }, ctx)
+              }).pipe(Effect.exit),
+            )
+            yield* tool.execute({ action: "close", id }, context())
+            const failed = exits.find(Exit.isFailure)
+            if (failed) return failure(failed) === "Error: rejected external_directory" ? "refused" : failure(failed)
+            return asked.some((ask) =>
+              ask.patterns.some((item) => item.startsWith(UNREAD) && item.includes("private/a.txt")),
+            )
+              ? "asked as written"
+              : "typed"
+          })
+          expect(
+            yield* Effect.forEach(
+              cases,
+              ([calls]) => run(calls).pipe(Effect.map((outcome) => [calls, outcome] as const)),
+              {
+                concurrency: 8,
+              },
+            ),
+          ).toEqual(cases)
+        }),
+      ),
+    )
+
   ptyTest("many lines in one call take their time each, and not that of all before them", () =>
     project(({ directory }) =>
       Effect.gen(function* () {
