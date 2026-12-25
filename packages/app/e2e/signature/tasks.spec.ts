@@ -648,6 +648,19 @@ for (const floating of [false, true])
       await expect(pane.locator(":focus")).toHaveCount(1)
     })
 
+test("flag on: a cancelled Morning job is cancelled in the list, and the line for it goes", async ({ page }) => {
+  const pane = await open(page, { cloud: "working" })
+  const line = pane.getByRole("button", { name: /^Done by Morning: 1 queued job/ })
+  await line.click()
+  const jobs = page.getByRole("dialog")
+  await jobs.getByRole("button", { name: "Cancel", exact: true }).press("Enter")
+  await expect(jobs.locator('[data-slot="line"]')).toContainText("Cancelled")
+  await expect(jobs.getByRole("button", { name: "Cancel", exact: true })).toHaveCount(0)
+  await page.keyboard.press("Escape")
+  await expect(jobs).toHaveCount(0)
+  await expect(line).toHaveCount(0)
+})
+
 test("flag on: a subagent whose session is gone leaves the keyboard on what says so", async ({ page }) => {
   const pane = await open(page)
   await pane.getByRole("button", { name: "Swarm worker 3", exact: true }).focus()
