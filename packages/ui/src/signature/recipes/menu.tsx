@@ -212,13 +212,10 @@ export function VxsMenuContent(props: VxsMenuContentProps) {
   // The surface goes when its animation ends, and Kobalte then gives the focus to the trigger whoever has it by now: a
   // dialog, a field to rename in, a switch. Heard ahead of Kobalte, whose listener is added as the surface goes: given
   // back only afterwards, the focus would have been away for a moment, and a Space held down in it presses nothing.
-  // A dialog gets it back afterwards all the same: from the trigger it learns where the focus goes when it closes.
   const close = (event: Event) => {
     local.onCloseAutoFocus?.(event)
     const taken = document.activeElement
     if (!(taken instanceof HTMLElement) || taken === document.body) return
-    if (taken.closest('[role="dialog"], [role="alertdialog"]'))
-      return queueMicrotask(() => taken.isConnected && taken.focus({ preventScroll: true }))
     event.preventDefault()
     event.stopImmediatePropagation()
   }

@@ -36,15 +36,13 @@ async function pick(page: Page, row: string) {
   await page.getByRole("menuitem", { name: row, exact: true }).click()
 }
 
-/** Picks a row that opens a dialog and waits for the menu's last act: once it has faded out and left the page, its
- * button gets the focus once more and hands it to the dialog in the same turn. */
+/** Picks a row that opens a dialog and waits until the menu has left the page. Its button had the focus before the
+ * dialog took it, and does not get it again until the dialog closes. */
 async function pickAndSettle(page: Page, row: string) {
   await trigger(page).click()
-  const passed = trigger(page).evaluate(
-    (button) => new Promise<void>((done) => button.addEventListener("focus", () => setTimeout(done), { once: true })),
-  )
   await page.getByRole("menuitem", { name: row, exact: true }).click()
-  await passed
+  await expect(page.getByRole("dialog")).toHaveCount(1)
+  await expect(page.locator('[role="menu"]')).toHaveCount(0)
 }
 
 /** What the page sends to `path` with one of `methods`, as it goes out. */
