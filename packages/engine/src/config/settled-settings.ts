@@ -11,12 +11,16 @@ import { ConnectPolicy } from "@vectordevai/core/connect/policy"
 import { makeGlobalNode } from "@vectordevai/core/effect/app-node"
 import { Global } from "@vectordevai/core/global"
 import type { Location } from "@vectordevai/core/location"
+import { ModelCatalog } from "@vectordevai/core/model-catalog"
 import { VECTORSCOPE_AGENT } from "@vectordevai/core/review/prompt"
 import { sha256 } from "@vectordevai/core/util/sha256"
 import { ConfigErrorV1 } from "@vectordevai/core/v1/config/error"
 import type { ConfigPermissionV1 } from "@vectordevai/core/v1/config/permission"
+import { WorkspaceTrust } from "@vectordevai/core/workspace-trust/workspace-trust"
 import { Auth } from "@/auth"
 import { Permission as Rules } from "@/permission"
+import { Provider } from "@/provider/provider"
+import { ProviderTransform } from "@/provider/transform"
 import { ConfigAgent } from "./agent"
 import { Config } from "./config"
 import { ConfigPlugin } from "./plugin"
@@ -46,6 +50,7 @@ const layer = Layer.effect(
   Effect.gen(function* () {
     const config = yield* Config.Service
     const auth = yield* Auth.Service
+    const catalog = yield* ModelCatalog.Service
 
     const read = Effect.fnUntraced(function* (location: Location.Interface) {
       return yield* config
@@ -87,6 +92,17 @@ const layer = Layer.effect(
           })),
           trust: settled.trust,
           trusted: settled.trusted,
+          outdated: Effect.fn("SettledSettings.outdated")(function* () {
+            if (settled.trusted)
+              return !(yield* Effect.promise(() => WorkspaceTrust.hasApproval(Global.Path.state, settled.trust)))
+            // The approval counts for the files as they are now. Opening the folder in this engine may have added a line
+            // to them since, so they are read again.
+            return yield* read(location).pipe(
+              Effect.map((now) => now.trusted),
+              // The folder opens anew and says what is wrong.
+              Effect.orElseSucceed(() => true),
+            )
+          }),
           current: Effect.fn("SettledSettings.current")(function* (input) {
             const key = sha256(input.key)
             if (known.get(input.integrationID) === key) return true
@@ -95,13 +111,38 @@ const layer = Layer.effect(
             known.set(input.integrationID, key)
             return true
           }),
+          model: Effect.fn("SettledSettings.model")(function* (input) {
+            const own = settled.config.provider?.[input.providerID]?.models?.[input.id]
+            const listed = (yield* catalog.get())[input.providerID]
+            const known = listed && Provider.fromModelCatalogProvider(listed).models[own?.id ?? input.id]
+            const reasoning = own?.reasoning ?? known?.capabilities.reasoning ?? false
+            return {
+              temperature: own?.temperature ?? known?.capabilities.temperature ?? false,
+              reasoning,
+              levels: Provider.configuredVariants(
+                ProviderTransform.variants({
+                  id: input.id,
+                  providerID: input.providerID,
+                  api: { id: input.api.id, npm: input.api.package },
+                  capabilities: { reasoning },
+                  release_date: own?.release_date ?? known?.release_date ?? "",
+                  limit: { output: input.output },
+                }),
+                own?.variants,
+              ),
+            }
+          }),
         }
       }),
     })
   }),
 )
 
-export const node = makeGlobalNode({ service: ConfigSettled.Service, layer, deps: [Config.node, Auth.node] })
+export const node = makeGlobalNode({
+  service: ConfigSettled.Service,
+  layer,
+  deps: [Config.node, Auth.node, ModelCatalog.node],
+})
 
 // Everything that decides whether and where a provider's requests go.
 const about = (settled: Config.Settled, providerID: string) => ({

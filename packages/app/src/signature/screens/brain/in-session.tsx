@@ -80,12 +80,18 @@ function LearnedChip(props: { message: AssistantMessage }) {
   // Erased, nothing is left to count: the chip keeps what it said until the popover that says so is closed.
   const count = createMemo<number>((last) => rows().length || last, 0)
   // One thing is said in full, as today; more are counted, and the dot says that some wait.
+  const undone = () => {
+    const [entry] = rows()
+    return entry && (learned.done()[entry.id] === "undone" || entry.status === "archived") ? entry : undefined
+  }
   const label = () =>
-    learned.items().length === 1 && rows().length === 1
-      ? typographic(learned.label())
-      : language.t(count() === 1 ? "vxs.brainSession.learned.count.one" : "vxs.brainSession.learned.count.other", {
-          count: count(),
-        })
+    rows().length === 1 && undone()
+      ? language.t("vxs.brainSession.learned.undone", { text: typographic(entryText(undone()!)) })
+      : learned.items().length === 1 && rows().length === 1
+        ? typographic(learned.label())
+        : language.t(count() === 1 ? "vxs.brainSession.learned.count.one" : "vxs.brainSession.learned.count.other", {
+            count: count(),
+          })
   // A button that was used up takes the focus with it: it goes to the popover, so Tab and Escape go on from there.
   const keep = () => {
     requestAnimationFrame(() => {

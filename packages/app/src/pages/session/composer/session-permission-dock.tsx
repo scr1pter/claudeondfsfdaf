@@ -38,6 +38,14 @@ export function SessionPermissionDock(props: PermissionDockProps) {
   )
 }
 
+// The lines that name the file before its patch, which say nothing the question does not: one file, the same before and
+// after.
+const HEADER = /^Index: (.+)\n=+\n--- \1(?:\t.*)?\n\+\+\+ \1(?:\t.*)?\n/
+
+function withoutHeader(diff: string) {
+  return diff.match(/^Index: /gm)?.length === 1 ? diff.replace(HEADER, "") : diff
+}
+
 function GenericPermissionDock(props: PermissionDockProps) {
   const language = useLanguage()
 
@@ -71,7 +79,7 @@ function GenericPermissionDock(props: PermissionDockProps) {
     const diff = props.request.permission === "edit" ? props.request.metadata?.diff : connectConsentDiff(props.request)
     // Windows' line ends are no hidden text.
     if (typeof diff === "string" && diff)
-      return { title: "Changes to apply", text: readable(diff.replaceAll("\r\n", "\n")) }
+      return { title: "Changes to apply", text: readable(withoutHeader(diff.replaceAll("\r\n", "\n"))) }
     const command = props.request.permission === "edit" ? props.request.metadata?.command : undefined
     if (typeof command === "string" && command)
       return { title: language.t("session.permission.unsandboxed.command"), text: readable(command) }

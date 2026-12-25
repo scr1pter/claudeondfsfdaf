@@ -55,6 +55,8 @@ export function ToolErrorCard(props: ToolErrorCardProps) {
       websearch: "ui.tool.websearch",
       bash: "ui.tool.shell",
       apply_patch: "ui.tool.patch",
+      edit: "ui.messagePart.title.edit",
+      write: "ui.messagePart.title.write",
       question: "ui.tool.questions",
     }
     const key = map[split.tool]

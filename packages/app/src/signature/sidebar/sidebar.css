@@ -237,7 +237,7 @@ html[data-shell="signature"] [data-vxs-part="live"] [data-review] [data-vxs-part
 }
 
 html[data-shell="signature"] [data-vxs-part="live"] [data-review][data-actions]:hover [data-slot="line1"],
-html[data-shell="signature"] [data-vxs-part="live"] [data-review][data-actions]:focus-within [data-slot="line1"],
+html[data-shell="signature"] [data-vxs-part="live"] [data-review][data-actions]:has(:focus-visible) [data-slot="line1"],
 html[data-shell="signature"] [data-vxs-part="live"] [data-review][data-open] [data-slot="line1"] {
   padding-right: 111px;
 }
@@ -430,14 +430,31 @@ html[data-shell="signature"] [data-component="vxs-button"][data-vxs-part="update
   white-space: nowrap;
 }
 
-/* In a narrow sidebar the name needs the room: Update is its glyph alone, and keeps its name and tooltip. */
-@container vxs-sidebar-footer (max-width: 320px) {
+/* In a narrow sidebar the name needs the room, and sooner beside the Founding pill: Update is its glyph alone, and keeps
+   its name and tooltip. */
+@container vxs-sidebar-footer (max-width: 270px) {
   html[data-shell="signature"] [data-component="vxs-button"][data-vxs-part="update"] {
     width: 24px;
     padding: 0;
   }
 
   html[data-shell="signature"] [data-component="vxs-button"][data-vxs-part="update"] > span {
+    display: none;
+  }
+}
+
+@container vxs-sidebar-footer (max-width: 320px) {
+  html[data-shell="signature"]
+    [data-vxs-part="sidebar-footer"]:has([data-slot="founding"])
+    [data-component="vxs-button"][data-vxs-part="update"] {
+    width: 24px;
+    padding: 0;
+  }
+
+  html[data-shell="signature"]
+    [data-vxs-part="sidebar-footer"]:has([data-slot="founding"])
+    [data-component="vxs-button"][data-vxs-part="update"]
+    > span {
     display: none;
   }
 }
@@ -472,7 +489,7 @@ html[data-shell="signature"] [data-vxs-part="sidebar-slot"] {
  */
 html[data-shell="signature"] [data-vxs-part="sidebar-resize"] {
   position: fixed;
-  top: 0;
+  top: var(--vector-native-chrome-height, 0px);
   bottom: 0;
   z-index: 50;
   width: 6px;

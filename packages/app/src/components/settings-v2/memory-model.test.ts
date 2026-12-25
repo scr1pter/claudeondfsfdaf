@@ -349,7 +349,7 @@ describe("About you", () => {
     expect(ABOUT.erase).toBe(
       "Erase removes it from the brain and stops Vector using it. The sessions it came from keep their messages until you delete them. A model server you host may keep its own logs.",
     )
-    expect(ABOUT.agents).toContain("Sessions with invited guests, and free models that may train on your prompts")
+    expect(ABOUT.agents).toContain("Free models that may train on your prompts get none of it")
     expect(ABOUT.agents).toContain("Reviews and research see how you work, not facts about you.")
     // Vector Local is in the app as well as the CLI now (Settings > Vector Local), so the copy no longer limits it.
     expect(ABOUT.storage).toBe(

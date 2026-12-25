@@ -9,7 +9,8 @@ type AgentProvider = {
   id: string
   name: string
   source: string
-  options: Record<string, unknown>
+  // Read as the app starts, for every connected server: one that names none must not stop the page.
+  options?: Record<string, unknown>
   models: Record<string, AgentModel>
 }
 
@@ -43,10 +44,10 @@ export const withheldProviders = (providers: readonly AgentProvider[]) =>
 function withheld(provider: AgentProvider, model: AgentModel): Withheld | undefined {
   if (AgentApi.OWN.has(provider.id) || model.freeModel) return
   if (model.api) {
-    const address = provider.options.baseURL
+    const address = provider.options?.baseURL
     const url = typeof address === "string" ? address : model.api.url
     if (!AgentApi.callable({ package: model.api.npm, url: url || undefined })) return "api"
   }
   // The provider list never holds a credential. A sign-in shows as "custom", or as this placeholder beside settings.
-  if (provider.source === "custom" || provider.options.apiKey === "vector-oauth-dummy-key") return "signIn"
+  if (provider.source === "custom" || provider.options?.apiKey === "vector-oauth-dummy-key") return "signIn"
 }

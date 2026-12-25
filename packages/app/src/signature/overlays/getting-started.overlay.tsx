@@ -73,10 +73,7 @@ function GettingStarted(props: OverlayProps) {
   /** A new session in the repository, its message box holding the first task; an unsent message is never replaced. */
   const tryIt = (directory: string) =>
     leave(() => tabs.newDraft({ server: server.key, directory }, ctx.t("vxs.gettingStarted.task.prompt")))
-  const hostModels = async () => {
-    const { DialogLocalSetup } = await import("@/features/local/setup-wizard")
-    void dialog.show(() => <DialogLocalSetup />)
-  }
+  const hostModels = () => ctx.overlays.open("local-setup")
   /** The first step still to do has the filled button. */
   const kind = (step: ProgressStep) => (steps().find((item) => !item.done)?.id === step.id ? "primary" : "secondary")
 
@@ -190,10 +187,7 @@ function GettingStarted(props: OverlayProps) {
                           {/* With Vector Local on, free models are off; the step above still offers them. */}
                           <OffInLocal source="vector-free-models" named />
                         </span>
-                        <VxsButton
-                          data-action="onboarding-models-you-host"
-                          onClick={() => connect(() => void hostModels())}
-                        >
+                        <VxsButton data-action="onboarding-models-you-host" onClick={() => connect(hostModels)}>
                           {ctx.t("vxs.gettingStarted.host.setUp")}
                         </VxsButton>
                       </div>

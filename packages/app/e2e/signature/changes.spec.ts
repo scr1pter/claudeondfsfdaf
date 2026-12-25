@@ -142,6 +142,36 @@ for (const width of [900, 1360]) {
   })
 }
 
+for (const width of [900, 960, 1024]) {
+  test(`flag on: in a ${width} wide window Changes leaves the Edited card its Rewind and Review`, async ({ page }) => {
+    await open(page, { on: true })
+    await page.setViewportSize({ width, height: 700 })
+    await page.locator('[data-vxs-tool="changes"]').click()
+    await expect(row(page, "ai-review.ts")).toBeVisible()
+    const card = page.locator('[data-component="vxs-edited-card"]').last()
+    await card.scrollIntoViewIfNeeded()
+    const right = async (name: string) => {
+      const box = (await card.getByRole("button", { name, exact: true }).boundingBox())!
+      return box.x + box.width
+    }
+    const edge = (await card.boundingBox())!
+    await expect.poll(() => right("Review")).toBeLessThanOrEqual(edge.x + edge.width)
+    expect(await right("Rewind")).toBeLessThan(await right("Review"))
+    expect(await card.evaluate((node) => node.scrollWidth - node.clientWidth)).toBe(0)
+  })
+}
+
+test("flag on: a Commit button with a long branch goes under the note in a narrow panel", async ({ page }) => {
+  await open(page, { on: true })
+  await page.setViewportSize({ width: 900, height: 700 })
+  await page.locator('[data-vxs-tool="changes"]').click()
+  await expect(row(page, "ai-review.ts")).toBeVisible()
+  const note = page.locator('[data-slot="session-review-v2-footer"] > :first-child')
+  const commit = page.getByRole("button", { name: "Commit to scope-evidence", exact: true })
+  const under = async () => (await commit.boundingBox())!.y - (await note.boundingBox())!.y
+  await expect.poll(under).toBeGreaterThanOrEqual((await note.boundingBox())!.height)
+})
+
 test("flag on: a long summary is cut short of the counts in a narrow panel", async ({ page }) => {
   await open(page, { on: true })
   await page.setViewportSize({ width: 1100, height: 900 })
@@ -433,6 +463,27 @@ async function commitDialog(page: Page, on: boolean) {
 }
 
 for (const on of [true, false]) {
+  test(`flag ${on ? "on" : "off"}: after a commit the header counts what Changes lists: nothing`, async ({ page }) => {
+    await open(page, { on })
+    const at = await commitDialog(page, on)
+    // What was changed is committed: the checkout is clean.
+    await page.route(/\/vcs\/(diff|status)(\?|$)/, (route) =>
+      at.commits.length
+        ? route.fulfill({ status: 200, headers: { "access-control-allow-origin": "*" }, json: [] })
+        : route.fallback(),
+    )
+    const counts = page.locator("[data-vector-session-count]")
+    const files = await counts.first().innerText()
+    expect(Number(files)).toBeGreaterThan(1)
+    await expect(page.locator("#review-panel")).toContainText(`${files} files changed`)
+    await at.message.fill("All of it")
+    at.answer()
+    await at.commit.click()
+    await expect(page.locator("#review-panel")).toContainText("0 files changed")
+    await expect(counts).toHaveCount(0)
+    if (on) await expect(page.locator("#review-panel").getByRole("tab", { name: "Changes" })).toHaveText("Changes")
+  })
+
   test(`flag ${on ? "on" : "off"}: Cancel while a commit message is checked commits nothing`, async ({ page }) => {
     await open(page, { on })
     const at = await commitDialog(page, on)

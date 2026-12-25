@@ -39,7 +39,7 @@ export const WebCommand = effectCmd({
     const { Server } = yield* Effect.promise(() => import("../../server/server"))
     const opts = yield* resolveNetworkOptions(args)
     const server = yield* Effect.promise(() => Server.listen(opts))
-    if (!Flag.VECTOR_SERVER_PASSWORD && !process.env.VECTOR_SERVER_GUEST_PASSWORD) {
+    if (!Flag.VECTOR_SERVER_PASSWORD) {
       UI.println(UI.Style.TEXT_WARNING_BOLD + "!  VECTOR_SERVER_PASSWORD is not set; server is unsecured.")
     }
     UI.empty()

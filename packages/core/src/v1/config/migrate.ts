@@ -177,6 +177,11 @@ function providers(info?: Readonly<Record<string, ConfigProviderV1.Info>>) {
 
 const COMPATIBLE = "@ai-sdk/openai-compatible"
 
+// The catalog takes a baseURL in a request body as the address. The older settings name one in `options.baseURL` or
+// `api` alone, on the other engine too.
+const unaddressed = (body: Readonly<Record<string, unknown>> | undefined) =>
+  body && Object.fromEntries(Object.entries(body).filter(([key]) => key !== "baseURL"))
+
 /**
  * One provider of the older settings. They name no package for a provider the catalog lists, and the package decides
  * what each option becomes, so `known` says what the catalog has for the provider and for its models.
@@ -197,7 +202,7 @@ export function migrateProvider(
       ...(url === undefined ? {} : { url }),
       settings: options.settings ?? {},
     },
-    request: info.options && { headers: options.headers, body: options.body },
+    request: info.options && { headers: options.headers, body: unaddressed(options.body) },
     models:
       info.models &&
       Object.fromEntries(
@@ -212,7 +217,7 @@ export function migrateProvider(
 function migrateModel(info: typeof ConfigProviderV1.Model.Type, providerPackage: string | undefined, known: string) {
   const packageID = info.provider?.npm ?? providerPackage ?? known
   const lowerer = ConfigProviderOptionsV1.get(packageID)
-  const request = info.options && lowerer.request(ConfigProviderOptionsV1.told(info.options))
+  const request = info.options && unaddressed(lowerer.request(ConfigProviderOptionsV1.told(info.options, packageID)))
   const costs = info.cost && [
     {
       input: info.cost.input,
@@ -257,7 +262,7 @@ function migrateModel(info: typeof ConfigProviderV1.Model.Type, providerPackage:
     variants:
       info.variants &&
       Object.entries(info.variants).flatMap(([id, { disabled, ...options }]) =>
-        disabled ? [] : [{ id, body: lowerer.request(ConfigProviderOptionsV1.told(options)) }],
+        disabled ? [] : [{ id, body: lowerer.request(ConfigProviderOptionsV1.told(options, packageID)) }],
       ),
     cost: costs,
     disabled: info.status === "deprecated" ? true : undefined,

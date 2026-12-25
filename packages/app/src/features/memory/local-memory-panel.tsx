@@ -35,8 +35,8 @@ export function LocalMemoryPanel(props: {
           <p class="settings-v2-card-description">
             Write durable facts about how you work and Vector carries them across every repository. It is a plain
             Markdown file stored only on this computer. Vector sends up to about 800 tokens of it with each work request
-            to the model provider you selected, and the rest only when it is relevant. Never to an invited guest's
-            session or a model that may train on prompts.
+            to the model provider you selected, and the rest only when it is relevant. Never to a model that may train
+            on prompts.
           </p>
         </div>
       </div>

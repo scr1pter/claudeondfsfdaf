@@ -64,10 +64,5 @@ html[data-shell="signature"] [data-vxs-session-tabs] [data-part="close"] {
 
 /* A hidden sidebar leaves Show sidebar, Back and Forward at the window's top left (tree.css): keep clear of them. */
 html[data-shell="signature"] [data-vxs-session-tabs][data-clear-chrome] {
-  padding-left: 176px;
-}
-
-/* Room for the buttons Windows draws at the window's top right. Not padding: scrolled tabs would show through it. */
-html[data-shell="signature"][data-vector-native-chrome="windows"] [data-vxs-session-tabs] {
-  width: calc(100% - var(--vector-native-chrome-right, 138px));
+  padding-left: 110px;
 }

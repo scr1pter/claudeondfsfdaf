@@ -67,8 +67,10 @@ const PROTOCOL_BODY_OVERLAY_DENYLIST = new Set([
   "top_p",
 ])
 
-const forbiddenBodyOverlayKeys = (body: Record<string, unknown>) =>
-  Object.keys(body).filter((key) => PROTOCOL_BODY_OVERLAY_DENYLIST.has(key))
+/** Whether a protocol writes this field itself, so `http.body` may not carry it. */
+export const isProtocolField = (key: string) => PROTOCOL_BODY_OVERLAY_DENYLIST.has(key)
+
+const forbiddenBodyOverlayKeys = (body: Record<string, unknown>) => Object.keys(body).filter(isProtocolField)
 
 const bodyWithOverlay = <Body>(body: Body, request: LLMRequest, encodeBody: (body: Body) => string) =>
   Effect.gen(function* () {

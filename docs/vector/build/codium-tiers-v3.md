@@ -102,7 +102,7 @@ On this schedule, every perk that comes after launch is planned within about 13 
 - subagents and workflows you write yourself;
 - Vectorscope with your own key, including a `triageModel` pair you choose;
 - automations;
-- `vector serve`, `vector web` and `vector invite` with your own tunnel, which is Remote's do-it-yourself path;
+- `vector serve` and `vector web` with your own tunnel, which is Remote's do-it-yourself path;
 - desktop notifications;
 - `vector memory export` and `import`, which is Vault's do-it-yourself path;
 - Run in GitHub, Continue in GitHub and `/vector` with your own keys (v2 decision 4).
