@@ -4,7 +4,7 @@ This is the only plan. If another file disagrees with it, this one wins. Updated
 
 ## 1. The goal
 
-Vector gets a new look and six new features, and **ships by January 1, 2027**. Every screen is a 1:1 copy of its design board: at most 0.5% of pixels differ, and the words match exactly. The new design stays behind the switch `shell.signature` until the end. With the switch off, today's app must not change.
+Vector gets a new look and six new features, and **ships by January 1, 2027**. Every screen is a 1:1 copy of its design board: at most 0.5% of pixels differ, and the words match exactly. Until U55 the new design was behind the switch `shell.signature`; now it is on for everyone. With the switch off, today's app must not change.
 
 **Done so far:** the frame (sidebar, header, message box, session view, side-panel host), the shared parts, and the tools that compare the app with a board. **Left:** 64 units before the release; On-call and the iOS Simulator come after it.
 
@@ -221,7 +221,7 @@ We talk only through GitHub. Commands are in [HOW-TO.md](HOW-TO.md).
 - More has: Agent Dashboard, Coordinated runs, MCP, Plugins, Connected tools, Getting started. Ignore older lists on some boards.
 - **Settings opens as its own full screen, without the sidebar** (the owner, December 24; this wins over every text that says otherwise). It is the look the Settings boards draw with `shell=takeover`: the Settings navigation, as wide as the sidebar starts (300 px), with "Back", the person and "Settings", the search and the groups on the left; the page on the right; no header bar. The pages of Settings-More use the same frame.
 - The boards' other alternate looks (`pickers=inside`, `attach=right`, `active=neutral`) are not built.
-- After launch, the old design stays one release as a hidden fallback. The new one is on for everyone since U55, by the one line in `packages/app/src/signature/default.js`; whoever chose a design by hand keeps that choice.
+- After launch, the old design stays in the code for one release. The new one is on for everyone since U55, by one word in `packages/app/src/signature/default.js`. The old one comes back for everyone by a release that changes that word; a released build has no switch for a person. Where a person does see the old design, a command leads to the new one.
 - The side panel opens as wide as the board of the first pane opened in it (656 px for Plan and most panes, 537 for Changes) and keeps that width while tabs change. The chat takes the rest. Once a person drags it, their width wins.
 - `/cloud` says "run a job on your cloud computer". Moving a whole session comes after v2.
 - Control of the cloud computer ends after 30 minutes, a server limit. The screen says so.
