@@ -93,6 +93,29 @@ function starts(words: readonly string[], posix: boolean): readonly (readonly st
   return commands.filter((command): command is string[] => /^[\w./:@+~-]+$/.test(command[0] ?? ""))
 }
 
+// The options with which these change to a folder before they start their command.
+const CHANGES: Record<string, RegExp> = {
+  env: /^(?:--chdir(?:=|$)|-[0iv]*C)(.*)$/s,
+  sudo: /^(?:--chdir(?:=|$)|-[ABbEeHiKklNnPSsVv]*D)(.*)$/s,
+}
+/** The folders that `env -C` and `sudo -D` change to before what they start, in order and as they are written. */
+export function moved(words: readonly string[]): readonly string[] {
+  return chain(words, true).flatMap(([first, ...written]) => {
+    const name = program(word(first ?? ""))
+    const option = CHANGES[name]
+    if (!option) return []
+    const rest = written.map(word)
+    const command = rest.length - skipOptions(rest, WRAPPERS[name].values, WRAPPERS[name].line).length
+    return written
+      .slice(0, command)
+      .flatMap((text, index) => {
+        const found = option.exec(text) ?? option.exec(rest[index])
+        return found ? [found[1] || (written[index + 1] ?? "")] : []
+      })
+      .slice(-1)
+  })
+}
+
 /** The words of a command, with `{}` wherever xargs puts a name for a text of its own (`xargs -I% cat ~/%`). */
 export function filled(words: readonly string[]): readonly string[] {
   const at = words.findIndex((text) => program(word(text)) === "xargs")

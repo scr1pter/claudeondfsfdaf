@@ -240,6 +240,8 @@ type Scan = {
   reaches?: boolean
   /** The folders the line may be in by the time a command of it runs. */
   from?: (node: Node) => Effect.Effect<readonly string[]>
+  /** The folders it is in by what starts it, such as `env -C src`. None where no such program names one that is there. */
+  sent?: (node: Node) => readonly string[]
   /**
    * Where the line may leave its shell. `made`: those of the folders that a command before the change may make. `reads`:
    * where a program it starts may read the lines typed next.
@@ -3121,6 +3123,22 @@ const scanner = Effect.gen(function* () {
       places.lost = true
       places.untold = true
     }
+    // The folders a command runs in where what starts it changes to one: `env -C src cat a.ts`.
+    const entered = list.map((item) => (shellKind === "bash" ? CloudCli.moved(item.tokens) : []))
+    const sent = yield* Effect.forEach(entered, (names, index) => {
+      if (names.length === 0) return Effect.succeed([])
+      const start = starts[index]
+      return names.reduce<Effect.Effect<readonly string[]>>(
+        (folders, name) =>
+          Effect.flatMap(folders, (all) =>
+            Effect.forEach(
+              all.flatMap((from) => complete(name).flatMap((to) => (to.includes(UNKNOWN) ? [] : [{ from, to }]))),
+              (item) => wordPath(shellWord(item.to, item.from, ps, shell), item.from, ps, shell, reachedPath),
+            ),
+          ).pipe(Effect.map((all) => all.flatMap((at) => (at && kindOf(at) === "folder" ? [led(at)] : [])))),
+        Effect.succeed(start ? [start] : [...places.all]),
+      )
+    })
     const askedWord = Effect.fnUntraced(function* (text: string, node?: Node) {
       const whole = shellWord(text, cwd, ps, shell)
       // Code names the environment (`node -e "log(process.env.A)"`). Any other word may be a file of that name.
@@ -3368,7 +3386,16 @@ const scanner = Effect.gen(function* () {
         })
         const all = (links && named < 1) || here ? [...words, { ...at, text: ".", script: false }] : words
         const beside = programs.flatMap((program, index) => besides(program, programs.slice(index + 1), at.from))
-        return [...all, ...beside.map((word) => ({ ...at, ...word, script: false, beside: true }))]
+        // The folder `env -C` names is read from where the line is, and the rest from there.
+        const folders = entered[position]
+        const own = new Set(folders.map((text) => all.findIndex((word) => word.text.endsWith(text))))
+        const rest = all.filter((_, index) => !own.has(index))
+        return [
+          ...all,
+          ...sent[position].flatMap((from) => rest.map((word) => ({ ...word, from }))),
+          ...folders.map((text) => ({ ...at, text, opens: true, script: false })),
+          ...beside.map((word) => ({ ...at, ...word, script: false, beside: true })),
+        ]
       }),
       places: [...places.all],
       lost: places.unknown,
@@ -3738,6 +3765,7 @@ const scanner = Effect.gen(function* () {
     // With any other, nothing of the line is saved. bash's `coproc` takes its input from the rest of the line.
     scan.leaves = { folders: [...places.left], last: places.end, lost: places.untold, made: places.made }
     scan.from = (node) => stands(node).pipe(Effect.map((folder) => (folder ? [folder] : [...places.all])))
+    scan.sent = (node) => sent[list.findIndex((item) => item.node.id === node.id)] ?? []
     const open = (item: (typeof list)[number]) => item.cmd === "coproc" || input.fed(item.node)
     if (!list.some((item) => open(item) && !BashArity.always(item.tokens, ps))) return scan
     scan.always.clear()
@@ -3769,19 +3797,21 @@ const scanner = Effect.gen(function* () {
     }
     for (const node of commands(root)) {
       const line = handed(node, cwd, ps, shell, settings, input.behind)
-      const folders = scan.from ? yield* scan.from(node) : [cwd]
+      const starts = scan.from ? yield* scan.from(node) : [cwd]
+      // A rule holds what the line names in the folder it is sent to, and the rest is asked as from where it is handed on.
+      const sent = scan.sent?.(node) ?? []
       if (!line) {
         const words = parts(node).map((item) => shellWord(item.text, cwd, ps, shell))
         const runs = CloudCli.started(words, true)
         const quiet = (runs.length > 0 ? runs : [words]).every((run) => QUIET.has(path.basename(run[0] ?? "true")))
-        if (kind === "bash" && !quiet) reads(folders, false)
+        if (kind === "bash" && !quiet) reads([...starts, ...sent], false)
         continue
       }
       scan.reaches = true
-      left.lines -= folders.length
+      left.lines -= starts.length
       if (line.open || left.lines < 0) unread(scan, source(node))
       if (!line.text.trim() || left.lines < 0) continue
-      for (const folder of folders) {
+      for (const [index, folder] of [...starts, ...sent].entries()) {
         const inner = yield* Effect.scoped(
           Effect.acquireRelease(parse(line.text, Shell.ps(line.shell), Shell.name(line.shell) === "cmd"), (tree) =>
             Effect.sync(() => tree.delete()),
@@ -3791,13 +3821,15 @@ const scanner = Effect.gen(function* () {
             ),
           ),
         )
-        for (const key of ["dirs", "spread", "patterns", "writes", "written", "mutates", "recursive", "reads"] as const)
+        if (index >= starts.length || sent.length === 0) scan.names = both(scan.names, inner.names)
+        for (const key of ["writes", "reads"] as const) for (const item of inner[key]) scan[key].add(item)
+        if (inner.leaves?.reads) reads(inner.leaves.reads, inner.leaves.lost)
+        if (index >= starts.length) continue
+        for (const key of ["dirs", "spread", "patterns", "written", "mutates", "recursive"] as const)
           for (const item of inner[key]) scan[key].add(item)
         scan.git.push(...inner.git)
         scan.gitReads.push(...inner.gitReads)
         scan.fed ||= inner.fed
-        scan.names = both(scan.names, inner.names)
-        if (inner.leaves?.reads) reads(inner.leaves.reads, inner.leaves.lost)
         if (line.stays && scan.leaves && inner.leaves)
           scan.leaves = {
             ...scan.leaves,

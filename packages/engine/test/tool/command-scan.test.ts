@@ -1610,6 +1610,48 @@ console.log(JSON.stringify(await Effect.runPromise(read.pipe(Effect.provide(Laye
     }),
   )
 
+  it.live("what env and sudo start in another folder is read there", () =>
+    Effect.gen(function* () {
+      yield* says({
+        denied: [
+          "env -C {root} sh -c 'cat private/b.txt'",
+          "env -C {root} bash -c 'cat pri*/b.txt'",
+          "env -C .. sh -c 'grep -r x'",
+          "env -C .. cat pri*/b.txt",
+          "env -C{root} sh -c 'cat private/b.txt'",
+          "env --chdir={root} sh -c 'cat private/b.txt'",
+          "env --chdir {root} sh -c 'cat private/b.txt'",
+          "env -iC .. A=1 sh -c 'cat private/b.txt'",
+          "env '-C' \"{root}\" sh -c 'cat private/b.txt'",
+          "env -C src env -C ../.. sh -c 'cat private/b.txt'",
+          "cd src && env -C ../.. sh -c 'cat private/b.txt'",
+          "D={root}; env -C $D sh -c 'cat private/b.txt'",
+          "timeout 5 env -C .. sh -c 'cat private/b.txt'",
+          "sudo -D {root} sh -c 'cat private/b.txt'",
+          "sudo -nu bob --chdir={root} sh -c 'cat private/b.txt'",
+        ],
+        unsure: ["env -C \"$NOWHERE\" sh -c 'cat b.txt'", 'env -C "$NOWHERE" cat b.txt'],
+        runs: [
+          "env -C packages/ui npm test",
+          "env -C packages/ui sh -c 'cat ../app/package.json'",
+          // There `..` is still in the project.
+          "env -C packages/ui sh -c 'grep -rn x ..'",
+          "env --chdir=packages/ui bash -c 'npm run build && ls dist'",
+          "env -C \"$PWD/src\" sh -c 'cat a.ts'",
+          "env -C \"$(git rev-parse --show-toplevel)\" sh -c 'cat notes.txt'",
+          "mkdir -p build && env -C build sh -c 'cmake ..'",
+          "for d in packages/*; do env -C \"$d\" sh -c 'npm test'; done",
+          "find packages -mindepth 1 -type d -exec env -C {} sh -c 'cat package.json' \\;",
+          "sudo -u postgres sh -c 'psql -c \"select 1\"'",
+        ],
+      })
+      // The files a rule names are those of that folder as well.
+      const asked = yield* beside()
+      expect((yield* asked("env -C .. sh -c 'cat private/b.txt'")).read.reads).toEqual(["../private/b.txt"])
+      expect((yield* asked("env -C src sh -c 'echo x > a.ts'")).read.writes).toEqual(["a.ts", "src/a.ts"])
+    }),
+  )
+
   // One test for each shell: together they take about 30 s on a loaded Windows machine.
   for (const kind of ["bash", "pwsh", "cmd"] as const)
     it.live(`a command of ${kind} that takes a folder with all in it is held to the rules for what lies there`, () =>

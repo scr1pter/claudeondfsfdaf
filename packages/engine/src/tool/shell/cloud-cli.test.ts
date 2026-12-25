@@ -130,6 +130,25 @@ describe("cloud CLI commands in the shell", () => {
     }
   })
 
+  test("names the folders that env and sudo change to before what they start", () => {
+    for (const [command, folders] of [
+      ["env -C src sh -c ls", ["src"]],
+      ["env -Csrc ls", ["src"]],
+      ["env -iC src A=1 ls", ["src"]],
+      ["env --chdir=src ls", ["src"]],
+      ["env --chdir src ls", ["src"]],
+      ["env -C a -C b ls", ["b"]],
+      ["sudo -nD src env '-C' lib ls", ["src", "lib"]],
+      ["timeout 5 env -C src ls", ["src"]],
+      // Behind the name of the command it is an option of that.
+      ["env git -C src log", []],
+      ["sudo -u bob make -C src", []],
+      ["sudo -C 5 ls", []],
+      ["git -C src log", []],
+    ] as const)
+      expect({ command, folders: CloudCli.moved(command.split(" ")) }).toEqual({ command, folders: [...folders] })
+  })
+
   test("hands a command line run from a string back to the shell to check", () => {
     const cases: Array<[string[], string]> = [
       [["eval", "vercel", "--prod"], "vercel --prod"],
