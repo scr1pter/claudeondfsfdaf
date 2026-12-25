@@ -505,3 +505,64 @@ if (process.platform !== "win32")
       expect(yield* Effect.promise(() => fs.readdir(outside))).toEqual(["tool"])
     }),
   )
+
+// Opened in a folder with settings of its own, a repository is approved with those too; its copy is opened at its top.
+it.instance("an approval given in a folder of the repository reaches a copy of the whole repository", () =>
+  Effect.gen(function* () {
+    const parent = yield* InstanceRef
+    if (!parent) return yield* Effect.die(new Error("Missing parent instance"))
+    const store = yield* InstanceStore.Service
+    const directory = yield* tmpdirScoped()
+    const opened = path.join(directory, "packages", "app")
+    const own = path.join(opened, "vector.json")
+    yield* Effect.promise(async () => {
+      await fs.mkdir(opened, { recursive: true })
+      await fs.writeFile(path.join(directory, "vector.json"), JSON.stringify({ permission: { edit: "ask" } }))
+      await fs.writeFile(own, JSON.stringify({ permission: { bash: "deny" } }))
+    })
+    const copies = yield* Effect.promise(async () => {
+      const outside = await fs.realpath(path.dirname(directory))
+      const make = async (name: string) => {
+        const copy = path.join(outside, `${path.basename(directory)}-${name}`)
+        await fs.cp(directory, copy, { recursive: true })
+        return copy
+      }
+      return { same: await make("same"), changed: await make("changed"), top: await make("top") }
+    })
+    yield* Effect.addFinalizer(() =>
+      Effect.promise(() => Promise.all(Object.values(copies).map((copy) => fs.rm(copy, { recursive: true })))),
+    )
+    yield* Effect.promise(async () => {
+      await fs.writeFile(path.join(copies.changed, "packages", "app", "vector.json"), "{}")
+      await fs.writeFile(path.join(copies.top, "vector.json"), "{}")
+      await WorkspaceTrust.approve(Global.Path.state, await WorkspaceTrust.snapshot(directory, [own]))
+    })
+    const open = Effect.fnUntraced(function* (folder: string, worktree: string) {
+      const context = yield* store.load({ directory: folder, worktree, project: parent.project })
+      yield* Effect.addFinalizer(() => store.dispose(context))
+      return context
+    })
+    const trusted = (context: typeof parent) =>
+      Config.use.trust().pipe(
+        Effect.map((status) => status.trusted),
+        Effect.provideService(InstanceRef, context),
+      )
+    const context = yield* open(opened, directory)
+    expect(yield* trusted(context)).toBe(true)
+    const inherits = (copy: string) => Config.use.inheritTrust(copy).pipe(Effect.provideService(InstanceRef, context))
+
+    // Every settings file of the approval counts, also one that the copy's top does not read.
+    expect(yield* inherits(copies.changed)).toBe(false)
+    expect(yield* inherits(copies.top)).toBe(false)
+    expect(yield* inherits(copies.same)).toBe(true)
+    const copy = yield* open(copies.same, copies.same)
+    expect(yield* trusted(copy)).toBe(true)
+    expect((yield* Config.use.get().pipe(Effect.provideService(InstanceRef, copy))).permission).toMatchObject({
+      edit: "ask",
+    })
+    expect(yield* trusted(yield* open(copies.changed, copies.changed))).toBe(false)
+
+    yield* Effect.promise(() => WorkspaceTrust.forget(Global.Path.state, directory))
+    expect(yield* trusted(copy)).toBe(false)
+  }),
+)
