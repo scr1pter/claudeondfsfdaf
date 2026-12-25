@@ -66,7 +66,12 @@ export function nested(words: readonly string[]) {
 
 // The command that a program which only starts another one runs on this machine (`timeout 60 git push`, `xargs rm`,
 // `find . -exec rm {} +`). The package runners start a package of that name instead.
-export function started(words: readonly string[]): readonly string[] | undefined {
+export function started(words: readonly string[]) {
+  return chain(words).slice(1).at(-1)
+}
+
+/** A command, and after it each one that it starts: `sudo find x -exec rm {} +`, `find x -exec rm {} +` and `rm {}`. */
+export function chain(words: readonly string[]): readonly (readonly string[])[] {
   const [first, ...rest] = words
   const name = first === undefined ? "" : program(first)
   const lookup = name === "command" && /^-[pvV]*[vV]/.test(rest[0] ?? "")
@@ -75,8 +80,8 @@ export function started(words: readonly string[]): readonly string[] | undefined
   const command = wrapper
     ? skipOptions(rest, wrapper.values).slice(wrapper.positional ?? 0)
     : rest.slice(exec + 1).slice(0, exec === -1 ? 0 : endOf(rest.slice(exec + 1)))
-  if (!/^[\w./:@+~-]+$/.test(command[0] ?? "")) return
-  return started(command) ?? command
+  if (!/^[\w./:@+~-]+$/.test(command[0] ?? "")) return [words]
+  return [words, ...chain(command)]
 }
 
 // Where the command of `find -exec` ends.

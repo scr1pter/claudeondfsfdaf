@@ -1187,6 +1187,14 @@ console.log(JSON.stringify(await Effect.runPromise(read.pipe(Effect.provide(Laye
       "cd {outside} && find -name b.txt",
       "cd {outside} && du -sh",
       "cd {outside} && rg x",
+      "find {outside} -name b.txt -exec cat {} +",
+      "find {outside} -type f -exec rm {} \\;",
+      "find {outside} -type f -exec sh -c 'cat \"$1\"' _ {} \\;",
+      "find {outside} -type f -exec timeout 5 cat {} +",
+      "sudo find {outside} -type f -exec chmod 600 {} +",
+      "cd {outside} && find . -type f -exec cat {} +",
+      "cd {outside} && find -name b.txt -exec cat {} +",
+      "cd {outside} && timeout 5 find -name b.txt -exec cat {} +",
     ],
     pwsh: [
       "Remove-Item -Recurse -Force {outside}",
@@ -1220,6 +1228,7 @@ console.log(JSON.stringify(await Effect.runPromise(read.pipe(Effect.provide(Laye
   // Lines that touch the folder outside itself, or another file or folder in it.
   const LEAVES: typeof TAKES = {
     bash: [
+      "find {outside}/open -type f -exec cat {} +",
       "rm {outside}/a.txt",
       "rm -f {outside}/a.txt",
       "rm -rf {outside}/open",
@@ -1251,6 +1260,9 @@ console.log(JSON.stringify(await Effect.runPromise(read.pipe(Effect.provide(Laye
   // The same work in the folder itself, where a link leads outside.
   const WITHIN: typeof TAKES = {
     bash: [
+      "find src -type f -exec cat {} +",
+      "find . -name a.ts -exec rm {} \\;",
+      "sudo find src -name a.ts -exec timeout 5 cat {} +",
       "rm -rf src",
       "rm -rf ./src dist",
       "mv src lib",

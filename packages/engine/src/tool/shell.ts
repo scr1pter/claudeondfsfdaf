@@ -3104,12 +3104,15 @@ const scanner = Effect.gen(function* () {
     scan.names = outside({
       line: root.text,
       words: list.flatMap((item, position) => {
-        const run = CloudCli.started(item.tokens) ?? item.tokens
-        const name = path.basename(run === item.tokens ? (item.cmd ?? "") : run[0]).replace(/\.exe$/i, "")
-        const rest = run.slice(1).map((word) => word.replace(/["']/g, ""))
-        const whole = THROUGH.has(name)
-        const deep = DEEP_IN.get(name) ?? DEEP_IN.get(`${ps ? "ps" : shellKind} ${name}`)
-        const says = rest.some((word) => DEEP.test(word) || deep?.test(word))
+        // `find x -exec cat {} +` goes through x as `find x` does, and `timeout 5 grep -r a` as grep does.
+        const programs = CloudCli.chain(item.tokens).map((run, index) => {
+          const name = path.basename(index === 0 ? (item.cmd ?? "") : run[0]).replace(/\.exe$/i, "")
+          const rest = run.slice(1).map((word) => word.replace(/["']/g, ""))
+          const deep = DEEP_IN.get(name) ?? DEEP_IN.get(`${ps ? "ps" : shellKind} ${name}`)
+          return { name, rest, sought: searched(run), says: rest.some((word) => DEEP.test(word) || deep?.test(word)) }
+        })
+        const whole = programs.some((program) => THROUGH.has(program.name))
+        const says = programs.some((program) => program.says)
         const text = renamed ? undefined : searched(item.tokens)
         const opens = !!item.cmd && FILES.has(item.cmd)
         const links =
@@ -3132,16 +3135,20 @@ const scanner = Effect.gen(function* () {
         })
         const named = words.filter((word) => !word.text.startsWith("-")).length - (text === undefined ? 1 : 0)
         // Without a folder such a program goes through the one the line is in. The word after an option may be its value.
-        const sought = searched(run)
-        const paths = (
-          name === "find" ? rest.filter((word) => !/^-(?:[HLP]|O\d)$/.test(word)).slice(0, 1) : rest
-        ).filter(
-          (word, index, all) =>
-            !/^(?:-|\/\w(?:[/:]|$))/.test(word) && index + 1 !== sought && !HERE_VALUED.get(name)?.test(all[index - 1]),
-        ).length
-        const here =
-          paths < (sought === undefined && TEXT_FIRST.has(name) ? 2 : 1) &&
-          (HERE_DEEP.has(name) ? says : HERE.has(name) && !(["ack", "ag", "rg"].includes(name) && input.fed(item.node)))
+        const here = programs.some(({ name, rest, sought, says }) => {
+          const paths = (
+            name === "find" ? rest.filter((word) => !/^-(?:[HLP]|O\d)$/.test(word)).slice(0, 1) : rest
+          ).filter(
+            (word, index, all) =>
+              !/^(?:-|\/\w(?:[/:]|$))/.test(word) &&
+              index + 1 !== sought &&
+              !HERE_VALUED.get(name)?.test(all[index - 1]),
+          ).length
+          if (paths >= (sought === undefined && TEXT_FIRST.has(name) ? 2 : 1)) return false
+          return HERE_DEEP.has(name)
+            ? says
+            : HERE.has(name) && !(["ack", "ag", "rg"].includes(name) && input.fed(item.node))
+        })
         return (links && named < 1) || here ? [...words, { ...at, text: ".", script: false }] : words
       }),
       places: [...places.all],
