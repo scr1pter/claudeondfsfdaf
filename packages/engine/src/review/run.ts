@@ -1429,6 +1429,11 @@ const execute = Effect.fn("Review.run")(function* (input: RunInput) {
       // A refused route is never finalized, and once any pass was refused no other pass starts its finalizer.
       if (track.stop === "privacy" || state.refused) return done(undefined, "stopped", "privacy", "privacy")
 
+      // The model refused this conversation as too long, and it was not shortened: with the finalize prompt behind it, it
+      // would be refused again.
+      if (tooLong(yield* sessions.messages({ sessionID: session.id })))
+        return done(undefined, "stopped", track.stop ?? "steps", track.stop ?? "steps")
+
       // The first prompt is now idle. Unknown exposure stays in the review's ledger; only unused future work is
       // released. The finalizer must still fit beside every other specialist's admitted work.
       if (track.lens && track.attempts >= track.cap)
@@ -3142,6 +3147,18 @@ function unfinished(verify: Pick<Asked<unknown>, "status" | "stop" | "detail">) 
 
 function lastText(message: SessionV1.WithParts | undefined) {
   return message?.parts.findLast((part) => part.type === "text")?.text ?? ""
+}
+
+// Whether the newest user message asks for a summary because the model refused the history as too long, and none was
+// written. A summary asked for in time, before the model refuses, leaves a history that still fits.
+function tooLong(messages: SessionV1.WithParts[]) {
+  const last = messages.findLast((message) => message.info.role === "user")
+  return (
+    !!last?.parts.some((part) => part.type === "compaction" && part.overflow) &&
+    !messages.some(
+      ({ info }) => info.role === "assistant" && info.parentID === last.info.id && !!info.finish && !info.error,
+    )
+  )
 }
 
 // Why a reviewer failed, from its turns in order. A turn that only missed the report or was stopped says less than a
