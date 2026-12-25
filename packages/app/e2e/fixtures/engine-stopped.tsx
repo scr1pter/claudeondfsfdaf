@@ -18,7 +18,9 @@ const listeners = new Set<() => void>()
 window.engine = { stop: () => listeners.forEach((listener) => listener()), restarts: 0 }
 
 const platform: Platform = {
-  ...(query.get("os") === "windows" ? { platform: "desktop", os: "windows" } : { platform: "web" }),
+  ...(query.get("os") === "windows"
+    ? { platform: "desktop", os: "windows", openDirectoryPickerDialog: async () => null }
+    : { platform: "web" }),
   openLink() {},
   back() {},
   forward() {},

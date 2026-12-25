@@ -12,6 +12,8 @@ export type SidebarState = {
   collapsed: "rail" | "hidden"
   /** True once the old frame's width was looked at (`migratedWidth`). */
   carried: boolean
+  /** The width the sidebar started at when `startedWidth` last looked: without it an earlier start may stand in `width`. */
+  start?: number
 }
 
 export const SIDEBAR_KEY = "shell.sidebar"
@@ -78,6 +80,16 @@ export function migratedWidth(raw: string | null | undefined): number | undefine
   const value = Number(raw)
   if (!Number.isFinite(value) || value === LEGACY_DEFAULT_WIDTH) return
   return clampSidebarWidth(value)
+}
+
+/** Widths the new design started at before this one. The store of an earlier build holds them although nobody chose them. */
+const EARLIER_STARTS = [264, 383]
+
+/** The width a store without `start` begins with, given what the old frame's store says. */
+export function startedWidth(state: Pick<SidebarState, "width" | "carried">, legacy: string | null | undefined) {
+  const own = migratedWidth(legacy)
+  if (!state.carried) return own ?? (state.width === 264 ? SIDEBAR_EXPANDED : state.width)
+  return EARLIER_STARTS.includes(state.width) && own !== state.width ? SIDEBAR_EXPANDED : state.width
 }
 
 export const isSidebarMode = (value: unknown): value is SidebarMode =>

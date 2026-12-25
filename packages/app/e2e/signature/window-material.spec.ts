@@ -194,16 +194,22 @@ test("the window follows a sidebar that is hidden and shown again", async ({ pag
 test("inset card: the sidebar and the strip are one surface, and the card stays painted", async ({ page }) => {
   await open(page, { inset: true })
   await wear(page, "vibrancy")
-  // In the sidebar, on its edge, in the strip, in the card's round corner, and in the card.
-  const found = await seen(page, [EDGE, [299, 600], [900, 3], [301, 9], [900, 60]])
+  // In the sidebar and on its edge, then in the strip and in the card's round corner, each with the sidebar's place at
+  // the same height: the purple of the top runs through both. The last point is in the card.
+  const points: [number, number][] = [EDGE, [299, 450], [900, 3], [2, 3], [301, 9], [2, 9], [900, 60]]
+  const found = await seen(page, points)
   expect(found.box).toEqual({ left: 0, top: 0, right: 1360, bottom: 860 })
-  for (const point of found.points.slice(0, 4)) expectColour(point, TINT.vibrancy)
-  expect(found.points[4][3]).toBe(255)
+  for (const point of found.points.slice(0, 2)) expectColour(point, TINT.vibrancy)
+  expectColour(found.points[2], found.points[3])
+  expectColour(found.points[4], found.points[5])
+  expect(found.points[6][3]).toBe(255)
 
   await wear(page, "solid")
-  const solid = await seen(page, [EDGE, [299, 600], [900, 3], [301, 9]])
+  const solid = await seen(page, points)
   expect(solid.box).toBeUndefined()
-  for (const point of solid.points) expectColour(point, SOLID)
+  for (const point of solid.points.slice(0, 2)) expectColour(point, SOLID)
+  expectColour(solid.points[2], solid.points[3])
+  expectColour(solid.points[4], solid.points[5])
 })
 
 test("a bar above the stage is painted, flush and inset", async ({ page }) => {
@@ -220,6 +226,11 @@ test("a bar above the stage is painted, flush and inset", async ({ page }) => {
   })
   const bar = page.locator('[data-component="prompt-trust-banner"]')
   await expect(bar).toBeVisible()
+  // Nothing of the question or of its files is under the sidebar.
+  await bar.getByRole("button", { expanded: false }).click()
+  expect((await bar.locator("li").boundingBox())!.x).toBe(316)
+  expect((await bar.locator("span").first().boundingBox())!.x).toBe(316)
+  await bar.getByRole("button", { expanded: true }).click()
   await wear(page, "vibrancy")
   const at = await bar.boundingBox()
   const middle: [number, number] = [1000, Math.round(at!.y + 3)]

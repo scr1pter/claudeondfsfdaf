@@ -4357,6 +4357,13 @@ export default function NewLayout(props: ParentProps) {
     browserAgentOpen() ||
     sidePanelOpen()
 
+  // What the navigation covers at the left: it is fixed over the shell, so everything beside it starts behind this.
+  // Signature: the sidebar is on every route, Home included (300 / 52 / 0).
+  const navigationColumn = () => {
+    if (signature()) return `${shellSidebar.column()}px`
+    return navUnlocked() && navigationVisible() ? "var(--vector-navigation-effective-width)" : "0px"
+  }
+
   const requireSidePanelRoute = (feature: string) => {
     if (!requireTaskRoute(feature)) return false
     if (sidePanelAvailable()) return true
@@ -5613,7 +5620,11 @@ export default function NewLayout(props: ParentProps) {
       {/* Kept under the flag too: it renders a 0 px header, the strip under the window's own buttons and the back,
           forward and tab commands. */}
       <Titlebar />
-      <PromptTrustBanner target={heldFilesTarget} />
+      {/* 96: Show sidebar, Back and Forward stand there while the new design's sidebar is hidden. */}
+      <PromptTrustBanner
+        target={heldFilesTarget}
+        left={signature() && shellSidebar.mode() === "hidden" ? "96px" : navigationColumn()}
+      />
       <main
         data-vector-main-stage
         data-vxs-stage={signature() ? "" : undefined}
@@ -5621,12 +5632,7 @@ export default function NewLayout(props: ParentProps) {
         class="flex-1 min-h-0 min-w-0 overflow-x-hidden flex flex-col items-start contain-strict"
         classList={{ "transition-[padding] duration-200": !navigationResizing() && !signature() }}
         style={{
-          // Signature: the sidebar is on every route, Home included (300 / 52 / 0).
-          "padding-left": signature()
-            ? `${shellSidebar.column()}px`
-            : navUnlocked() && navigationVisible()
-              ? "var(--vector-navigation-effective-width)"
-              : "0px",
+          "padding-left": navigationColumn(),
           background: signature() ? "var(--vxs-main)" : "var(--vector-workspace-bg, #1d1d1f)",
         }}
       >

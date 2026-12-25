@@ -90,6 +90,16 @@ html[data-shell="signature"][data-vxs-window="inset"][data-vxs-material] [data-c
   }
 }
 
+/* The purple at the sidebar's top and foot takes a little of that contrast. The quiet words get it back: 4.5:1 and more. */
+@media not (prefers-contrast: more) {
+  html[data-shell="signature"][data-vxs-material="vibrancy"]:not([data-vector-high-contrast="true"])
+    :is([data-vxs-sidebar], [data-vxs-settings="nav"]),
+  html[data-shell="signature"][data-vxs-material="mica"]:not([data-vector-high-contrast="true"])
+    :is([data-vxs-sidebar], [data-vxs-settings="nav"]) {
+    --vxs-text-3: #99969f;
+  }
+}
+
 /* The text and lines of more contrast are in tokens.css, for the setting and for the system alike. */
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
   html[data-shell="signature"],

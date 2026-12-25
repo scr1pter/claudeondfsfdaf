@@ -129,7 +129,11 @@ export async function eraseOnPage(panel: Locator) {
   await panel.getByRole("button", { name: fresh ? "Erase…" : "Erase all learned memory", exact: true }).click()
   if (fresh) await choose(panel, "What to erase", "All learned memory")
   await expect(panel.getByText(/Vector cannot restore it/)).toBeVisible()
-  await expect(panel.getByText(/Erasing never touches files you or your team wrote\./)).toBeVisible()
+  await expect(
+    panel.getByText(
+      fresh ? /Erasing never touches files that people wrote\./ : /never touches files you or your team wrote\./,
+    ),
+  ).toBeVisible()
   await panel.getByRole("button", { name: "Erase", exact: true }).click()
   await expect(panel.getByText("Erased.", { exact: true })).toBeVisible()
 }

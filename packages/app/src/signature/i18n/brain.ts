@@ -374,7 +374,7 @@ export const brain = {
     "This erases everything Vector learned about you, in every repository. Vector cannot restore it.",
   "vxs.brain.erase.all.text":
     "This erases everything Vector learned, in every repository and about you, and every Deep research run. Vector cannot restore it.",
-  "vxs.brain.erase.files": "Erasing never touches files you or your team wrote.",
+  "vxs.brain.erase.files": "Erasing never touches files that people wrote.",
 
   "vxs.brain.open": "Open",
   "vxs.brain.keep": "Keep",

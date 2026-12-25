@@ -76,7 +76,6 @@ test("in a narrow sidebar Update is its glyph alone, and the account keeps its n
     })
   })
   await open(page, {
-    width: 383,
     storage: { "vector.signature.sample.v1": JSON.stringify({ account: { name: "You", plan: "Max" } }) },
   })
   const update = page.locator("[data-vector-update]")

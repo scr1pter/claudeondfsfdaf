@@ -36,6 +36,11 @@ test("each change waiting for that release starts with its label", () => {
     [permissions, "Settings, Permissions lists what you allowed always"],
     [permissions, "to stop trusting a repository, open Settings, Repository trust"],
     [permissions, "Vector says so after the failed command, and Vector Local's sandbox does the same"],
+    [permissions, "the mode a new conversation starts in. Vector asks before every change to a file and every command"],
+    [permissions, "a change of mode counts from the next edit or command"],
+    [permissions, "two things run without a question in Manual"],
+    [permissions, "only your message box sets the mode"],
+    [permissions, "in a conversation in Manual , a question for each edit and command"],
     [permissions, "both sandboxes also keep the Git config and hooks of the repository you opened"],
   ] as const)
     expect(page).toContain(`${LABEL} ${claim}`)
@@ -50,6 +55,9 @@ test("the pages keep what holds up to the version the download page offers", () 
   )
   expect(local).toContain("Up to desktop 1.99.112, Vector does not read this setting.")
   expect(permissions).toContain("until Vector restarts or reloads that folder; it is not saved to disk.")
+  expect(permissions).toContain(
+    "Up to desktop 1.99.112, Manual asks only where the rules below ask, and Vector's defaults allow most edits and commands.",
+  )
 })
 
 test("the Vector Local page promises the sandbox to every agent whose shell commands run in one", async () => {

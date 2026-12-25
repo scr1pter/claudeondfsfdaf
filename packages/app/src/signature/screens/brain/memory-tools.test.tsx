@@ -324,6 +324,6 @@ test("what an erase leaves alone is said before it is confirmed", async () => {
   button("Erase…").click()
   await settle()
   expect(document.querySelector('[data-brain="confirm"]')?.textContent).toContain(
-    "Erasing never touches files you or your team wrote.",
+    "Erasing never touches files that people wrote.",
   )
 })

@@ -25,6 +25,7 @@ html[data-shell="signature"][data-vxs-cover="window"] [data-vxs-shell] > [data-c
   z-index: 1;
   align-self: flex-end;
   width: calc(100% - var(--vxs-stage-left, 0px));
+  padding-left: 16px !important;
   background-color: var(--vxs-main);
 }
 

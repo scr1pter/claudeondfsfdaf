@@ -39,27 +39,29 @@ export const prerender = true
           <h2 id="modes">Manual, Plan and Full access</h2>
           <p>
             {release121.since} the mode in the app's message box is known to the agent too, and holds for that
-            conversation until you change it, after a reload and with the window closed.
+            conversation until you change it, after a reload and with the window closed. Up to desktop 1.99.112, Manual
+            asks only where the rules below ask, and Vector's defaults allow most edits and commands.
           </p>
           <dl class="doc-rows">
-            <div><dt>Manual</dt><dd>The mode a new conversation starts in. Vector asks before every change to a file and every command, harmless ones included, and shows the change or the command. Its helpers, commands in the background, commands typed into a terminal by the agent, commands in a slash command, and tools from plugins and MCP servers ask too. An MCP server's tool does not ask when the server is in your own settings and marks the tool as read-only.</dd></div>
+            <div><dt>Manual</dt><dd>{release121.since} the mode a new conversation starts in. Vector asks before every change to a file and every command, harmless ones included, and shows the change or the command. Its helpers, commands in the background, commands typed into a terminal by the agent, commands in a slash command, and tools from plugins and MCP servers ask too. An MCP server's tool does not ask when the server is in your own settings and marks the tool as read-only.</dd></div>
             <div><dt>Plan</dt><dd>Vector only reads and writes a plan. The plan then runs in the mode you approve it in.</dd></div>
             <div><dt>Full access</dt><dd>Vector works without asking, except for the few actions that ask every time. A deny in your rules still holds.</dd></div>
           </dl>
           <p>
-            A change of mode counts from the next edit or command, also in the middle of a turn, and Full access answers
-            the questions that are waiting. In Manual, <strong>always</strong> covers commands of the same kind, or
-            every edit in that folder, until Vector quits.
+            {release121.since} a change of mode counts from the next edit or command, also in the middle of a turn, and
+            Full access answers the questions that are waiting. In Manual, <strong>always</strong> covers exactly the
+            command shown, or every edit in that folder, until Vector quits. For a few commands that only read, such as
+            <code>ls</code> and <code>git status</code>, it covers any arguments.
           </p>
           <p>
-            In Manual, two things run without a question: what you allowed <strong>always</strong>, and what a
+            {release121.since} two things run without a question in Manual: what you allowed <strong>always</strong>, and what a
             <code>permission</code> rule in your own settings file allows, such as
             <code>{`"bash": { "git status*": "allow" }`}</code>. An allow in a repository's settings does not count
             there, while a deny or an ask does. If your own settings allow every edit and command, the message box shows
             Full access, because nothing would ask.
           </p>
           <p>
-            Only your message box sets the mode: an agent or a paired phone cannot, and a turn one of them starts in a
+            {release121.since} only your message box sets the mode: an agent or a paired phone cannot, and a turn one of them starts in a
             Manual conversation asks you. Once a window has set Manual, only that window can choose Full access for the
             conversation again. <code>vector run</code>, the terminal agent, the SDK and scheduled automations have no
             message box, so only the rules below decide there.
@@ -94,7 +96,7 @@ export const prerender = true
               it.
             </li>
             <li>
-              In a conversation in <a href="#modes">Manual</a>, a question for each edit and command that the rules
+              {release121.since} in a conversation in <a href="#modes">Manual</a>, a question for each edit and command that the rules
               above allow and your own settings file does not.
             </li>
           </ol>
