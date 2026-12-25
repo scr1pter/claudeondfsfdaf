@@ -423,7 +423,7 @@ console.log("ready")`
             "keys for a program that took the shell's place",
             [{ text: `exec ${RUN}`, enter: true }, { text: "Z" }],
             [
-              ["bash", `exec ${RUN}`],
+              ["bash", `exec ${RUN}`, RUN],
               ["bash", "Z", "#unread Z"],
             ],
           ] as const,

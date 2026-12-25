@@ -57,7 +57,7 @@ const LINES: Record<"bash" | "sh" | "zsh" | "pwsh" | "cmd", Record<string, Expec
     "git status | head -5; (rm a || rm b) &": { commands: ["git status", "head -5", "rm a", "rm b"] },
     'echo "$(rm notes.txt)" `rm b`': { commands: ['echo "$(rm notes.txt)" `rm b`', "rm notes.txt", "rm b"] },
     "if test -f a; then rm a; fi": { commands: ["test -f a", "rm a"] },
-    "A=1 git push": { commands: ["A=1 git push"] },
+    "A=1 git push": { commands: ["A=1 git push", "git push"] },
     "export A=1; git push": { commands: ["git push", "export A=1"] },
     "cat ~/private/a.txt > x": {
       commands: ["cat ~/private/a.txt > x"],
@@ -155,9 +155,9 @@ const LINES: Record<"bash" | "sh" | "zsh" | "pwsh" | "cmd", Record<string, Expec
       ],
       writes: ["src/b.ts"],
     },
-    "env A=1 sh -c 'rm \"a b\"'": { commands: ["env A=1 sh -c 'rm \"a b\"'", 'rm "a b"'] },
+    "env A=1 sh -c 'rm \"a b\"'": { commands: ["env A=1 sh -c 'rm \"a b\"'", "sh -c 'rm \"a b\"'", 'rm "a b"'] },
     "find src -name '*.ts' -exec sh -c 'rm \"$1\"' _ {} \\;": {
-      commands: ["find src -name '*.ts' -exec sh -c 'rm \"$1\"' _ {} \\;", 'rm "$1"'],
+      commands: ["find src -name '*.ts' -exec sh -c 'rm \"$1\"' _ {} \\;", "sh -c 'rm \"$1\"' _ {}", 'rm "$1"'],
     },
     "eval \"cat '.env'\"": { commands: ["eval \"cat '.env'\"", "cat '.env'"], reads: [".env"] },
     "cmd //c 'type .env'": { commands: ["cmd //c 'type .env'", "type .env"], reads: [".env"] },
@@ -182,6 +182,57 @@ const LINES: Record<"bash" | "sh" | "zsh" | "pwsh" | "cmd", Record<string, Expec
     },
     'sh -c "echo $? $$ \\$X"': { commands: ['sh -c "echo $? $$ \\$X"', "echo $? $$ $X"] },
     "sh run.sh; bash -x run.sh a": { commands: ["sh run.sh", "bash -x run.sh a"] },
+    // What a line sets once to a plain word is known in the text it hands on, and where it reads a file.
+    'f=notes.txt; timeout 5 bash -c "until grep -q done $f; do sleep 1; done"': {
+      commands: [
+        'timeout 5 bash -c "until grep -q done $f; do sleep 1; done"',
+        'bash -c "until grep -q done $f; do sleep 1; done"',
+        "f=notes.txt",
+        "grep -q done notes.txt",
+        "sleep 1",
+      ],
+    },
+    'd=src; f=${d}/a.ts; while read -r l; do echo "$l"; done < "$f"': {
+      commands: ["read -r l", 'echo "$l"', "d=src", "f=${d}/a.ts"],
+      reads: ["src/a.ts"],
+    },
+    'sh -c "cd $(git rev-parse --show-toplevel) && ls"': {
+      commands: ['sh -c "cd $(git rev-parse --show-toplevel) && ls"', "git rev-parse --show-toplevel", "ls"],
+    },
+    'f=a; f=b; sh -c "rm $f"': { unread: true },
+    'f=a; read f; sh -c "rm $f"': { unread: true },
+    'for f in a; do sh -c "rm $f"; done': { unread: true },
+    'f=a; read -d ";" -rf; sh -c "rm $f"': { unread: true },
+    'f=a; read $g; sh -c "rm $f"': { unread: true },
+    'f=a; f[0]=b; sh -c "rm $f"': { unread: true },
+    'f=; : ${f:=b}; sh -c "rm $f"': { unread: true },
+    'f=a; printf -v f b; sh -c "rm $f"': { unread: true },
+    'f=a; declare "f"=b; sh -c "rm $f"': { unread: true },
+    'f=a; ((f = 3)); sh -c "rm $f"': { unread: true },
+    'f=a & sh -c "rm $f"': { unread: true },
+    'sh -c "rm $f"; f=a': { unread: true },
+    'f=a; . ./set.sh; sh -c "rm $f"': { unread: true },
+    'sh -c "$(date +rm) a"': { unread: true },
+    "f='a;b'; sh -c \"rm $f\"": { unread: true },
+    // A program that only starts another one is asked about together with the one it starts.
+    "timeout -k 5 60 git push origin main": {
+      commands: ["timeout -k 5 60 git push origin main", "git push origin main"],
+    },
+    "sudo -u me env A=1 rm -rf build": {
+      commands: ["sudo -u me env A=1 rm -rf build", "rm -rf build"],
+    },
+    "ls | xargs -I {} rm {}": { commands: ["ls", "xargs -I {} rm {}", "rm {}"] },
+    "nohup cp a.txt b.txt": { commands: ["nohup cp a.txt b.txt", "cp a.txt b.txt"], writes: ["b.txt"] },
+    "timeout 5 sed -i s/a/b/ a.txt": {
+      commands: ["timeout 5 sed -i s/a/b/ a.txt", "sed -i s/a/b/ a.txt"],
+      writes: ["a.txt"],
+    },
+    "command -v git; env; npx rm a": { commands: ["command -v git", "env", "npx rm a"] },
+    // A variable set for one command is no part of its name.
+    "A=1 git push origin main > out.txt": {
+      commands: ["A=1 git push origin main > out.txt", "git push origin main > out.txt"],
+      writes: ["out.txt"],
+    },
     // What the text holds is known only once the line runs.
     'sh -c "rm $X"': { unread: true },
     'eval "$(cat notes.txt)"': { unread: true },
@@ -215,7 +266,7 @@ const LINES: Record<"bash" | "sh" | "zsh" | "pwsh" | "cmd", Record<string, Expec
     },
     // What drops the mark an agent's commands carry, also in a line taken as a whole.
     "env -i vector status": {
-      commands: ["env -i vector status"],
+      commands: ["env -i vector status", "vector status"],
       asks: [{ action: "agent_marker", resource: "env -i vector status" }],
     },
     "env -i ls; echo 'open": {
@@ -473,6 +524,14 @@ describe("the scan core's bash tool gets", () => {
     "grep --recursive --line-number --ignore-case process.env src",
     "egrep --count process.env src/a.ts",
     "git grep --no-color --name-only process.env -- src",
+    "grep -rnA 3 process.env src",
+    "grep -C3 -m 1 process.env src/a.ts",
+    "rg -t ts --max-count 3 process.env src",
+    'rg "process\\.env" -g "*.ts"',
+    "export PATH=/opt/bin:$PATH; O=out; grep -rn process.env src",
+    "for f in src/a.ts; do grep -Hn process.env src/a.ts; done",
+    'node -e "console.log(process.env.HOME)"',
+    "bun -e 'const { A } = process.env; console.log(A, import.meta.env.MODE, process.env.npm_package_name)'",
     "echo $((1+2))",
     "echo $(((1 + 2) * 3))",
     "git commit -m \"$(cat <<'EOF'\nfix(core): one (or (two)) words, {a, b}\n\n- a/b (c)\nEOF\n)\"",
@@ -551,6 +610,23 @@ describe("the scan core's bash tool gets", () => {
     "hash -p /bin/cat grep; grep .env",
     "GREP_OPTIONS=-eKEY grep .env",
     "export RIPGREP_CONFIG_PATH=rc; rg .env",
+    "export PATH=.:$PATH; grep .env",
+    "export GREP_OPTIONS; grep .env",
+    "export -f grep; grep .env",
+    "cat 'a b/process.env'",
+    "cat 'a process.env'",
+    "path=(. $path); grep .env",
+    "for path in .; do grep .env; done",
+    "grep --context KEY .env",
+    "node run.js process.env",
+    "sh -c 'cat process.env'",
+    "export PATH=$PWD/bin:$PATH; grep .env",
+    "rg -t ts KEY .env",
+    "rg -t .env KEY",
+    "grep -A 3 -e KEY .env",
+    "cat process.env",
+    "node run.js process.env.local .env",
+    "node -e 'read(\"a\" + process.env.A, 1)' .env",
     "xargs grep .env",
   ]
   it.live("asks about a file that holds secrets where a line opens it, not where it only speaks of one", () =>
