@@ -13,7 +13,7 @@ public class Win {
   [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Ansi)] public struct DEVMODE { [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string N; public short a, b, Size, c; public int d, e, f, g, h; public short i, j, k, l, m; [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string F; public short o; public int Bpp, W, H, q, r, s, t, u, v, w, x, y, z; }
   [DllImport("user32.dll")] static extern int EnumDisplaySettings(string n, int m, ref DEVMODE d);
   [DllImport("user32.dll")] static extern int ChangeDisplaySettings(ref DEVMODE d, int f);
-  public static int Screen(int w, int h) { var d = new DEVMODE(); d.Size = (short)Marshal.SizeOf(typeof(DEVMODE)); EnumDisplaySettings(null, -1, ref d); d.W = w; d.H = h; d.g = 0; d.f = d.f; return ChangeDisplaySettings(ref d, 0); }
+  public static int Screen(int w, int h) { var d = new DEVMODE(); d.Size = (short)Marshal.SizeOf(typeof(DEVMODE)); EnumDisplaySettings(null, -1, ref d); d.W = w; d.H = h; return ChangeDisplaySettings(ref d, 0); }
   [DllImport("user32.dll")] static extern bool EnumWindows(Each e, IntPtr p);
   [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
   [DllImport("user32.dll")] static extern int GetWindowThreadProcessId(IntPtr h, out int pid);
@@ -30,7 +30,7 @@ public class Win {
 }
 "@
 [Win]::SetProcessDPIAware() | Out-Null
-"screen: $([Win]::Screen(1600, 900)) (0 is changed), $([System.Windows.Forms.SystemInformation]::VirtualScreen)"
+"screen: $([Win]::Screen(1600, 900)) (0 is changed)"; Start-Sleep 2; "  $([System.Windows.Forms.Screen]::PrimaryScreen.Bounds)"
 $programs = "$env:LOCALAPPDATA\Programs"
 $names = @{ Vector = "$programs\vector-desktop"; Beta = "$programs\vector-desktop-beta" }
 $pics = New-Object System.Collections.ArrayList
