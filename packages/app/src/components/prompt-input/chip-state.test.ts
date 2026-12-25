@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import type { Message } from "@vectordevai/sdk/v2/client"
+import type { Message, Part } from "@vectordevai/sdk/v2/client"
 import {
   COMPOSER_MODES,
   EFFORT_ORDER,
@@ -264,8 +264,8 @@ describe("speed", () => {
 
   // A phone or another window can go on in the same conversation while this one shows another page.
   describe("a speed kept for a conversation whose page is built again", () => {
-    type Said = { id: string; agent: string; size?: string }
-    const conversation = (said: Said[]) => {
+    type Said = { id: string; agent: string; size?: string; parts?: unknown[] }
+    const conversation = (said: Said[], read = () => true) => {
       const kept: { pick?: SpeedPick } = {}
       const open = (sessionID?: string) =>
         createSpeed({
@@ -273,10 +273,19 @@ describe("speed", () => {
           directory: () => "/repo-kept",
           hosted: () => false,
           research: () => true,
-          messages: () => said.map((item) => ({ role: "user", ...item })) as unknown as Message[],
+          messages: () =>
+            read() ? (said.map((item) => ({ role: "user", ...item })) as unknown as Message[]) : undefined,
           shell: () => false,
           storage: () => undefined,
-          left: { on: () => true, get: () => kept.pick, set: (pick) => (kept.pick = pick) },
+          left: {
+            on: () => true,
+            get: () => kept.pick,
+            set: (pick) => (kept.pick = pick),
+            parts: (id) => {
+              const item = said.find((message) => message.id === id)
+              return (item && "parts" in item ? item.parts : [{ type: "text", text: "Go on" }]) as Part[] | undefined
+            },
+          },
         })
       return { open: () => open("ses_kept"), draft: () => open() }
     }
@@ -310,6 +319,41 @@ describe("speed", () => {
       chat.open().set("normal")
       said.push({ id: "msg_4", agent: "research" })
       expect(chat.open().value()).toBe("research")
+    })
+
+    // The note of a finished background helper, the judge's repair, a summary and its word to continue, a command line.
+    const engine = [
+      ["a note of its own", [{ type: "text", synthetic: true, text: "Automated message from Vector" }]],
+      ["a summary", [{ type: "compaction", auto: true }]],
+      ["a message whose parts are still on their way", undefined],
+    ] as const
+    for (const [name, parts] of engine)
+      test(`holds when the engine writes ${name} into the run`, () => {
+        const said: Said[] = [{ id: "msg_1", agent: "research" }]
+        const chat = conversation(said)
+        chat.open().set("normal")
+        said.push({ id: "msg_2", agent: "research", parts: parts && [...parts] })
+        expect(chat.open().value()).toBe("normal")
+        said.splice(0, 2, { id: "msg_1", agent: "build" })
+        chat.open().set("research")
+        said.push({ id: "msg_2", agent: "build", parts: parts && [...parts] })
+        expect(chat.open().value()).toBe("research")
+      })
+
+    test("holds when the message before it is told late or taken back, and when it came before the messages", () => {
+      const late: Said = { id: "msg_2", agent: "research", parts: undefined }
+      const said: Said[] = [{ id: "msg_1", agent: "research" }, late]
+      const chat = conversation(said)
+      chat.open().set("normal")
+      late.parts = [{ type: "text", text: "Go on" }]
+      expect(chat.open().value()).toBe("normal")
+      said.pop()
+      expect(chat.open().value()).toBe("normal")
+      const state = { read: false }
+      const early = conversation(said, () => state.read)
+      early.open().set("normal")
+      state.read = true
+      expect(early.open().value()).toBe("normal")
     })
 
     test("the speed a conversation was started with gives way in the same manner", () => {
