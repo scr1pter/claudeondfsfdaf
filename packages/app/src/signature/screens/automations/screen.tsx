@@ -256,6 +256,7 @@ export function AutomationsScreen() {
                   focusedRepository={startIn()}
                   draft={state.draft}
                   refused={refused()}
+                  modelIn={(directory) => list()?.modelIn(directory)}
                   fill={state.fill}
                   onWritten={(written) => setState("written", written)}
                   onCancel={closeForm}

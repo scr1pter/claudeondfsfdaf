@@ -225,8 +225,8 @@ test.describe("a file an import cannot use", () => {
     ] as const
     for (const [name, body, words] of cases) {
       // Files in a row get the same words, so for one the engine reads its answer is waited for. The page itself refuses
-      // these two.
-      const answer = ["latin1.md", "huge.md"].includes(name)
+      // these, the empty one in the new design only.
+      const answer = ["latin1.md", "huge.md", ...((await signature(page)) ? ["empty.md"] : [])].includes(name)
         ? undefined
         : page.waitForResponse(
             (response) => response.request().method() === "POST" && response.url().includes("/memory/import"),

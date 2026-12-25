@@ -36,6 +36,10 @@ export interface Settings {
    * deny on they hold again after the repository's.
    */
   readonly ceiling?: Rules
+  /** The company's own rules alone: what they deny holds over every other rule. */
+  readonly company?: Rules
+  /** The sites only a repository has research avoid. Those of the person and the company are in `info`. */
+  readonly avoid?: readonly string[]
   readonly policies: readonly Policy.Info[]
   /** What each plugin is loaded from, and whether a trusted repository names it. */
   readonly plugins: readonly {
@@ -46,8 +50,6 @@ export interface Settings {
   readonly trust: WorkspaceTrust.Snapshot
   /** The settings of the repository are in use, under the person's approval. */
   readonly trusted: boolean
-  /** Whether that approval was given or withdrawn since (Config.Interface.outdated). */
-  readonly outdated: () => Effect.Effect<boolean>
   /** Whether a saved key may be sent where these settings send it (Config.Interface.current). */
   readonly current: (input: {
     readonly providerID: string

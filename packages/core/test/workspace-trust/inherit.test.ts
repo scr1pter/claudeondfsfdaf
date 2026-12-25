@@ -137,6 +137,63 @@ describe("workspace trust inheritance", () => {
     )
   })
 
+  // Git records only whether a file runs, so a checkout has the modes of whoever made it.
+  test.skipIf(process.platform === "win32")(
+    "a checkout made with other file permissions has the approval",
+    async () => {
+      await using root = await tmpdir()
+      const source = path.join(root.path, "source")
+      const copy = path.join(root.path, "copy")
+      const state = path.join(root.path, "state")
+      await settings(source)
+      await fs.cp(source, copy, { recursive: true })
+      await fs.chmod(path.join(source, "vector.json"), 0o600)
+      await fs.chmod(path.join(copy, "vector.json"), 0o644)
+      const parent = await WorkspaceTrust.snapshot(source, [])
+      await WorkspaceTrust.approve(state, parent)
+      expect(await WorkspaceTrust.inherit(state, parent, await WorkspaceTrust.snapshot(copy, []))).toBe(true)
+    },
+  )
+
+  test("a workspace approved by the owner keeps that approval when a copy of it is withdrawn", async () => {
+    await using root = await tmpdir()
+    const source = path.join(root.path, "source")
+    const copy = path.join(root.path, "copy")
+    const state = path.join(root.path, "state")
+    await settings(source)
+    await fs.cp(source, copy, { recursive: true })
+    const parent = await WorkspaceTrust.snapshot(source, [])
+    const child = await WorkspaceTrust.snapshot(copy, [])
+    await WorkspaceTrust.approve(state, parent)
+    expect(await WorkspaceTrust.inherit(state, parent, child)).toBe(true)
+    expect(await WorkspaceTrust.inherit(state, child, parent)).toBe(true)
+    await WorkspaceTrust.forget(state, copy)
+    expect((await WorkspaceTrust.status(state, child)).trusted).toBe(false)
+    expect((await WorkspaceTrust.status(state, parent)).trusted).toBe(true)
+  })
+
+  test("a folder made again under a removed copy's name has only the approval of what it holds", async () => {
+    await using root = await tmpdir()
+    const source = path.join(root.path, "source")
+    const copy = path.join(root.path, "copy")
+    const state = path.join(root.path, "state")
+    await settings(source)
+    const again = async () => {
+      await fs.rm(copy, { recursive: true, force: true })
+      await fs.cp(source, copy, { recursive: true })
+    }
+    await again()
+    const parent = await WorkspaceTrust.snapshot(source, [])
+    await WorkspaceTrust.approve(state, parent)
+    await WorkspaceTrust.inherit(state, parent, await WorkspaceTrust.snapshot(copy, []))
+    await again()
+    await fs.writeFile(path.join(copy, "runtime", "tool"), "Another executable")
+    expect((await WorkspaceTrust.status(state, await WorkspaceTrust.snapshot(copy, []))).trusted).toBe(false)
+    await again()
+    await WorkspaceTrust.forget(state, source)
+    expect((await WorkspaceTrust.status(state, await WorkspaceTrust.snapshot(copy, []))).trusted).toBe(false)
+  })
+
   test("external captured files keep their absolute identity even with equal bytes", async () => {
     await using root = await tmpdir()
     const source = path.join(root.path, "source")

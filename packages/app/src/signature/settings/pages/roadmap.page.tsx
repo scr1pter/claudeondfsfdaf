@@ -1,10 +1,10 @@
 // Settings › Roadmap vote (Settings-More page=roadmap). The requests, their checks and the words for dates and
-// refusals are today's (components/settings-v2/roadmap.tsx and roadmap-model.ts); vectordev.ai decides who may vote.
+// refusals are today's (components/settings-v2/use-roadmap-vote.ts and roadmap-model.ts); vectordev.ai decides who may vote.
 import { ModelPlanStatus } from "@vectordevai/core/model-plan-status"
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { showVxsToast } from "@vectordevai/ui/signature/recipes/toast"
 import { createMemo, For, Show } from "solid-js"
-import { createRoadmapVote } from "@/components/settings-v2/roadmap"
+import { createRoadmapVote } from "@/components/settings-v2/use-roadmap-vote"
 import {
   ballotLine,
   choiceTitle,
