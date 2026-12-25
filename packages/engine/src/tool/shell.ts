@@ -2456,17 +2456,18 @@ const scanner = Effect.gen(function* () {
   const mounted = new Map<string, string>()
   const cygpath = Effect.fn("ShellTool.cygpath")(function* (shell: string, text: string) {
     const key = JSON.stringify([shell, text])
+    const spelled = (file: string) =>
+      NetworkWord.elsewhere(file, []) ? path.resolve(file) : FSUtil.normalizePath(file)
     const known = mounted.get(key)
-    if (known) return known
+    if (known) return spelled(known)
     const lines = yield* spawner
       .lines(ChildProcess.make(shell, ["-lc", 'cygpath -w -- "$1"', "_", text]))
       .pipe(Effect.catch(() => Effect.succeed([] as string[])))
     const file = lines[0]?.trim()
     if (!file) return
-    const found = NetworkWord.elsewhere(file, []) ? path.resolve(file) : FSUtil.normalizePath(file)
     if (mounted.size >= 1_000) mounted.clear()
-    mounted.set(key, found)
-    return found
+    mounted.set(key, file)
+    return spelled(file)
   })
 
   // A path as it is named: a link on its way is not followed.
