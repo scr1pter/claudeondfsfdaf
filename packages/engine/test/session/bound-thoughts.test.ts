@@ -1,4 +1,4 @@
-import { afterEach, describe, expect } from "bun:test"
+import { afterEach, describe, expect, test } from "bun:test"
 import path from "node:path"
 import { Effect, Layer } from "effect"
 import { AppNodeBuilder } from "@vectordevai/core/effect/app-node-builder"
@@ -10,6 +10,7 @@ import type { SessionV1 } from "@vectordevai/core/v1/session"
 import { WorkspaceTrust } from "@vectordevai/core/workspace-trust/workspace-trust"
 import { LSP } from "@/lsp/lsp"
 import { MCP } from "@/mcp"
+import { ProviderTransform } from "@/provider/transform"
 import { SessionCompaction } from "@/session/compaction"
 import { SessionPrompt } from "@/session/prompt"
 import type { SessionID } from "@/session/schema"
@@ -308,6 +309,34 @@ const thoughts = (sessionID: SessionID) =>
 
 const said = (message: SessionV1.WithParts) => message.parts.find((part) => part.type === "text")?.text
 
+test("which models bind a thought to what stands before it", () => {
+  const binds = (id: string) => ProviderTransform.bindsThoughts({ api: { id, url: "", npm: "" } })
+  expect(
+    [
+      "claude-opus-5-5",
+      "claude-sonnet-5-5@20260901",
+      "anthropic.claude-haiku-5-5-20260901-v1:0",
+      "anthropic/claude-opus-5.6",
+      "claude-5.5-opus",
+      "claude-fable-5-1",
+      "claude-opus-6",
+    ].filter((id) => !binds(id)),
+  ).toEqual([])
+  expect(
+    [
+      "claude-opus-5",
+      "claude-opus-5-20260301",
+      "claude-opus-4-20250514",
+      "claude-opus-4-8",
+      "claude-haiku-4-5-20251001",
+      "claude-3-5-sonnet-20241022",
+      "claude-3-opus-latest",
+      "claude-fable-5",
+      "gpt-5.5",
+    ].filter(binds),
+  ).toEqual([])
+})
+
 for (const wire of ["anthropic", "openrouter"] as const)
   describe(`signed thoughts (${wire})`, () => {
     it.instance(
@@ -343,7 +372,7 @@ for (const wire of ["anthropic", "openrouter"] as const)
     )
 
     it.instance(
-      "a summary is written although the thoughts it reads are refused",
+      "a summary and the steps after it are never refused",
       () =>
         Effect.gen(function* () {
           const { seen, chat, send } = yield* setup(wire)
@@ -357,11 +386,39 @@ for (const wire of ["anthropic", "openrouter"] as const)
             (message) => message.info.role === "assistant" && message.info.summary === true,
           )
           expect(summary && said(summary)).toContain("The summary")
+          expect(seen.at(-1)).toEqual({ thoughts: 0, refused: false, summary: true })
+
+          // The newest steps are kept word for word behind the summary, their thoughts and the summary's own without a
+          // signature. What is written from here on is brought back as before.
           const answer = yield* send("Go on", { steps: 2 })
           expect(said(answer)).toStartWith("Answer")
-          // The summary has instructions of its own, and its own thought stands behind those.
-          expect(seen.filter((item) => item.refused).map((item) => item.summary)).toEqual([true, false])
-          expect(seen.slice(-2).map((item) => item.thoughts)).toEqual([1, 2])
+          expect(seen.slice(-3)).toEqual([0, 1, 2].map((thoughts) => ({ thoughts, refused: false, summary: false })))
+          expect(seen.some((item) => item.refused)).toBe(false)
+          // Nothing stored was changed for it.
+          expect((yield* thoughts(chat.id)).filter((part) => part.metadata).length).toBe(10)
+        }),
+      { git: true },
+      60_000,
+    )
+
+    it.instance(
+      "a step behind an output that was cleared is not refused",
+      () =>
+        Effect.gen(function* () {
+          const { seen, chat, send } = yield* setup(wire)
+          yield* send("Say three numbers", { steps: 3 })
+          const sessions = yield* Session.Service
+          const second = (yield* sessions.messages({ sessionID: chat.id }))
+            .flatMap((message) => message.parts)
+            .filter((part): part is SessionV1.ToolPart => part.type === "tool")[1]
+          if (second?.state.status !== "completed") throw new Error("the second step ran no command")
+          yield* sessions.updatePart({
+            ...second,
+            state: { ...second.state, time: { ...second.state.time, compacted: Date.now() } },
+          })
+          // The two thoughts in front of the cleared output stay signed.
+          yield* send("Say another", { steps: 1 })
+          expect(seen.slice(4)).toEqual([2, 3].map((thoughts) => ({ thoughts, refused: false, summary: false })))
         }),
       { git: true },
       60_000,

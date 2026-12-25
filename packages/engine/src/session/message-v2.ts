@@ -223,11 +223,42 @@ export function asRead(messages: WithParts[]) {
   ]
 }
 
+// The messages with no signature on a thought that stands behind something else than when it was written: behind a
+// summary in place of what was there, or behind an output that was cleared since. A summary was itself written under
+// instructions of its own. Read from the messages at each sending, so an undo past the change brings them back.
+function withoutMovedThoughts(messages: WithParts[]) {
+  let changed = 0
+  return messages.map((message) => {
+    const info = message.info
+    if (info.role !== "assistant") return message
+    const moved = info.summary === true || info.time.created < changed
+    changed = Math.max(
+      changed,
+      info.summary === true ? info.time.created : 0,
+      ...message.parts.map((part) =>
+        part.type === "tool" && part.state.status === "completed" ? (part.state.time.compacted ?? 0) : 0,
+      ),
+    )
+    return moved ? { ...message, parts: message.parts.map(unsigned) } : message
+  })
+}
+
 export const toModelMessagesEffect = Effect.fnUntraced(function* (
-  input: WithParts[],
+  history: WithParts[],
   model: Provider.Model,
-  options?: { stripMedia?: boolean; toolOutputMaxChars?: number; dropMedia?: ReadonlySet<string> },
+  options?: {
+    stripMedia?: boolean
+    toolOutputMaxChars?: number
+    dropMedia?: ReadonlySet<string>
+    /** The request has other instructions or tools than the ones these messages were written under. */
+    foreign?: boolean
+  },
 ) {
+  const input = !ProviderTransform.bindsThoughts(model)
+    ? history
+    : options?.foreign
+      ? history.map((message) => ({ ...message, parts: message.parts.map(unsigned) }))
+      : withoutMovedThoughts(history)
   const result: UIMessage[] = []
   const toolNames = new Set<string>()
   const nativeResults = new Map<string, Record<string, Record<string, unknown>>>()

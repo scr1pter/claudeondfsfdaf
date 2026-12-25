@@ -202,6 +202,20 @@ const SIGNED_THOUGHTS: Readonly<Record<string, string>> = {
   "@ai-sdk/amazon-bedrock": "bedrock",
 }
 
+/**
+ * Whether the model takes a signed thought back only behind exactly what it was written behind: Opus, Sonnet and Haiku
+ * from 5.5 on, Fable and Mythos from 5.1 on. Any other model that refuses one is handled when it does
+ * (`ProviderError.refusesThoughts`).
+ */
+export function bindsThoughts(model: Pick<Provider.Model, "api">) {
+  const name = /(opus|sonnet|haiku|fable|mythos)-(\d{1,2})(?:[.-](\d{1,2}))?(?!\d)/i.exec(model.api.id)
+  const inverted = /claude-(\d{1,2})(?:[.-](\d{1,2}))?-(opus|sonnet|haiku|fable|mythos)/i.exec(model.api.id)
+  const family = name?.[1] ?? inverted?.[3]
+  if (!family) return false
+  const version = Number(name?.[2] ?? inverted?.[1]) * 100 + Number(name?.[3] ?? inverted?.[2] ?? 0)
+  return version >= (/fable|mythos/i.test(family) ? 501 : 505)
+}
+
 // OpenRouter keeps the signed thoughts of a step on its calls too.
 export function withoutThoughtDetails<T extends Record<string, unknown>>(metadata: T): T {
   if (!isRecord(metadata.openrouter) || metadata.openrouter.reasoning_details === undefined) return metadata
