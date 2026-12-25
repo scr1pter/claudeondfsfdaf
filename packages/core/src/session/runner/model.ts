@@ -2,7 +2,14 @@ export * as SessionRunnerModel from "./model"
 
 import { Billing } from "@vectordevai/schema/billing"
 import { makeLocationNode } from "../../effect/app-node"
-import { HttpOptions, LLMRequest, mergeJsonRecords, type Model, type ProviderMetadata } from "@vectordevai/llm"
+import {
+  GenerationOptions,
+  HttpOptions,
+  LLMRequest,
+  mergeJsonRecords,
+  type Model,
+  type ProviderMetadata,
+} from "@vectordevai/llm"
 import * as AnthropicMessages from "@vectordevai/llm/protocols/anthropic-messages"
 import * as OpenAICompatibleChat from "@vectordevai/llm/protocols/openai-compatible-chat"
 import * as OpenAIResponses from "@vectordevai/llm/protocols/openai-responses"
@@ -263,6 +270,17 @@ export const calculateCost = (model: Model, tokens: Tokens, metadata?: ProviderM
     1_000_000
   if (!Number.isFinite(cost)) return undefined
   return Math.max(0, cost)
+}
+
+/**
+ * A request as it is sent. OpenAI counts reasoning against the output limit, so its own API gets none, as from a chat: a
+ * step that thinks long would end before its answer. Compaction still keeps room for the limit the request had.
+ */
+export function sent(request: LLMRequest) {
+  if (ProviderV2.ID.make(request.model.provider) !== ProviderV2.ID.openai) return request
+  return LLMRequest.update(request, {
+    generation: GenerationOptions.make({ ...request.generation, maxTokens: undefined }),
+  })
 }
 
 // What the provider reported a step cost, whatever the catalog says.

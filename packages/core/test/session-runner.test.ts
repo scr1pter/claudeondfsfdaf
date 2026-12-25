@@ -2237,6 +2237,40 @@ describe("SessionRunnerLLM", () => {
     }),
   )
 
+  it.effect("sets no output limit on OpenAI's own API, and compacts as if it had", () =>
+    Effect.gen(function* () {
+      yield* setup
+      const session = yield* SessionV2.Service
+      response = fragmentFixture("text", "text-first", ["Earlier answer"]).completeEvents
+      yield* session.prompt({ sessionID, prompt: Prompt.make({ text: "Earlier question" }), resume: false })
+      yield* session.resume(sessionID)
+
+      currentModel = Model.make({
+        id: "gpt-5.5",
+        provider: "openai",
+        route: OpenAIChat.route.with({ limits: { context: 160_000, output: 128_000 } }),
+      })
+      requests.length = 0
+      response = fragmentFixture("text", "text-final", ["Done"]).completeEvents
+      // More than the window has beside the model's whole output, less than it has beside a step's.
+      yield* session.prompt({ sessionID, prompt: Prompt.make({ text: "word ".repeat(80_000) }), resume: false })
+      yield* session.resume(sessionID)
+      expect(requests).toHaveLength(1)
+      expect(requests[0].generation?.maxTokens).toBeUndefined()
+
+      requests.length = 0
+      responses = [
+        fragmentFixture("text", "text-summary", ["## Goal\n- Continue"]).completeEvents,
+        fragmentFixture("text", "text-last", ["Done"]).completeEvents,
+      ]
+      yield* session.prompt({ sessionID, prompt: Prompt.make({ text: "word ".repeat(40_000) }), resume: false })
+      yield* session.resume(sessionID)
+      expect(requests).toHaveLength(2)
+      expect(userTexts(requests[0])[0]).toContain("## Goal")
+      expect(requests.map((request) => request.generation?.maxTokens)).toEqual([undefined, undefined])
+    }),
+  )
+
   it.effect("records a summary request that returned nothing and does not retry it every turn", () =>
     Effect.gen(function* () {
       yield* setup

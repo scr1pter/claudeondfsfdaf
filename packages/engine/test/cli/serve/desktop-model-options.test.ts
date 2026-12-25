@@ -50,6 +50,7 @@ const settings = (baseURL: string) => ({
   provider: {
     // One the catalog lists, with its models. Its key is in the environment.
     anthropic: { options: { baseURL } },
+    openai: { options: { baseURL, apiKey: "k" } },
     zai: { options: { baseURL, apiKey: "k" } },
     "alibaba-cn": { options: { baseURL, apiKey: "k" } },
     baseten: { options: { baseURL, apiKey: "k" } },
@@ -362,6 +363,19 @@ const cases: Record<string, Case> = {
       text: { verbosity: "low" },
       ...encrypted,
     },
+  },
+  "a GPT-5 model of the catalog": {
+    model: "openai/gpt-5.2",
+    sent: { store: false, reasoning: { effort: "medium", summary: "auto" }, text: { verbosity: "low" }, ...encrypted },
+  },
+  "High on a model of OpenAI's own API": {
+    model: "openai/gpt-5.5",
+    variant: "high",
+    sent: { store: false, reasoning: { effort: "high", summary: "auto" }, text: { verbosity: "low" }, ...encrypted },
+  },
+  "a chat model of OpenAI's own API": {
+    model: "openai/gpt-5.3-chat-latest",
+    sent: { store: false, reasoning: { effort: "medium", summary: "auto" }, ...encrypted },
   },
   "the defaults of a GPT-5 model on a compatible server": {
     model: "compatible/gpt-5.1",
