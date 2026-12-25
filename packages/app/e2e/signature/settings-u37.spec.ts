@@ -260,7 +260,8 @@ test("Providers: disconnect removes the saved key, and every Connect opens the n
   await expect(page.getByText("Removed your saved", { exact: false })).toBeVisible()
 })
 
-test("Appearance: every row changes the window and survive a reload", async ({ page }) => {
+// One test for each group of rows: every reload starts the whole app again, and four in one took a slow computer a minute.
+test("Appearance: the window's frame and the sidebar's glass change it and survive a reload", async ({ page }) => {
   const app = await open(page, "appearance")
   const root = page.locator("html")
   const frame = (name: string) => page.getByRole("button", { name, exact: true })
@@ -282,7 +283,10 @@ test("Appearance: every row changes the window and survive a reload", async ({ p
   await toggle(page, "Translucent sidebar").focus()
   await page.keyboard.press("Space")
   await expect(root).not.toHaveAttribute("data-vxs-glass", "off")
+})
 
+test("Appearance: the density and what stays of a hidden sidebar survive a reload", async ({ page }) => {
+  const app = await open(page, "appearance")
   const density = (name: string) => page.getByRole("button", { name, exact: true })
   await density("Compact").click()
   await expect(density("Compact")).toHaveAttribute("aria-pressed", "true")
@@ -294,7 +298,10 @@ test("Appearance: every row changes the window and survive a reload", async ({ p
   await page.keyboard.press("Enter")
   await expect(density("Comfortable")).toHaveAttribute("aria-pressed", "true")
   await keyboardPick(page, "When the sidebar is hidden", "Hide completely")
+})
 
+test("Appearance: open sessions as tabs come and go, and survive a reload", async ({ page }) => {
+  const app = await open(page, "appearance")
   const tabs = toggle(page, "Show open sessions as tabs")
   const strip = page.getByRole("navigation", { name: "Open sessions" })
   await expect(strip).toHaveCount(0)
