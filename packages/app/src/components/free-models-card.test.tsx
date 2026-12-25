@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, expect, mock, test } from "bun:test"
+import { afterAll, afterEach, expect, mock, test } from "bun:test"
 import { createRequire } from "node:module"
 import type { FreeModelsCard } from "./free-models-card"
 
@@ -23,7 +23,8 @@ const server = { training: false }
 let Card: typeof FreeModelsCard
 const cleanups: (() => void)[] = []
 
-beforeAll(async () => {
+// At the top of the file, not in a hook: a busy machine may need longer to load the app than a hook has.
+{
   Bun.plugin({
     name: "free models card Solid DOM fixture",
     setup(build) {
@@ -57,7 +58,7 @@ beforeAll(async () => {
     }),
   }))
   Card = (await import("./free-models-card")).FreeModelsCard
-})
+}
 afterEach(() => {
   for (const cleanup of cleanups.splice(0)) cleanup()
   document.body.replaceChildren()

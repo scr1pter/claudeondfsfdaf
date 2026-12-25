@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, mock, test } from "bun:test"
+import { describe, expect, mock, test } from "bun:test"
 import { resolveTemplate } from "@solid-primitives/i18n"
 import type { DirectorySDK } from "./sdk"
 import { dict } from "@/i18n/en"
@@ -18,7 +18,8 @@ let migrateTerminalState: (value: unknown) => unknown
 let createWorkspaceTerminalSession: typeof import("./terminal").createWorkspaceTerminalSession
 const toasts: unknown[] = []
 
-beforeAll(async () => {
+// At the top of the file, not in a hook: a busy machine may need longer to load the app than a hook has.
+{
   mock.module("@/context/platform", () => ({ usePlatform: () => ({ platform: "web" }) }))
   mock.module("@/context/language", () => ({
     useLanguage: () => ({
@@ -44,7 +45,7 @@ beforeAll(async () => {
   getLegacyTerminalStorageKeys = mod.getLegacyTerminalStorageKeys
   migrateTerminalState = mod.migrateTerminalState
   createWorkspaceTerminalSession = mod.createWorkspaceTerminalSession
-})
+}
 
 describe("getWorkspaceTerminalCacheKey", () => {
   test("uses workspace-only directory cache key", () => {

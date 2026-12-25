@@ -1,4 +1,4 @@
-import { beforeAll, beforeEach, describe, expect, mock, test } from "bun:test"
+import { beforeEach, describe, expect, mock, test } from "bun:test"
 import { ServerScope } from "./server-scope"
 
 type PersistTestingType = typeof import("./persist").PersistTesting
@@ -57,7 +57,8 @@ let persistTesting: PersistTestingType
 let Persist: PersistType
 let removePersisted: RemovePersistedType
 
-beforeAll(async () => {
+// At the top of the file, not in a hook: a busy machine may need longer to load the app than a hook has.
+{
   mock.module("@/context/platform", () => ({
     usePlatform: () => ({ platform: "web" }),
   }))
@@ -66,7 +67,7 @@ beforeAll(async () => {
   persistTesting = mod.PersistTesting
   Persist = mod.Persist
   removePersisted = mod.removePersisted
-})
+}
 
 beforeEach(() => {
   storage.clear()
