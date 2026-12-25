@@ -10,7 +10,12 @@ import { getStore } from "./store"
 // The stores every cloud screen reads. Deployments, health checks, environment,
 // database, build settings, provider connections and project links all live in
 // one of them, whether the Cloud screens or the agent changed them.
-const CLOUD_STORES = ["cloud-deployments", "cloud-projects", "cloud-provider-connections", "cloud-provider-links"]
+export const CLOUD_STORES = [
+  "cloud-deployments",
+  "cloud-projects",
+  "cloud-provider-connections",
+  "cloud-provider-links",
+]
 
 // Evidence from a publish is bounded so a failed attempt stays cheap to hold
 // and to send to the renderer; the end of a log is where the error is.
