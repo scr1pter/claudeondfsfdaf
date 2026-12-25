@@ -355,13 +355,16 @@ html[data-shell="signature"] [data-vxs-picker] [data-slot="locked"] [data-slot="
   opacity: 0;
   transition: opacity 120ms;
 }
-html[data-shell="signature"] [data-vxs-picker] [data-slot="locked"]:is(:hover, :focus-within) [data-slot="button"],
+html[data-shell="signature"]
+  [data-vxs-picker]
+  [data-slot="locked"]:is(:hover, :focus-visible, :has(:focus-visible))
+  [data-slot="button"],
 html[data-shell="signature"] [data-vxs-picker] [data-nav="key"] [data-slot="locked"][data-active] [data-slot="button"] {
   opacity: 1;
 }
 html[data-shell="signature"]
   [data-vxs-picker]
-  [data-slot="locked"]:is(:hover, :focus-within)
+  [data-slot="locked"]:is(:hover, :focus-visible, :has(:focus-visible))
   :is([data-slot="context"], [data-slot="check"]),
 html[data-shell="signature"]
   [data-vxs-picker]

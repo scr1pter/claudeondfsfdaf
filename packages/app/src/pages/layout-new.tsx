@@ -6447,28 +6447,6 @@ export default function NewLayout(props: ParentProps) {
               </Show>
               <Show
                 when={
-                  (parallelLaunchMode() === "swarm" ||
-                    (!parallelCompareRuntimes() && parallelRuntime() === "vector")) &&
-                  (launcherUnused().servers.length > 0 || launcherUnused().plugins)
-                }
-              >
-                <p class="px-1 text-[11px] leading-5 text-white/48">
-                  {[
-                    ...(launcherUnused().servers.length > 0
-                      ? [
-                          `Agents in a new workspace can’t use your MCP servers yet: ${launcherUnused().servers.join(", ")}.`,
-                        ]
-                      : []),
-                    ...(launcherUnused().plugins
-                      ? [
-                          "Plugins made for normal sessions don’t run in a new workspace, so what they check or refuse does not apply there.",
-                        ]
-                      : []),
-                  ].join(" ")}
-                </p>
-              </Show>
-              <Show
-                when={
                   parallelLaunchMode() === "agent" &&
                   !parallelCompareRuntimes() &&
                   parallelRuntime() !== "vector" &&

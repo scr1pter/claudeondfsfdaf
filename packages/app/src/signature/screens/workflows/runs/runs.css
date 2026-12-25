@@ -235,13 +235,13 @@ html[data-shell="signature"] .vxs-runs [data-part="workspace-review"]:hover {
 }
 html[data-shell="signature"]
   .vxs-runs
-  [data-part="workspace"]:is(:hover, :focus-within)
+  [data-part="workspace"]:is(:hover, :focus-visible, :has(:focus-visible))
   [data-part="workspace-review"] {
   opacity: 1;
 }
 html[data-shell="signature"]
   .vxs-runs
-  [data-part="workspace"][data-review]:is(:hover, :focus-within)
+  [data-part="workspace"][data-review]:is(:hover, :focus-visible, :has(:focus-visible))
   [data-part="diff-count"] {
   opacity: 0;
 }
@@ -1177,7 +1177,10 @@ html[data-shell="signature"] .vxs-launcher [data-part="host-name"] {
 html[data-shell="signature"] .vxs-launcher [data-part="options"] {
   opacity: 0;
 }
-html[data-shell="signature"] .vxs-launcher [data-part="host"]:is(:hover, :focus-within) [data-part="options"] {
+html[data-shell="signature"]
+  .vxs-launcher
+  [data-part="host"]:is(:hover, :focus-visible, :has(:focus-visible))
+  [data-part="options"] {
   opacity: 1;
 }
 @media (hover: none) {

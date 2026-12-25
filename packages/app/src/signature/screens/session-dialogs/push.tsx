@@ -13,6 +13,7 @@ import { useServerSDK } from "@/context/server-sdk"
 import { checkCommitMessage, commitWarning } from "@/pages/session/commit-check"
 import type { VxsKey } from "@/signature/i18n"
 import { DiamondGlyph } from "../../sidebar/glyphs"
+import { CheckRing } from "../vectorscope/icons"
 import { CloseButton, LabelledField, moveRadio, RadioMark, radioStop } from "./frame"
 
 export type PushHost = "github" | "gitlab"
@@ -116,11 +117,7 @@ export function CommitWarning(props: { check: ReturnType<typeof createCommitChec
               )}
             </For>
             <div data-part="commit-check-actions">
-              <VxsButton
-                ref={props.check.setAnswer}
-                disabled={props.disabled}
-                onClick={() => void props.check.asIs()}
-              >
+              <VxsButton ref={props.check.setAnswer} disabled={props.disabled} onClick={() => void props.check.asIs()}>
                 {warning().button}
               </VxsButton>
               <span>{language.t("vxs.dialogs.push.checkNote")}</span>
@@ -140,7 +137,9 @@ export function PushResultCard(props: { result: PushResult | undefined }) {
       {(result) => (
         <div data-part="push-result" data-ok={result().ok ? "" : undefined}>
           <div data-part="push-result-line">
-            <VxsIcon name={result().ok ? "check-ring" : "x-ring"} size={14} />
+            <Show when={result().ok} fallback={<VxsIcon name="x-ring" size={14} />}>
+              <CheckRing size={14} />
+            </Show>
             <span role={result().ok ? "status" : "alert"}>
               {result().ok
                 ? language.t("vxs.dialogs.push.done")
@@ -159,7 +158,14 @@ export function PushResultCard(props: { result: PushResult | undefined }) {
             </button>
             <Show when={open()}>
               <div role="log" aria-label={language.t("vxs.dialogs.push.log")} tabIndex={0} data-part="push-log">
-                {result().log}
+                <For each={result().log?.split("\n")}>
+                  {(line, index) => (
+                    <>
+                      {index() > 0 && "\n"}
+                      <span data-command={line.startsWith("$ ") ? "" : undefined}>{line}</span>
+                    </>
+                  )}
+                </For>
               </div>
             </Show>
           </Show>
@@ -411,12 +417,7 @@ export function PushForm(props: { source: PushSource }) {
         <CommitWarning check={check} disabled={busy() || !source.ready()} />
         <PushResultCard result={source.result()} />
       </VxsDialogBody>
-      <PushFooter
-        host={source.host}
-        busy={busy()}
-        ready={source.ready()}
-        result={source.result()}
-      />
+      <PushFooter host={source.host} busy={busy()} ready={source.ready()} result={source.result()} />
     </form>
   )
 }
