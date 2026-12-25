@@ -36,9 +36,11 @@ export const node = makeGlobalNode({
             },
           }).pipe(
             Effect.flatMap((scan) =>
-              (input.names ? scan.names : Effect.succeed([])).pipe(
-                Effect.map((names) => ({
-                  ...(scan.unread ? CommandScan.whole(input.command, UNREAD) : { commands: [...scan.patterns] }),
+              (input.names ? scan.names : Effect.succeed({ names: [], unknown: false })).pipe(
+                Effect.map(({ names, unknown }) => ({
+                  ...(scan.unread || unknown
+                    ? CommandScan.whole(input.command, UNREAD)
+                    : { commands: [...scan.patterns] }),
                   ...found(scan),
                   names,
                 })),
