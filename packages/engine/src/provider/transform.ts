@@ -1701,10 +1701,11 @@ export function defaultEffort(model: Provider.Model): Level {
   return "medium"
 }
 
-// A Claude thinks unasked from version 5 on: Opus and Haiku 5.5 and everything from 5.6 at medium, the rest at high.
+// A Claude thinks unasked from version 5 on, and so does Mythos Preview: Opus and Haiku 5.5 and everything from 5.6 at
+// medium, the rest at high.
 function claudeDefault(model: Pick<Traits, "id" | "api">): Level {
   const claude = claudeVersion(model)
-  if (!claude || claude.version < 500) return "off"
+  if (!claude || (claude.version < 500 && !claude.preview)) return "off"
   if (["fable", "mythos"].includes(claude.family) || claude.version < 505) return "high"
   return claude.family === "sonnet" && claude.version === 505 ? "high" : "medium"
 }
