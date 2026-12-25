@@ -1142,8 +1142,9 @@ export default function NewLayout(props: ParentProps) {
       onSelect: () =>
         signature() ? !windowCovered() && shellSidebar.toggle() : setNavigationVisible((visible) => !visible),
     },
-    // The Signature frame registers its own copy while it is on (signature/commands/frame.command.ts).
-    ...(!signature() && import.meta.env.VITE_VECTOR_CHANNEL !== "prod"
+    // In every build: whoever sees today's design can always go to the new one. The way back, which the Signature frame
+    // registers while it is on (signature/commands/frame.command.ts), is not in a released build.
+    ...(!signature()
       ? [
           {
             id: "vector.signature.toggle",
