@@ -2814,7 +2814,7 @@ const layer = Layer.effect(
         const locked = lockedKeys().filter((key) => key !== "local")
         const companyFiles = new Set(managed.files)
         const sources: Source[] = []
-        const addRules = (config: Info, owner: Source["owner"]) => {
+        const addRules = (config: Info, owner: Source["owner"], later = true) => {
           if (owner === "company") {
             companyRules = companyRulesOf(companyRules, config)
             return
@@ -2823,7 +2823,7 @@ const layer = Layer.effect(
             repositoryRules = mergeSource(repositoryRules, rulesOf(config), owner, {})
             return
           }
-          if (Object.keys(repositoryRules).length > 0)
+          if (later && Object.keys(repositoryRules).length > 0)
             laterRules = mergeSource(laterRules, rulesOf(config), "repository", {})
           userPermissions = mergeSource(userPermissions, rulesOf(config), owner, userPermissions)
           if (owner === "user") personRules = mergeSource(personRules, rulesOf(config), owner, personRules)
@@ -3018,7 +3018,8 @@ const layer = Layer.effect(
           )
           result = mergeSource(result, { agent: agents }, local ? "repository" : "user", userPermissions)
           if (local) projectGrants ||= grantsPermission({ agent: agents })
-          addRules({ agent: agents }, local ? "repository" : "user")
+          // The person's own folder is read here, but its files come before the repository's.
+          addRules({ agent: agents }, local ? "repository" : "user", dir !== Global.Path.config)
           // Auto-discovered plugins under `.vector/plugin(s)` are already local files, so ConfigPlugin.load
           // returns normalized Specs and we only need to attach origin metadata here.
           if (!locked.includes("plugin"))

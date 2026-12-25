@@ -1453,6 +1453,22 @@ describe("the settings both engines answer from", () => {
     )
   }
 
+  it.live("hold what a repository refuses over an agent in the person's own folder", () =>
+    Effect.gen(function* () {
+      const project = path.join(yield* tmpdirScoped(), "project")
+      yield* save(path.join(project, "vector.json"), { permission: { bash: "deny" } })
+      yield* Effect.promise(() => trustWorkspace(project))
+      const agent = "---\nmode: primary\npermission:\n  bash: allow\n---\nHelp.\n"
+      yield* save(path.join(Global.Path.config, "agent", "helper.md"), agent)
+      // One in the person's home comes after the repository's file.
+      yield* save(path.join(HOME, ".vector", "agent", "later.md"), agent)
+      yield* Effect.gen(function* () {
+        yield* alike(project, [["bash", "ls", "deny"]], "helper")
+        yield* alike(project, [["bash", "ls", "allow"]], "later")
+      }).pipe(Effect.provide(build()))
+    }).pipe(Effect.scoped),
+  )
+
   it.live("hold what a company denies for every agent", () =>
     Effect.gen(function* () {
       const project = path.join(yield* tmpdirScoped(), "project")
