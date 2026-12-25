@@ -282,6 +282,28 @@ function Screen(props: { rest: string; repository?: RepositoryTools }) {
     }
     run[action.id]()
   }
+  let title: HTMLHeadingElement | undefined
+  const disconnect = (row: ToolRow) => {
+    const provider = row.disconnect?.provider
+    if (!provider) return
+    void tools.accounts
+      .disconnect(provider)
+      .then((revoked) => {
+        const at = shown().findIndex((item) => item.id === row.id)
+        const held = document.activeElement?.closest("[data-tool]")?.getAttribute("data-tool") === row.id
+        tools.accounts.forget(provider)
+        // The button went with its row: the next row has the focus then, or the page's title after the last one.
+        const next = at < 0 ? undefined : shown()[at]
+        const button =
+          next && document.querySelector<HTMLElement>(`[data-tool="${CSS.escape(next.id)}"] [data-cell="tool"]`)
+        if (held) (button ?? title)?.focus({ preventScroll: true })
+        showVxsToast({
+          title: ctx.t("vxs.connections.disconnect.done", { name: row.name }),
+          description: ctx.t(`vxs.connections.disconnect.${revoked ? "revoked" : "kept"}`, { name: row.name }),
+        })
+      })
+      .catch(fail)
+  }
   const left = new AbortController()
   onCleanup(() => left.abort())
   const fix = (run: Connect.Run, action: "fix" | "worktree") => {
@@ -390,7 +412,9 @@ function Screen(props: { rest: string; repository?: RepositoryTools }) {
         <span data-part="glyph" aria-hidden="true">
           <VxsIcon name="connected" size={14} />
         </span>
-        <h1>{ctx.t("vxs.connections.title")}</h1>
+        <h1 ref={title} tabIndex={-1}>
+          {ctx.t("vxs.connections.title")}
+        </h1>
         <span data-part="subtitle">{subtitle()}</span>
         <span data-part="spacer" />
         <div data-part="filter">
@@ -497,6 +521,7 @@ function Screen(props: { rest: string; repository?: RepositoryTools }) {
             onSelect={(id) => setSelected((current) => (current === id ? undefined : id))}
             onAct={act}
             onSwitch={(name) => turn(name, props.repository?.servers.status(name)?.status !== "connected")}
+            onDisconnect={disconnect}
             onManage={manage}
             loops={() => (
               <Show when={settings()}>
