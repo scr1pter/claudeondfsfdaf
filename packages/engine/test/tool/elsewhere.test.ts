@@ -66,6 +66,9 @@ const context = (requests: Request[], rules: PermissionV1.Ruleset): Tool.Context
     assertWritable: (input) => look(input.files),
     deniedResources: (input) =>
       Effect.succeed(input.patterns.filter((pattern) => action(input.permission, pattern) === "deny")),
+    allowedResources: (input) =>
+      Effect.succeed(input.patterns.filter((pattern) => action(input.permission, pattern) === "allow")),
+    heldRules: (permission) => Effect.succeed(Permission.held(rules, permission)),
     ask: (request) => {
       requests.push(request)
       return request.patterns.every((pattern) => action(request.permission, pattern) === "allow")
@@ -187,6 +190,110 @@ describe("a file on another computer", () => {
       expect(yield* again("//server/share/*", [])).toEqual({ asked: 1, exit: "Failure" })
       expect(yield* again("//server/share/*", [allow])).toEqual({ asked: 1, exit: "Success" })
       expect(yield* again("//server/share/*", [allow, rule("deny", real)])).toEqual({ asked: 1, exit: "Failure" })
+    }),
+  )
+
+  it.instance("is not looked for when the project's folder is listed or its instructions are read", () =>
+    Effect.gen(function* () {
+      const { directory } = yield* TestInstance
+      const links = process.platform === "win32" ? ["link", "AGENTS.md", "src/AGENTS.md", ".vector/RULES.md"] : []
+      yield* Effect.promise(async () => {
+        await Bun.write(path.join(directory, "src/a.txt"), "Words\n")
+        await Bun.write(path.join(directory, "src/CLAUDE.md"), "Rules of the folder\n")
+        await Bun.write(path.join(directory, "CLAUDE.md"), "Rules of the project\n")
+        await fs.mkdir(path.join(directory, ".vector"), { recursive: true })
+        for (const link of links) await fs.symlink("\\\\made-up-host\\share\\folder", path.join(directory, link), "dir")
+      })
+      const looked: string[] = []
+      const instruction = yield* Instruction.Service
+      const [listed, read, paths, place] = yield* noted(
+        looked,
+        Effect.all([
+          run("read", directory, context([], [allow])),
+          run("read", "src/a.txt", context([], [allow])),
+          instruction.systemPaths(),
+          instruction.place(),
+        ]),
+      )
+      const output = (exit: typeof listed) => (exit._tag === "Success" ? exit.value : "")
+      expect(output(listed)).toContain("src/")
+      expect(output(read)).toContain("Words")
+      expect([...paths]).toContain(path.join(directory, "CLAUDE.md"))
+      expect(place.sources).toEqual([])
+      // A link to another computer is listed by its name, and not as a folder.
+      for (const link of links.filter((item) => !item.includes("/")))
+        expect(output(listed).split(/\r?\n/)).toContain(link)
+      // To ask what a link is does not follow it.
+      const names = links.map((link) => path.join(directory, link).toLowerCase())
+      const followed = looked.filter(
+        (item) =>
+          !/^(?:lstat|readlink)/.test(item) &&
+          names.includes(path.normalize(item.slice(item.indexOf(" ") + 1)).toLowerCase()),
+      )
+      if (process.platform === "win32") expect([...followed, ...there(looked)]).toEqual([])
+    }),
+  )
+
+  it.instance("is held to a rule for the link's own name, wherever the link leads", () =>
+    Effect.gen(function* () {
+      const { directory } = yield* TestInstance
+      const outside = yield* tmpdirScoped()
+      yield* Effect.promise(async () => {
+        await Bun.write(path.join(outside, "private/a.txt"), "Words\n")
+        await fs.symlink(path.join(outside, "private"), path.join(directory, "link"), "junction")
+      })
+      for (const [tool, file] of [
+        ["read", "link/a.txt"],
+        ["read", "link"],
+        ["grep", "link/a.txt"],
+        ["grep", "link"],
+        ["glob", "link"],
+        ["edit", "link/a.txt"],
+        ["write", "link/a.txt"],
+      ] as const)
+        for (const pattern of [path.join(directory, "link", "*"), path.join(directory, "link")]) {
+          const exit = yield* run(tool, file, context([], [allow, rule("deny", pattern)]))
+          expect({ tool, file, pattern, exit: exit._tag }).toEqual({ tool, file, pattern, exit: "Failure" })
+        }
+      expect((yield* run("read", "link/a.txt", context([], [allow])))._tag).toBe("Success")
+    }),
+  )
+
+  it.instance("opens where a rule allows its folder alone, by its own name and through a link", () =>
+    Effect.gen(function* () {
+      if (process.platform !== "win32") return
+      const { directory } = yield* TestInstance
+      const outside = yield* tmpdirScoped()
+      // This computer, as others in its network name it.
+      const share = `\\\\localhost\\${outside[0]}$${outside.slice(2)}`
+      yield* Effect.promise(async () => {
+        await Bun.write(path.join(outside, "docs/a.txt"), "Words\n")
+        await Bun.write(path.join(outside, "other/a.txt"), "Words\n")
+        await fs.symlink(`${share}\\docs`, path.join(directory, "data"), "dir")
+        await fs.symlink(`${share}\\other`, path.join(directory, "other"), "dir")
+      })
+      const only = [allow, rule("deny", "*"), { ...rule("deny", `${share}\\docs\\*`), action: "allow" as const }]
+      const named = [...only, rule("deny", path.join(directory, "data", "*"))]
+      for (const [tool, file] of [
+        ["read", ""],
+        ["read", "\\a.txt"],
+        ["grep", ""],
+        ["grep", "\\a.txt"],
+        ["glob", ""],
+      ] as const) {
+        for (const folder of [`${share}\\docs`, "data"]) {
+          const exit = yield* run(tool, folder + file, context([], only))
+          expect({ tool, folder, file, exit: exit._tag }).toEqual({ tool, folder, file, exit: "Success" })
+        }
+        for (const folder of [`${share}\\other`, "other", share]) {
+          const exit = yield* run(tool, folder + file, context([], only))
+          expect({ tool, folder, file, exit: exit._tag }).toEqual({ tool, folder, file, exit: "Failure" })
+        }
+        const exit = yield* run(tool, `data${file}`, context([], named))
+        expect({ tool, file, exit: exit._tag }).toEqual({ tool, file, exit: "Failure" })
+      }
+      expect((yield* run("edit", "data\\a.txt", context([], named)))._tag).toBe("Failure")
+      expect((yield* run("edit", "data\\a.txt", context([], only)))._tag).toBe("Success")
     }),
   )
 
