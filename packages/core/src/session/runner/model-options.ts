@@ -16,16 +16,25 @@ export interface Lowered {
 
 /**
  * Where each field of the person's options goes in a request, so that it says what a chat with the same settings says.
- * A field the model would refuse is left out, never the whole turn.
+ * A field the model would refuse is left out, never the whole turn. Of the answering agent's options, `agent`, only the
+ * temperature and top_p are read here: `body` has the others.
  */
-export function lower(model: ModelV2.Info, body: Body, known?: ConfigSettled.Model): Lowered {
+export function lower(model: ModelV2.Info, body: Body, known?: ConfigSettled.Model, agent: Body = {}): Lowered {
   const own = Object.fromEntries(Object.entries(body).filter(([key]) => HttpTransport.isProtocolField(key)))
   const rest = Object.fromEntries(Object.entries(body).filter(([key]) => !HttpTransport.isProtocolField(key)))
   const name = model.api.type === "aisdk" ? model.api.package : undefined
-  if (name === "@ai-sdk/anthropic") return { ...anthropic(model.api.id, own, known), body: rest }
-  if (name === "@ai-sdk/openai") return openai(own, rest, known)
-  // A compatible server is told what the settings say as they say it.
-  return { generation: {}, providerOptions: { compatible: own }, body: rest }
+  const sampled = { ...own, temperature: agent.temperature ?? own.temperature, top_p: agent.top_p ?? own.top_p }
+  if (name === "@ai-sdk/anthropic") return { ...anthropic(model.api.id, sampled, known), body: rest }
+  if (name === "@ai-sdk/openai") return openai(sampled, rest, known)
+  // A compatible server is told what the settings say of the model as they say it, before what the agent says.
+  return {
+    generation: {
+      temperature: known?.temperature === false ? undefined : number(agent.temperature),
+      topP: number(agent.top_p),
+    },
+    providerOptions: { compatible: own },
+    body: rest,
+  }
 }
 
 function anthropic(id: string, own: Body, known: ConfigSettled.Model | undefined): Omit<Lowered, "body"> {

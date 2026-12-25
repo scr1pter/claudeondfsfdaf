@@ -11,6 +11,9 @@ type Case = {
   readonly agent?: string
   readonly variant?: string
   readonly sent: Record<string, unknown>
+  /** The key as it is sent, where it is not the one below. */
+  readonly signed?: string
+  readonly query?: Record<string, string>
 }
 
 const limit = { context: 200_000, output: 64_000 }
@@ -19,6 +22,13 @@ const settings = (baseURL: string) => ({
   agent: {
     careful: { mode: "primary", model: "compatible/reasons", variant: "high" },
     mistaken: { mode: "primary", model: "compatible/plain", variant: "high" },
+    tuned: {
+      mode: "primary",
+      temperature: 0.3,
+      top_p: 0.8,
+      reasoningEffort: "low",
+      options: { textVerbosity: "low", extra: 2 },
+    },
   },
   provider: {
     // One the catalog lists, with its models.
@@ -48,7 +58,20 @@ const settings = (baseURL: string) => ({
           variants: { high: { reasoningEffort: "medium" }, low: { disabled: true }, turbo: { extra: 1 } },
         },
         plain: { limit },
+        warm: { limit, temperature: true },
       },
+    },
+    gateway: {
+      npm: "@ai-sdk/openai-compatible",
+      options: {
+        baseURL,
+        apiKey: "k",
+        headers: { Authorization: "Token t" },
+        queryParams: { "api-version": "1", region: "eu" },
+        // Nothing answers there.
+        body: { baseURL: "http://127.0.0.1:9/v1" },
+      },
+      models: { plain: { limit, options: { textVerbosity: "low" } } },
     },
     messages: {
       npm: "@ai-sdk/anthropic",
@@ -61,6 +84,7 @@ const settings = (baseURL: string) => ({
           options: { thinking: { type: "enabled", budgetTokens: 16_000 }, temperature: 0.2, top_k: 20 },
         },
         reasons: { limit, reasoning: true },
+        warm: { limit, temperature: true, options: { sendReasoning: true, extra: 1 } },
         "claude-opus-4-8": { limit, reasoning: true },
         "claude-opus-4-1": { limit: { context: 200_000, output: 32_000 }, reasoning: true },
       },
@@ -71,7 +95,13 @@ const settings = (baseURL: string) => ({
       models: {
         tuned: { limit, options: { reasoningEffort: "low", textVerbosity: "low", temperature: 0.2 } },
         reasons: { limit, reasoning: true },
+        warm: { limit, temperature: true, options: { strictJsonSchema: true, extra: 1 } },
       },
+    },
+    signed: {
+      npm: "@ai-sdk/anthropic",
+      options: { baseURL, apiKey: "k", headers: { "X-Api-Key": "own" } },
+      models: { plain: { limit } },
     },
   },
 })
@@ -165,6 +195,82 @@ const cases: Record<string, Case> = {
     agent: "mistaken",
     sent: { max_tokens: 32_000 },
   },
+  "options of an agent": {
+    model: "compatible/warm",
+    agent: "tuned",
+    sent: {
+      max_tokens: 32_000,
+      temperature: 0.3,
+      top_p: 0.8,
+      reasoning_effort: "low",
+      verbosity: "low",
+      extra: 2,
+    },
+  },
+  "options of an agent on a model that takes no temperature": {
+    model: "compatible/plain",
+    agent: "tuned",
+    sent: { max_tokens: 32_000, top_p: 0.8, reasoning_effort: "low", verbosity: "low", extra: 2 },
+  },
+  "options of an agent and of its model": {
+    model: "compatible/tuned",
+    agent: "tuned",
+    sent: {
+      max_tokens: 40_000,
+      temperature: 0.2,
+      top_p: 0.5,
+      top_k: 20,
+      seed: 3,
+      thinking: { type: "enabled", budget_tokens: 16_000 },
+      response_format: { type: "text" },
+      reasoning_effort: "low",
+      verbosity: "low",
+      extra: 2,
+    },
+  },
+  "options of an agent below the chosen level": {
+    model: "compatible/reasons",
+    agent: "tuned",
+    variant: "high",
+    sent: { max_tokens: 32_000, top_p: 0.8, reasoning_effort: "high", verbosity: "low", extra: 2 },
+  },
+  "options of an agent on an Anthropic model": {
+    model: "messages/warm",
+    agent: "tuned",
+    sent: { max_tokens: 32_000, temperature: 0.3, top_p: 0.8 },
+  },
+  "options of an agent on a Claude model": {
+    model: "anthropic/claude-sonnet-4-5",
+    agent: "tuned",
+    sent: { max_tokens: 32_000, temperature: 0.3 },
+  },
+  "options of an agent on an Anthropic model that thinks": {
+    model: "messages/tuned",
+    agent: "tuned",
+    sent: { max_tokens: 48_000, thinking: { type: "enabled", budget_tokens: 16_000 } },
+  },
+  "options of an agent on an OpenAI model": {
+    model: "responses/warm",
+    agent: "tuned",
+    sent: {
+      max_output_tokens: 32_000,
+      store: false,
+      reasoning: { effort: "low" },
+      text: { verbosity: "low" },
+      ...encrypted,
+    },
+  },
+  "a gateway with a query and a header of its own": {
+    model: "gateway/plain",
+    signed: "Token t",
+    query: { "api-version": "1", region: "eu" },
+    sent: { max_tokens: 32_000, verbosity: "low" },
+  },
+  "an Anthropic key in a header": {
+    model: "signed/plain",
+    signed: "own",
+    sent: { max_tokens: 32_000 },
+  },
   "options of an OpenAI model": {
     model: "responses/tuned",
     sent: {
@@ -183,8 +289,10 @@ const cases: Record<string, Case> = {
 }
 
 // What a chat and an agent say differently in every request: the words, the tools and the key of the prompt cache.
-const wire = (request: Recorded) =>
-  omit(request.body, [
+const wire = (request: Recorded) => ({
+  signed: request.headers.authorization ?? request.headers["x-api-key"],
+  query: request.query,
+  body: omit(request.body, [
     "messages",
     "input",
     "system",
@@ -194,7 +302,8 @@ const wire = (request: Recorded) =>
     "stream",
     "stream_options",
     "prompt_cache_key",
-  ])
+  ]),
+})
 
 describe("a model's options and effort levels", () => {
   cliIt.live(
@@ -264,7 +373,12 @@ describe("a model's options and effort levels", () => {
         expect(Object.fromEntries(results)).toEqual(
           Object.fromEntries(
             Object.entries(cases).map(([name, item]) => {
-              const sent = { model: item.model.split("/")[1], ...item.sent }
+              const [providerID, id] = item.model.split("/")
+              const sent = {
+                signed: item.signed ?? (["messages", "anthropic"].includes(providerID) ? "k" : "Bearer k"),
+                query: item.query ?? {},
+                body: { model: id, ...item.sent },
+              }
               return [name, { chat: [sent], agent: [sent] }]
             }),
           ),

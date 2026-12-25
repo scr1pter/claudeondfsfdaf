@@ -352,7 +352,7 @@ describe("SessionRunnerModel", () => {
           undefined,
           undefined,
           undefined,
-          { temperature: true, reasoning: false, levels: {}, ...known },
+          { known: { temperature: true, reasoning: false, levels: {}, ...known } },
         )
         const request = LLM.request({ model: resolved, prompt: "Hello", generation: { maxTokens: 10 } })
         const prepared = yield* LLMClient.prepare<Record<string, unknown>>(request)

@@ -289,6 +289,13 @@ const apiKey = (model: ModelV2.Info, credential?: Credential.Value) => {
   if (typeof value === "string") return Auth.value(value)
 }
 
+/** What a request says beside what the catalog has of its model. */
+export type Asked = {
+  readonly known?: ConfigSettled.Model
+  /** The agent that answers. */
+  readonly agent?: Pick<AgentV2.Info, "request">
+}
+
 /** The line a session's requests wait in at a model server someone hosts. */
 export type Slots = {
   readonly slots: ModelSlots.Interface
@@ -306,12 +313,13 @@ const withDefaults = (
   route: AnyRoute,
   mayTrain: Effect.Effect<boolean>,
   slots: Slots | undefined,
-  known: ConfigSettled.Model | undefined,
+  asked: Asked,
 ) => {
   const options = ModelOptions.lower(
     model,
     Object.fromEntries(Object.entries(model.request.body).filter(([key]) => key !== "apiKey")),
-    known,
+    asked.known,
+    asked.agent?.request.body,
   )
   const trained = sendsToOpenRouter({ providerID: model.providerID, destinations: destinations(model) })
     ? withoutUnconsentedTraining(route, model.api.id, mayTrain)
@@ -320,14 +328,23 @@ const withDefaults = (
   return routed.with({
     provider: model.providerID,
     endpoint: model.api.url === undefined ? undefined : { baseURL: model.api.url },
-    headers: Object.fromEntries(
-      Object.entries(model.request.headers).filter(([, value]) => !/\{(?:env|file):[^}]+\}/.test(value)),
-    ),
+    headers: headersOf(model),
     generation: options.generation,
     providerOptions: options.providerOptions,
-    http: { body: options.body },
+    http: { body: options.body, query: queryOf(model) },
     limits: { context: model.limit.context, output: model.limit.output },
   })
+}
+
+const headersOf = (model: ModelV2.Info) =>
+  Object.fromEntries(Object.entries(model.request.headers).filter(([, value]) => !/\{(?:env|file):[^}]+\}/.test(value)))
+
+// As in a chat, the settings of a compatible server alone may add to its address.
+const queryOf = (model: ModelV2.Info) => {
+  const query = model.api.settings?.queryParams
+  if (model.api.type !== "aisdk" || model.api.package !== "@ai-sdk/openai-compatible") return undefined
+  if (typeof query !== "object" || query === null) return undefined
+  return Object.fromEntries(Object.entries(query).map(([name, value]) => [name, String(value)]))
 }
 
 // Fallbacks, presets and plugins in a request to OpenRouter keep working, but some can let OpenRouter answer from another
@@ -412,12 +429,30 @@ const withVariant = Effect.fnUntraced(function* (
 })
 
 const levelOf = (model: ModelV2.Info, options: Readonly<Record<string, unknown>> | undefined) =>
-  options && {
-    headers: {},
-    body: ConfigProviderOptionsV1.get(model.api.type === "aisdk" ? model.api.package : undefined).request(
-      ConfigProviderOptionsV1.told(options),
-    ),
-  }
+  options && { headers: {}, body: spoken(model, options) }
+
+// Options as the settings write them, in the words of the model's API.
+const spoken = (model: ModelV2.Info, options: Readonly<Record<string, unknown>>) => {
+  const name = model.api.type === "aisdk" ? model.api.package : undefined
+  return ConfigProviderOptionsV1.get(name).request(ConfigProviderOptionsV1.told(options, name))
+}
+
+// An agent's sampling fields have a place of their own (ModelOptions.lower), and an agent names no key and no address.
+const NOT_MERGED = ["temperature", "top_p", "apiKey", "baseURL"]
+
+const withAgent = (model: ModelV2.Info, agent: Asked["agent"]) =>
+  produce(model, (draft) => {
+    Object.assign(
+      draft.request.body,
+      mergeJsonRecords(
+        model.request.body,
+        spoken(
+          model,
+          Object.fromEntries(Object.entries(agent?.request.body ?? {}).filter(([key]) => !NOT_MERGED.includes(key))),
+        ),
+      ),
+    )
+  })
 
 const accountNames = Object.values(AgentApi.ACCOUNT_VALUES)
 
@@ -447,7 +482,7 @@ export const fromCatalogModel = (
   /** Whether the user accepted the "May train on your prompts" notice and no invited guest has worked in the session. */
   mayTrain: Effect.Effect<boolean> = Effect.succeed(false),
   slots?: Slots,
-  known?: ConfigSettled.Model,
+  asked: Asked = {},
 ): Effect.Effect<Model, UnsupportedApiError | UnsafeEndpointError> => {
   const metadata = credential?.type === "key" ? credential.metadata : undefined
   const resolved =
@@ -460,6 +495,8 @@ export const fromCatalogModel = (
           for (const name of accountNames) delete draft.request.body[name]
         })
   const key = apiKey(resolved, credential)
+  // As in a chat, a header the settings write themselves is sent instead of the key.
+  const written = (name: string) => Object.keys(headersOf(resolved)).some((header) => header.toLowerCase() === name)
   const settled = (built: Model) => {
     if (resolved.api.settings?.["forwards"] === true) forwarders.add(built)
     if (resolved.freeModel && resolved.freeModel.dataPolicy !== "no-training") withheldScreenshots.add(built)
@@ -473,8 +510,8 @@ export const fromCatalogModel = (
   if (resolved.api.type === "aisdk" && resolved.api.package === "@ai-sdk/openai") {
     return Effect.succeed(
       settled(
-        withDefaults(resolved, OpenAIResponses.route, mayTrain, slots, known)
-          .with({ auth: key === undefined ? Auth.none : Auth.bearer(key) })
+        withDefaults(resolved, OpenAIResponses.route, mayTrain, slots, asked)
+          .with({ auth: key === undefined || written("authorization") ? Auth.none : Auth.bearer(key) })
           .model({ id: resolved.api.id }),
       ),
     )
@@ -482,8 +519,8 @@ export const fromCatalogModel = (
   if (resolved.api.type === "aisdk" && resolved.api.package === "@ai-sdk/anthropic") {
     return Effect.succeed(
       settled(
-        withDefaults(resolved, AnthropicMessages.route, mayTrain, slots, known)
-          .with({ auth: key === undefined ? Auth.none : Auth.header("x-api-key", key) })
+        withDefaults(resolved, AnthropicMessages.route, mayTrain, slots, asked)
+          .with({ auth: key === undefined || written("x-api-key") ? Auth.none : Auth.header("x-api-key", key) })
           .model({ id: resolved.api.id }),
       ),
     )
@@ -491,8 +528,8 @@ export const fromCatalogModel = (
   if (resolved.api.type === "aisdk" && resolved.api.package === "@ai-sdk/openai-compatible" && resolved.api.url) {
     return Effect.succeed(
       settled(
-        withDefaults(resolved, OpenAICompatibleChat.route, mayTrain, slots, known)
-          .with({ auth: key === undefined ? Auth.none : Auth.bearer(key) })
+        withDefaults(resolved, OpenAICompatibleChat.route, mayTrain, slots, asked)
+          .with({ auth: key === undefined || written("authorization") ? Auth.none : Auth.bearer(key) })
           .model({ id: resolved.api.id }),
       ),
     )
@@ -514,16 +551,16 @@ export const resolve = (
   slots?: ModelSlots.Interface,
   /** Every provider, for the smallest count a provider pointing at the same server configures. */
   providers?: readonly ProviderV2.Info[],
-  known?: ConfigSettled.Model,
+  asked: Asked = {},
 ) =>
-  withVariant(model, session.model?.variant, known).pipe(
+  withVariant(withAgent(model, asked.agent), session.model?.variant, asked.known).pipe(
     Effect.flatMap((model) =>
       fromCatalogModel(
         model,
         credential,
         mayTrain,
         slots ? { slots, priority: session.parentID ? "subagent" : "user", providers } : undefined,
-        known,
+        asked,
       ),
     ),
   )
@@ -679,7 +716,7 @@ export const locationLayer = Layer.effect(
             .pipe(Effect.flatMap((guest) => (guest ? Effect.succeed(false) : freeModels.trainingConsent()))),
           slots,
           slots ? yield* catalog.provider.all() : undefined,
-          known,
+          { known, agent: answers },
         )
       }),
     })
