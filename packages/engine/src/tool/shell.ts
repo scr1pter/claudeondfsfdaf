@@ -2874,10 +2874,9 @@ const scanner = Effect.gen(function* () {
           if (resolved && !containsPath(resolved, instance)) scan.dirs.add(path.dirname(resolved))
           if (resolved) return [resolved]
           if (!folder) return []
-          const fits = (yield* entries(folder)).filter((entry) => match.test(fold(entry.name)))
-          return (yield* Effect.forEach(fits, (entry) => real(path.join(folder, entry.name)))).filter(
-            (item) => item !== undefined,
-          )
+          return (yield* entries(folder))
+            .filter((entry) => match.test(fold(entry.name)))
+            .flatMap((entry) => real(path.join(folder, entry.name)) ?? [])
         }),
       )
       // A name the scan cannot resolve (`< "$IN"`), or a wildcard that matches nothing, is asked for as written.
