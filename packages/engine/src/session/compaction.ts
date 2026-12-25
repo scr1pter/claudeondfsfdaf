@@ -129,16 +129,29 @@ const PDF_LIST_BYTES = 16_000_000
 function fileTokens(kind: string, data: unknown) {
   const pdf = kind === "application/pdf"
   if (!pdf && !kind.startsWith("audio/") && !kind.startsWith("video/")) return undefined
-  const bytes =
-    typeof data === "string" && !/^https?:/i.test(data)
-      ? Buffer.from(data.startsWith("data:") ? data.slice(data.indexOf(",") + 1) : data, "base64")
-      : data instanceof Uint8Array
-        ? Buffer.from(data.buffer, data.byteOffset, data.byteLength)
-        : undefined
-  if (!bytes) return undefined
-  if (!pdf) return Math.ceil(bytes.length / MEDIA_TOKEN_BYTES)
+  const linked = typeof data === "string" && /^https?:/i.test(data)
+  if (linked || !(typeof data === "string" || data instanceof Uint8Array)) return undefined
+  return pdf ? pdfTokens(data) : Math.ceil(content(data).length / MEDIA_TOKEN_BYTES)
+}
+
+const content = (file: string | Uint8Array) =>
+  typeof file === "string"
+    ? Buffer.from(file.startsWith("data:") ? file.slice(file.indexOf(",") + 1) : file, "base64")
+    : Buffer.from(file.buffer, file.byteOffset, file.byteLength)
+
+// The PDFs counted last, by what is in them: a conversation is estimated several times a step, with every file in it.
+const counts = new Map<string, number>()
+
+function pdfTokens(file: string | Uint8Array) {
+  const key = `${file.length}:${Bun.hash(file)}`
+  const known = counts.get(key)
+  if (known !== undefined) return known
+  const bytes = content(file)
   const pages = pdfPages(bytes)
-  return pages > 0 ? pages * PDF_PAGE_TOKENS : Math.ceil(bytes.length / PDF_TOKEN_BYTES)
+  const tokens = pages > 0 ? pages * PDF_PAGE_TOKENS : Math.ceil(bytes.length / PDF_TOKEN_BYTES)
+  if (counts.size >= 100) counts.clear()
+  counts.set(key, tokens)
+  return tokens
 }
 
 const unpack = Option.liftThrowable(inflateSync)
@@ -149,6 +162,8 @@ function pdfPages(file: Buffer) {
   const named = (part: string) => part.match(/\/Type\s*\/Page(?![A-Za-z])/g)?.length ?? 0
   const lists = [...text.matchAll(/\/Type\s*\/ObjStm\b/g)].reduce(
     (found, list) => {
+      // The first one that cannot be unpacked, or is too long together with those before it, ends the search.
+      if (!found.whole) return found
       const start = text.indexOf("\n", text.indexOf("stream", list.index)) + 1
       const part = unpack(file.subarray(start, text.indexOf("endstream", start)), {
         maxOutputLength: Math.max(1, found.left),
