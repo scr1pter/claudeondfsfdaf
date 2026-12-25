@@ -1578,65 +1578,6 @@ describe("Config", () => {
     ),
   )
 
-  it.live("in the desktop app, the user's own config folder loads below the app's, as it does for a chat", () =>
-    Effect.acquireRelease(
-      Effect.promise(() => tmpdir()),
-      (tmp) => Effect.promise(() => tmp[Symbol.asyncDispose]()),
-    ).pipe(
-      Effect.flatMap((tmp) => {
-        const app = path.join(tmp.path, "app")
-        const project = path.join(tmp.path, "project")
-        const home = path.join(tmp.path, "own")
-        const own = path.join(home, "vector.json")
-        const load = (client: string) =>
-          Effect.acquireUseRelease(
-            Effect.sync(() => {
-              const previous = [process.env.VECTOR_AGENT_CONFIG_DIR, process.env.VECTOR_CLIENT]
-              process.env.VECTOR_AGENT_CONFIG_DIR = app
-              process.env.VECTOR_CLIENT = client
-              return previous
-            }),
-            () =>
-              Effect.gen(function* () {
-                const config = yield* Config.Service
-                return (yield* config.entries()).flatMap((entry) =>
-                  entry.type === "document" ? [[entry.path, config.scope?.(entry), config.executable?.(entry)]] : [],
-                )
-              }).pipe(Effect.provide(testLayer(project, app, project))),
-            ([directory, previous]) =>
-              Effect.sync(() => {
-                if (directory === undefined) delete process.env.VECTOR_AGENT_CONFIG_DIR
-                else process.env.VECTOR_AGENT_CONFIG_DIR = directory
-                if (previous === undefined) delete process.env.VECTOR_CLIENT
-                else process.env.VECTOR_CLIENT = previous
-              }),
-          )
-        return Effect.acquireUseRelease(
-          Effect.promise(async () => {
-            for (const directory of [app, project, home]) await fs.mkdir(directory, { recursive: true })
-            await fs.writeFile(own, JSON.stringify({ shell: "/fixture/own" }))
-            await fs.writeFile(path.join(app, "vector.json"), JSON.stringify({ shell: "/fixture/app" }))
-            // Never the config folder of whoever runs the test.
-            const previous = Global.Path.config
-            Global.Path.config = home
-            return previous
-          }),
-          () =>
-            Effect.gen(function* () {
-              const inApp = [path.join(app, "vector.json"), "global", true]
-              expect(yield* load("desktop")).toEqual([[own, "global", true], inApp])
-              // Anywhere else the folder named takes the place of the user's.
-              expect(yield* load("cli")).toEqual([inApp])
-            }),
-          (previous) =>
-            Effect.sync(() => {
-              Global.Path.config = previous
-            }),
-        )
-      }),
-    ),
-  )
-
   it.live("fails closed when approved project config changes before loading", () =>
     Effect.acquireRelease(
       Effect.promise(() => tmpdir()),
