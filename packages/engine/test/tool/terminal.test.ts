@@ -2246,6 +2246,13 @@ describe("tool.terminal input safety", () => {
         [[`cd ${outside}`, `cd ${directory}`, `cd -P -- - && ${cat}`], "refused"],
         [[`cd ${outside}`, `cd ${directory}`, "cd - && ls", `cd ${directory}`, cat], "typed"],
         [["pushd packages && ls && popd", cat], "typed"],
+        // A shell that waits in the background is in a folder of its own.
+        ...["fg", "%", "%1", "fg %bash", "ls; %+"].map((call): [string[], string] => [
+          [nested, `cd ${outside}`, "suspend", `${call}\n${cat}`],
+          "refused",
+        ]),
+        [[nested, `cd ${outside}`, "suspend", cat], "typed"],
+        [["date +%Y; printf '%s' 5 % 2", cat], "typed"],
         // What a name of the terminal's own does, and a line from its history, only a run tells.
         [[`go() { cd ${outside}; }`, `go\n${cat}`], "refused"],
         [[`function go { cd ${outside}; }`, `go && ${cat}`], "refused"],
