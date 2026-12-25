@@ -244,6 +244,11 @@ test("when the app's code never loads, the failed start still looks like the boa
 test("the page's launch screen and the app's own are the same picture, before and after the app's styles", async ({
   page,
 }) => {
+  // On a busy machine a start below can already count as slow. Only on a Mac does that change the words, for the keychain.
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "platform", { get: () => "Win32" })
+    Object.defineProperty(navigator, "userAgent", { get: () => "Mozilla/5.0 (Windows NT 10.0; Win64; x64)" })
+  })
   // The app's code arrives empty: neither the app nor its styles.
   await page.route(CODE, (route) => route.fulfill({ contentType: "text/javascript", body: "" }))
   // The test build links the styles in the page itself.
@@ -255,7 +260,6 @@ test("the page's launch screen and the app's own are the same picture, before an
 
   await open(page, "hold=1")
   await page.waitForFunction(() => "__startup" in window)
-  // On a busy machine this start can already count as slow, which looks the same.
   await expect(launching(page)).toHaveAttribute("data-state", /^(veiled|slow)$/)
   await expectSame(page, first)
 
