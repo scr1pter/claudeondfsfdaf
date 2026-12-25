@@ -53,11 +53,11 @@ export function later(rules: Rules, next: Rules): Rules {
 }
 
 /**
- * Rules with a `file` of a repository's merged into them, where what it names again of the `earlier` files of that
- * repository kept its place. What it refuses or asks about there behind a looser rule of its own stands behind that one
- * here too, or that one before it. What the person's own files name keeps its place (inOrder).
+ * Rules with all files of a repository merged into them, where what a `file` names again of the `earlier` ones kept its
+ * place. What it refuses or asks about there behind a looser rule of its own stands behind that one here too, or that one
+ * before it. What the person's own files name keeps its place (inOrder), and so does what the `nearer` ones say.
  */
-export function nested(rules: Rules, file: Rules, earlier: Rules, person: Rules = {}): Rules {
+export function nested(rules: Rules, file: Rules, earlier: Rules, person: Rules = {}, nearer: Rules = {}): Rules {
   const inside = mapValues(rules, (rule, tool): ConfigPermissionV1.Rule => {
     const own = file[tool]
     if (typeof rule === "string" || own === undefined || typeof own === "string") return rule
@@ -65,7 +65,7 @@ export function nested(rules: Rules, file: Rules, earlier: Rules, person: Rules 
       const said = owner[tool] ?? {}
       return Object.keys(typeof said === "string" ? { "*": said } : said)
     }
-    return behind(rule, Object.keys(own), names(earlier), names(person), (pattern) =>
+    return behind(rule, Object.keys(own), names(earlier), names(person), names(nearer), (pattern) =>
       reach({ tool, pattern, action: rule[pattern]! }, tool).map(folded),
     )
   })
@@ -75,13 +75,14 @@ export function nested(rules: Rules, file: Rules, earlier: Rules, person: Rules 
     Object.keys(file),
     Object.keys(earlier),
     Object.keys(person),
+    Object.keys(nearer),
     (tool) => [tool],
     (rule, tool, other) => {
-      const [own, word] = [file[tool]!, file[other]]
+      const [own, word, last] = [file[tool]!, inside[other], nearer[tool] ?? {}]
       if (typeof word !== "string" || !Wildcard.covers(other, tool)) return
       if (typeof rule === "string" || typeof own === "string") return rule
       return mapValues(
-        pickBy(rule, (_, pattern) => Object.hasOwn(own, pattern)),
+        pickBy(rule, (_, pattern) => Object.hasOwn(own, pattern) || Object.hasOwn(last as object, pattern)),
         (action) => (RANK[action] < RANK[word] ? word : action),
       )
     },
@@ -96,11 +97,12 @@ function behind<T extends ConfigPermissionV1.Rule>(
   file: string[],
   again: string[],
   person: string[],
+  nearer: string[],
   spellings: (name: string) => string[],
   alone?: (rule: T, name: string, other: string) => T | undefined,
 ): Record<string, T> {
   const places = new Map(file.map((name, at) => [name, at]))
-  const [before, persons] = [new Set(again), new Set(person)]
+  const [before, persons, others] = [new Set(again), new Set(person), new Set(nearer)]
   const ranks = mapValues(rules, (rule: ConfigPermissionV1.Rule) =>
     (typeof rule === "string" ? [rule] : Object.values(rule)).map((action) => RANK[action]),
   )
@@ -119,7 +121,9 @@ function behind<T extends ConfigPermissionV1.Rule>(
     )
   const done = file.reduce(
     (done, name, at) => {
-      const own = (other: string) => (places.get(other) ?? at) < at
+      // What a nearer file names of this has the say there, but its word for more than this is one as the file's own.
+      const theirs = (other: string) => others.has(other) && !Wildcard.covers(other, name)
+      const own = (other: string) => (places.get(other) ?? at) < at && !theirs(other)
       const looser = (other: string) => own(other) && least(other) < most(name)
       if (!before.has(name) || !(most(name) > 0)) return done
       const place = done.order.indexOf(name)
@@ -129,14 +133,18 @@ function behind<T extends ConfigPermissionV1.Rule>(
       if (last < place) return done
       const passed = done.order.slice(place + 1, last + 1)
       const between = passed.filter((other) => fitting.has(other))
-      const under = (rule: T, other: string) => (own(other) ? alone?.(rule, name, other) : undefined)
+      const lifted = (other: string) => most(other) > least(name)
+      const under = (rule: T, other: string) =>
+        own(other) && !(others.has(other) && lifted(other)) ? alone?.(rule, name, other) : undefined
       const rule = done.rules[name]!
-      const lifts = (other: string) => most(other) > least(name) && under(rule, other) === undefined
-      if (persons.has(name) || between.some(lifts)) {
+      const lifts = (other: string) => lifted(other) && under(rule, other) === undefined
+      // What the file itself excepts from it further on, or a nearer one does, stays behind it.
+      const excepts = (other: string) => (theirs(other) || places.get(other)! > at) && least(other) < most(name)
+      if (persons.has(name) || between.some((other) => lifts(other) || excepts(other))) {
         const allowed = new Set(passed.filter((other) => own(other) && most(other) === 0 && !persons.has(other)))
         // Before them, what the file allows would no longer answer the person's other questions.
         const asked = passed.filter((other) => persons.has(other) && most(other) > 0)
-        if (asked.some((other) => [...near(other)].some((theirs) => allowed.has(theirs)))) return done
+        if (asked.some((other) => [...near(other)].some((item) => allowed.has(item)))) return done
         const rest = done.order.slice(place).filter((other) => !allowed.has(other))
         return { ...done, order: [...done.order.slice(0, place), ...allowed, ...rest] }
       }

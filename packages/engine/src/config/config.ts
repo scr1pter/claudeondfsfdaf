@@ -112,10 +112,9 @@ function writtenOut(
 /**
  * Merges a file into the config so far, of which `outside` has the rules without the repository's. The person's own
  * files replace a word for a whole tool with the patterns a later one names. A repository's patterns go after the word,
- * for every agent, one agent and a mode, and what one of its files refuses or asks about again holds as that file has it
- * (`earlier` has the rules of those before it). A company's rules go over all of these last (ConfigCompanyRules).
+ * for every agent, one agent and a mode. A company's rules go over all of these last (ConfigCompanyRules).
  */
-function mergeSource(target: Info, source: Info, owner: Source["owner"], outside: Info, earlier: Info = {}): Info {
+function mergeSource(target: Info, source: Info, owner: Source["owner"], outside: Info): Info {
   const written = (rules: ConfigPermissionV1.Info, file?: ConfigPermissionV1.Info, own?: ConfigPermissionV1.Info) =>
     writtenOut(rules, file ?? {}, own ?? {}, () => owner !== "user")
   const agents = (key: "agent" | "mode") =>
@@ -127,7 +126,7 @@ function mergeSource(target: Info, source: Info, owner: Source["owner"], outside
           }
         : agent,
     ) as Info["agent"]
-  const merged = mergeConfigConcatArrays(
+  return mergeConfigConcatArrays(
     {
       ...target,
       ...(target.permission && { permission: written(target.permission, source.permission, outside.permission) }),
@@ -136,29 +135,35 @@ function mergeSource(target: Info, source: Info, owner: Source["owner"], outside
     },
     source,
   )
-  if (owner !== "repository") return merged
-  const nested = (key: "agent" | "mode") =>
-    mapValues(merged[key] ?? {}, (agent, name) => {
-      const [own, before] = [source[key]?.[name]?.permission, earlier[key]?.[name]?.permission]
-      if (!agent?.permission || !own || !before) return agent
-      const permission = ConfigCompanyRules.nested(agent.permission, own, before, outside[key]?.[name]?.permission)
-      return { ...agent, permission }
-    }) as Info["agent"]
-  return {
-    ...merged,
-    ...(merged.permission &&
-      source.permission &&
-      earlier.permission && {
-        permission: ConfigCompanyRules.nested(
-          merged.permission,
-          source.permission,
-          earlier.permission,
-          outside.permission,
-        ),
-      }),
-    ...(merged.agent && source.agent && { agent: nested("agent") }),
-    ...(merged.mode && source.mode && { mode: nested("mode") }),
-  }
+}
+
+/**
+ * The merged rules, where what one of a repository's `files` refuses or asks about again holds as that file has it. All
+ * have to be merged before: a rule put behind another one for one file would lift what a nearer one says.
+ */
+function nestedRules(merged: Info, files: Info[], outside: Info): Info {
+  const together = (list: Info[]) => list.reduce<Info>((all, file) => mergeSource(all, file, "repository", {}), {})
+  return files.reduce<Info>((config, file, at) => {
+    if (at === 0) return config
+    const [earlier, nearer] = [together(files.slice(0, at)), together(files.slice(at + 1))]
+    const nested = (rulesIn: (config: Info) => ConfigPermissionV1.Info | undefined) => {
+      const [rules, own, before] = [rulesIn(config), rulesIn(file), rulesIn(earlier)]
+      if (!rules || !own || !before) return rules
+      return ConfigCompanyRules.nested(rules, own, before, rulesIn(outside), rulesIn(nearer))
+    }
+    const agents = (key: "agent" | "mode") =>
+      mapValues(config[key] ?? {}, (agent, name) => {
+        // An older mode goes over the agent's rules where those stand, so they keep their place beside one.
+        if (!agent?.permission || (key === "agent" && config.mode?.[name]?.permission)) return agent
+        return { ...agent, permission: nested((info) => info[key]?.[name]?.permission) }
+      }) as Info["agent"]
+    return {
+      ...config,
+      ...(config.permission && { permission: nested((info) => info.permission) }),
+      ...(config.agent && { agent: agents("agent") }),
+      ...(config.mode && { mode: agents("mode") }),
+    }
+  }, merged)
 }
 
 // The rules of a company's files, a later one's over an earlier one's.
@@ -2821,6 +2826,7 @@ const layer = Layer.effect(
         let companyRules: Info = {}
         // The repository's rules alone, and those of the person's files that are read after its first one.
         let repositoryRules: Info = {}
+        const repositoryFiles: Info[] = []
         let laterRules: Info = {}
         // The user's own and the company's research block merged alone: a repository's avoid list joins the merged
         // config, never this one.
@@ -2862,7 +2868,8 @@ const layer = Layer.effect(
             return
           }
           if (owner === "repository") {
-            repositoryRules = mergeSource(repositoryRules, rulesOf(config), owner, {}, repositoryRules)
+            repositoryRules = mergeSource(repositoryRules, rulesOf(config), owner, {})
+            if (config.permission || config.agent || config.mode) repositoryFiles.push(rulesOf(config))
             return
           }
           if (later && Object.keys(repositoryRules).length > 0)
@@ -2899,7 +2906,7 @@ const layer = Layer.effect(
           result =
             owner === "company"
               ? mergeConfigConcatArrays(result, withoutRules(safe))
-              : mergeSource(result, safe, owner, userPermissions, repositoryRules)
+              : mergeSource(result, safe, owner, userPermissions)
           // Until it is trusted a repository makes no agent and changes none, but what it refuses one holds.
           addRules(projectSource && !trusted ? { ...safe, ...agentRefusals(next) } : safe, owner)
           sources.push({ source, owner, info: safe })
@@ -3059,13 +3066,7 @@ const layer = Layer.effect(
               ? {}
               : yield* Effect.promise(() => ConfigAgent.loadMode(runtimeDir, PromptTrust.allowed)),
           )
-          result = mergeSource(
-            result,
-            { agent: agents },
-            local ? "repository" : "user",
-            userPermissions,
-            repositoryRules,
-          )
+          result = mergeSource(result, { agent: agents }, local ? "repository" : "user", userPermissions)
           if (local) projectGrants ||= grantsPermission({ agent: agents })
           // The person's own folder is read here, but its files come before the repository's.
           addRules({ agent: agents }, local ? "repository" : "user", dir !== Global.Path.config)
@@ -3127,6 +3128,9 @@ const layer = Layer.effect(
           sources.push({ source: policy.source, owner: "company", info: next })
           claimCommands(next.command, false)
         }
+
+        result = nestedRules(result, repositoryFiles, userPermissions)
+        repositoryRules = nestedRules(repositoryRules, repositoryFiles, {})
 
         // What the settings come to without the repository's and the company's.
         const outsideAgents = mapValues(
