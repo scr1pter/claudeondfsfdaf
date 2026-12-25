@@ -96,7 +96,7 @@ export function PlanFooter(props: {
           }
         >
           <span role="alert" data-slot="say" data-tone="plain">
-            {ctx.t("vxs.plan.edit.newer")}
+            {ctx.t(props.drafts.newerOwn() ? "vxs.plan.edit.newerOwn" : "vxs.plan.edit.newer")}
           </span>
         </Show>
         <Action kind="ghost" action="cancel" onPress={props.onEndEdit}>

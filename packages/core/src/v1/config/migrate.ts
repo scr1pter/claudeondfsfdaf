@@ -175,32 +175,49 @@ function providers(info?: Readonly<Record<string, ConfigProviderV1.Info>>) {
   return Object.fromEntries(Object.entries(info).map(([name, provider]) => [name, migrateProvider(provider)]))
 }
 
-function migrateProvider(info: ConfigProviderV1.Info) {
-  const lowerer = ConfigProviderOptionsV1.get(info.npm)
-  const options = lowerer.provider(info.options ?? {})
-  const url = info.api ?? options.url
+const COMPATIBLE = "@ai-sdk/openai-compatible"
+
+// The catalog takes a baseURL in a request body as the address. The older settings name one in `options.baseURL` or
+// `api` alone, on the other engine too.
+const unaddressed = (body: Readonly<Record<string, unknown>> | undefined) =>
+  body && Object.fromEntries(Object.entries(body).filter(([key]) => key !== "baseURL"))
+
+/**
+ * One provider of the older settings. They name no package for a provider the catalog lists, and the package decides
+ * what each option becomes, so `known` says what the catalog has for the provider and for its models.
+ */
+export function migrateProvider(
+  info: ConfigProviderV1.Info,
+  known: { readonly package?: string; readonly model?: (id: string) => string | undefined } = {},
+) {
+  const packageName = info.npm ?? known.package ?? COMPATIBLE
+  const options = ConfigProviderOptionsV1.get(packageName).provider(info.options ?? {})
+  const url = options.url ?? info.api
   return {
     name: info.name,
     env: info.env,
-    api: info.npm
-      ? {
-          type: "aisdk" as const,
-          package: info.npm,
-          ...(url === undefined ? {} : { url }),
-          settings: options.settings ?? {},
-        }
-      : undefined,
-    request: info.options && { headers: options.headers, body: options.body },
+    api: {
+      type: "aisdk" as const,
+      package: packageName,
+      ...(url === undefined ? {} : { url }),
+      settings: options.settings ?? {},
+    },
+    request: info.options && { headers: options.headers, body: unaddressed(options.body) },
     models:
       info.models &&
-      Object.fromEntries(Object.entries(info.models).map(([name, model]) => [name, migrateModel(model, info.npm)])),
+      Object.fromEntries(
+        Object.entries(info.models).map(([name, model]) => [
+          name,
+          migrateModel(model, info.npm, known.model?.(model.id ?? name) ?? packageName),
+        ]),
+      ),
   }
 }
 
-function migrateModel(info: typeof ConfigProviderV1.Model.Type, packageName?: string) {
-  const packageID = info.provider?.npm ?? packageName
+function migrateModel(info: typeof ConfigProviderV1.Model.Type, providerPackage: string | undefined, known: string) {
+  const packageID = info.provider?.npm ?? providerPackage ?? known
   const lowerer = ConfigProviderOptionsV1.get(packageID)
-  const request = info.options && lowerer.request(info.options)
+  const request = info.options && unaddressed(lowerer.request(ConfigProviderOptionsV1.told(info.options, packageID)))
   const costs = info.cost && [
     {
       input: info.cost.input,
@@ -225,17 +242,18 @@ function migrateModel(info: typeof ConfigProviderV1.Model.Type, packageName?: st
   return {
     family: info.family,
     name: info.name,
-    api: info.provider?.npm
-      ? {
-          ...(info.id === undefined ? {} : { id: info.id }),
-          type: "aisdk" as const,
-          package: info.provider.npm,
-          ...(info.provider.api === undefined ? {} : { url: info.provider.api }),
-          settings: {},
-        }
-      : info.id === undefined
-        ? undefined
-        : { id: info.id },
+    api:
+      info.provider?.api !== undefined || packageID !== known
+        ? {
+            ...(info.id === undefined ? {} : { id: info.id }),
+            type: "aisdk" as const,
+            package: packageID,
+            ...(info.provider?.api === undefined ? {} : { url: info.provider.api }),
+            settings: {},
+          }
+        : info.id === undefined
+          ? undefined
+          : { id: info.id },
     capabilities,
     request: (info.headers || request) && {
       headers: info.headers,
@@ -243,10 +261,9 @@ function migrateModel(info: typeof ConfigProviderV1.Model.Type, packageName?: st
     },
     variants:
       info.variants &&
-      Object.entries(info.variants).map(([id, options]) => ({
-        id,
-        body: lowerer.request(options),
-      })),
+      Object.entries(info.variants).flatMap(([id, { disabled, ...options }]) =>
+        disabled ? [] : [{ id, body: lowerer.request(ConfigProviderOptionsV1.told(options, packageID)) }],
+      ),
     cost: costs,
     disabled: info.status === "deprecated" ? true : undefined,
     limit: info.limit && {

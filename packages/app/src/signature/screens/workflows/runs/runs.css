@@ -52,7 +52,7 @@ html[data-shell="signature"] .vxs-launcher :is(input, textarea)[data-part="field
 html[data-shell="signature"] .vxs-runs {
   position: fixed;
   z-index: 70;
-  top: 0;
+  top: var(--vector-native-chrome-height, 0px);
   right: 0;
   bottom: 0;
   width: 920px;
@@ -544,6 +544,10 @@ html[data-shell="signature"] :is(.vxs-runs, .vxs-launcher) :is([data-part="warni
   font-size: 12px;
   line-height: 16px;
   color: var(--vxs-text);
+}
+html[data-shell="signature"] .vxs-launcher [data-vxs-launcher-off] {
+  flex: none;
+  margin: 8px 16px 12px;
 }
 html[data-shell="signature"] :is(.vxs-runs, .vxs-launcher) [data-part="error"] {
   border-color: rgba(238, 131, 136, 0.45);

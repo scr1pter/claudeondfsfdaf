@@ -1712,7 +1712,12 @@ PART_MAPPING["tool"] = function ToolPartDisplay(props) {
               return (
                 <ToolErrorCard
                   tool={part().tool}
-                  title={refused()?.title}
+                  title={
+                    refused()?.title ??
+                    (vxs() && (part().tool === "edit" || part().tool === "write")
+                      ? i18n.t(`ui.messagePart.title.${part().tool as "edit" | "write"}`)
+                      : undefined)
+                  }
                   error={error()}
                   defaultOpen={props.defaultOpen}
                   open={controlledOpen()}
@@ -3232,14 +3237,26 @@ ToolRegistry.register({
     return (
       <Show when={learned()} fallback={<GenericTool {...props} />}>
         {(item) => (
-          <MemoryLearned id={item().id} text={item().text} private={item().private} document={item().document} />
+          <MemoryLearned
+            id={item().id}
+            text={item().text}
+            private={item().private}
+            document={item().document}
+            repository={item().repository}
+          />
         )}
       </Show>
     )
   },
 })
 
-function MemoryLearned(props: { id: string; text?: string; private?: boolean; document?: boolean }) {
+function MemoryLearned(props: {
+  id: string
+  text?: string
+  private?: boolean
+  document?: boolean
+  repository?: boolean
+}) {
   const data = useData()
   const i18n = useI18n()
   const [state, setState] = createSignal<"learned" | "undoing" | "undone" | "failed">("learned")
@@ -3270,7 +3287,9 @@ function MemoryLearned(props: { id: string; text?: string; private?: boolean; do
                       ? "ui.tool.memory.document"
                       : props.private
                         ? "ui.tool.memory.private"
-                        : "ui.tool.memory.personal",
+                        : props.repository
+                          ? "ui.tool.memory.repository"
+                          : "ui.tool.memory.personal",
                   )}
               </span>
             </div>

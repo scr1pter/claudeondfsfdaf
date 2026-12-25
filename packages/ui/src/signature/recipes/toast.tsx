@@ -38,6 +38,8 @@ export type VxsToastOptions = {
   variant?: "line" | "card" | "pill"
   /** Drawn before the words. A line without one has the check. */
   icon?: JSX.Element
+  /** A card that says something was done: without an icon it has the boards' green check. */
+  done?: boolean
   actions?: VxsToastAction[]
   /** aria-label of the dismiss button. A card takes the region's; a line and a pill have none unless given. */
   dismissLabel?: string
@@ -95,23 +97,44 @@ function VxsToastBody(props: VxsToastOptions & { toastId: number }) {
       data-vxs="toast"
       data-variant={variant()}
       data-stacked={buttons() > 1 || (buttons() && props.description) ? "" : undefined}
+      data-described={variant() === "card" && props.description ? "" : undefined}
+      data-done={props.done && !props.icon ? "" : undefined}
       data-others={region?.others() ? "" : undefined}
     >
-      <Show when={props.icon ?? variant() === "line"}>
+      <Show when={props.icon ?? (props.done || variant() === "line")}>
         <span data-part="icon" aria-hidden="true">
           {props.icon ?? (
-            <svg
-              width="12"
-              height="12"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              stroke-linecap="round"
-              stroke-linejoin="round"
+            <Show
+              when={variant() === "line"}
+              fallback={
+                <svg
+                  width="14"
+                  height="14"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.25"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                >
+                  <circle cx="8" cy="8" r="6.1" />
+                  <path d="M5.6 8.2l1.7 1.7 3.1-3.3" />
+                </svg>
+              }
             >
-              <path d="M5.5 12.5l4.2 4.2 8.8-9.4" />
-            </svg>
+              <svg
+                width="12"
+                height="12"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M5.5 12.5l4.2 4.2 8.8-9.4" />
+              </svg>
+            </Show>
           )}
         </span>
       </Show>
@@ -143,6 +166,7 @@ function VxsToastBody(props: VxsToastOptions & { toastId: number }) {
         {(label) => (
           <Toast.CloseButton data-vxs="toast-close" aria-label={label()}>
             <svg
+              data-part="glyph"
               width="14"
               height="14"
               viewBox="0 0 24 24"

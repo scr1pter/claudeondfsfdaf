@@ -174,10 +174,20 @@ test("manages a background subagent without leaving the parent or replacing its 
   await panel.getByRole("button", { name: "Details", exact: true }).click()
   await expect(panel.getByText("Navigation findings are available.")).toBeVisible()
   await expect(panel.getByText("Owned paths: src/routes")).toBeVisible()
-  await panel.getByRole("button", { name: "Ask Vector about this", exact: true }).press("Enter")
-  await page.waitForFunction(() => document.activeElement?.matches('[data-component="prompt-input"]'))
-  // The second press of a double one was meant for the button: the message is the person's to finish.
-  await page.keyboard.press("Enter")
+  // The second press of a double Enter was meant for the button: the message is the person's to finish. On a busy
+  // computer it comes before the page has drawn anything.
+  const question = panel.getByRole("button", { name: "Ask Vector about this", exact: true })
+  await question.focus()
+  await page.keyboard.press("Tab")
+  await page.keyboard.press("Shift+Tab")
+  await expect(question).toBeFocused()
+  await question.evaluate((ask: HTMLElement) => {
+    ask.click()
+    document.activeElement!.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+    )
+  })
+  await expect(composer).toBeFocused()
   await page.waitForTimeout(300)
   await expect(composer).toContainText("Keep my existing draft")
   await expect(composer).toContainText(`task ${childID}`)

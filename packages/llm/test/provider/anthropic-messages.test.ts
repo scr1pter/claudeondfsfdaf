@@ -57,6 +57,30 @@ describe("Anthropic Messages route", () => {
     }),
   )
 
+  it.effect("leaves the answer its room beside a thinking budget, up to what a Claude model takes", () =>
+    Effect.gen(function* () {
+      const thinking = Effect.fnUntraced(function* (id: string, output: number, options: Record<string, unknown>) {
+        const prepared = yield* LLMClient.prepare<AnthropicMessages.AnthropicMessagesBody>(
+          LLM.request({
+            model: model.route.with({ provider: "test", limits: { output } }).model({ id }),
+            prompt: "Say hello.",
+            generation: { maxTokens: 32_000 },
+            providerOptions: { anthropic: { thinking: options } },
+          }),
+        )
+        return [prepared.body.max_tokens, prepared.body.thinking]
+      })
+      const enabled = { type: "enabled" as const, budget_tokens: 16_000 }
+
+      expect(yield* thinking("claude-sonnet-4-5", 64_000, enabled)).toEqual([48_000, enabled])
+      expect(yield* thinking("claude-opus-4-1", 32_000, enabled)).toEqual([32_000, enabled])
+      expect(yield* thinking("other", 32_000, enabled)).toEqual([48_000, enabled])
+      const adaptive = { type: "adaptive" as const, display: "summarized" }
+      expect(yield* thinking("claude-opus-4-8", 64_000, adaptive)).toEqual([32_000, adaptive])
+      expect(yield* thinking("claude-opus-4-8", 64_000, { type: "disabled" })).toEqual([32_000, undefined])
+    }),
+  )
+
   it.effect("lowers chronological system updates natively for Claude Opus 4.8 with cache hints", () =>
     Effect.gen(function* () {
       const prepared = yield* LLMClient.prepare<AnthropicMessages.AnthropicMessagesBody>(

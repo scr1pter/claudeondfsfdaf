@@ -384,10 +384,9 @@ test("Tab stays inside, Back and the dots move, and nothing under the tour is re
   await expect(prompt(page)).toHaveText("")
   expect(page.url()).toBe(url)
 
-  // And they work again afterwards: from the turn after the key that ended the tour, which is no shortcut itself.
+  // And they work again afterwards.
   await page.keyboard.press("Escape")
   await expect(card(page)).toHaveCount(0)
-  await page.evaluate(() => new Promise((next) => setTimeout(next)))
   await page.keyboard.press(`${await mod(page)}+b`)
   await expect(page.locator("[data-vxs-sidebar]")).toHaveCount(0)
 })
@@ -493,7 +492,7 @@ const measured = (page: Page, place: string) =>
     }
   }, place)
 
-for (const width of [228, 383, 460])
+for (const width of [228, 300, 460])
   test(`the stops follow a sidebar ${width} wide`, async ({ page }) => {
     await open(page, { sidebar: { mode: "expanded", width } })
     await replay(page)
@@ -539,7 +538,7 @@ for (const width of [228, 383, 460])
     expect(search.card.left).toBeCloseTo(width + 10, 0)
     await button(page, "Done").click()
     await expect(card(page)).toHaveCount(0)
-    expect((await sidebar(page)).width ?? 383).toBe(width)
+    expect((await sidebar(page)).width ?? 300).toBe(width)
   })
 
 test("replay from Help on New session centres what it cannot point at, and gives focus back to Help", async ({
@@ -554,8 +553,8 @@ test("replay from Help on New session centres what it cannot point at, and gives
   await expect(page.locator('[data-vxs-tour-layer] > [data-part="hole"]')).toHaveCount(0)
   await expect(card(page).locator('[data-part="arrow"]')).toHaveCount(0)
   const box = (await card(page).boundingBox())!
-  // The middle of the stage, beside the 383 px sidebar.
-  expect(box.x + box.width / 2).toBeCloseTo(383 + (1360 - 383) / 2, 0)
+  // The middle of the stage, beside the 300 px sidebar.
+  expect(box.x + box.width / 2).toBeCloseTo(300 + (1360 - 300) / 2, 0)
   await page.keyboard.press("Escape")
   await expect(card(page)).toHaveCount(0)
   await expect(page.locator('[data-vector-nav-footer] button[aria-label="Help"]')).toBeFocused()

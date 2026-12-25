@@ -135,7 +135,7 @@ import { giveToBox } from "@/signature/composer/keep-keyboard"
 import { SignatureWhere } from "@/signature/composer/where-chips"
 import { useLocation, useNavigate, useSearchParams } from "@solidjs/router"
 import { useTypeBehind } from "@/utils/type-behind"
-import { same } from "@/components/prompt-input/submission-state"
+import { promptWords, same } from "@/components/prompt-input/submission-state"
 import { typedMention } from "@/components/prompt-input/build-request-parts"
 import {
   cloudDraft,
@@ -310,6 +310,8 @@ export interface PromptInputProps {
   queueWhileBlocked?: () => boolean
   onQueue?: (draft: FollowupDraft) => boolean | void
   onAbort?: () => void
+  /** Keeps the messages a stopped run had not read. */
+  unread?: (sessionID: string) => (drafts: FollowupDraft[]) => Promise<boolean>
   onSubmit?: () => void
   toolbar?: JSX.Element
   /** Signature: the chips row's where group (host, project, branch). Left out, the composer shows its own. */
@@ -658,9 +660,11 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   let dictation: DictationHandle | undefined
   let dictationStarting = false
   let voiceDisposed = false
-  const appendTranscript = (box: ReturnType<typeof prompt.capture>, text: string) => {
+  const appendTranscript = (box: ReturnType<typeof prompt.capture>, text: string, terminal: boolean) => {
     const next = appendPromptText(box.current(), text)
     if (!next) return
+    // Said for the agent: no part of a command that was begun while the words were being read.
+    if (!terminal) box.setShell(false)
     box.set(next.prompt, next.cursor)
     if (voiceDisposed || prompt.capture() !== box) return
     requestAnimationFrame(() => {
@@ -692,6 +696,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     dictationStarting = true
     // The words are for the box they were spoken for, wherever the page is by the time they are read.
     const spoken = followBox(prompt.capture())
+    const terminal = store.mode === "shell"
     try {
       const handle = await startDictation({
         hold: () => zdr.holdNow(zdrStarted),
@@ -705,7 +710,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
         onFinal: (text) => {
           dictation = undefined
           setRecordingLevel(0)
-          appendTranscript(spoken.take(), text)
+          appendTranscript(spoken.take(), text, terminal)
         },
         onError: (message) => {
           dictation = undefined
@@ -1164,7 +1169,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   }
 
   const focusEditorEnd = () => {
-    requestAnimationFrame(() => {
+    const place = () => {
       editorRef.focus()
       const range = document.createRange()
       const selection = window.getSelection()
@@ -1172,7 +1177,10 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       range.collapse(false)
       selection?.removeAllRanges()
       selection?.addRange(range)
-    })
+    }
+    // At once, or a letter typed before the next frame would stand in front of the text.
+    place()
+    requestAnimationFrame(place)
   }
 
   const currentCursor = () => {
@@ -1181,9 +1189,17 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     return getCursorPosition(editorRef)
   }
 
+  // The draft knows where the caret was after the last change of its words, not where an arrow key or a press took it
+  // since. That is kept here when the box loses the keyboard, and holds for these words only.
+  let caretLeft: { draft: ReturnType<typeof prompt.capture>; words: string; at: number } | undefined
+  const caret = () =>
+    caretLeft && caretLeft.draft === prompt.capture() && caretLeft.words === promptWords(prompt.current())
+      ? caretLeft.at
+      : (prompt.cursor() ?? promptLength(prompt.current()))
+
   const restoreFocus = () => {
     requestAnimationFrame(() => {
-      const cursor = prompt.cursor() ?? promptLength(prompt.current())
+      const cursor = (document.activeElement === editorRef ? currentCursor() : null) ?? caret()
       editorRef.focus()
       setCursorPosition(editorRef, cursor)
       queueScroll()
@@ -1208,17 +1224,31 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     })
 
   const handleFocus = () => {
-    if (!restoreEndOnFocus) return
+    if (!restoreEndOnFocus) {
+      // A menu's search field took the caret, and the browser gives it back at the start. A press puts it where it lands
+      // after this. Words that are still selected, as after a look at another window, stay so.
+      if (currentCursor() !== null && !window.getSelection()?.isCollapsed) return
+      setCursorPosition(editorRef, caret())
+      return
+    }
     restoreEndOnFocus = false
+    const over = new AbortController()
     const restore = () => {
       if (document.activeElement !== editorRef) return
-      setCursorPosition(editorRef, prompt.cursor() ?? promptLength(prompt.current()))
+      setCursorPosition(editorRef, caret())
       queueScroll()
     }
+    const settle = () => {
+      if (over.signal.aborted) return
+      over.abort()
+      restore()
+    }
     // Now, for a key pressed on the page: it moves the focus here and is written before the next frame. And in that
-    // frame, for a press with the pointer, which puts the caret where it landed after this.
+    // frame, for a press with the pointer, which puts the caret where it landed after this. Or with the next key, if
+    // the frame comes later than that: the caret is where the person took it from then on.
     restore()
-    requestAnimationFrame(restore)
+    editorRef.addEventListener("keydown", settle, { capture: true, signal: over.signal })
+    requestAnimationFrame(settle)
   }
 
   const renderEditorWithCursor = (parts: Prompt) => {
@@ -1245,6 +1275,8 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   const isImeComposing = (event: KeyboardEvent) => event.isComposing || composing() || event.keyCode === 229
 
   const handleBlur = () => {
+    const at = currentCursor()
+    if (at !== null) caretLeft = { draft: prompt.capture(), words: promptWords(prompt.current()), at }
     closePopover()
     setComposing(false)
   }
@@ -2157,8 +2189,8 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     if (!selection) return false
 
     if (selection.rangeCount === 0 || !editorRef.contains(selection.anchorNode)) {
+      const cursor = caret()
       editorRef.focus()
-      const cursor = prompt.cursor() ?? promptLength(prompt.current())
       setCursorPosition(editorRef, cursor)
     }
 
@@ -2478,6 +2510,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       },
       plan,
       onAbort: props.onAbort,
+      unread: (sessionID) => props.unread?.(sessionID) ?? (() => Promise.resolve(false)),
       onSubmit: () => {
         tellHands()
         props.onSubmit?.()
@@ -2558,6 +2591,8 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   // Esc and Ctrl+G stop what runs, or a message that still waits to go to a conversation where nothing does.
   const stoppable = () => working() || (!!props.controls.session.id && (!!early() || submission.sending?.() === true))
   const stopHere = () => (working() ? void abort() : stopWaits(props.controls.session.id!))
+  // The new design's button does the same for such a message; today's only says that it is busy.
+  const stopsWait = () => signature() && !working() && stoppable()
   // Set while the message waits for `props.before`: Send is busy, as it is while the session is being made.
   const [waiting, setWaiting] = createSignal<{ words: Prompt; shown: KeptSettings }>()
   const waitingFirst = () => !!waiting()
@@ -3300,10 +3335,19 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                 : undefined
             }
             send={{
-              kind: send.stopping() ? "stop" : store.mode === "shell" ? "run" : send.queueing() ? "queue" : "send",
+              kind:
+                send.stopping() || stopsWait()
+                  ? "stop"
+                  : store.mode === "shell"
+                    ? "run"
+                    : send.queueing()
+                      ? "queue"
+                      : "send",
               disabled:
-                (sending() && !send.stopping()) || (!working() && send.blank()) || (!send.stopping() && !!zdrHeld()),
-              busy: sending(),
+                !stopsWait() &&
+                ((sending() && !send.stopping()) || (!working() && send.blank()) || (!send.stopping() && !!zdrHeld())),
+              busy: sending() && !stopsWait(),
+              onStop: stopsWait() ? stopHere : undefined,
               tabIndex: store.mode === "normal" ? undefined : -1,
               tip: props.needs?.tip,
             }}

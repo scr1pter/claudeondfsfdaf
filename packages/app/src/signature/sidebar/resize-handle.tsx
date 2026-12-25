@@ -1,6 +1,6 @@
 // The handle on the sidebar's right edge (specs/1-concept.md 5.7). Drag for 228 to 460; on past it the sidebar snaps
 // to the slim rail and then hides (frame/sidebar-store.ts, draggedSidebar). The drag only previews, one change per
-// frame, and stores on release; Esc, a lost pointer or a window that loses focus puts it back. Double-click: 383.
+// frame, and stores on release; Esc, a lost pointer or a window that loses focus puts it back. Double-click: 300.
 import { batch, createEffect, createSignal, on, onCleanup } from "solid-js"
 import { useLanguage } from "@/context/language"
 import {

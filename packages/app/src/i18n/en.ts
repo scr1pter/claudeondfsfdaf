@@ -1080,9 +1080,9 @@ export const dict = {
   "project.trust.dialog.workspace.trust": "Trust this workspace",
   "project.trust.dialog.notNow": "Not now",
   "project.trust.menu": "Trust this repository…",
-  "project.trust.host.title": "Only the host can trust this repository",
+  "project.trust.host.title": "Only the owner can trust this repository",
   "project.trust.host.description":
-    "{{name}} has its own Vector settings, which Vector ignores until the person who invited you trusts it.",
+    "{{name}} has its own Vector settings, which Vector ignores until the owner of this Vector trusts it.",
   "project.trust.job.title": "Vector never trusts a job's checkout",
   "project.trust.job.description":
     "{{name}} is a Vector everywhere job's checkout, so Vector keeps its own Vector settings off. The job could change any file in it.",
@@ -1922,7 +1922,7 @@ export const dict = {
   "computer.share.help": "Screenshots from {{name}} can show other things on your screen.",
   "computer.share.automatic": "Auto-shares never include screenshots.",
   "computer.share.description":
-    "Only this manual share can include screenshots. Auto-shares, live share updates and invited guests never receive them.",
+    "Only this manual share can include screenshots. Auto-shares and live share updates never receive them.",
   "computer.policy.ignoredMacRule": "Rule for {{id}} ignored: add its Team ID.",
   "computer.community.name": "Computer Control (community MCP)",
   "computer.community.description":

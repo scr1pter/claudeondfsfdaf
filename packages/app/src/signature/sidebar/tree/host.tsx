@@ -14,7 +14,7 @@ import { ProjectActions } from "../menus/project"
 import { ViewMenu } from "../menus/view"
 import { createProjectDrag, type ProjectDrag } from "./drag-project"
 import { focusRow } from "./focus"
-import { FoldGlyph, SwitchGlyph } from "./glyphs"
+import { FoldGlyph, PlusGlyph, SwitchGlyph } from "./glyphs"
 import { Keyed } from "./keyed"
 import { groupRows, listRows, projectCounts, type TreeRow, type TreeSession } from "./model"
 import { SessionRow } from "./row"
@@ -126,7 +126,22 @@ export function HostGroup(props: { tree: Tree; host: TreeHost }) {
             open={view()}
             onOpenChange={setView}
           />
-          <HostAddMenu host={props.host} anchor={head} />
+          {/* Without a repository there is nothing to start a session in: "+" is for the first one (Onboarding board). */}
+          <Show
+            when={first() && props.host.current && props.host.online}
+            fallback={<HostAddMenu host={props.host} anchor={head} />}
+          >
+            <button
+              type="button"
+              data-component="vxs-tree-action"
+              aria-label={ctx.t("vxs.tree.host.addFirst", { host: props.host.name })}
+              aria-haspopup="dialog"
+              title={ctx.t("vxs.tree.host.addFirst", { host: props.host.name })}
+              onClick={() => ctx.bridge.open.folder(props.host.key)}
+            >
+              <PlusGlyph />
+            </button>
+          </Show>
         </Show>
       </div>
       <Show when={props.host.open}>
@@ -337,6 +352,9 @@ function Group(props: { tree: Tree; group: TreeGroup; drag: ProjectDrag }) {
         <Rows tree={props.tree} rows={list().rows} />
         <Show when={list().live.length && !list().rows.length && !list().more && !list().uncounted}>
           <InLive tree={props.tree} sessions={list().live} />
+        </Show>
+        <Show when={props.group.none && !list().more && !list().uncounted}>
+          <div data-vxs-part="tree-none">{ctx.t("vxs.tree.host.empty")}</div>
         </Show>
         <Show when={list().more || list().uncounted}>
           <div data-vxs-part="tree-more">

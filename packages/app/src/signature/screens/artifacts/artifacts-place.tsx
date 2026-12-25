@@ -72,7 +72,6 @@ export function ArtifactsPlace(props: PlaceProps) {
         closeLabel={ctx.t("vxs.artifacts.place.close")}
         closeTitle={`${ctx.t("vxs.artifacts.place.close")}  Esc`}
         onClose={close.run}
-        windows={ctx.platform.os === "windows"}
       />
       <ArtifactFeeds
         ctx={ctx}

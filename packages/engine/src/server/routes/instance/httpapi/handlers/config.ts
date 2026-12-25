@@ -51,9 +51,8 @@ export const configHandlers = HttpApiBuilder.group(InstanceHttpApi, "config", (h
     const providerSvc = yield* Provider.Service
     const configSvc = yield* Config.Service
 
-    // Every client of the server reads config, including guests invited with
-    // `vector invite`, so stored keys go out as Redaction.MARKER. Config.update
-    // treats a MARKER sent back as "unchanged".
+    // Every client of the server reads config, so stored keys go out as
+    // Redaction.MARKER. Config.update treats a MARKER sent back as "unchanged".
     const get = Effect.fn("ConfigHttpApi.get")(function* () {
       const config = { ...Redaction.redactConfig(yield* configSvc.get()), locked: Config.lockedKeys() }
       if (!(yield* RequestOwner.owner)) return guestConfig(config)
@@ -101,7 +100,7 @@ export const configHandlers = HttpApiBuilder.group(InstanceHttpApi, "config", (h
       const status = yield* trust()
       if (status.revoked) {
         yield* markInstanceForDisposal(yield* InstanceState.context, { idle: true })
-        yield* GlobalLifecycle.reloadRevokedLocations()
+        yield* GlobalLifecycle.reloadOutdatedLocations()
       }
       return status
     })
@@ -138,6 +137,7 @@ export const configHandlers = HttpApiBuilder.group(InstanceHttpApi, "config", (h
           ),
         { discard: true },
       )
+      yield* GlobalLifecycle.reloadOutdatedLocations()
       // The reply goes out before the reload. An idle folder reloads with the trusted settings right after it; a busy one
       // keeps ignoring them until its work ends, which the reply says.
       if (yield* GlobalLifecycle.working(ctx)) return status
@@ -172,7 +172,7 @@ export const configHandlers = HttpApiBuilder.group(InstanceHttpApi, "config", (h
           ),
         { discard: true },
       )
-      yield* GlobalLifecycle.reloadRevokedLocations()
+      yield* GlobalLifecycle.reloadOutdatedLocations()
       return status
     })
 
@@ -194,6 +194,7 @@ export const configHandlers = HttpApiBuilder.group(InstanceHttpApi, "config", (h
         shown: ctx.payload.files,
       })
       if (result.refused) return yield* new HttpApiError.Conflict({})
+      yield* GlobalLifecycle.reloadOutdatedLocations(true)
       yield* markInstanceForDisposal(yield* InstanceState.context, { idle: true })
       return { approved: result.approved.length }
     })

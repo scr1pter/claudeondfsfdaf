@@ -1,20 +1,21 @@
 // The V2 session routes consult zero data retention for this computer, the active review policy, the server policy, and
 // the session's durable holds.
-import { and, eq, or, sql } from "drizzle-orm"
+import { and, eq, sql } from "drizzle-orm"
 import { Effect, Layer } from "effect"
 import { Database } from "@vectordevai/core/database/database"
 import { LayerNode } from "@vectordevai/core/effect/layer-node"
 import { SCOPE } from "@vectordevai/core/review/prompt"
 import { ReviewSessionAdmission } from "@vectordevai/core/review/session-admission"
 import { MessageTable, PartTable, SessionTable } from "@vectordevai/core/session/sql"
+import { ZdrMark } from "@vectordevai/core/session/zdr-mark"
 import { Config } from "@/config/config"
 import { SessionID } from "@/session/schema"
 import { ZdrState } from "@/zdr/state"
 import { ReviewRoutes } from "./route"
 
 // Whether the session's stored record holds it to a zero data retention route: its review's durable "zdr" mark, the
-// mark of a session that has sent under zero data retention (any value, as ZdrState.sticky reads it), or an older
-// desktop review's prompt that asked for "zdr".
+// mark of a session that has sent under zero data retention, its own or one above it (as SessionPrompt reads it), or an
+// older desktop review's prompt that asked for "zdr".
 export const storedZdr = Effect.fn("ReviewSessionAdmission.storedZdr")(function* (
   database: Database.Interface,
   sessionID: SessionID,
@@ -25,14 +26,11 @@ export const storedZdr = Effect.fn("ReviewSessionAdmission.storedZdr")(function*
     .where(
       and(
         eq(SessionTable.id, sessionID),
-        or(
-          sql`json_type(${SessionTable.metadata}, ${ReviewSessionAdmission.ZDR_METADATA_PATH}) = 'true'`,
-          sql`json_type(${SessionTable.metadata}, ${ReviewSessionAdmission.ZDR_STICKY_METADATA_PATH}) IS NOT NULL`,
-        ),
+        sql`json_type(${SessionTable.metadata}, ${ReviewSessionAdmission.ZDR_METADATA_PATH}) = 'true'`,
       ),
     )
     .get()
-  if (durablyMarked) return true
+  if (durablyMarked || (yield* ZdrMark.find(database.db, sessionID)) !== undefined) return true
 
   // Older desktop reviews recorded their raise-only policy on the V1 user prompt instead of the session.
   const legacyPrompt = yield* database.db
@@ -82,6 +80,10 @@ const layer = Layer.effect(
   }),
 )
 
-export const node = LayerNode.make({ service: ReviewSessionAdmission.Service, layer, deps: [Config.node, Database.node] })
+export const node = LayerNode.make({
+  service: ReviewSessionAdmission.Service,
+  layer,
+  deps: [Config.node, Database.node],
+})
 
 export * as ReviewSessionAdmissionLive from "./session-admission"

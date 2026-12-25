@@ -13,7 +13,8 @@ import {
   type JSX,
   type ParentProps,
 } from "solid-js"
-import { noteMenuButton } from "./menu-button"
+import { blockWhile, dismissWhile, leaveOnClose } from "./closing"
+import { menuButton, noteMenuButton } from "./menu-button"
 import { overDialog } from "./over-dialog"
 
 /**
@@ -53,9 +54,14 @@ export type VxsMenuRootProps = ComponentProps<typeof DropdownMenu>
 
 /**
  * The menu a surface belongs to. `open`: a closed one stays on the page until its animation ends. `shut` closes every
- * level at once; Kobalte does it in a timer after the press, and a key can come before that.
+ * level at once; Kobalte does it in a timer after the press, and a key can come before that. `blocks`: the page takes
+ * no press while the menu is open.
  */
-const OpenContext = createContext<{ open: Accessor<boolean>; shut(): void }>({ open: () => true, shut: () => {} })
+const OpenContext = createContext<{ open: Accessor<boolean>; blocks: Accessor<boolean>; shut(): void }>({
+  open: () => true,
+  blocks: () => false,
+  shut: () => {},
+})
 
 /** Root: gutter 6 (BLEND 2.5), flips at the window edge. */
 export function VxsMenu(props: VxsMenuRootProps) {
@@ -68,7 +74,7 @@ export function VxsMenu(props: VxsMenuRootProps) {
   const open = () => props.open ?? own()
   // Kobalte is told, never asked: a surface it draws would otherwise be open to Kobalte a moment before it is to us.
   return (
-    <OpenContext.Provider value={{ open, shut: () => open() && change(false) }}>
+    <OpenContext.Provider value={{ open, blocks: () => props.modal !== false, shut: () => open() && change(false) }}>
       <DropdownMenu {...merged} open={open()} onOpenChange={change} />
     </OpenContext.Provider>
   )
@@ -86,6 +92,8 @@ export type VxsMenuContentProps = Omit<ComponentProps<typeof DropdownMenu.Conten
    * on the page before its menu opens takes no focus.
    */
   portal?: boolean
+  /** The row the menu opens at. Without it that is the first one by key, and none by pointer. */
+  start?: "checked"
 }
 
 /**
@@ -123,7 +131,10 @@ function useNav(open: Accessor<boolean>, parent?: { set(next: Nav): void }) {
         true,
       ),
     focus: (event: FocusEvent) => {
-      if (!touched && event.target !== event.currentTarget) set("key")
+      if (touched || event.target === event.currentTarget) return
+      // A menu can put the focus on its checked row itself. Opened with the pointer it draws no fill there (the boards
+      // show the check alone) until a key is pressed.
+      set((event.target as Element).matches(":focus-visible") ? "key" : "rest")
     },
     pointer: () => {
       touched = true
@@ -131,6 +142,8 @@ function useNav(open: Accessor<boolean>, parent?: { set(next: Nav): void }) {
     },
   }
 }
+
+const CHECKED = '[role="menuitemradio"][aria-checked="true"]:not([aria-disabled="true"])'
 
 type SurfaceProps = Pick<VxsMenuContentProps, "width" | "label" | "style" | "onFocusIn" | "onPointerMove" | "onPointerDown">
 type SurfaceEvent<E> = E & { currentTarget: HTMLDivElement; target: Element }
@@ -169,55 +182,97 @@ function surface(local: SurfaceProps, nav: ReturnType<typeof useNav>) {
   }
 }
 
+/** A press on a menu's button is being handled: that is what opened the menu. */
+const openedByKey = () =>
+  globalThis.event?.type === "keydown" && document.activeElement?.hasAttribute("aria-haspopup") === true
+
+/**
+ * Gives a row of a surface that was just drawn the focus, and holds it there while Kobalte gives its own first focus,
+ * in timers that are set by now. A key pressed in the meantime moves the focus, and the row it moved to is held then.
+ */
+function holdRow(surface: HTMLElement, first: HTMLElement) {
+  const held = { row: first, key: false }
+  const done = new AbortController()
+  const signal = done.signal
+  surface.addEventListener("keydown", () => (held.key = true), { capture: true, signal })
+  // Kobalte acts on a key in a listener on the document that is older than this one.
+  document.addEventListener("keydown", () => (held.key = false), { signal })
+  surface.addEventListener(
+    "focusin",
+    () => {
+      const now = document.activeElement
+      if (held.key && now instanceof HTMLElement) return void (held.row = now)
+      if (now !== held.row) held.row.focus({ preventScroll: true })
+    },
+    { signal },
+  )
+  if (document.activeElement !== first) first.focus({ preventScroll: true })
+  setTimeout(() => done.abort())
+}
+
 export function VxsMenuContent(props: VxsMenuContentProps) {
-  const [local, rest] = splitProps(props, ["width", "label", "portal", "style", "children", "onFocusIn", "onPointerMove", "onPointerDown", "onCloseAutoFocus", "onEscapeKeyDown"])
+  const [local, rest] = splitProps(props, ["width", "label", "portal", "start", "style", "children", "onFocusIn", "onPointerMove", "onPointerDown", "onCloseAutoFocus"])
   // The surface goes when its animation ends, and Kobalte then gives the focus to the trigger whoever has it by now: a
-  // dialog, a field to rename in. It is handed back in the same turn.
+  // dialog, a field to rename in, a switch. Heard ahead of Kobalte, whose listener is added as the surface goes: given
+  // back only afterwards, the focus would have been away for a moment, and a Space held down in it presses nothing.
   const close = (event: Event) => {
     local.onCloseAutoFocus?.(event)
     const taken = document.activeElement
     if (!(taken instanceof HTMLElement) || taken === document.body) return
-    queueMicrotask(() => taken.isConnected && taken.focus({ preventScroll: true }))
-  }
-  // Kobalte keeps a menu that fades out as the top layer and has it take an Escape that was meant for what is below.
-  // It cannot be told not to, so the event ignores that one claim; whoever hears the key next can claim it again.
-  const passOn = (event: KeyboardEvent) => {
-    event.preventDefault = () => {}
-    queueMicrotask(() => Reflect.deleteProperty(event, "preventDefault"))
+    event.preventDefault()
+    event.stopImmediatePropagation()
   }
   const drawn = () => {
-    const open = useContext(OpenContext).open
+    const root = useContext(OpenContext)
+    const open = root.open
     const nav = useNav(open)
     let panel: HTMLElement | undefined
     // Kobalte gives its first focus in a timer after the surface is drawn, also when a row has the focus by then: Enter
-    // would act on another row. This timer comes before Kobalte's, and the one in it after them.
-    onMount(() =>
-      setTimeout(() => {
-        const row = document.activeElement
-        if (!(row instanceof HTMLElement) || row === panel || !panel?.contains(row)) return
+    // would act on another row. This timer comes before Kobalte's. A menu opened by key takes the next key as well,
+    // however soon it comes, so there the row has the focus within the press; a press of the mouse would take it back.
+    onMount(() => {
+      const take = () => {
         const surface = panel
-        const keep = () => {
-          if (document.activeElement !== row) row.focus({ preventScroll: true })
-        }
-        surface.addEventListener("focusin", keep)
-        setTimeout(() => surface.removeEventListener("focusin", keep))
-      }),
+        if (!surface?.isConnected || !open()) return
+        const at = document.activeElement
+        const row = at !== surface && surface.contains(at) ? at : local.start && surface.querySelector(CHECKED)
+        if (!(row instanceof HTMLElement)) return
+        holdRow(surface, row)
+        // How long the list may be in the window is known by the next frame.
+        if (!local.start) return
+        requestAnimationFrame(() => {
+          const now = document.activeElement
+          if (now !== surface && surface.contains(now)) now?.scrollIntoView({ block: "nearest" })
+        })
+      }
+      if (openedByKey()) queueMicrotask(take)
+      setTimeout(take)
+    })
+    // Also from a submenu's row, which stands in a surface of its own. A menu a right click opened has no button.
+    leaveOnClose(
+      open,
+      () => {
+        const at = document.activeElement
+        return at instanceof HTMLElement && at.closest('[role="menu"]') ? at : undefined
+      },
+      (row) => {
+        const button = menuButton(row)
+        return button && (() => button.focus({ preventScroll: true }))
+      },
     )
+    // Made here: in the element it would be made anew each time the menu opens or closes.
+    const closing = mergeProps(rest, dismissWhile(open), blockWhile(open, root.blocks))
     return (
       <NavContext.Provider value={nav}>
         <DropdownMenu.Content
-          {...rest}
+          {...closing}
           {...surface(local, nav)}
           // On its way out it takes no focus: the pointer leaving its row would bring it back here.
           inert={!open() || undefined}
-          onCloseAutoFocus={close}
-          onEscapeKeyDown={(event) => {
-            if (!open()) return passOn(event)
-            local.onEscapeKeyDown?.(event)
-          }}
           ref={(el: HTMLElement) => {
             panel = el
             nav.listen(el)
+            el.addEventListener("focusScope.autoFocusOnUnmount", close)
           }}
         >
           {local.children}
@@ -309,6 +364,8 @@ export function VxsMenuItem(props: VxsMenuItemProps) {
         row = el
         if (typeof x.ref === "function") x.ref(el)
       }}
+      // `select` has shut the menu. Kobalte would do it once more in a timer, and shut one opened again by then.
+      closeOnSelect={false}
       onSelect={select}
       data-vxs="menu-item"
       data-trailing={trailing(x)}
@@ -388,7 +445,8 @@ export function VxsMenuRadioItem(props: VxsMenuRadioItemProps) {
   return (
     <DropdownMenu.RadioItem
       {...rest}
-      closeOnSelect={x.closeOnSelect ?? !sub}
+      // As in VxsMenuItem: the menu is shut here, not in Kobalte's timer.
+      closeOnSelect={false}
       onSelect={() => {
         if (x.closeOnSelect ?? !sub) menu.shut()
         x.onSelect?.()
@@ -428,6 +486,10 @@ export function VxsMenuSub(props: VxsMenuSubProps) {
     setOwn(next)
     props.onOpenChange?.(next)
   }
+  const shut = () => {
+    outer.shut()
+    if (open()) change(false)
+  }
   // Closes this submenu only and gives its row the focus. After a pick with the pointer the row draws no fill: the
   // pointer is where the submenu was, not on the row.
   const close = (keys: boolean) => {
@@ -452,7 +514,7 @@ export function VxsMenuSub(props: VxsMenuSubProps) {
         },
       }}
     >
-      <OpenContext.Provider value={{ open: () => outer.open() && open(), shut: outer.shut }}>
+      <OpenContext.Provider value={{ open: () => outer.open() && open(), blocks: outer.blocks, shut }}>
         <DropdownMenu.Sub {...merged} open={open()} onOpenChange={change} />
       </OpenContext.Provider>
     </SubContext.Provider>

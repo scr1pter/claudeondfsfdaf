@@ -22,6 +22,7 @@ import { isPreviewAttachment } from "@/features/preview-inspect/preview-inspect-
 import { DEPTHS, SCOPES, scopeLabel, type Depth } from "@/features/research/research-model"
 import { TerminalFailureChips } from "@/features/terminal-failure/terminal-failure-chips"
 import { isFailureAttachment } from "@/features/terminal-failure/terminal-failure-model"
+import { oneClick } from "@/utils/one-press"
 import { ErrorGlyph, LogGlyph, TargetGlyph } from "../screens/browser/inspect/glyphs"
 import { readReport, splitAttachments, type Chip } from "../screens/browser/inspect/report"
 import { chipRemoved } from "../screens/browser/inspect/store"
@@ -124,7 +125,7 @@ function FileTiles(props: {
                     data-slot="remove"
                     aria-label={language.t("vxs.composer.attachment.remove", { name: attachment.filename })}
                     title={language.t("vxs.composer.attachment.removeTip")}
-                    onClick={() => props.onRemove(attachment.id)}
+                    onClick={oneClick(() => props.onRemove(attachment.id))}
                   >
                     <svg
                       width="10"
@@ -198,12 +199,12 @@ function PickChip(props: { chip: Chip; onOpen(picture: ImageAttachmentPart): voi
             : language.t("vxs.inspect.chip.removePick", { n: props.chip.number, label: label() })
         }
         title={language.t("vxs.inspect.chip.removeTip")}
-        onClick={() => {
+        onClick={oneClick(() => {
           const picture = props.chip.picture
           chipRemoved(props.chip.part.id)
           props.onRemove(props.chip.part.id)
           if (picture) props.onRemove(picture.id)
-        }}
+        })}
       >
         <svg
           width="12"
@@ -224,7 +225,10 @@ function PickChip(props: { chip: Chip; onOpen(picture: ImageAttachmentPart): voi
 
 type ContextChip = ContextItem & { key: string }
 
-/** The file comments sent with the message: the file and its lines, the comment under it, and Remove. */
+/**
+ * The comments sent with the message: the file and its lines, the comment under it, and Remove. Those on the plan come
+ * in the order of its steps.
+ */
 export function SignatureContextChips(props: {
   items: ContextChip[]
   /** The comment open in the review or the file view. */
@@ -236,7 +240,7 @@ export function SignatureContextChips(props: {
   return (
     <Show when={props.items.length > 0}>
       <div data-slot="context">
-        <For each={props.items}>
+        <For each={props.items.toSorted((a, b) => (a.plan?.number ?? 0) - (b.plan?.number ?? 0))}>
           {(item) => {
             const label = () => (
               <>
@@ -281,7 +285,7 @@ export function SignatureContextChips(props: {
                       aria-label={language.t("prompt.context.removeFile")}
                       onClick={(event) => {
                         event.stopPropagation()
-                        props.onRemove(item)
+                        oneClick(() => props.onRemove(item))(event)
                       }}
                     >
                       <svg

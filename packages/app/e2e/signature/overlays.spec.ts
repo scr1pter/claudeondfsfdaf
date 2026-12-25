@@ -63,7 +63,7 @@ test.describe("signature overlays", () => {
       "padding-top",
       "color",
     ])
-    expectColor(s["background-color"], "rgb(42, 41, 47)")
+    expectColor(s["background-color"], "rgb(43, 41, 53)")
     expect(s["border-top-left-radius"]).toBe("10px")
     expect(s["border-top-width"]).toBe("1px")
     expectColor(s["border-top-color"], "rgba(255, 255, 255, 0.08)")
@@ -172,7 +172,7 @@ test.describe("signature overlays", () => {
       "border-top-color",
       "max-height",
     ])
-    expectColor(s["background-color"], "rgb(22, 21, 25)")
+    expectColor(s["background-color"], "rgb(23, 21, 30)")
     expect(s["border-top-left-radius"]).toBe("12px")
     expectColor(s["border-top-color"], "rgba(255, 255, 255, 0.08)")
     const title = page.locator('[data-vxs="dialog-header"] [data-part="title"]')
@@ -231,9 +231,9 @@ test.describe("signature overlays", () => {
       "padding-left",
       "width",
     ])
-    expectColor(s["background-color"], "rgb(42, 41, 47)")
+    expectColor(s["background-color"], "rgb(43, 41, 53)")
     expect(s["border-top-left-radius"]).toBe("10px")
-    expect(s["width"]).toBe("360px")
+    expect(s["width"]).toBe("400px")
     expect(await card.evaluate((el) => getComputedStyle(el.closest("[data-vxs=toast-region]")!).zIndex)).toBe("60")
     await page.goto(`${fixture("toast")}&pill`)
     const pill = (await page.locator('[data-vxs="toast"][data-variant="pill"]').boundingBox())!
@@ -243,6 +243,34 @@ test.describe("signature overlays", () => {
         .locator('[data-vxs="toast"][data-variant="pill"]')
         .evaluate((el) => getComputedStyle(el).borderTopColor),
     ).toBe("rgba(182, 159, 247, 0.34)")
+  })
+
+  test("toast: good news has the green check, and buttons, long words and a narrow window fit", async ({ page }) => {
+    const card = page.locator('[data-vxs="toast"][data-variant="card"]')
+    const words = "Two files changed on both sides. Keep one version of each file, then try to merge the branch again."
+    for (const width of [900, 360]) {
+      await page.setViewportSize({ width, height: 400 })
+      await page.goto(`${fixture("toast")}&none`)
+      await toast(page, { title: "Provider connected", description: words, undo: true, done: true, duration: 600_000 })
+      await expect(card).toHaveCSS("width", width === 900 ? "400px" : "328px")
+      await expect(card).toHaveCSS("opacity", "1")
+      expectColor(
+        await card.locator('[data-part="icon"]').evaluate((el) => getComputedStyle(el).color),
+        "rgb(98, 196, 141)",
+      )
+      const box = (await card.boundingBox())!
+      const title = (await card.locator('[data-part="title"]').boundingBox())!
+      const text = (await card.locator('[data-part="description"]').boundingBox())!
+      const undo = (await card.getByRole("button", { name: "Undo" }).boundingBox())!
+      // The words in lines of 16, the button under them and in line with them, all of it inside the card.
+      expect(text.height).toBeGreaterThanOrEqual(32)
+      expect(undo.x).toBeCloseTo(title.x, 0)
+      expect(undo.y).toBeGreaterThanOrEqual(text.y + text.height)
+      expect(undo.y + undo.height).toBeLessThan(box.y + box.height)
+      expect(await card.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(false)
+      await card.getByRole("button", { name: "Dismiss" }).click()
+      await expect(card).toHaveCount(0)
+    }
   })
 
   test("toast: the boards' line, 32 tall with its check", async ({ page }) => {
@@ -380,7 +408,7 @@ test.describe("signature overlays", () => {
     expect(dock["border-top-left-radius"]).toBe("12px")
     expectColor(dock["border-top-color"], "rgba(255, 255, 255, 0.12)")
     const raised = await radius("card-raised")
-    expectColor(raised["background-color"], "rgb(39, 38, 44)")
+    expectColor(raised["background-color"], "rgb(40, 38, 49)")
     expectColor(raised["border-top-color"], "rgba(255, 255, 255, 0.08)")
     expect(raised["box-shadow"]).toMatch(/rgba\(255, 255, 255, 0.04[3-5]\)/)
     const line = await box(page, '[data-testid="empty-line"] [data-vxs="empty"]')
@@ -404,7 +432,7 @@ test.describe("signature overlays", () => {
       "z-index",
       "padding-left",
     ])
-    expectColor(s["background-color"], "rgb(42, 41, 47)")
+    expectColor(s["background-color"], "rgb(43, 41, 53)")
     expect(s["border-top-left-radius"]).toBe("10px")
     expect(s["padding-left"]).toBe("4px")
     const b = await box(page, '[data-vxs="popover"]')

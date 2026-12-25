@@ -916,6 +916,26 @@ test.describe("one thing at a time with an agent's work", () => {
     await expect.poll(async () => (await asked(page, "merge")).length).toBe(1)
   })
 
+  for (const refused of [false, true])
+    test(`the notice that it is being merged makes way for one that ${refused ? "says why not" : "it is done"}`, async ({
+      page,
+    }) => {
+      await open(page, {}, { view: "changes" })
+      await readOnOpen(page)
+      if (refused) await setFake(page, { refuse: { merge: "The merge stopped at a conflict." } })
+      await hold(page, "merge")
+      await foot(page, "Merge all").click()
+      await secondThought(page)
+      await foot(page, "Confirm merge").click()
+      const notice = page.locator('[data-vxs="toast"]')
+      await expect(notice.filter({ hasText: "Merging workspace" })).toBeVisible()
+      await letGo(page)
+      await expect(notice.filter({ hasText: refused ? "Merge blocked" : "Workspace merged" })).toBeVisible({
+        timeout: 3_000,
+      })
+      await expect(page.getByText("Merging workspace")).toHaveCount(0, { timeout: 1_000 })
+    })
+
   test("a message sent while it is merged is refused, and stays in the box", async ({ page }) => {
     await open(page, {}, { view: "changes" })
     await readOnOpen(page)

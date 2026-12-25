@@ -107,11 +107,70 @@ test.describe("sidebar", () => {
     await expect(page.getByRole("dialog")).toHaveCount(0)
     await expect(folder).toBeFocused()
 
+    // The computer's "+" is for the first repository too, without a menu between.
+    const plus = tree(page).getByRole("button", { name: /^Add a repository to / })
+    await plus.focus()
+    await page.keyboard.press("Enter")
+    await expect(dialog(page, "Open a folder")).toBeVisible()
+    await page.keyboard.press("Escape")
+    await expect(page.getByRole("dialog")).toHaveCount(0)
+    await expect(plus).toBeFocused()
+    await folder.focus()
+
     // A web build cannot clone onto this computer, and says so.
     await page.keyboard.press("Tab")
     await expect(tree(page).getByRole("button", { name: "Clone from GitHub…" })).toBeFocused()
     await page.keyboard.press("Enter")
     await expect(toast(page)).toContainText("Clone from GitHub")
+  })
+
+  test("MCP and Settings do not take the server's own folder for a repository", async ({ page }) => {
+    const { writes } = await open(page)
+    const asked: string[] = []
+    await page.locator('[data-vxs-part="sidebar-verbs"]').getByRole("button", { name: "More" }).click()
+    await page.getByRole("menuitem", { name: "MCP", exact: true }).click()
+    await expect(toast(page)).toContainText("Open a repository first")
+    await expect(page.getByRole("dialog")).toHaveCount(0)
+    await expect(page.getByText("Open a repository to see its MCP servers, plugins and workflows.")).toBeVisible()
+
+    page.on("request", (request) => {
+      const folder = new URL(request.url()).searchParams.get("directory") ?? request.headers()["x-vector-directory"]
+      if (folder && ["fetch", "xhr"].includes(request.resourceType())) asked.push(request.url())
+    })
+    await tree(page).getByRole("button", { name: "Settings", exact: true }).click()
+    const settings = page.locator('[data-vxs-settings="root"]')
+    const pages = [
+      ["Permissions", "Open a repository to see its permissions."],
+      ["Repository trust", "No repository open"],
+      ["GitHub", "Open a repository to set up its GitHub workflow."],
+    ] as const
+    for (const [name, words] of pages) {
+      await settings.locator("nav").getByRole("button", { name, exact: true }).click()
+      await expect(settings.getByText(words)).toBeVisible()
+    }
+    expect(asked).toEqual([])
+    expect(writes.filter((item) => item.path === "/config/trust")).toEqual([])
+  })
+
+  test("a repository without a session says so, once its sessions were read", async ({ page }) => {
+    await open(page)
+    const list = await hold(page, /\/session\?/, 200, [])
+    await tree(page).getByRole("button", { name: "Open a folder…" }).click()
+    const picker = dialog(page, "Open a folder")
+    await picker.getByLabel("Folder", { exact: true }).fill("~/code/vector")
+    await picker.getByRole("button", { name: "Open", exact: true }).click()
+    const repository = tree(page).getByText("vector", { exact: true })
+    const none = tree(page).getByText("No sessions yet")
+    await expect(repository).toBeVisible()
+    await list.asked
+    await expect(none).toHaveCount(0)
+    list.release()
+    await expect(none).toBeVisible()
+    // Nothing is live, so there is no Live either.
+    await expect(page.locator('[data-vxs-part="live"]')).toHaveCount(0)
+    // It goes with the repository's other lines when that is folded away.
+    await repository.click()
+    await expect(none).toHaveCount(0)
   })
 
   test("a folder chosen there opens, and the usual tree is back", async ({ page }) => {
@@ -668,7 +727,11 @@ test.describe("connect a model", () => {
     await expect(list.getByText("From Vector")).toHaveCount(0)
     await list.getByRole("button", { name: "Set up Vector Local" }).click()
     await expect(list).toHaveCount(0)
-    await expect(page.getByRole("dialog")).toBeVisible()
+    const setup = page.getByRole("dialog", { name: "Set up Vector Local", exact: true })
+    await expect(setup.getByRole("list", { name: "Steps" })).toBeVisible()
+    await expect.poll(() => setup.evaluate((element) => element.contains(document.activeElement))).toBe(true)
+    await page.keyboard.press("Escape")
+    await expect(page.getByRole("dialog")).toHaveCount(0)
   })
 
   test("Sign in closes the list and starts the one sign-in", async ({ page }) => {

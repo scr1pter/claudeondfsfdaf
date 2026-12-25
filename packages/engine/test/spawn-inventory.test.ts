@@ -98,7 +98,7 @@ const INVENTORY = {
   },
   "packages/core/src/git-programs.ts": {
     stance: "launch",
-    why: "The Git guard's own reads before another git starts (config --list, ls-files, with fixed arguments): ProcessIsolation.launch, then spawnSync(isolated.file) of a git found outside the repository, with the environment of the git it speaks for.",
+    why: "The Git guard's own reads before another git starts (config --list, ls-files, with fixed arguments): ProcessIsolation.launch, then execFile or spawnSync(isolated.file) of a git found outside the repository, with the environment of the git it speaks for.",
   },
   "packages/core/src/brain/document/ocr.ts": {
     stance: "launch",
@@ -211,10 +211,6 @@ const INVENTORY = {
   "packages/engine/src/cli/vector-account.ts": {
     stance: "url-opener",
     why: "`vector login`, or the account gate on a person's first interactive run (ensureVectorAccount, refused without a TTY), opens the approval page (browserLogin).",
-  },
-  "packages/engine/src/cli/cmd/invite.ts": {
-    stance: "url-opener",
-    why: "`vector invite --open` opens the owner's page.",
   },
   "packages/engine/src/mcp/sdk.ts": {
     stance: "re-export",

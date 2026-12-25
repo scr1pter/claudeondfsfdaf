@@ -186,13 +186,13 @@ describe.skipIf(process.platform === "win32")("publishing a project", () => {
     return remote
   }
 
-  function checks(input: { health: boolean; browser: boolean }, outputDirectory = ".") {
+  function checks(input: { health: boolean; browser: boolean }, outputDirectory = ".", buildCommand = "") {
     setBuildSettings(project, undefined, {
       framework: "Static",
       packageManager: "static",
       installCommand: "",
       testCommand: "",
-      buildCommand: "",
+      buildCommand,
       outputDirectory,
       nodeVersion: "",
       healthPath: "/",
@@ -834,20 +834,37 @@ echo "https://${preview.url}"
     })
   })
 
+  test("a release is recorded with the commit it was made from, whatever is committed while it runs", async () => {
+    const remote = linkProject("team_1")
+    api.addDeployment({ projectId: remote.id, uid: "dpl_first", target: "production" })
+    remote.productionId = "dpl_first"
+    const preview = api.addDeployment({ projectId: remote.id, uid: "dpl_commit", url: "shop-commit.vercel.app" })
+    checks({ health: false, browser: false })
+    const commit = (message: string) =>
+      `git -c user.email=a@b.invalid -c user.name=A commit -q --allow-empty -m ${message}`
+    await Bun.$`sh -c ${`git init -q -b main && git add -A && ${commit("published")}`}`.cwd(project).quiet()
+    const published = (await Bun.$`git rev-parse HEAD`.cwd(project).text()).trim()
+    const cli = await fakeDeployCli(`https://${preview.url}`)
+    await writeFile(cli, `${await readFile(cli, "utf8")}\ncd '${project}' && ${commit("later")}\n`)
+    const result = await publishProject({ projectPath: project, target: "vercel" }, undefined, { command: [cli] })
+    expect(result).toMatchObject({ ok: true, url: "https://shop-commit.vercel.app/" })
+    expect((await Bun.$`git log -1 --pretty=%s`.cwd(project).text()).trim()).toBe("later")
+    expect(listDeployments(project)[0]).toMatchObject({
+      providerDeploymentId: "dpl_commit",
+      git: { branch: "main", commitSha: published, commitMessage: "published", dirty: false },
+    })
+  })
+
   test("a deployment made while git may no longer start is recorded without its commit, and says why", async () => {
     const remote = linkProject("team_1")
     api.addDeployment({ projectId: remote.id, uid: "dpl_first", target: "production" })
     remote.productionId = "dpl_first"
     const preview = api.addDeployment({ projectId: remote.id, uid: "dpl_late", url: "shop-late.vercel.app" })
-    checks({ health: false, browser: false })
     await Bun.$`git init -q && git init -q ${join(directory, "elsewhere")}`.cwd(project).quiet()
     const cli = await fakeDeployCli(`https://${preview.url}`)
     const planted = join(project, ".git", "commondir")
-    // A command an agent started writes this while the deployment runs (core git-guard.ts).
-    await writeFile(
-      cli,
-      `${await readFile(cli, "utf8")}\necho '${join(directory, "elsewhere", ".git")}' > '${planted}'\n`,
-    )
+    // The repository's own build, or a command an agent started, writes this before the deployment (core git-guard.ts).
+    checks({ health: false, browser: false }, ".", `echo '${join(directory, "elsewhere", ".git")}' > '${planted}'`)
     Egress.configure(
       LocalPolicy.resolve({ global: { enabled: true, allow: [{ source: "vector-cloud", reason: "a test" }] } }),
     )

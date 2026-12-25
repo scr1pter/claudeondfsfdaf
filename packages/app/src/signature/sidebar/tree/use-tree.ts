@@ -78,6 +78,8 @@ export type TreeGroup = {
   beyond?: number
   /** The server may have more than `beyond` says: the last read came back full, or the first one failed. */
   uncounted?: boolean
+  /** Its sessions were read and there is none, not even an archived one that is known. */
+  none?: boolean
 }
 
 export type TreeHost = {
@@ -234,7 +236,10 @@ export function useTree(options: { archived?: () => boolean; cloud?: CloudHost; 
     const ask = sync.session.data.permission[session.id]?.find((item) => !permission.autoResponds(item, directory))
     const question = sync.session.data.question[session.id]?.[0]
     const unseen = marks().unseen(session.id)
-    const failure = unseen.find((item) => item.type === "error")
+    // Looking at a failure does not undo it: the row says so until a later turn went well (Chat 015).
+    const last = sync.session.data.message[session.id]?.findLast((message) => message.role === "assistant")
+    const ended = last?.role === "assistant" && last.error?.name !== "MessageAbortedError" ? last.error : undefined
+    const failure = unseen.find((item) => item.type === "error")?.error ?? ended
     return {
       id: session.id,
       title: session.title,
@@ -256,9 +261,7 @@ export function useTree(options: { archived?: () => boolean; cloud?: CloudHost; 
         : question
           ? language.t("vxs.tree.row.question")
           : undefined,
-      failed: failure
-        ? (errorMessage(failure.type === "error" ? failure.error : undefined) ?? language.t("vxs.tree.row.failed"))
-        : undefined,
+      failed: failure ? (errorMessage(failure) ?? language.t("vxs.tree.row.failed")) : undefined,
       // A failure shows as the row's status; the unread dot is for a turn that finished unseen.
       unread: unseen.some((item) => item.type !== "error") || state.unread.includes(session.id),
       marked: state.unread.includes(session.id),
@@ -559,6 +562,10 @@ export function useTree(options: { archived?: () => boolean; cloud?: CloudHost; 
         sessions: [...sessions, ...own.map((session) => entry(session, session.directory))],
         beyond: rest.reduce((total, folder) => total + folder.count, 0),
         uncounted: rest.some((folder) => folder.uncounted),
+        none:
+          !held.size &&
+          directories.every(sync.project.listed) &&
+          ![...keys].some((key) => readByFolder().get(key)?.length),
       }
     })
   })
@@ -652,15 +659,13 @@ export function useTree(options: { archived?: () => boolean; cloud?: CloudHost; 
       return view().group === "project" ? groups : [groups.flat()]
     })
   })
-  const wanted = createMemo(() => drawLive(live.summary(), lists(), input()))
+  const wanted = createMemo(() => drawLive(live.show() ? live.summary() : { shown: [], more: 0 }, lists(), input()))
   const [drawn, setDrawn] = createSignal<LiveDrawn>(untrack(wanted))
   const rowInput = () => ({ ...input(), second: drawn().second })
   const hold = createHold({ first: untrack(drawn), same: sameDrawn, draw: setDrawn })
   createComputed(() => hold.want(wanted()))
   onCleanup(hold.dispose)
-  const liveRow = createMemo(() =>
-    stripOpen() && live.show() ? liveRows(drawn(), live.items(), lists(), rowInput()) : [],
-  )
+  const liveRow = createMemo(() => (stripOpen() ? liveRows(drawn(), live.items(), lists(), rowInput()) : []))
   const inLive = createMemo(() => liveIDs(liveRow()))
 
   const everySession = createMemo(() => projects().flatMap((group) => group.sessions))
@@ -760,6 +765,8 @@ export function useTree(options: { archived?: () => boolean; cloud?: CloudHost; 
     live,
     /** What the Live strip draws of the tree. */
     strip: {
+      /** Whether it is there: it goes with the last item, but not from under the pointer. */
+      shown: () => drawn().rows.length > 0,
       open: stripOpen,
       setOpen: setStripOpen,
       rows: liveRow,
@@ -771,12 +778,14 @@ export function useTree(options: { archived?: () => boolean; cloud?: CloudHost; 
       hold: hold.set,
     },
     /** The rows a repository lists, and N of its "Show N more"; `uncounted` when the server may have more than N. */
-    list: (group: TreeGroup) => {
+    list: (group: TreeGroup, order?: "keys") => {
       const list = listRows(group.sessions, {
         ...rowInput(),
         live: inLive(),
         archived: view().archived,
         restored: restored(),
+        // Previous and next session go on from its place among the others.
+        pinned: order ? undefined : new Set(pins().map((pin) => pin.id)),
         all: unfolded().includes(group.key),
       })
       return { ...list, more: list.more + (group.beyond ?? 0), uncounted: group.uncounted === true }

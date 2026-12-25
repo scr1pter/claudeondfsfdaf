@@ -18,7 +18,7 @@ import { backgroundTasksPane } from "@/features/background-tasks/background-task
 import { holderRun } from "@/features/background-tasks/computer-card-model"
 import { ComputerWatch } from "@/features/background-tasks/computer-watch"
 import type { TaskCard, TaskStatus } from "@/features/background-tasks/subagent-model"
-import { taskCost } from "@/features/background-tasks/task-board-model"
+import { readyForReview, taskCost } from "@/features/background-tasks/task-board-model"
 import { limitsLine } from "@/features/background-tasks/task-limits"
 import { useBackgroundTasks } from "@/features/background-tasks/use-background-tasks"
 import { useHostedComputer, type HostedComputer } from "@/features/cloud/hosted/hosted-composer"
@@ -81,7 +81,9 @@ function Pane(props: { tasks: BackgroundTasks }) {
   const params = useParams<{ serverKey?: string; id?: string }>()
   const computer = useComputerState()
   const [cloud, setCloud] = createSignal<HostedComputer>()
-  const [finishedOpen, setFinishedOpen] = createSignal(false)
+  // Folded until its title is pressed, or while something in it waits for a review.
+  const [finishedShown, setFinishedOpen] = createSignal<boolean>()
+  const finishedOpen = () => finishedShown() ?? tasks.finished().some(readyForReview)
   const [announcement, setAnnouncement] = createSignal("")
   const [cardOpen, setCardOpen] = createStore<Record<string, boolean>>({})
   const [phaseOpen, setPhaseOpen] = createStore<Record<string, boolean>>({})
@@ -115,12 +117,13 @@ function Pane(props: { tasks: BackgroundTasks }) {
     const card = hands()?.card
     return card?.kind === "holder" ? card.holder : undefined
   })
-  // Another conversation's run is read only when this folder has it: its latest screenshot is on the card.
+  // Another conversation's run is read only when this folder has it: its latest screenshot is on the card. One that was
+  // read is not read again; a single message that an event brought is not the conversation.
   createEffect(
     on(
       () => holder()?.sessionID,
       (id) => {
-        if (!id || id === tasks.rootID() || sync().data.message[id] || !sync().session.get(id)) return
+        if (!id || id === tasks.rootID() || !sync().session.get(id)) return
         void sync()
           .session.sync(id)
           .catch(() => undefined)
@@ -250,6 +253,23 @@ function Pane(props: { tasks: BackgroundTasks }) {
     })
   })
   onCleanup(() => (carried = !!held && pane.opened()))
+  // The next page can also take this pane over as it is. Moving it drops the focus without a word.
+  createEffect(
+    on(
+      () => params.id,
+      () => {
+        const had = held
+        if (!had) return
+        requestAnimationFrame(() => {
+          const current = document.activeElement
+          if (current && current !== document.body) return
+          const next = usable(had.element) ? had.element : document.getElementById("vector-bg-tasks-title")
+          next?.focus({ preventScroll: true })
+        })
+      },
+      { defer: true },
+    ),
+  )
   // Left by the person: nothing to bring back. A control that goes away also says it lost the focus, just before it goes.
   const onFocusOut = () => {
     const left = held
@@ -372,7 +392,7 @@ function Pane(props: { tasks: BackgroundTasks }) {
   // Clearing takes the Finished row, and the button that had focus, with it; the pane's title takes focus instead.
   const clearFinished = () => {
     tasks.clearFinished()
-    setFinishedOpen(false)
+    setFinishedOpen(undefined)
     requestAnimationFrame(() => {
       const current = document.activeElement
       if (!current || current === document.body)
@@ -553,13 +573,15 @@ function Pane(props: { tasks: BackgroundTasks }) {
                       <VxsIcon name="chevron-right" size={12} />
                     </button>
                   </h3>
-                  <VxsIconButton
-                    label="Clear finished tasks"
-                    title={t("vxs.tasks.clearFinished")}
-                    onClick={clearFinished}
-                  >
-                    <TrashGlyph />
-                  </VxsIconButton>
+                  <Show when={!finished().every(readyForReview)}>
+                    <VxsIconButton
+                      label="Clear finished tasks"
+                      title={t("vxs.tasks.clearFinished")}
+                      onClick={clearFinished}
+                    >
+                      <TrashGlyph />
+                    </VxsIconButton>
+                  </Show>
                 </div>
                 <Show when={finishedOpen()}>
                   <ul id="vector-bg-tasks-finished" class="vxs-tasks-cards" aria-label="Finished tasks">

@@ -82,7 +82,10 @@ test("a recorded shortcut runs its command, a cleared one does not, and Reset gi
   await expect(page).toHaveURL(session)
 
   await visit()
-  await content(page).getByRole("button", { name: "Reset to defaults" }).click()
+  await content(page).getByRole("button", { name: "Reset to defaults" }).focus()
+  await page.keyboard.press("Enter")
+  // The button is off now, so the keyboard goes on from the search next to it.
+  await expect(content(page).getByRole("searchbox")).toBeFocused()
   await expect(key(page, "settings.open")).toHaveText("⌘,")
   await leave()
   await page.keyboard.press("Meta+Comma")

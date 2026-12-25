@@ -11,6 +11,7 @@ import {
   focusField,
   focusedCredential,
   focusedFileField,
+  holdPage,
   observePage,
   pressHeld,
   readPage,
@@ -104,6 +105,8 @@ export type BrowserTab = {
   landings: number
   /** Whether the debugger holds every file chooser its page opens (interceptFileChoosers); it is not driven otherwise. */
   chooser: boolean
+  /** Whether the page is kept from printing and copying, as its debugger was last told, under a key of this tab's (holdTab). */
+  hold?: { readonly key: string; readonly held: boolean; readonly set: Promise<string | undefined> }
   /** The user keeps this page to themselves: no command of the agent's reads, captures or uses it until they share it. */
   private?: boolean
   /** Vector itself loads the page again: it is about to, or it is loading. */
@@ -494,9 +497,12 @@ export function setWindowVisible(
 function hardenSession(partition: Electron.Session) {
   if (hardenedSessions.has(partition)) return
   hardenedSessions.add(partition)
-  partition.setPermissionRequestHandler((_contents, permission, callback) =>
-    callback(browserPermissionAllowed(permission)),
-  )
+  partition.setPermissionRequestHandler((contents, permission, callback) => {
+    callback(browserPermissionAllowed(permission))
+    if (permission !== "media" && permission !== "geolocation") return
+    const found = contents && tabsByContents.get(contents.id)
+    if (found && usersOwn(found.context, found.tab)) emitPageEvent(found.context, found.tab, { refused: "device" })
+  })
   partition.setPermissionCheckHandler((_contents, permission) => browserPermissionAllowed(permission))
   partition.on("will-download", (event, item, contents) => {
     event.preventDefault()
@@ -507,6 +513,7 @@ function hardenSession(partition: Electron.Session) {
     const url = listed(found.context, item.getURL(), found.tab.coming === "hand")
     found.tab.networkErrors = [...found.tab.networkErrors, { url, error: DOWNLOADS_OFF }].slice(-50)
     pushAction("Cancelled a download", false, DOWNLOADS_OFF, undefined, found.context)
+    if (usersOwn(found.context, found.tab)) emitPageEvent(found.context, found.tab, { refused: "download" })
   })
   partition.webRequest.onSendHeaders((details) => {
     const tab = details.webContentsId === undefined ? undefined : tabsByContents.get(details.webContentsId)?.tab
@@ -668,12 +675,12 @@ function safeUrl(rawUrl: string, allowExternal = false) {
 
 // Installed in each page's own world when its document is ready: page errors, and the JavaScript dialogs it opens.
 // Dialogs are off in this browser (alert returns, confirm answers false and prompt null at once), so what a page asked
-// is kept for the report instead.
+// is kept for the report instead. Its print and its copying are held earlier, before its scripts (holdPage).
 const PAGE_ISSUE_HOOK = `(() => {
   if (window.__vectorAgentIssueHook) return true;
   window.__vectorAgentIssueHook = true;
-  window.__vectorAgentIssues = [];
-  window.__vectorAgentDialogs = [];
+  window.__vectorAgentIssues ??= [];
+  window.__vectorAgentDialogs ??= [];
   const push = (message) => {
     try {
       window.__vectorAgentIssues.push(String(message).slice(0, 500));
@@ -770,7 +777,12 @@ function watchIdle() {
   idleTimer.unref?.()
 }
 
-function emitPageEvent(context: BrowserContext, tab = activeTab(context), crashed = false) {
+/** `told`: what has just happened to the page, beside where it is. */
+function emitPageEvent(
+  context: BrowserContext,
+  tab = activeTab(context),
+  told: Pick<BrowserAgentPageEvent, "crashed" | "failed" | "refused"> = {},
+) {
   if (!tab || tab.id !== context.active) return
   emitActivity(context)
   const contents = tab.contents
@@ -783,7 +795,7 @@ function emitPageEvent(context: BrowserContext, tab = activeTab(context), crashe
     canGoBack: contents.navigationHistory.canGoBack(),
     canGoForward: contents.navigationHistory.canGoForward(),
     loading: contents.isLoading(),
-    ...(crashed ? { crashed } : {}),
+    ...told,
   }
   context.hostWindow.webContents.send("browser-agent-page-event", payload)
 }
@@ -895,6 +907,10 @@ function listed(context: BrowserContext, url: string, hand: boolean) {
   return browserOrigin(url) ?? "an address"
 }
 
+/** The user has just clicked or typed in this page, or entered its address. */
+const usersOwn = (context: BrowserContext, tab: BrowserTab) =>
+  isUserNavigation({ ...context.intent, userInputAt: tab.gestureAt ?? 0 }, Date.now())
+
 function wireTab(context: BrowserContext, tab: BrowserTab) {
   const contents = tab.contents
   const blockNavigation = (url: string) => {
@@ -919,7 +935,7 @@ function wireTab(context: BrowserContext, tab: BrowserTab) {
   // key press goes wherever they chose, as in any browser, and approves that site the way
   // typing it into the address bar does.
   // Only of the page they did it in: what they type in one tab says nothing for another.
-  const byHand = () => isUserNavigation({ ...context.intent, userInputAt: tab.gestureAt ?? 0 }, Date.now())
+  const byHand = () => usersOwn(context, tab)
   // `from` is the origin of the page that starts it, where a page does: one that is open may go on to its own origin's
   // pages, approved or not. An address the agent opens gets no such leave, whatever page the tab shows. `users`: whether
   // the user stands behind it, as far as that says something for a site they opened.
@@ -940,6 +956,7 @@ function wireTab(context: BrowserContext, tab: BrowserTab) {
     recordPageInput(context.intent, input.type, Date.now())
     if (context.intent.userInputAt === before) return
     Object.assign(tab, { gestureAt: context.intent.userInputAt, again: undefined, driven: false })
+    void holdTab(tab, false)
     // The user is in the page now, so it hears the truth about its focus again.
     if (tab.emulated) void emulateShown(tab, false)
   })
@@ -1004,7 +1021,10 @@ function wireTab(context: BrowserContext, tab: BrowserTab) {
     // Whose page comes next. One Vector loads again stays whose it was.
     const again = tab.again === "soon"
     const hand = !again && byHand()
-    if (hand) tab.driven = false
+    if (hand) {
+      tab.driven = false
+      void holdTab(tab, false)
+    }
     const page = tab.users && (again || !tab.driven) && !isLocalBrowserUrl(details.url)
     tab.coming = hand ? "hand" : page ? "page" : undefined
     if (details.initiator !== undefined) return
@@ -1077,12 +1097,14 @@ function wireTab(context: BrowserContext, tab: BrowserTab) {
   contents.on("render-process-gone", (_event, details) => {
     tab.pageErrors = [...tab.pageErrors, `Renderer stopped: ${details.reason}`].slice(-40)
     if (details.reason !== "clean-exit") noteIssue(context, tab, consoleIssue({ message: "The page crashed" }))
-    if (details.reason !== "clean-exit") emitPageEvent(context, tab, true)
+    if (details.reason !== "clean-exit") emitPageEvent(context, tab, { crashed: true })
   })
   // An error page took the place of the page before it, which no did-navigate says. It comes before did-fail-load, which
   // also tells of a page that broke off after it landed, and not for an address that gave no page, as a download.
-  contents.on("did-fail-provisional-load", (_event, _errorCode, _errorDescription, validatedURL, isMainFrame) => {
-    if (isMainFrame) land(validatedURL)
+  contents.on("did-fail-provisional-load", (_event, errorCode, _errorDescription, validatedURL, isMainFrame) => {
+    if (!isMainFrame) return
+    land(validatedURL)
+    if (errorCode !== -3) emitPageEvent(context, tab, { failed: { code: errorCode, url: validatedURL } })
   })
   contents.on("did-fail-load", (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
     if (errorCode === -3) return
@@ -1126,7 +1148,7 @@ async function drainInjectedIssues(tab = activeTab(currentContext())) {
     const dialogs = records
       .filter((item): item is Record<string, unknown> => typeof item === "object" && item !== null)
       .flatMap((item): BrowserAgentDialog[] =>
-        item.type === "alert" || item.type === "confirm" || item.type === "prompt"
+        item.type === "alert" || item.type === "confirm" || item.type === "prompt" || item.type === "print"
           ? [
               {
                 type: item.type,
@@ -1372,12 +1394,15 @@ async function attachView(event: IpcMainInvokeEvent, bounds?: { x: number; y: nu
   }
 }
 
+// Behind a tab that has no page yet.
+const EMPTY_TAB = "#18181a"
+
 // Every new view starts in the park window at PARK_BOUNDS, and moves into a Preview when one shows it.
 function createTab(context: BrowserContext) {
   const partition = session.fromPartition(PARTITION)
   hardenSession(partition)
   const view = new WebContentsView({ webPreferences: { session: partition, ...AGENT_BROWSER_PREFERENCES } })
-  view.setBackgroundColor("#18181a")
+  view.setBackgroundColor(EMPTY_TAB)
   const contents = view.webContents
   const tab: BrowserTab = {
     id: `tab_${context.nextTab}`,
@@ -1413,6 +1438,9 @@ function createTab(context: BrowserContext) {
     lightenTab(tab, !!device?.light)
   }
   contents.on("did-navigate", rescale)
+  // Every browser draws a page that sets no colour on white, and its text is black: on Vector's own dark it cannot be
+  // read, by the person or in a picture the agent takes.
+  contents.on("did-navigate", (_event, url) => view.setBackgroundColor(url === "about:blank" ? EMPTY_TAB : "#ffffff"))
   contents.on("did-fail-provisional-load", rescale)
   interceptFileChoosers(context, tab)
   place(context)
@@ -1435,6 +1463,7 @@ function interceptFileChoosers(context: BrowserContext, tab: BrowserTab) {
   contents.once("destroyed", () => void release())
   tools.on("detach", () => {
     tab.chooser = false
+    tab.hold = undefined
     tab.emulated = false
     tab.scaled = undefined
     tab.light = undefined
@@ -1452,9 +1481,13 @@ function interceptFileChoosers(context: BrowserContext, tab: BrowserTab) {
     tab.pageErrors = [...tab.pageErrors, CHOOSER_DROPPED].slice(-40)
     pushAction("Dropped a file picker the page opened", false, CHOOSER_DROPPED, undefined, context)
   })
-  const prepare = () =>
-    void tools
-      .sendCommand("Page.enable")
+  const prepare = () => {
+    const enabled = tools.sendCommand("Page.enable")
+    // Sent at once, not when the domain has answered: a page of this computer's can run its first script by then.
+    const held = tab.driven !== false
+    tab.hold = { key: crypto.randomUUID(), held: !held, set: Promise.resolve(undefined) }
+    void holdTab(tab, held)
+    void enabled
       .then(() => tools.sendCommand("Page.setInterceptFileChooserDialog", { enabled: true }))
       .then(
         () => {
@@ -1464,10 +1497,36 @@ function interceptFileChoosers(context: BrowserContext, tab: BrowserTab) {
           tab.chooser = false
         },
       )
+  }
   // A web contents that has loaded nothing has no page for the debugger yet; its first navigation's start has one,
   // before any of the page's scripts run.
   if (contents.getURL() === "" && !contents.isLoading()) contents.once("did-start-navigation", prepare)
   else prepare()
+}
+
+/**
+ * Keeps a tab's page from printing and copying, or lets it (holdPage). A page Vector opened or was the last to use is
+ * held: a print dialog would come up over whatever the user does, also out of the hidden park window, and hold every
+ * command until somebody answers it, and what the user copied elsewhere would give way to what the page chose. Once the
+ * user uses the page, both are theirs. Set over the debugger, so it is there before any script of a page or its frames;
+ * those of other sites run in their own process and are not held, as with file choosers. Awaited before what could make
+ * the page do either, and by nothing that leaves a page that does not answer.
+ */
+function holdTab(tab: BrowserTab, held: boolean) {
+  const before = tab.hold
+  if (!before || before.held === held) return before?.set
+  const tools = tab.contents.debugger
+  const source = `(${holdPage.toString()})(window, ${JSON.stringify(before.key)}, ${held})`
+  const set = tools
+    .sendCommand("Page.addScriptToEvaluateOnNewDocument", { source, runImmediately: true })
+    .then(async (added: { identifier?: string }) => {
+      const identifier = await before.set
+      if (identifier) await tools.sendCommand("Page.removeScriptToEvaluateOnNewDocument", { identifier })
+      return added.identifier
+    })
+    .catch(() => undefined)
+  tab.hold = { key: before.key, held, set }
+  return set
 }
 
 // Makes a tab the one commands act on and the Preview shows, and tells the Preview.
@@ -1824,8 +1883,10 @@ export async function openUrl(url: string, allowExternal = false, focus = false)
     }
   } finally {
     // An address that gave no page, such as a download, leaves the one in front as it was: the agent did nothing in it.
-    if (turn?.before && turn.tab === tab && tab.landings === landings)
+    if (turn?.before && turn.tab === tab && tab.landings === landings) {
       Object.assign(tab, { ...turn.before, driven: tab.driven && turn.before.driven })
+      void holdTab(tab, tab.driven !== false)
+    }
   }
   if (contextStorage.getStore()?.over) throw new Error(TURN_OVER)
   tab.title = contents.getTitle()
@@ -2744,6 +2805,7 @@ export async function runBrowserAgent(
             driven: agent || front.driven,
             drivenAt: agent ? context.forgotten.length : front.drivenAt,
           })
+          if (agent) void holdTab(front, true)
         }
         context.picking?.stop("agent")
       },
@@ -2889,6 +2951,8 @@ async function runBrowserAgentInContext(
     await checkExpected(input)
     // A tab whose file choosers Vector does not hold is not driven: a click or a key there could open one.
     if (CHOOSER_COMMANDS.has(command) && activeTab(currentContext())?.chooser !== true) throw new Error(CHOOSER_UNHELD)
+    const pressed = CHOOSER_COMMANDS.has(command) ? activeTab(currentContext()) : undefined
+    if (pressed && contextStorage.getStore()?.agent) await holdTab(pressed, true)
     if (KEY_COMMANDS.has(command)) refuseKeyboard()
     if (command === "openUrl" || command === "openTab") safeUrl(input.url ?? "", input.allowExternal)
     if (command === "openTab") refuseFullBrowser()

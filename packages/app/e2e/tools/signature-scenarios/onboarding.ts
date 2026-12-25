@@ -232,10 +232,12 @@ export default function scenario(options: OnboardingOptions = {}): Scenario {
               ])
             : route.fallback(),
         )
-      if (options.windows)
+      // The engine's word for a folder that is no repository, as the home folder it starts in, is "/".
+      const worktree = options.repository ? directory : "/"
+      if (options.windows || !options.repository)
         await page.route(/\/path(?:\?|$)/, (route) =>
           data(route)
-            ? json(route, { state: directory, config: directory, worktree: directory, directory, home: on(HOME) })
+            ? json(route, { state: directory, config: directory, worktree, directory, home: on(HOME) })
             : route.fallback(),
         )
       if (options.repository === "ask")
@@ -300,7 +302,8 @@ export default function scenario(options: OnboardingOptions = {}): Scenario {
       if (!options.desktop) return
       await page.addInitScript(bridges, options.desktop)
       await page.route(/\/src\/entry\.tsx(?:\?|$)/, async (route) => {
-        const response = await route.fetch()
+        // The dev server closes a connection it did not use for five seconds. One used again in that moment breaks: ask again.
+        const response = await route.fetch({ maxRetries: 3 })
         const source = await response.text()
         if (!source.includes("void bootstrap()")) throw new Error("src/entry.tsx no longer ends in bootstrap()")
         await route.fulfill({

@@ -14,8 +14,11 @@ export class Info extends Schema.Class<Info>("Policy.Info")({
   resource: Schema.String,
 }) {}
 
+/** The providers the settings leave in use: all but `disabled`, and with `enabled` none but those. */
+export type Providers = { readonly enabled?: readonly string[]; readonly disabled?: readonly string[] }
+
 export interface Interface {
-  readonly load: (statements: Info[]) => EffectRuntime.Effect<void>
+  readonly load: (statements: Info[], providers?: Providers) => EffectRuntime.Effect<void>
   readonly evaluate: (action: string, resource: string, fallback: Effect) => EffectRuntime.Effect<Effect>
   readonly hasStatements: () => boolean
 }
@@ -26,14 +29,22 @@ const layer = Layer.effect(
   Service,
   EffectRuntime.gen(function* () {
     let statements: Info[] = []
+    let providers: Providers = {}
     yield* Location.Service
 
     return Service.of({
-      load: EffectRuntime.fn("Policy.load")(function* (input) {
+      load: EffectRuntime.fn("Policy.load")(function* (input, lists = {}) {
         statements = input
+        providers = lists
       }),
-      hasStatements: () => statements.length > 0,
+      hasStatements: () => statements.length > 0 || providers.enabled !== undefined || providers.disabled !== undefined,
       evaluate: EffectRuntime.fn("Policy.evaluate")(function* (action, resource, fallback) {
+        // No statement brings back a provider the lists leave out.
+        if (
+          action === "provider.use" &&
+          (providers.disabled?.includes(resource) || (providers.enabled && !providers.enabled.includes(resource)))
+        )
+          return "deny"
         return (
           statements.findLast(
             (statement) => Wildcard.match(action, statement.action) && Wildcard.match(resource, statement.resource),

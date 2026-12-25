@@ -3115,6 +3115,50 @@ unix(
   30_000,
 )
 
+it.instance("a stop ends each message its run had not read yet, so none is left without an answer", () =>
+  Effect.gen(function* () {
+    const { llm } = yield* useServerConfig(providerCfg)
+    const run = yield* SessionRunState.Service
+    const prompt = yield* SessionPrompt.Service
+    const sessions = yield* Session.Service
+    const chat = yield* sessions.create({ title: "Pinned" })
+    yield* llm.hang
+    const running = yield* prompt
+      .prompt({ sessionID: chat.id, agent: "build", model: ref, parts: [{ type: "text", text: "count" }] })
+      .pipe(Effect.forkChild)
+    yield* llm.wait(1)
+    yield* waitForBusy(chat.id)
+    const joined = [yield* joinRun(chat.id, "and then this"), yield* joinRun(chat.id, "and that")]
+
+    // Once the stop has returned, the conversation says how each of them ended.
+    yield* prompt.cancel(chat.id)
+    // The app takes what was not read back into its queue now, which a conversation that works would refuse.
+    yield* run.assertNotBusy(chat.id)
+    const stored = yield* sessions.messages({ sessionID: chat.id })
+    const asked = stored.filter((message) => message.info.role === "user")
+    expect(asked).toHaveLength(3)
+    asked.forEach((message) =>
+      expect(
+        stored.filter((item) => item.info.role === "assistant" && item.info.parentID === message.info.id),
+      ).toMatchObject([{ info: { error: { name: "MessageAbortedError" } } }]),
+    )
+    yield* Effect.all([Fiber.await(running), ...joined.map(Fiber.await)])
+    expect((yield* sessions.messages({ sessionID: chat.id })).length).toBe(6)
+    expect(yield* llm.calls).toBe(1)
+
+    // The next message is answered, and the agent sees what it had not read.
+    yield* llm.text("answered")
+    const next = yield* prompt.prompt({
+      sessionID: chat.id,
+      agent: "build",
+      model: ref,
+      parts: [{ type: "text", text: "now" }],
+    })
+    expect(next.parts).toContainEqual(expect.objectContaining({ type: "text", text: "answered" }))
+    expect(JSON.stringify((yield* llm.hits).at(-1)?.body)).toContain("and then this")
+  }),
+)
+
 it.instance("cancel records MessageAbortedError on interrupted process", () =>
   Effect.gen(function* () {
     const { llm } = yield* useServerConfig(providerCfg)
@@ -4343,7 +4387,7 @@ noLLMServer.instance(
       yield* writeText(path.join(dir, "guide.md"), "ordinary-guide")
       const { prompt, sessions } = yield* boot()
       const permission = yield* Permission.Service
-      const send = Effect.fnUntraced(function* (command: string, words: string) {
+      const send = Effect.fnUntraced(function* (command: string, words: string, files: number) {
         const chat = yield* sessions.create({})
         const fiber = yield* prompt
           .command({ sessionID: chat.id, command, arguments: words })
@@ -4361,21 +4405,24 @@ noLLMServer.instance(
           "20 seconds",
         )
         yield* Effect.forEach(asked, (item) => permission.reply({ requestID: item.id, reply: "reject" }))
+        // The parts are stored one after another, a file's own part after what was read of it.
         const parts = yield* pollWithTimeout(
-          stored.pipe(Effect.map((items) => (items?.length ? items : undefined))),
-          "the command was not stored",
+          stored.pipe(
+            Effect.map((items) => (items?.filter((part) => part.type === "file").length === files ? items : undefined)),
+          ),
+          "the command was not stored with its files",
           "20 seconds",
         )
         yield* Fiber.interrupt(fiber)
         return { asked: asked.map((item) => [item.permission, item.patterns]), text: JSON.stringify(parts) }
       })
 
-      const named = yield* send("look", "please")
+      const named = yield* send("look", "please", 2)
       expect(named.asked).toEqual([["read", [".env"]]])
       expect(named.text).toContain("ordinary-guide")
       expect(named.text).not.toContain("TEMPLATE_VALUE")
 
-      const typed = yield* send("say", "@.env")
+      const typed = yield* send("say", "@.env", 1)
       expect(typed.asked).toEqual([])
       expect(typed.text).toContain("TEMPLATE_VALUE")
     }),

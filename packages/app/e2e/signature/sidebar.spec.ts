@@ -112,6 +112,25 @@ async function openTree(
   await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
 }
 
+/**
+ * The helpers reach the app as events, a moment after the sessions, and Option Up passes them by until then. A hidden
+ * sidebar shows nothing of them: this goes up to the first one and back, until it is there.
+ */
+async function helpersThere(page: Page) {
+  await expect(async () => {
+    await page.keyboard.press("Alt+ArrowUp")
+    await expect(page).toHaveURL(/ses_sim$/)
+    await page.keyboard.press("Alt+ArrowUp")
+    await expect(page).not.toHaveURL(/ses_sim$/)
+    const reached = page.url()
+    await page.goBack()
+    await expect(page).toHaveURL(/ses_sim$/)
+    await page.goBack()
+    await expect(page).toHaveURL(new RegExp(`${WARN_ID}$`))
+    expect(reached).toContain("ses_hands_review")
+  }).toPass()
+}
+
 const names = (page: Page, selector: string) =>
   page.locator(selector).evaluateAll((list) => list.map((item) => item.getAttribute("aria-label")))
 
@@ -158,6 +177,9 @@ function live() {
         always: [],
         metadata: {},
       }),
+    /** The one sample question that waits, in the second repository, is answered. */
+    answered: () =>
+      send("permission.replied", { sessionID: "ses_p8", requestID: "per_ses_p8", reply: "once" }, projects[1]!),
     /** The running session starts a helper, in its own project or in another. */
     helper: (id: string, title: string, project = projects[0]!) =>
       send(
@@ -294,6 +316,25 @@ test("a row's menu and a repository's menu work by keyboard", async ({ page }) =
   await expect(dialog).toHaveCount(0)
   // The menu row that opened the dialog is gone; the repository's More button has the focus again.
   await expect(projectMore).toBeFocused()
+})
+
+test("with less motion, a dialog opened from a row's menu gives the focus back to that row", async ({ page }) => {
+  // The menu has no fade-out then, and is gone before the dialog is there.
+  await page.emulateMedia({ reducedMotion: "reduce" })
+  await openTree(page)
+  const row = page.locator('[data-vxs-part="tree-row"][data-selected]')
+  await row.locator('[data-component="vxs-tree-row"]').focus()
+  const more = row.locator("[aria-haspopup]")
+  await more.focus()
+  await page.keyboard.press("Enter")
+  await expect(page.getByRole("menuitem", { name: "Open in new window" })).toBeFocused()
+  await page.keyboard.press("ArrowDown")
+  await page.keyboard.press("Enter")
+  const rename = page.locator('[data-vxs-session-dialog="rename"]')
+  await expect(rename.getByRole("textbox")).toBeFocused()
+  await page.keyboard.press("Escape")
+  await expect(rename).toHaveCount(0)
+  await expect(more).toBeFocused()
 })
 
 test("Save in Edit repository closes it and says so", async ({ page }) => {
@@ -480,7 +521,7 @@ test("the open session is highlighted in Live, and its menu opens from there", a
   const pinned = '[data-vxs-part="tree-pinned"] [data-component="vxs-tree-row"]'
   await expect.poll(() => names(page, pinned)).toEqual(["Release 1.99.114 checklist, Done"])
   await strip.getByRole("button", { name: "Collapse Live" }).click()
-  await expect.poll(() => names(page, pinned)).toEqual([RECHECK[0], "Release 1.99.114 checklist, Done"])
+  await expect.poll(() => names(page, pinned)).toEqual(["Release 1.99.114 checklist, Done", RECHECK[0]])
 })
 
 test("a row that needs you keeps Review in its place beside the hover actions", async ({ page }) => {
@@ -564,6 +605,7 @@ for (const mode of ["hidden", "rail"] as const)
     page,
   }) => {
     await openTree(page, mode)
+    await helpersThere(page)
     const open = () => page.evaluate(() => /session\/([^/?]+)/.exec(location.pathname)?.[1])
     for (const id of ["ses_sim", "ses_hands_review", "ses_swarm2"]) {
       await page.keyboard.press("Alt+ArrowUp")
@@ -602,6 +644,7 @@ for (const mode of ["rail", "hidden"] as const)
     await openTree(page, mode)
     // The header counts what the wide sidebar would list in Live.
     await expect(page.locator('[data-vxs-part="live-pill"]')).toHaveAccessibleName("Live: 1 needs you, 1 running")
+    await helpersThere(page)
     const open = () => page.evaluate(() => /session\/([^/?]+)/.exec(location.pathname)?.[1])
     const visited: (string | undefined)[] = []
     for (const key of ["ArrowUp", "ArrowUp", "ArrowUp", "ArrowUp", "ArrowUp"]) {
@@ -773,6 +816,43 @@ test("a new helper or a second line in Live moves no row under the pointer", asy
     ])
   // A row of 28 px, and 16 more for the second line.
   await expect.poll(async () => (await row.boundingBox())!.y - rest.y).toBe(44)
+})
+
+test("Live goes with its last item, not from under the pointer, and is back with the next one", async ({ page }) => {
+  const feed = live()
+  await openTree(page, "expanded", feed.change)
+  const strip = page.locator('[data-vxs-part="live"]')
+  await expect.poll(() => names(page, LIVE_ROWS)).toEqual([P8, ...RECHECK])
+  await strip.getByRole("button", { name: "Collapse Live" }).focus()
+  await strip.getByText("Live", { exact: true }).hover()
+  feed.status("ses_recheck", "idle")
+  feed.status("ses_p8", "idle")
+  feed.answered()
+  await expect(strip.locator('[data-slot="count"]')).toHaveText("0")
+  await expect(strip.locator('[data-vxs-key="ses_p8"]')).toBeVisible()
+  await page.mouse.move(900, 400)
+  await expect(strip).toHaveCount(0)
+  // The keyboard goes on to the list, which now has what Live drew.
+  await expect(page.locator('[data-vxs-part="sidebar-scroller"] button').first()).toBeFocused()
+  await expect(page.locator(LISTED_ROWS).and(page.getByRole("button", { name: /^Fix Codium P8 CI, / }))).toHaveCount(1)
+  feed.status("ses_recheck", "busy")
+  await expect(strip.locator('[data-slot="count"]')).toHaveText("1")
+  await expect.poll(() => names(page, LIVE_ROWS)).toEqual(RECHECK)
+})
+
+test("the rail's Live goes with the last item, also while its list is open", async ({ page }) => {
+  const feed = live()
+  await openTree(page, "rail", feed.change)
+  const button = page.locator('[data-vxs-rail-button][data-rail="live"]')
+  await button.focus()
+  await page.keyboard.press("Enter")
+  await expect(page.locator("[data-vxs-rail-live]")).toBeVisible()
+  feed.status("ses_recheck", "idle")
+  feed.status("ses_p8", "idle")
+  feed.answered()
+  await expect(button).toHaveCount(0)
+  await expect(page.locator("[data-vxs-rail-live]")).toHaveCount(0)
+  await expect(page.locator('[data-vxs-rail-button][data-rail="search"]')).toBeFocused()
 })
 
 /** Archives a session by keyboard, with its row's button or from its menu. */

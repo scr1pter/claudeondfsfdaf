@@ -125,12 +125,16 @@ Known, and left as it is:
   a pick of Manual there, the person hears so and the box still says Manual. Work that something else starts there (the
   terminal app, an automation) then asks nothing, and the box says Full access while it goes on. A page opened during
   such work can say Manual for up to half a second.
+- A message typed while such work goes on there, with the box at Full access, goes out in Manual: Full access was never
+  chosen, the box only said how that work runs. From then on the box says Manual, and that work asks as well, from its
+  next edit or command. Whoever wants neither picks Full access first.
 - A conversation deleted while a step still streams: the step ends on its own.
 - A saved copy of a conversation (export and import) has no mode.
 - Whoever holds the server's password can write the person's global settings, and so allow everything.
 - In today's design nothing in the window shows that a conversation of another repository waits for an answer.
 - A rule for one agent in the person's own settings counts in the engine, but the box does not name it.
-- A step of a race asks for each of its copies; one "Allow once" answers one of them.
+- A step of a race asks for each of its copies; one "Allow once" answers one of them. The judge asks too, also for
+  commands that only read, such as `git status`; it has no tool that edits.
 
 ## A person must try
 

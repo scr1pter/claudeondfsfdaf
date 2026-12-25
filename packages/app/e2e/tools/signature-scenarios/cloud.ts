@@ -39,6 +39,8 @@ export type CloudOptions = ScenarioOptions & {
   linked?: string[]
   /** An older desktop without the pane. */
   pane?: boolean
+  /** The runs that work on a job of Done by Morning. Default none. */
+  morning?: string[]
   /** Done by Morning is in the plan. Default true. */
   overnight?: boolean
   /** What a request answers instead, by kind ("status", "takeover", "viewer", ...). */
@@ -86,7 +88,7 @@ const data = (route: Route) =>
   route.request().method() === "GET" && ["fetch", "xhr"].includes(route.request().resourceType())
 
 type Install = Required<Pick<CloudOptions, "runs" | "refuse">> &
-  Pick<CloudOptions, "pane" | "overnight" | "account" | "kept">
+  Pick<CloudOptions, "pane" | "overnight" | "account" | "kept" | "morning">
 
 /** Runs in the page. */
 function fakeHosted(options: Install) {
@@ -178,6 +180,18 @@ function fakeHosted(options: Install) {
     ...(run.handoff ? { handoff: run.handoff } : {}),
     ...(run.state === "takeover" && run.takeoverMinutes ? { takeover: taken(run) } : {}),
   })
+  const job = (run: string) => ({
+    id: `jb_${run.slice(3)}`,
+    state: "running",
+    prompt: cloud.runs.find((item) => item.id === run)?.title ?? "Job",
+    criteria: [],
+    size: "standard",
+    jobMinutes: 60,
+    deliverBy: Date.now() + 3_600_000,
+    startAfter: Date.now() - 3_600_000,
+    createdAt: Date.now() - 3_600_000,
+    session: run,
+  })
   const plan = { computers: 1, hours: 20, jobMinutes: 240, diskDays: 7, sizes: ["standard"], browser: true }
   const change = (id: unknown, state: FakeRun["state"], reason?: string) => {
     const run = cloud.runs.find((item) => item.id === id)
@@ -211,7 +225,7 @@ function fakeHosted(options: Install) {
       return { ok: true, body: { session: session(run) } }
     }
     if (input.kind === "estimate") return { ok: true, body: { band: "1–2%" } }
-    return { ok: true, body: { available: true, queue: "open", jobs: [] } }
+    return { ok: true, body: { available: true, queue: "open", jobs: (options.morning ?? []).map(job) } }
   }
   const hosted = {
     request: async (input: HostedCall) => {
@@ -311,6 +325,7 @@ export async function installCloud(page: Page, options: CloudOptions = {}) {
     overnight: options.overnight,
     account: options.account,
     kept: options.kept,
+    morning: options.morning,
   } satisfies Install)
   await servePlatform(page)
 }
@@ -318,7 +333,8 @@ export async function installCloud(page: Page, options: CloudOptions = {}) {
 /** Gives the web build's platform object what the page has in `window.__hostedPlatform`. */
 export const servePlatform = (page: Page) =>
   page.route(/\/src\/entry\.tsx(?:\?|$)/, async (route) => {
-    const response = await route.fetch()
+    // The dev server closes a connection it did not use for five seconds. One used again in that moment breaks: ask again.
+    const response = await route.fetch({ maxRetries: 3 })
     const body = (await response.text()).replace(/const platform(?:: Platform)? = \{/, "$& ...window.__hostedPlatform,")
     if (!body.includes("__hostedPlatform")) throw new Error("entry.tsx no longer declares its platform object")
     return route.fulfill({ response, body })

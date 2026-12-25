@@ -161,17 +161,18 @@ async function keyboardPick(page: Page, name: string, option: string | RegExp, s
   await expect(select(page, name)).toContainText(shown)
 }
 
-async function mousePick(page: Page, name: string, option: string) {
+async function mousePick(page: Page, name: string, option: string, shown = option) {
   await select(page, name).click()
   await page.getByRole("menuitemradio", { name: option, exact: true }).click()
-  await expect(select(page, name)).toContainText(option)
+  await expect(select(page, name)).toContainText(shown)
 }
 
 test("General: every control changes its setting and survives a reload", async ({ page }) => {
   const app = await open(page, "general")
   await mousePick(page, "Follow-up behavior", "Queue")
   await mousePick(page, "Stop button", "Stop the main turn and its helpers")
-  await mousePick(page, "Terminal Shell", "zsh")
+  // The row says the path too, as two shells can have one name.
+  await mousePick(page, "Terminal Shell", "zsh /bin/zsh", "zsh")
   await expect.poll(() => app.engine.patches.at(-1)).toEqual({ shell: "zsh" })
   for (const name of ["Share crash diagnostics", "Automatic model routing", "LLM-as-a-judge"]) {
     await expect(toggle(page, name)).not.toBeChecked()
@@ -229,7 +230,7 @@ test("General: Restore default settings works by keyboard and by mouse", async (
   await expect(select(page, "Follow-up behavior")).toContainText("Steer")
 })
 
-test("Providers: disconnect removes the saved key, and every Connect opens today's dialog", async ({ page }) => {
+test("Providers: disconnect removes the saved key, and every Connect opens the new dialog", async ({ page }) => {
   const app = await open(page, "providers")
   const dialog = page.getByRole("dialog")
   const custom = page.locator('[data-component="custom-provider-section"]').getByRole("button", { name: "Connect" })
@@ -237,7 +238,7 @@ test("Providers: disconnect removes the saved key, and every Connect opens today
   await expect(popular).toHaveCount(4)
   for (const button of [popular.first(), popular.last(), custom]) {
     await button.click()
-    await expect(dialog).toBeVisible()
+    await expect(dialog).toHaveAttribute("data-onboarding", /./)
     await page.keyboard.press("Escape")
     await expect(dialog).toHaveCount(0)
     await button.focus()
@@ -314,6 +315,33 @@ test("Appearance: every row changes the window and survive a reload", async ({ p
   await back()
   await expect(page.locator('[data-component="prompt-input"]')).toBeVisible()
   await expect(strip).toHaveCount(0)
+})
+
+test("Escape leaves Settings also while the menu of a pick is still fading out", async ({ page }) => {
+  await open(page, "appearance")
+  await page.addStyleTag({ content: '[role="menu"][data-closed] { animation-duration: 20s !important }' })
+  await select(page, "When the sidebar is hidden").press("Enter")
+  await page.getByRole("menuitemradio", { name: "Show a slim rail", exact: true }).press("Enter")
+  await expect(page.locator('[role="menu"][data-closed]')).toHaveCount(1)
+  await expect(page.locator('[role="menu"] :focus')).toHaveCount(0)
+  await page.keyboard.press("Escape")
+  await expect(page.locator('[data-vxs-settings="root"]')).toHaveCount(0)
+})
+
+test("Space on a switch counts also when the menu before it goes while the key is down", async ({ page }) => {
+  await open(page, "general")
+  await page.addStyleTag({ content: '[role="menu"][data-closed] { animation-duration: 1s !important }' })
+  await select(page, "Follow-up behavior").press("Enter")
+  await page.getByRole("menuitemradio", { name: "Queue", exact: true }).press("Enter")
+  const crash = toggle(page, "Share crash diagnostics")
+  await crash.focus()
+  await page.keyboard.down("Space")
+  await expect(page.locator('[role="menu"][data-closed]')).toHaveCount(1)
+  await expect(page.locator('[role="menu"]')).toHaveCount(0)
+  await page.waitForTimeout(100)
+  await expect(crash).toBeFocused()
+  await page.keyboard.up("Space")
+  await expect(crash).toBeChecked()
 })
 
 test("Browser: each choice is a permission rule that survives a reload", async ({ page }) => {

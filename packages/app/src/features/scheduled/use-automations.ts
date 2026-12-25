@@ -7,7 +7,7 @@ import { useGlobal } from "@/context/global"
 import { ServerConnection, serverName } from "@/context/server"
 import { useHomeServer } from "@/pages/home-data"
 import { showToast } from "@/utils/toast"
-import { automationsApi } from "./automations-api"
+import { automationsApi, automationsServer } from "./automations-api"
 import type { AutomationInput, AutomationRecord } from "./schedule-model"
 
 export function useAutomations(input: {
@@ -15,10 +15,12 @@ export function useAutomations(input: {
   open: Accessor<boolean>
   /** Reads what should make the list be read again at once, such as the repository on screen. */
   watch?: () => void
+  /** The repositories offered are those of the server the runs happen on, and not of the one Home shows. */
+  here?: boolean
 }) {
   const models = useModels()
   const global = useGlobal()
-  const home = useHomeServer()
+  const home = useHomeServer(input.here ? () => automationsServer(global.servers.list()) : undefined)
   const [automations, setAutomations] = createSignal<AutomationRecord[]>([])
   const [automationsError, setAutomationsError] = createSignal("")
   // Nothing scheduled and not read yet are both an empty list; a screen must not say the first for the second.
@@ -65,10 +67,9 @@ export function useAutomations(input: {
     const api = automationsApi()
     if (!api) return false
     // Every run happens on this computer's own engine, whichever server the app has selected. The repositories offered are
-    // those of the server Home shows.
+    // those of the server Home shows, unless the caller offers this computer's.
     const from = home.focusedServer()
-    const servers = global.servers.list()
-    const here = servers.find(ServerConnection.builtin) ?? servers.find((server) => ServerConnection.local(server))
+    const here = automationsServer(global.servers.list())
     if (!here || (from && ServerConnection.key(from) !== ServerConnection.key(here))) {
       showToast({
         variant: "error",

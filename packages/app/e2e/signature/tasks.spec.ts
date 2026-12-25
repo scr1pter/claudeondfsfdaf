@@ -5,7 +5,7 @@
 import { expect, test, type Locator, type Page } from "@playwright/test"
 import type { Computer } from "@vectordevai/schema/computer"
 import { installScenario, projects } from "../tools/signature-scenarios/base"
-import scenario, { computerScript, tasksSample, type TasksOptions } from "../tools/signature-scenarios/tasks"
+import scenario, { computerScript, tasks, tasksSample, type TasksOptions } from "../tools/signature-scenarios/tasks"
 import cloudScenario, { type CloudWindow } from "../tools/signature-scenarios/cloud"
 import { calls, pushState } from "../utils/fake-computer"
 import { seedSignature } from "./flag"
@@ -481,6 +481,58 @@ for (const [name, action, after] of [
     await expect(pane.locator(":focus")).toHaveCount(1)
   })
 
+test("flag on: a double click on Stop stops that one task, not the next too", async ({ page }) => {
+  const stopped: string[] = []
+  const presses: string[][] = []
+  const reply = (body: unknown) => ({
+    status: 200,
+    contentType: "application/json",
+    headers: { "access-control-allow-origin": "*" },
+    body: JSON.stringify(body),
+  })
+  const pane = await open(page)
+  await page.route(/\/tasks\/stop(\?|$)/, async (route) => {
+    const { taskIDs } = route.request().postDataJSON() as { taskIDs: string[] }
+    stopped.push(...taskIDs)
+    presses.push(taskIDs)
+    await route.fallback()
+  })
+  await page.route(/\/tasks(\?|$)/, (route) =>
+    route.fulfill(
+      reply({
+        tasks: tasks().map((item) =>
+          stopped.includes(item.id) ? { ...item, status: "stopped", completedAt: Date.now() } : item,
+        ),
+        shells: [],
+        // As in the first answer: without them a line over the list goes, and the list moves up.
+        limits: { running: 3, queued: 1, maxRunning: 8, launched: 5, maxPerRequest: 12 },
+        truncated: false,
+      }),
+    ),
+  )
+  const stops = pane.getByRole("list", { name: "Running tasks" }).locator(".vxs-tasks-stop")
+  await expect(stops.nth(1)).toBeEnabled()
+  const running = await stops.count()
+  const next = await stops.nth(1).getAttribute("aria-label")
+  // The pane grows into its place; what breathes for as long as a task runs never ends.
+  await pane.evaluate(async (element) => {
+    const ends = element.getAnimations({ subtree: true }).filter((item) => item.effect?.getTiming().iterations === 1)
+    await Promise.allSettled(ends.map((item) => item.finished))
+  })
+  const spot = (await stops.first().boundingBox())!
+  await page.mouse.move(spot.x + spot.width / 2, spot.y + spot.height / 2)
+  await page.mouse.down()
+  await page.mouse.up()
+  await expect(stops).toHaveCount(running - 1)
+  await expect(stops.first()).toHaveAttribute("aria-label", next!)
+  expect((await stops.first().boundingBox())!.y).toBeCloseTo(spot.y, 0)
+  await page.mouse.down({ clickCount: 2 })
+  await page.mouse.up({ clickCount: 2 })
+  await page.waitForTimeout(300)
+  expect(presses).toHaveLength(1)
+  await expect(stops).toHaveCount(running - 1)
+})
+
 test("flag on: when a task with the focus leaves the list, the pane keeps it", async ({ page }) => {
   const pane = await open(page)
   const row = card(page, "Swarm worker 3")
@@ -584,11 +636,57 @@ test("flag on: the Morning line opens its jobs", async ({ page }) => {
   await expect(page.getByText("Something went wrong")).toHaveCount(0)
 })
 
-test("flag on: a subagent's session opened by keyboard keeps the focus in the pane", async ({ page }) => {
-  const pane = await open(page, { opens: true })
+for (const floating of [false, true])
+  for (const row of [
+    { name: /^Swarm worker 3$/, session: "ses_worker3" },
+    { in: "Review 1/1", name: /^Open Review the changes since 9f8e7d6/, session: "ses_scope_review" },
+    { in: "Double-check 1/2", name: /^Open Verify review\.render\.ts:97/, session: "ses_scope_97" },
+  ])
+    test(`flag on: ${row.session} opened by keyboard keeps the focus in the ${floating ? "popped-out" : "docked"} pane`, async ({
+      page,
+    }) => {
+      const pane = await open(page, { opens: true, layout: { floating } })
+      if (row.in) await pane.getByRole("button", { name: row.in }).press("Enter")
+      await pane.getByRole("button", { name: row.name }).focus()
+      await page.keyboard.press("Enter")
+      await expect(page).toHaveURL(new RegExp(row.session))
+      await expect(page.locator('[data-vxs-composer="child"]')).toBeVisible()
+      // On the row while the pane stays as it is, on the pane's title when it is drawn anew.
+      await expect(pane.locator(":focus")).toHaveCount(1)
+    })
+
+test("flag on: a cancelled Morning job is cancelled in the list, and the line for it goes", async ({ page }) => {
+  const pane = await open(page, { cloud: "working" })
+  const line = pane.getByRole("button", { name: /^Done by Morning: 1 queued job/ })
+  await line.click()
+  const jobs = page.getByRole("dialog")
+  await jobs.getByRole("button", { name: "Cancel", exact: true }).press("Enter")
+  await expect(jobs.locator('[data-slot="line"]')).toContainText("Cancelled")
+  await expect(jobs.getByRole("button", { name: "Cancel", exact: true })).toHaveCount(0)
+  await page.keyboard.press("Escape")
+  await expect(jobs).toHaveCount(0)
+  await expect(line).toHaveCount(0)
+})
+
+test("flag on: Resume on the card of a paused Hands run reaches the computer, once", async ({ page }) => {
+  const pane = await open(page, { hands: "paused" })
+  const hands = pane.locator('[data-computer-card="holder"]')
+  await hands.getByRole("button", { name: "Resume", exact: true }).click()
+  expect((await calls(page)).filter((call) => call.method === "command")).toEqual([
+    { method: "command", command: "resume" },
+  ])
+  await expect(hands).toBeVisible()
+  // As the desktop sends it once it goes on.
+  const rest = { queue: [], escStops: false, stopChord: "Esc", lease: 1, reduceMotion: false }
+  await pushState(page, { ...rest, ...computerScript("working")!.state } as Computer.ComputerState)
+  await expect(hands.getByRole("button", { name: "Take over" })).toBeVisible()
+  await expect(hands.getByRole("button", { name: "Resume", exact: true })).toHaveCount(0)
+})
+
+test("flag on: a subagent whose session is gone leaves the keyboard on what says so", async ({ page }) => {
+  const pane = await open(page)
   await pane.getByRole("button", { name: "Swarm worker 3", exact: true }).focus()
   await page.keyboard.press("Enter")
   await expect(page).toHaveURL(/ses_worker3/)
-  await expect(page.locator('[data-vxs-composer="child"]')).toBeVisible()
-  await expect(page.locator("#vector-bg-tasks-title")).toBeFocused()
+  await expect(page.locator("[data-vxs-session-missing]").getByRole("heading", { level: 1 })).toBeFocused()
 })

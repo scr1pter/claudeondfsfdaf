@@ -25,11 +25,13 @@ import { useSDK } from "@/context/sdk"
 import { displayName } from "@/pages/layout/helpers"
 import { runningTool, runningToolWords } from "@/pages/session/running-tool"
 import { useSessionKey } from "@/pages/session/session-layout"
+import { setWatchOffer, watchOffer } from "@/pages/session/watch-offer"
 import { pathKey } from "@/utils/path-key"
 import {
   SignatureChildNotice,
   SignatureCommandDock,
   SignatureQueueDock,
+  SignatureWatch,
   SignatureWorkLine,
 } from "@/signature/composer/docks"
 import {
@@ -133,6 +135,10 @@ export function SessionComposerRegion(props: {
         : (planLine() ?? step() ?? running ?? language.t("ui.sessionTurn.status.thinking"))
       : undefined)
   const tasks = () => (researching() ? 0 : runningTasks())
+  const watch = () => {
+    const offer = watchOffer()
+    return offer?.page === controller.sessionID() ? offer : undefined
+  }
   const status = () => (
     <SessionWorkingStatus
       silent={signature()}
@@ -151,7 +157,13 @@ export function SessionComposerRegion(props: {
     if (paused()) return `${language.t("vxs.browser.work.paused")} · ${language.t("vxs.browser.work.control")}`
     if (!signature() || !controller.working()) return ""
     const count = tasks()
-    return [count > 0 && `${count} running task${count === 1 ? "" : "s"}`, computer(), phrase()]
+    const offer = watch()
+    return [
+      count > 0 && `${count} running task${count === 1 ? "" : "s"}`,
+      computer(),
+      phrase(),
+      offer && language.t("vxs.composer.watch.said", { agent: offer.agent, file: offer.file }),
+    ]
       .filter(Boolean)
       .join(" · ")
   })
@@ -236,7 +248,12 @@ export function SessionComposerRegion(props: {
             when={paused()}
             fallback={
               <Show when={controller.working() && !planned() && !browserAsk()}>
-                <SignatureWorkLine>{status()}</SignatureWorkLine>
+                <SignatureWorkLine>
+                  {status()}
+                  <Show when={watch()} keyed>
+                    {(offer) => <SignatureWatch offer={offer} onOver={() => setWatchOffer(undefined)} />}
+                  </Show>
+                </SignatureWorkLine>
               </Show>
             }
           >
@@ -288,7 +305,7 @@ export function SessionComposerRegion(props: {
             const request = () => controller.state.permissionRequest()!
             const early = createAnswerGuard()
             const decide = (response: "once" | "always" | "reject") => {
-              // Vector Hands' question keeps a delay of its own.
+              // The question about the screen and the keyboard keeps a delay of its own.
               if (!PermissionPolicy.handsAsk(request().permission) && early()) return
               controller.onResponseSubmit()
               return controller.state.decide(response, requestID)

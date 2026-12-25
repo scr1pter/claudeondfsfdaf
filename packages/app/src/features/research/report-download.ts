@@ -3,6 +3,7 @@ import { reportPath } from "./research-model"
 
 export type ReportFormat = "markdown" | "json" | "docx" | "pdf"
 
+/** Answers with the name of the file. */
 export async function downloadResearch(
   client: VectorClient,
   input: { runID: string; question: string; created: number; format: ReportFormat },
@@ -34,4 +35,5 @@ export async function downloadResearch(
   link.click()
   // Keep the URL alive through the click's default action, including slower browser download handlers.
   setTimeout(() => URL.revokeObjectURL(url), 1_000)
+  return name
 }

@@ -178,7 +178,7 @@ html[data-shell="signature"] [data-component="vxs-tree-view"] {
 }
 
 html[data-shell="signature"] [data-vxs-part="tree-host-head"]:hover [data-component="vxs-tree-view"],
-html[data-shell="signature"] [data-vxs-part="tree-host-head"]:focus-within [data-component="vxs-tree-view"],
+html[data-shell="signature"] [data-vxs-part="tree-host-head"]:has(:focus-visible) [data-component="vxs-tree-view"],
 html[data-shell="signature"] [data-component="vxs-tree-view"][aria-expanded="true"] {
   position: static;
   opacity: 1;
@@ -203,6 +203,13 @@ html[data-shell="signature"] [data-component="vxs-tree-action"] {
 
 html[data-shell="signature"] [data-vxs-part="tree-note"] {
   padding: 4px 18px 0 40px;
+  font: var(--vxs-type-line2);
+  color: var(--vxs-text-3);
+}
+
+/* A repository without sessions (Onboarding 183): under its name. */
+html[data-shell="signature"] [data-vxs-part="tree-none"] {
+  padding: 2px 18px 0 42px;
   font: var(--vxs-type-line2);
   color: var(--vxs-text-3);
 }
@@ -357,20 +364,21 @@ html[data-shell="signature"] [data-vxs-part="tree-project"] [data-vxs-part="tree
   top: 6px;
 }
 
+/* The keyboard brings them too. A press with the mouse leaves the focus on its row, which then shows its time again. */
 html[data-shell="signature"] [data-vxs-part="tree-project"]:hover [data-vxs-part="tree-actions"],
-html[data-shell="signature"] [data-vxs-part="tree-project"]:focus-within [data-vxs-part="tree-actions"],
+html[data-shell="signature"] [data-vxs-part="tree-project"]:has(:focus-visible) [data-vxs-part="tree-actions"],
 html[data-shell="signature"] [data-vxs-part="tree-row"]:hover [data-vxs-part="tree-actions"],
-html[data-shell="signature"] [data-vxs-part="tree-row"]:focus-within [data-vxs-part="tree-actions"],
+html[data-shell="signature"] [data-vxs-part="tree-row"]:has(:focus-visible) [data-vxs-part="tree-actions"],
 html[data-shell="signature"] [data-vxs-part="tree-actions"][data-open] {
   opacity: 1;
   pointer-events: auto;
 }
 
 html[data-shell="signature"] [data-vxs-part="tree-project"]:hover [data-slot="meta"],
-html[data-shell="signature"] [data-vxs-part="tree-project"]:focus-within [data-slot="meta"],
+html[data-shell="signature"] [data-vxs-part="tree-project"]:has(:focus-visible) [data-slot="meta"],
 html[data-shell="signature"] [data-vxs-part="tree-project"][data-open] [data-slot="meta"],
 html[data-shell="signature"] [data-vxs-part="tree-row"][data-actions]:hover [data-slot="meta"],
-html[data-shell="signature"] [data-vxs-part="tree-row"][data-actions]:focus-within [data-slot="meta"],
+html[data-shell="signature"] [data-vxs-part="tree-row"][data-actions]:has(:focus-visible) [data-slot="meta"],
 html[data-shell="signature"] [data-vxs-part="tree-row"][data-open] [data-slot="meta"] {
   visibility: hidden;
 }
@@ -773,8 +781,17 @@ html[data-shell="signature"] .vxs-sidebar-dialog :is(input, textarea)::placehold
   color: var(--vxs-text-3);
 }
 
+/* The focus changes the border only, as in the text field recipe (More board); in high contrast the ring stays. */
 html[data-shell="signature"] .vxs-sidebar-dialog :is(input, textarea):focus-visible {
-  border-color: var(--vxs-focus);
+  border-color: rgba(182, 159, 247, 0.45);
+}
+
+@layer base {
+  html[data-shell="signature"]:not([data-vector-high-contrast="true"])
+    .vxs-sidebar-dialog
+    :is(input, textarea):focus-visible {
+    outline: none !important;
+  }
 }
 
 html[data-shell="signature"] .vxs-sidebar-dialog [data-slot="help"] {
@@ -938,15 +955,15 @@ html[data-shell="signature"] [data-vxs-part="rail-fill"] {
 }
 
 /*
- * Hidden sidebar (FRAME 3.11): Show sidebar, Back and Forward at the window's top left, where the header keeps 78 px
- * for the traffic lights and then the room of three 28 px buttons. The frame draws them, so they are there on every
+ * Hidden sidebar (FRAME 3.11): Show sidebar, Back and Forward at the stage's top left, where the header keeps
+ * their room: three 28 px buttons. The frame draws them, so they are there on every
  * route; the header (header/index.tsx) only keeps their room, so there is one set of controls.
  * They sit on the sidebar's layer (50): over the header (20), under dialogs, tooltips (70) and toasts (60).
  */
 html[data-shell="signature"] [data-vxs-part="hidden-chrome"] {
   position: fixed;
-  top: 8px;
-  left: calc(78px / var(--vxs-lights-zoom, 1));
+  top: calc(var(--vector-native-chrome-height, 0px) + 8px);
+  left: 12px;
   z-index: 50;
   display: flex;
   align-items: center;

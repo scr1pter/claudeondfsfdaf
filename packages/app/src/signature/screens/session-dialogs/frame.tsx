@@ -79,13 +79,19 @@ export function SessionDialog(
   const menus = [...document.querySelectorAll('[role="menu"]')]
   // The button of that menu. Kobalte names them dropdownmenu-1-trigger and dropdownmenu-1-content-2, and a menu with a
   // name of its own has no other tie to its button.
+  // This dialog can also come after the menu has left the page: the button is offered the focus a moment later then.
+  let offered: HTMLElement | undefined
   const button = () =>
-    menus.map((menu) => document.getElementById(menu.id.replace(/content-.*$/, "trigger"))).find((item) => !!item)
-  focusBack(() => button() ?? document.querySelector<HTMLElement>(OPENER), props.opener)
+    menus.map((menu) => document.getElementById(menu.id.replace(/content-.*$/, "trigger"))).find((item) => !!item) ??
+    offered
+  // With less motion a menu is gone before this is here, and cannot be asked: the frame knows its button (frame-root.tsx).
+  focusBack(() => button() ?? (menus.length ? document.querySelector<HTMLElement>(OPENER) : undefined), props.opener)
   let focused: HTMLElement | undefined
   makeEventListener(document, "focusin", (event) => {
     const target = event.target
     if (!(target instanceof HTMLElement)) return
+    if (target.matches("[aria-haspopup]") && !target.closest('[role="dialog"], [role="alertdialog"]'))
+      offered ??= target
     if (!target.matches(OPENER) && !menus.some((menu) => menu.contains(target))) {
       focused = target
       return

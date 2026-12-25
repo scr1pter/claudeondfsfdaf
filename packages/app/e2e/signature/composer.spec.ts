@@ -9,7 +9,7 @@
 // And what stands on the box and in it: the work line's words, a command ask that takes the focus and hands it back,
 // the follow-up queue, an attached file's tile and the Deep research chips.
 // Run: bunx playwright test e2e/signature/composer.spec.ts (CI only).
-import { expect, test, type Page } from "@playwright/test"
+import { expect, test, type Locator, type Page } from "@playwright/test"
 import { PreviewReport } from "@vectordevai/core/preview-report"
 import composer from "../tools/signature-scenarios/composer"
 import { base64Encode, checksum } from "@vectordevai/core/util/encode"
@@ -196,7 +196,9 @@ for (const on of [true, false])
     await page.keyboard.type("Check the evidence dates")
     await page.keyboard.press("Enter")
     await asked.promise
-    await expect(send).toHaveAttribute("aria-busy", "true")
+    // Until it goes it can be stopped; today's design says that Send is busy.
+    if (on) await expect(send).toHaveAttribute("aria-label", "Stop")
+    if (!on) await expect(send).toHaveAttribute("aria-busy", "true")
     await page.keyboard.press("Enter")
     await page.keyboard.type(", but change nothing")
     gate.resolve()
@@ -429,6 +431,25 @@ test("flag on: a command ask takes the focus when it appears and the editor has 
   await expect(page.locator('[data-vxs-composer="box"] [data-component="prompt-input"]')).toBeFocused()
 })
 
+test("flag on: the question before an edit names its file, and shows the change without the patch's own headers", async ({
+  page,
+}) => {
+  const setup = composer({ status: "busy", permission: true })
+  const ask = (setup.mock.permissions as Record<string, unknown>[]).find((item) => item.sessionID === setup.sessionID)!
+  const file = `${setup.directory}/src/total.ts`
+  const lines = "@@ -1,1 +1,1 @@\n-export const total = 1\n+export const total = 2"
+  Object.assign(ask, {
+    permission: "edit",
+    patterns: ["src/total.ts"],
+    always: ["*"],
+    metadata: { filepath: file, diff: `Index: ${file}\n=====\n--- ${file}\n+++ ${file}\n${lines}\n` },
+  })
+  await open(page, {}, setup)
+  const dock = page.getByRole("region", { name: "Permission required" })
+  await expect(dock).toContainText(/Vector wants to change src\/total\.ts in \S+\./)
+  await expect(dock.getByRole("region", { name: "Changes to apply" })).toHaveText(lines)
+})
+
 test("flag on: a message sent from the code editor while an ask is open waits in the same queue", async ({ page }) => {
   await open(page, {}, withReadme(composer({ status: "busy", permission: true })))
   await openEditor(page)
@@ -524,6 +545,56 @@ test("flag on: a message sent while an ask is open waits in the follow-up queue 
   await expect(queue).toHaveCount(0)
 })
 
+/** A double click where the row of the first press is gone before the second. */
+async function pressTwice(page: Page, button: Locator, gone: () => Promise<void>) {
+  const spot = (await button.boundingBox())!
+  await page.mouse.move(spot.x + spot.width / 2, spot.y + spot.height / 2)
+  await page.mouse.down()
+  await page.mouse.up()
+  await gone()
+  await page.mouse.down({ clickCount: 2 })
+  await page.mouse.up({ clickCount: 2 })
+}
+
+test("flag on: a double click on Remove from queue takes that one message, not the next too", async ({ page }) => {
+  await open(page, {}, composer({ status: "busy", permission: true }))
+  const queue = page.getByRole("region", { name: "Follow-up queue" })
+  const words = queue.locator('[data-slot="text"]')
+  await page.locator('[data-vxs-composer="box"] [data-component="prompt-input"]').click()
+  for (const [index, text] of ["Check the labels", "Then the dates", "Then the tests"].entries()) {
+    await page.keyboard.type(text)
+    await page.keyboard.press("Enter")
+    await expect(words).toHaveCount(index + 1)
+  }
+  // The queue stands on the message box, so the row above comes down under the pointer.
+  await pressTwice(page, queue.getByRole("button", { name: "Remove from queue" }).last(), () =>
+    expect(words).toHaveText(["Check the labels", "Then the dates"]),
+  )
+  await page.waitForTimeout(300)
+  await expect(words).toHaveText(["Check the labels", "Then the dates"])
+})
+
+test("flag on: a double click on a file's Remove takes that one file, not the next too", async ({ page }) => {
+  await open(page)
+  const box = page.locator('[data-vxs-composer="box"]')
+  const file = (name: string) => ({
+    name,
+    mimeType: "image/png",
+    buffer: Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==",
+      "base64",
+    ),
+  })
+  await box.locator('input[type="file"]').setInputFiles(["one.png", "two.png", "three.png"].map(file))
+  const removes = box.getByRole("button", { name: /^Remove (one|two|three)\.png$/ })
+  await expect(removes).toHaveCount(3)
+  await box.getByText("one.png").first().hover()
+  await pressTwice(page, removes.first(), () => expect(removes).toHaveCount(2))
+  await page.waitForTimeout(300)
+  await expect(removes).toHaveCount(2)
+  await expect(removes.first()).toHaveAccessibleName("Remove two.png")
+})
+
 test("flag on: an attached picture is a 48 px tile with its name and its own Remove", async ({ page }) => {
   await open(page)
   const box = page.locator('[data-vxs-composer="box"]')
@@ -614,13 +685,15 @@ for (const on of [true, false])
         await expect(send).toBeEnabled()
         return expect(sent).toHaveLength(0)
       }
-      await expect(send).toHaveAttribute("aria-busy", "true")
+      if (on) await expect(send).toHaveAttribute("aria-label", "Stop")
+      if (!on) await expect(send).toHaveAttribute("aria-busy", "true")
       await expect(editor).toHaveText("What is wrong here?")
       if (end === "changed") {
         await page.keyboard.press("End")
         await page.keyboard.type(" And there?")
         await expect(kept).toBeVisible()
         await expect(send).not.toHaveAttribute("aria-busy")
+        await expect(send).toHaveAttribute("aria-label", "Send")
       }
       expect(sent).toHaveLength(0)
       await page.evaluate(() => (window as unknown as { pictureRead: () => void }).pictureRead())
@@ -1186,6 +1259,36 @@ for (const other of ["the same folder", "another folder"])
     await go(String(own.id))
     await expect(editor).toHaveText("Fix the login test and check the dates")
   })
+
+for (const on of [true, false])
+  for (const said of ["to the agent", "to the terminal"])
+    test(`flag ${on ? "on" : "off"}: words said ${said} go there, whatever the box is for once they were read`, async ({
+      page,
+    }) => {
+      await speech(page, "and check the dates")
+      await open(page, {}, scenario(), on)
+      const sent: string[] = []
+      page.on("request", (request) => {
+        const path = new URL(request.url()).pathname
+        if (request.method() === "POST" && /\/session\/[^/]+\/(?:shell|prompt_async)$/.test(path))
+          sent.push(path.split("/").at(-1)!)
+      })
+      const editor = page.locator('[data-component="prompt-input"]')
+      const command = async () => {
+        await editor.click()
+        await page.keyboard.type("!git status")
+      }
+      if (said === "to the terminal") await command()
+      await page.getByRole("button", { name: "Dictate prompt" }).click()
+      await expect.poll(() => heard(page)).toEqual([1, 0])
+      await page.getByRole("button", { name: /^Stop / }).click()
+      await expect.poll(() => heard(page)).toEqual([1, 1])
+      if (said === "to the agent") await command()
+      await answer(page)
+      await expect(editor).toHaveText("git status and check the dates")
+      await page.locator('[data-action="prompt-submit"]').click()
+      await expect.poll(() => sent).toEqual([said === "to the agent" ? "prompt_async" : "shell"])
+    })
 
 test("flag off: a file dropped beside the open code editor stands in the message once", async ({ page }) => {
   const setup = withReadme(scenario())

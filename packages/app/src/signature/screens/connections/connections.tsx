@@ -5,6 +5,7 @@ import type { Connect } from "@vectordevai/schema/connect"
 import { useDialog } from "@vectordevai/ui/context/dialog"
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import { createScrolledHairline } from "@vectordevai/ui/signature/recipes/route-header"
+import { showVxsToast } from "@vectordevai/ui/signature/recipes/toast"
 import { getFilename } from "@vectordevai/core/util/path"
 import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, type JSX } from "solid-js"
 import { useRunningWork } from "@/components/settings-v2/use-running-work"
@@ -20,6 +21,7 @@ import { sessionHref } from "@/utils/session-route"
 import { showToast } from "@/utils/toast"
 import { openDoor } from "../../frame/doors"
 import { useFrameContext } from "../../frame/frame-context"
+import { headerPaddingLeft } from "../../frame/sidebar-store"
 import type { PlaceProps } from "../../registry/places"
 import { useSettingsRepository } from "../../settings/page-data"
 import { canBack, canForward, historyBack } from "../../sidebar/top/history"
@@ -178,9 +180,25 @@ function Screen(props: { rest: string; repository?: RepositoryTools }) {
   createEffect(
     on(open, (id) => {
       if (!id || props.repository) return
-      showToast({
+      showVxsToast({
         title: ctx.t("vxs.connections.openRepository.title"),
         description: ctx.t(`vxs.connections.openRepository.${id}`),
+        icon: (
+          <svg
+            width="14"
+            height="14"
+            viewBox="0 0 16 16"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.25"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <circle cx="8" cy="8" r="6.1" />
+            <path d="M8 7.2v3.6" />
+            <circle cx="8" cy="5.1" r="0.7" fill="currentColor" stroke="none" />
+          </svg>
+        ),
       })
       closeDialog()
     }),
@@ -359,8 +377,11 @@ function Screen(props: { rest: string; repository?: RepositoryTools }) {
       <header
         data-vxs-connections="header"
         data-scrolled={hairline.scrolled() ? "" : undefined}
-        data-windows={ctx.platform.desktop && ctx.platform.os === "windows" ? "" : undefined}
+        style={{ "padding-left": headerPaddingLeft(ctx.sidebar.mode()) }}
       >
+        <Show when={ctx.sidebar.mode() === "hidden"}>
+          <span data-vxs-part="header-sidebar-room" />
+        </Show>
         <span data-part="glyph" aria-hidden="true">
           <VxsIcon name="connected" size={14} />
         </span>

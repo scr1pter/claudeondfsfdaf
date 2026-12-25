@@ -69,7 +69,13 @@ type Active = {
   cursor: number
   subscribers: Map<object, Subscriber>
   listeners: Disp[]
+  // Someone typed into it through an attachment.
+  typed: boolean
 }
+
+// What the view of a terminal answers its program by itself: the cursor, the kind of terminal, modes, sizes, the focus
+// and colors. Nobody typed it.
+const ANSWERS = /^(?:\x1b\[[?>]?[\d;]*\$?[cnRyIOt]|\x1b\[\?\d+u|\x1b[\]P][^\x07\x1b]*(?:\x07|\x1b\\))+$/
 
 export const Info = Pty.Info
 export type Info = Types.DeepMutable<typeof Info.Type>
@@ -155,6 +161,8 @@ export interface Interface {
   readonly update: (id: PtyID, input: UpdateInput) => Effect.Effect<Info, NotFoundError>
   readonly remove: (id: PtyID) => Effect.Effect<void, NotFoundError>
   readonly write: (id: PtyID, data: string) => Effect.Effect<void, NotFoundError>
+  // Whether someone typed into it through an attachment, so that what `write` sent is not all its program read.
+  readonly typed: (id: PtyID) => Effect.Effect<boolean, NotFoundError>
   readonly attach: (id: PtyID, input: AttachInput) => Effect.Effect<Attachment, NotFoundError | ExitedError>
   // Retained output without subscribing, for a running or an exited session.
   readonly read: (id: PtyID, input?: ReadInput) => Effect.Effect<ReadOutput, NotFoundError>
@@ -343,6 +351,7 @@ const layer = Layer.effect(
         cursor: 0,
         subscribers: new Map(),
         listeners: [],
+        typed: false,
         size: DEFAULT_SIZE,
         ...(integration
           ? { commands: { reader: CommandMarks.reader(integration.nonce), env, count: 0, prompt: 0 } }
@@ -400,6 +409,10 @@ const layer = Layer.effect(
       if (session.info.status === "running") session.process.write(data)
     })
 
+    const typed = Effect.fn("Pty.typed")(function* (id: PtyID) {
+      return (yield* requireSession(id)).typed
+    })
+
     const attach = Effect.fn("Pty.attach")(function* (id: PtyID, input: AttachInput) {
       const session = yield* requireSession(id)
       if (session.info.status !== "running") return yield* new ExitedError({ ptyID: id })
@@ -431,7 +444,9 @@ const layer = Layer.effect(
         replay,
         cursor: end,
         write: (data: string) => {
-          if (session.info.status === "running") session.process.write(data)
+          if (session.info.status !== "running") return
+          session.typed ||= !ANSWERS.test(data)
+          session.process.write(data)
         },
         activate: () => {
           if (subscriber.active || subscriber.detached) return
@@ -481,7 +496,7 @@ const layer = Layer.effect(
       yield* events.publish(Event.Revealed, { id, focus: input?.focus === true })
     })
 
-    return Service.of({ list, get, create, update, remove, write, attach, read, failure, reveal })
+    return Service.of({ list, get, create, update, remove, write, typed, attach, read, failure, reveal })
   }),
 )
 

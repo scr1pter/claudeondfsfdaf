@@ -184,9 +184,7 @@ const layer = Layer.effectDiscard(
                 )
             }).pipe(
               Effect.mapError((error) =>
-                error instanceof ToolFailure
-                  ? error
-                  : new ToolFailure({ message: `Unable to grep for ${input.pattern}` }),
+                error instanceof ToolFailure ? error : Tool.failure(`Unable to grep for ${input.pattern}`)(error),
               ),
             ),
         }),

@@ -3,12 +3,19 @@ import { readFile } from "node:fs/promises"
 import { nativeWindowChromeLayout } from "../../src/components/native-window-chrome-layout"
 
 const stylesheet = await readFile(new URL("../../src/components/native-window-chrome.css", import.meta.url), "utf8")
-const read = (path: string) => readFile(new URL(`../../src/signature/${path}`, import.meta.url), "utf8")
-const sheets = (
-  await Promise.all(["screens/workflows/runs/runs.css", "screens/workflows/review/review.css"].map(read))
-).join("\n")
 const signature = (
-  await Promise.all(["frame/frame.css", "frame/session-tabs.css", "screens/session-tools/editor.css"].map(read))
+  await Promise.all(
+    [
+      "frame/frame.css",
+      "frame/session-tabs.css",
+      "sidebar/sidebar.css",
+      "sidebar/tree/tree.css",
+      "screens/workflows/runs/runs.css",
+      "screens/workflows/review/review.css",
+      "screens/help-drawer/help-drawer.css",
+      "screens/engine-stopped/engine-stopped.css",
+    ].map((path) => readFile(new URL(`../../src/signature/${path}`, import.meta.url), "utf8")),
+  )
 ).join("\n")
 
 for (const os of ["macos", "windows"] as const) {
@@ -66,75 +73,53 @@ test("native chrome styles do not change web geometry", async ({ page }) => {
   await expect(page.locator("[data-vector-native-window-chrome]")).toHaveCount(0)
 })
 
-// The Signature strip is 0 tall, so the first row of the stage starts under the window's own buttons (138 x 40 px).
-for (const [zoom, tabs] of [
-  [1, false],
-  [1, true],
-  [2, false],
+// The new design has the same strip in the sidebar's colour, so the window's own buttons cover nothing of the app.
+for (const [os, zoom] of [
+  ["macos", 1],
+  ["windows", 1],
+  ["windows", 2],
+  ["windows", 0.5],
 ] as const) {
-  test(`Windows buttons cover nothing of the first row: zoom ${zoom}, tabs ${tabs}`, async ({ page }) => {
-    const layout = nativeWindowChromeLayout({
-      enabled: true,
-      platform: "desktop",
-      os: "windows",
-      zoom,
-      variant: "signature",
-    })!
-    const tab =
-      '<div data-part="tab"><button data-part="open">A session</button><button data-part="close">×</button></div>'
+  test(`the new design starts under the window's own buttons: ${os}, zoom ${zoom}`, async ({ page }) => {
+    const layout = nativeWindowChromeLayout({ enabled: true, platform: "desktop", os, zoom })!
     await page.setContent(`
-      <html data-shell="signature" data-vector-native-chrome="windows" style="--vector-native-chrome-right:${layout.right}px">
-      <style>body{margin:0}${signature}</style>
-      <main data-vxs-stage ${tabs ? "data-vxs-tabbed" : ""}>
-        ${tabs ? `<div><nav data-vxs-session-tabs>${tab.repeat(30)}</nav></div>` : ""}
-        <header data-vxs-header><span style="flex:1"></span><button>Panels</button></header>
-        <header data-vxs-header data-kind="editor"><span style="flex:1"></span><button>Back to chat</button></header>
-      </main></html>`)
-    const free = page.viewportSize()!.width - layout.right
-    const right = async (selector: string) => {
-      const box = (await page.locator(selector).last().boundingBox())!
-      return box.x + box.width
-    }
-    if (tabs) {
-      const strip = page.locator("[data-vxs-session-tabs]")
-      expect((await strip.boundingBox())!.x + (await strip.boundingBox())!.width).toBeLessThanOrEqual(free)
-      await strip.evaluate((element) => element.scrollTo({ left: element.scrollWidth }))
-      expect(await right('[data-part="close"]')).toBeLessThanOrEqual(free)
-      // The strip takes the buttons' line, so the header under it keeps its own padding.
-      await expect(page.locator("[data-vxs-header]").first()).toHaveCSS("padding-right", "12px")
-      return
-    }
-    expect(await right("[data-vxs-header]:not([data-kind]) button")).toBeLessThanOrEqual(free)
-    expect(await right('[data-kind="editor"] button')).toBeLessThanOrEqual(free)
+      <html data-shell="signature" data-vector-native-chrome="${os}" style="--vector-native-chrome-height:${layout.height}px">
+      <style>*{box-sizing:border-box}html,body{margin:0;height:100%}[data-vxs-shell]{height:100%;display:flex;flex-direction:column}
+        ${signature}${stylesheet}</style>
+      <div data-vector-native-window-chrome></div>
+      <div data-vxs-shell>
+        <div data-component="prompt-trust-banner">Question</div>
+        <main data-vxs-stage><header data-vxs-header>Header</header></main>
+        <nav data-vxs-sidebar data-mode="expanded">Sidebar</nav>
+        <div data-vxs-part="sidebar-resize"></div>
+        <aside data-vxs-help>Help</aside>
+        <section class="vxs-runs">Runs</section>
+        <div class="vxs-rv-frame">Review</div>
+        <div data-vxs-screen="engine-stopped">Stopped</div>
+      </div></html>`)
+    const top = async (selector: string) => (await page.locator(selector).boundingBox())!.y
+    expect((await page.locator("[data-vector-native-window-chrome]").boundingBox())!.height).toBe(layout.height)
+    for (const part of [
+      '[data-component="prompt-trust-banner"]',
+      "[data-vxs-sidebar]",
+      '[data-vxs-part="sidebar-resize"]',
+      "[data-vxs-help]",
+      ".vxs-runs",
+      ".vxs-rv-frame",
+      '[data-vxs-screen="engine-stopped"]',
+    ])
+      expect([part, await top(part)]).toEqual([part, layout.height])
+    expect(await top("[data-vxs-header]")).toBeGreaterThanOrEqual(layout.height)
+    // Its menus, drawers and dialogs lie over the strip; the shell does not.
+    await expect(page.locator("[data-vector-native-window-chrome]")).toHaveCSS("z-index", "1")
   })
 }
 
-test("Signature's first row keeps its padding where the window draws no buttons", async ({ page }) => {
+test("in a browser the new design starts at the window's top", async ({ page }) => {
   await page.setContent(`
-    <html data-shell="signature"><style>${signature}</style>
-    <main data-vxs-stage><div><nav data-vxs-session-tabs></nav></div><header data-vxs-header></header></main></html>`)
-  await expect(page.locator("[data-vxs-header]")).toHaveCSS("padding-right", "12px")
-  await expect(page.locator("[data-vxs-session-tabs]")).toHaveCSS("padding-right", "8px")
+    <html data-shell="signature"><style>${signature}${stylesheet}</style>
+    <nav data-vxs-sidebar data-mode="expanded"></nav><div data-vxs-part="hidden-chrome"><button>Show sidebar</button></div>
+    </html>`)
+  expect((await page.locator("[data-vxs-sidebar]").boundingBox())!.y).toBe(0)
+  expect(await page.locator('[data-vxs-part="hidden-chrome"]').boundingBox()).toMatchObject({ x: 12, y: 8 })
 })
-
-for (const [name, html] of [
-  ["repository trust banner", '<div data-component="prompt-trust-banner" style="padding:8px 16px">ROW</div>'],
-  ["coordinated runs", '<section class="vxs-runs"><header>ROW</header></section>'],
-  [
-    "review sheet",
-    '<section data-vxs-review="sheet" style="position:fixed;top:0;right:0"><div class="vxs-rv-head">ROW</div></section>',
-  ],
-  [
-    "agent dashboard",
-    '<div style="position:fixed;inset:0"><header data-vector-agent-dashboard-header style="display:flex">ROW</header></div>',
-  ],
-] as const) {
-  test(`Windows buttons cover nothing of what opens at the top: ${name}`, async ({ page }) => {
-    const row = '<div style="display:flex;flex:1"><span style="flex:1"></span><button>Close</button></div>'
-    await page.setContent(`
-      <html data-shell="signature" data-vector-native-chrome="windows" style="--vector-native-chrome-right:138px">
-      <style>body{margin:0}${sheets}${stylesheet}</style>${html.replace("ROW", row)}</html>`)
-    const box = (await page.getByRole("button", { name: "Close" }).boundingBox())!
-    expect(box.x + box.width).toBeLessThanOrEqual(page.viewportSize()!.width - 138)
-  })
-}

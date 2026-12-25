@@ -2,7 +2,7 @@
 // before a command runs, the follow-up queue, and the notice that takes the box's place on a subagent's session. The
 // state and the decisions stay in pages/session/composer; these only draw. Their look is in docks.css.
 
-import { For, Show, createUniqueId, onMount, type JSX } from "solid-js"
+import { For, Show, createUniqueId, onCleanup, onMount, type JSX } from "solid-js"
 import type { PermissionRequest } from "@vectordevai/sdk/v2"
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
@@ -13,9 +13,11 @@ import { useLanguage } from "@/context/language"
 import { PermissionPolicy } from "@vectordevai/schema/permission-policy"
 import { readable } from "@/context/permission-policy"
 import { commandReason } from "@/pages/session/composer/terminal-permission-scope"
+import type { WatchOffer } from "@/pages/session/watch-offer"
 import { useSync } from "@/context/sync"
 import { stripSubagentSuffix } from "@/features/background-tasks/subagent-model"
 import { PausedGlyph } from "@/signature/screens/browser/glyphs"
+import { oneClick } from "@/utils/one-press"
 import { giveFocus } from "./docks-session"
 import { keepKeyboard } from "./keep-keyboard"
 
@@ -38,6 +40,43 @@ export function SignatureWorkLine(props: { children: JSX.Element; paused?: boole
       </span>
       {props.children}
     </div>
+  )
+}
+
+/** How long the offer to watch stands, as long as a notice with a button. */
+const OFFERED_MS = 10_000
+
+/** At the end of the work line while a file is written: opens the editor on it. */
+export function SignatureWatch(props: { offer: WatchOffer; onOver: () => void }) {
+  const language = useLanguage()
+  let root: HTMLSpanElement | undefined
+  const said = () => language.t("vxs.composer.watch.said", { agent: props.offer.agent, file: props.offer.file })
+  onMount(() => {
+    const since = Date.now()
+    const timer = setInterval(() => {
+      // Never from under the pointer or the keyboard.
+      if (Date.now() - since >= OFFERED_MS && !root?.matches(":hover, :focus-within")) props.onOver()
+    }, 500)
+    onCleanup(() => clearInterval(timer))
+  })
+  return (
+    <span
+      ref={(element) => {
+        root = element
+        keepKeyboard(element)
+      }}
+      data-slot="watch"
+    >
+      <VxsButton
+        kind="ghost"
+        size={20}
+        title={said()}
+        aria-label={`${language.t("vxs.composer.watch")}: ${said()}`}
+        onClick={() => props.offer.open()}
+      >
+        {language.t("vxs.composer.watch")}
+      </VxsButton>
+    </span>
   )
 }
 
@@ -182,7 +221,7 @@ export function SignatureQueueDock(props: {
               label={language.t("vxs.composer.queue.remove")}
               title={language.t("vxs.composer.queue.remove")}
               disabled={props.sending === item.id}
-              onClick={() => props.onDelete(item.id)}
+              onClick={oneClick(() => props.onDelete(item.id))}
             >
               <svg
                 width="14"

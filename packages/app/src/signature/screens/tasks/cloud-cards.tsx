@@ -7,6 +7,7 @@ import { PlatformProvider, usePlatform, type HostedPlatform, type Platform } fro
 import {
   DialogHostedJobs,
   noticeText,
+  queueChanges,
   useHostedActions,
   type HostedComputer,
 } from "@/features/cloud/hosted/hosted-composer"
@@ -49,10 +50,18 @@ export function CloudPlatform(props: { children: JSX.Element }) {
       return { ...session, state: reads ? "ended" : "stopping" }
     }),
   })
+  const cancelled = new Set<string>()
+  const jobs = () => ({
+    ...sample.jobs,
+    jobs: (Array.isArray(sample.jobs.jobs) ? sample.jobs.jobs : []).map((job) =>
+      cancelled.has(job.id) ? { ...job, state: "cancelled", reason: "cancelled" } : job,
+    ),
+  })
   const hosted: HostedPlatform = {
     request: (input) => {
       if (input.kind === "stop") stops.set(input.id, 0)
-      return answer({ ok: true, body: input.kind === "jobs" ? sample.jobs : input.kind === "status" ? status() : {} })
+      if (input.kind === "cancel-job") cancelled.add(input.id)
+      return answer({ ok: true, body: input.kind === "jobs" ? jobs() : input.kind === "status" ? status() : {} })
     },
     liveView: async () => ({ ok: true }),
     files: async () => ({ ok: true, ready: false }),
@@ -111,9 +120,10 @@ export function CloudCards(props: {
       ? [...live().map((session) => session.id + session.state), ...over().map((stop) => stop.session.id)].join()
       : "",
   )
-  // The status is read again every few seconds while a computer runs; the queue follows it when a job starts or ends.
+  // The status is read again every few seconds while a computer runs; the queue follows it when a job starts or ends, and
+  // what is queued or cancelled here.
   createEffect(
-    on(sessions, (running) => {
+    on([sessions, queueChanges], ([running]) => {
       if (!running) return setJobs([])
       const read = { stale: false }
       onCleanup(() => (read.stale = true))

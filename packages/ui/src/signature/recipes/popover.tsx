@@ -1,5 +1,16 @@
 import { Popover, usePopoverContext } from "@kobalte/core/popover"
-import { createEffect, mergeProps, onCleanup, Show, splitProps, type ComponentProps, type ParentProps } from "solid-js"
+import {
+  createEffect,
+  createMemo,
+  mergeProps,
+  onCleanup,
+  Show,
+  splitProps,
+  untrack,
+  type ComponentProps,
+  type ParentProps,
+} from "solid-js"
+import { dismissWhile, leaveOnClose } from "./closing"
 import { overDialog } from "./over-dialog"
 
 /**
@@ -46,7 +57,7 @@ const stops = (surface: HTMLElement) =>
   )
 
 export function VxsPopoverContent(props: VxsPopoverContentProps) {
-  const [local, rest] = splitProps(props, ["width", "flush", "portal", "style", "children", "onOpenAutoFocus", "onCloseAutoFocus", "onKeyDown"])
+  const [local, rest] = splitProps(props, ["width", "flush", "portal", "style", "children", "onOpenAutoFocus", "onCloseAutoFocus", "onKeyDown", "ref"])
   const context = usePopoverContext()
   // True from a click on the trigger made with the pointer until the popover closes. A click made by a key has no
   // click count; a popover opened from code has no click at all.
@@ -67,22 +78,41 @@ export function VxsPopoverContent(props: VxsPopoverContentProps) {
   createEffect(() => {
     if (!context.isOpen()) pointer = false
   })
-  // A function, so the surface is created where it is rendered, once the popover is open. Built earlier, Kobalte's
-  // focus scope has no element and focus neither moves in nor comes back.
-  const body = () => (
+  let surface: HTMLElement | undefined
+  leaveOnClose(
+    context.isOpen,
+    () => {
+      const at = document.activeElement
+      return at instanceof HTMLElement && surface?.contains(at) ? at : undefined
+    },
+    () => {
+      const ring = pressed ? NO_RING : { preventScroll: true }
+      return () => context.triggerRef()?.focus(ring)
+    },
+  )
+  const drawn = () => (
     <Popover.Content
-      {...rest}
+      {...mergeProps(rest, dismissWhile(context.isOpen))}
+      ref={(el: HTMLDivElement) => {
+        surface = el
+        if (typeof local.ref === "function") local.ref(el)
+      }}
+      // On its way out it takes no press: a second Enter would press the same button again.
+      inert={!context.isOpen() || undefined}
       data-vxs="popover"
       data-over-dialog={overDialog()}
       data-flush={local.flush ? "" : undefined}
       style={{ ...(typeof local.style === "object" ? local.style : {}), ...(local.width ? { width: `${local.width}px` } : {}) }}
+      // Kobalte asks inside an effect of its own, which must not run again for what is read here: it would give the
+      // focus back to the trigger.
       onOpenAutoFocus={(event: Event) => {
-        local.onOpenAutoFocus?.(event)
+        untrack(() => local.onOpenAutoFocus?.(event))
         if (event.defaultPrevented || !pointer || !(event.currentTarget instanceof HTMLElement)) return
         // A text field takes the focus either way: it shows a caret, not a ring.
         if (stops(event.currentTarget)[0]?.matches("input, textarea, [contenteditable]")) return
         event.preventDefault()
-        event.currentTarget.focus({ preventScroll: true })
+        const surface = event.currentTarget
+        untrack(() => surface.focus({ preventScroll: true }))
       }}
       onCloseAutoFocus={(event: Event) => {
         local.onCloseAutoFocus?.(event)
@@ -106,6 +136,15 @@ export function VxsPopoverContent(props: VxsPopoverContentProps) {
     >
       {local.children}
     </Popover.Content>
+  )
+  // Opened again before it was gone it is drawn anew: Kobalte gives a surface its first focus only when it is made.
+  const times = createMemo<number>((count) => (context.isOpen() ? count + 1 : count), 0)
+  // A function, so the surface is created where it is rendered, once the popover is open. Built earlier, Kobalte's
+  // focus scope has no element and focus neither moves in nor comes back.
+  const body = () => (
+    <Show when={times()} keyed>
+      {(_) => drawn()}
+    </Show>
   )
   return (
     <Show when={local.portal !== false} fallback={<Show when={context.contentPresent()}>{body()}</Show>}>

@@ -2,13 +2,17 @@ export * as SessionRunnerModel from "./model"
 
 import { Billing } from "@vectordevai/schema/billing"
 import { makeLocationNode } from "../../effect/app-node"
-import { HttpOptions, LLMRequest, type Model, type ProviderMetadata } from "@vectordevai/llm"
+import { HttpOptions, LLMRequest, mergeJsonRecords, type Model, type ProviderMetadata } from "@vectordevai/llm"
 import * as AnthropicMessages from "@vectordevai/llm/protocols/anthropic-messages"
 import * as OpenAICompatibleChat from "@vectordevai/llm/protocols/openai-compatible-chat"
 import * as OpenAIResponses from "@vectordevai/llm/protocols/openai-responses"
 import { Auth, type AnyRoute } from "@vectordevai/llm/route"
 import { Context, Effect, Layer, Option, Schema, Stream } from "effect"
 import { produce } from "immer"
+import { AgentV2 } from "../../agent"
+import { AgentApi } from "../../agent-api"
+import { Config } from "../../config"
+import type { ConfigSettled } from "../../config/settled"
 import { FreeModels } from "../../free-models"
 import { FreeModelGuests } from "../../free-model-guests"
 import { freeModelMayTrain } from "../../free-model-choice"
@@ -19,9 +23,11 @@ import {
   sendsToOpenRouterFree,
 } from "../../free-model-catalog"
 import { ModelPlans } from "../../model-plans"
+import { ConfigProviderOptionsV1 } from "../../v1/config/provider-options"
 import { freeModelRoute } from "./free-model-route"
+import { ModelOptions } from "./model-options"
 import { modelPlanRoute } from "./model-plan-route"
-import { Catalog } from "../../catalog"
+import { carriesKey, Catalog } from "../../catalog"
 import { Credential } from "../../credential"
 import { Integration } from "../../integration"
 import { ModelV2 } from "../../model"
@@ -63,19 +69,6 @@ export class ModelUnavailableError extends Schema.TaggedErrorClass<ModelUnavaila
   }
 }
 
-export class VariantUnavailableError extends Schema.TaggedErrorClass<VariantUnavailableError>()(
-  "SessionRunnerModel.VariantUnavailableError",
-  {
-    providerID: ProviderV2.ID,
-    modelID: ModelV2.ID,
-    variant: ModelV2.VariantID,
-  },
-) {
-  override get message() {
-    return `Variant unavailable for ${this.providerID}/${this.modelID}: ${this.variant}`
-  }
-}
-
 export class UnsupportedApiError extends Schema.TaggedErrorClass<UnsupportedApiError>()(
   "SessionRunnerModel.UnsupportedApiError",
   {
@@ -98,7 +91,9 @@ export class UnsafeEndpointError extends Schema.TaggedErrorClass<UnsafeEndpointE
   },
 ) {
   override get message() {
-    return `Provider endpoint must use HTTPS, or HTTP only on your own machine or network: ${this.url}`
+    // The rest of the address may hold a key.
+    const host = URL.canParse(this.url) ? new URL(this.url).host : ""
+    return `The endpoint of ${this.providerID} must use HTTPS, or HTTP only on your own machine or network${host ? `: ${host}` : "."}`
   }
 }
 
@@ -112,17 +107,38 @@ export class OffInLocalError extends Schema.TaggedErrorClass<OffInLocalError>()(
   }
 }
 
+/** The key a person saved now is for an address other than the one these settings send it to. */
+export class SettingsChangedError extends Schema.TaggedErrorClass<SettingsChangedError>()(
+  "SessionRunnerModel.SettingsChangedError",
+  {
+    providerID: ProviderV2.ID,
+    name: Schema.String,
+  },
+) {
+  override get message() {
+    return `The settings of ${this.name} changed while this agent was working, so it stopped before using the new key. Send your message again to go on with the new settings.`
+  }
+}
+
+/** The settings cannot be read as they are now. The message says where and never quotes them. */
+export class SettingsInvalidError extends Schema.TaggedErrorClass<SettingsInvalidError>()(
+  "SessionRunnerModel.SettingsInvalidError",
+  { message: Schema.String },
+) {}
+
 export type Error =
+  | SettingsChangedError
+  | SettingsInvalidError
   | ModelNotSelectedError
   | ModelUnavailableError
-  | VariantUnavailableError
   | UnsupportedApiError
   | UnsafeEndpointError
   | OffInLocalError
   | Integration.AuthorizationError
 
 export interface Interface {
-  readonly resolve: (session: SessionSchema.Info) => Effect.Effect<Model, Error>
+  /** `agent` answers the turn. Without it the session's own does, else the default one. */
+  readonly resolve: (session: SessionSchema.Info, agent?: AgentV2.Info) => Effect.Effect<Model, Error>
 }
 
 export class Service extends Context.Service<Service, Interface>()("@vector/v2/SessionRunnerModel") {}
@@ -275,6 +291,13 @@ const apiKey = (model: ModelV2.Info, credential?: Credential.Value) => {
   if (typeof value === "string") return Auth.value(value)
 }
 
+/** What a request says beside what the catalog has of its model. */
+export type Asked = {
+  readonly known?: ConfigSettled.Model
+  /** The agent that answers. */
+  readonly agent?: Pick<AgentV2.Info, "request">
+}
+
 /** The line a session's requests wait in at a model server someone hosts. */
 export type Slots = {
   readonly slots: ModelSlots.Interface
@@ -292,11 +315,14 @@ const withDefaults = (
   route: AnyRoute,
   mayTrain: Effect.Effect<boolean>,
   slots: Slots | undefined,
+  asked: Asked,
 ) => {
-  const body = model.request.body
-  const httpBody = Object.hasOwn(body, "apiKey")
-    ? Object.fromEntries(Object.entries(body).filter(([key]) => key !== "apiKey"))
-    : body
+  const options = ModelOptions.lower(
+    model,
+    Object.fromEntries(Object.entries(model.request.body).filter(([key]) => key !== "apiKey")),
+    asked.known,
+    asked.agent?.request.body,
+  )
   const trained = sendsToOpenRouter({ providerID: model.providerID, destinations: destinations(model) })
     ? withoutUnconsentedTraining(route, model.api.id, mayTrain)
     : route
@@ -304,12 +330,23 @@ const withDefaults = (
   return routed.with({
     provider: model.providerID,
     endpoint: model.api.url === undefined ? undefined : { baseURL: model.api.url },
-    headers: Object.fromEntries(
-      Object.entries(model.request.headers).filter(([, value]) => !/\{(?:env|file):[^}]+\}/.test(value)),
-    ),
-    http: { body: httpBody },
+    headers: headersOf(model),
+    generation: options.generation,
+    providerOptions: options.providerOptions,
+    http: { body: options.body, query: queryOf(model) },
     limits: { context: model.limit.context, output: model.limit.output },
   })
+}
+
+const headersOf = (model: ModelV2.Info) =>
+  Object.fromEntries(Object.entries(model.request.headers).filter(([, value]) => !/\{(?:env|file):[^}]+\}/.test(value)))
+
+// As in a chat, the settings of a compatible server alone may add to its address.
+const queryOf = (model: ModelV2.Info) => {
+  const query = model.api.settings?.queryParams
+  if (model.api.type !== "aisdk" || model.api.package !== "@ai-sdk/openai-compatible") return undefined
+  if (typeof query !== "object" || query === null) return undefined
+  return Object.fromEntries(Object.entries(query).map(([name, value]) => [name, String(value)]))
 }
 
 // Fallbacks, presets and plugins in a request to OpenRouter keep working, but some can let OpenRouter answer from another
@@ -370,29 +407,73 @@ const withSlots = (route: AnyRoute, slots: Slots | undefined, model: ModelV2.Inf
   })
 }
 
-const withVariant = (
+// A level the model does not have never stops a turn: the request goes without one, as in a chat.
+const withVariant = Effect.fnUntraced(function* (
   model: ModelV2.Info,
   variantID: ModelV2.VariantID | undefined,
-): Effect.Effect<ModelV2.Info, VariantUnavailableError> => {
+  known: ConfigSettled.Model | undefined,
+) {
   const id = variantID === "default" || variantID === undefined ? model.request.variant : variantID
-  const variant = model.variants.find((item) => item.id === id)
-  if (!variant && variantID !== undefined && variantID !== "default")
-    return Effect.fail(
-      new VariantUnavailableError({
-        providerID: model.providerID,
-        modelID: model.id,
-        variant: variantID,
-      }),
-    )
-  return Effect.succeed(
-    variant
-      ? produce(model, (draft) => {
-          Object.assign(draft.request.headers, variant.headers)
-          Object.assign(draft.request.body, variant.body)
-        })
-      : model,
-  )
+  if (id === undefined) return model
+  const variant = known ? levelOf(model, known.levels[id]) : model.variants.find((item) => item.id === id)
+  if (!variant) {
+    yield* Effect.logWarning("the model has no such effort level, so the request goes without one", {
+      providerID: model.providerID,
+      modelID: model.id,
+      level: id,
+    })
+    return model
+  }
+  return produce(model, (draft) => {
+    Object.assign(draft.request.headers, variant.headers)
+    Object.assign(draft.request.body, mergeJsonRecords(model.request.body, variant.body))
+  })
+})
+
+const levelOf = (model: ModelV2.Info, options: Readonly<Record<string, unknown>> | undefined) =>
+  options && { headers: {}, body: spoken(model, options) }
+
+// Options as the settings write them, in the words of the model's API.
+const spoken = (model: ModelV2.Info, options: Readonly<Record<string, unknown>>) => {
+  const name = model.api.type === "aisdk" ? model.api.package : undefined
+  return ConfigProviderOptionsV1.get(name).request(ConfigProviderOptionsV1.told(options, name))
 }
+
+// An agent's sampling fields have a place of their own (ModelOptions.lower), and an agent names no key and no address.
+const NOT_MERGED = ["temperature", "top_p", "apiKey", "baseURL"]
+
+const withAgent = (model: ModelV2.Info, agent: Asked["agent"]) =>
+  produce(model, (draft) => {
+    Object.assign(
+      draft.request.body,
+      mergeJsonRecords(
+        model.request.body,
+        spoken(
+          model,
+          Object.fromEntries(Object.entries(agent?.request.body ?? {}).filter(([key]) => !NOT_MERGED.includes(key))),
+        ),
+      ),
+    )
+  })
+
+const accountNames = Object.values(AgentApi.ACCOUNT_VALUES)
+
+// An account value comes from what was saved with the key and from the environment, in the order the other engine's
+// provider loaders read them: Azure's comes from the settings, then the key, then the environment, Cloudflare's from
+// the environment first. No other name is filled in, so an address cannot ask for anything else in the environment.
+const withAccount = (
+  url: string,
+  settings: Readonly<Record<string, unknown>> | undefined,
+  metadata: Readonly<Record<string, unknown>> | undefined,
+) =>
+  Object.entries(AgentApi.ACCOUNT_VALUES).reduce((result, [name, field]) => {
+    const value = (
+      name === "AZURE_RESOURCE_NAME"
+        ? [settings?.[field], metadata?.[field], process.env[name]]
+        : [process.env[name], metadata?.[field]]
+    ).find((item) => typeof item === "string" && item.trim() !== "")
+    return typeof value === "string" ? result.replaceAll(`\${${name}}`, encodeURIComponent(value)) : result
+  }, url)
 
 const apiName = (model: ModelV2.Info) =>
   model.api.type === "aisdk" ? `${model.api.type}:${model.api.package}` : model.api.type
@@ -403,20 +484,27 @@ export const fromCatalogModel = (
   /** Whether the user accepted the "May train on your prompts" notice and no invited guest has worked in the session. */
   mayTrain: Effect.Effect<boolean> = Effect.succeed(false),
   slots?: Slots,
+  asked: Asked = {},
 ): Effect.Effect<Model, UnsupportedApiError | UnsafeEndpointError> => {
+  const metadata = credential?.type === "key" ? credential.metadata : undefined
   const resolved =
-    credential?.type !== "key" || credential.metadata === undefined
+    metadata === undefined && !model.api.url?.includes("${") && !accountNames.some((name) => name in model.request.body)
       ? model
       : produce(model, (draft) => {
-          Object.assign(draft.request.body, credential.metadata)
+          if (draft.api.url) draft.api.url = withAccount(draft.api.url, model.api.settings, metadata)
+          Object.assign(draft.request.body, metadata)
+          // These say which address is asked, and an API that does not know them refuses them in a request.
+          for (const name of accountNames) delete draft.request.body[name]
         })
   const key = apiKey(resolved, credential)
+  // As in a chat, a header the settings write themselves is sent instead of the key.
+  const written = (name: string) => Object.keys(headersOf(resolved)).some((header) => header.toLowerCase() === name)
   const settled = (built: Model) => {
     if (resolved.api.settings?.["forwards"] === true) forwarders.add(built)
     if (resolved.freeModel && resolved.freeModel.dataPolicy !== "no-training") withheldScreenshots.add(built)
     return withPricing(built, resolved.cost)
   }
-  if (resolved.api.url && !WorkspaceTrust.userRemoteUrlAllowed(resolved.api.url)) {
+  if (resolved.api.url && (resolved.api.url.includes("${") || !WorkspaceTrust.userRemoteUrlAllowed(resolved.api.url))) {
     return Effect.fail(
       new UnsafeEndpointError({ providerID: resolved.providerID, modelID: resolved.id, url: resolved.api.url }),
     )
@@ -424,8 +512,8 @@ export const fromCatalogModel = (
   if (resolved.api.type === "aisdk" && resolved.api.package === "@ai-sdk/openai") {
     return Effect.succeed(
       settled(
-        withDefaults(resolved, OpenAIResponses.route, mayTrain, slots)
-          .with({ auth: key === undefined ? Auth.none : Auth.bearer(key) })
+        withDefaults(resolved, OpenAIResponses.route, mayTrain, slots, asked)
+          .with({ auth: key === undefined || written("authorization") ? Auth.none : Auth.bearer(key) })
           .model({ id: resolved.api.id }),
       ),
     )
@@ -433,8 +521,8 @@ export const fromCatalogModel = (
   if (resolved.api.type === "aisdk" && resolved.api.package === "@ai-sdk/anthropic") {
     return Effect.succeed(
       settled(
-        withDefaults(resolved, AnthropicMessages.route, mayTrain, slots)
-          .with({ auth: key === undefined ? Auth.none : Auth.header("x-api-key", key) })
+        withDefaults(resolved, AnthropicMessages.route, mayTrain, slots, asked)
+          .with({ auth: key === undefined || written("x-api-key") ? Auth.none : Auth.header("x-api-key", key) })
           .model({ id: resolved.api.id }),
       ),
     )
@@ -442,8 +530,8 @@ export const fromCatalogModel = (
   if (resolved.api.type === "aisdk" && resolved.api.package === "@ai-sdk/openai-compatible" && resolved.api.url) {
     return Effect.succeed(
       settled(
-        withDefaults(resolved, OpenAICompatibleChat.route, mayTrain, slots)
-          .with({ auth: key === undefined ? Auth.none : Auth.bearer(key) })
+        withDefaults(resolved, OpenAICompatibleChat.route, mayTrain, slots, asked)
+          .with({ auth: key === undefined || written("authorization") ? Auth.none : Auth.bearer(key) })
           .model({ id: resolved.api.id }),
       ),
     )
@@ -458,21 +546,23 @@ export const fromCatalogModel = (
 }
 
 export const resolve = (
-  session: SessionSchema.Info,
+  session: Pick<SessionSchema.Info, "model" | "parentID">,
   model: ModelV2.Info,
   credential?: Credential.Value,
   mayTrain?: Effect.Effect<boolean>,
   slots?: ModelSlots.Interface,
   /** Every provider, for the smallest count a provider pointing at the same server configures. */
   providers?: readonly ProviderV2.Info[],
+  asked: Asked = {},
 ) =>
-  withVariant(model, session.model?.variant).pipe(
+  withVariant(withAgent(model, asked.agent), session.model?.variant, asked.known).pipe(
     Effect.flatMap((model) =>
       fromCatalogModel(
         model,
         credential,
         mayTrain,
         slots ? { slots, priority: session.parentID ? "subagent" : "user", providers } : undefined,
+        asked,
       ),
     ),
   )
@@ -480,10 +570,7 @@ export const resolve = (
 export const supported = (model: ModelV2.Info) =>
   model.providerID === ModelPlans.PROVIDER_ID ||
   requiresFreeRoute(model) ||
-  (model.api.type === "aisdk" &&
-    (model.api.package === "@ai-sdk/openai" ||
-      model.api.package === "@ai-sdk/anthropic" ||
-      (model.api.package === "@ai-sdk/openai-compatible" && model.api.url !== undefined)))
+  (model.api.type === "aisdk" && AgentApi.callable(model.api))
 
 // A free OpenRouter model configured under another name, or under a provider of another name pointed at openrouter.ai,
 // is judged by the API ID it sends, so it takes the free route too, which refuses a model it has not reviewed.
@@ -568,9 +655,13 @@ export const locationLayer = Layer.effect(
     const slots = Option.getOrUndefined(yield* Effect.serviceOption(ModelSlots.Service))
     // Optional for the same reason; the HTTP client model calls go through checks the pin again either way.
     const holds = Option.getOrUndefined(yield* Effect.serviceOption(LocalProbe.HoldsService))
+    const agents = Option.getOrUndefined(yield* Effect.serviceOption(AgentV2.Service))
+    const config = Option.getOrUndefined(yield* Effect.serviceOption(Config.Service))
     return Service.of({
-      resolve: Effect.fn("SessionRunnerModel.resolve")(function* (session) {
-        const selected = yield* select(catalog, session)
+      resolve: Effect.fn("SessionRunnerModel.resolve")(function* (session, agent) {
+        if (config?.problem) return yield* new SettingsInvalidError({ message: config.problem })
+        const answers = agent ?? (yield* agents?.select(session.agent) ?? Effect.succeed(undefined))?.info
+        const selected = yield* select(catalog, session, answers)
         yield* allowedInLocal(selected, holds)
         if (selected.providerID === ModelPlans.PROVIDER_ID)
           return withPricing(modelPlanRoute(selected, modelPlans, freeCredentials), selected.cost)
@@ -582,19 +673,52 @@ export const locationLayer = Layer.effect(
             selected.freeModel,
           )
         const provider = yield* catalog.provider.get(selected.providerID)
-        const connection = yield* integrations.connection.active(
-          provider?.integrationID ?? Integration.ID.make(selected.providerID),
-        )
+        const integrationID = provider?.integrationID ?? Integration.ID.make(selected.providerID)
+        const connection = yield* integrations.connection.active(integrationID)
+        const credential =
+          // A key in the settings wins over the one saved in the app, as on the other engine.
+          connection &&
+          !(connection.type === "credential" && Credential.isAppKey(connection.id) && carriesKey(selected))
+            ? yield* integrations.connection.resolve(connection)
+            : undefined
+        if (config?.current && connection?.type === "credential" && credential?.type === "key") {
+          const current = yield* config
+            .current({ providerID: selected.providerID, integrationID, key: credential.key })
+            .pipe(Effect.mapError((error) => new SettingsInvalidError({ message: error.message })))
+          if (!current)
+            return yield* new SettingsChangedError({
+              providerID: selected.providerID,
+              name: provider?.name || selected.providerID,
+            })
+        }
+        const known =
+          config?.model && selected.api.type === "aisdk"
+            ? yield* config.model({
+                providerID: selected.providerID,
+                id: selected.id,
+                api: selected.api,
+                output: selected.limit.output,
+              })
+            : undefined
+        const own = answers?.model
+        // The answering agent's own level is for its own model. A session stored without a level reads "default".
+        const level =
+          (session.model?.variant ?? "default") === "default" &&
+          own?.id === selected.id &&
+          own.providerID === selected.providerID
+            ? own.variant
+            : session.model?.variant
         return yield* resolve(
-          session,
+          { ...session, model: { id: selected.id, providerID: selected.providerID, variant: level } },
           selected,
-          connection ? yield* integrations.connection.resolve(connection) : undefined,
+          credential,
           // Read as each request is sent. The owner's acceptance never covers a guest's input.
           guests
             .marked(session.id)
             .pipe(Effect.flatMap((guest) => (guest ? Effect.succeed(false) : freeModels.trainingConsent()))),
           slots,
           slots ? yield* catalog.provider.all() : undefined,
+          { known, agent: answers },
         )
       }),
     })
@@ -613,19 +737,24 @@ export const node = makeLocationNode({
     ModelPlans.node,
     ModelSlots.node,
     LocalProbe.holdsNode,
+    AgentV2.node,
+    Config.node,
   ],
 })
 
 /**
- * The catalog model a session's next turn runs on: the session's own, else the default, else an automatic choice.
- * Exported so a check made before a prompt is admitted, such as the server's guest check, judges the same model.
+ * The catalog model a session's next turn runs on: the session's own, else the answering agent's, else the default,
+ * else an automatic choice. Exported so a check made before a prompt is admitted, such as the server's guest check,
+ * judges the same model.
  */
 export const select = Effect.fn("SessionRunnerModel.select")(function* (
   catalog: Catalog.Interface,
   session: Pick<SessionSchema.Info, "id" | "model">,
+  agent?: Pick<AgentV2.Info, "model">,
 ) {
+  const chosen = session.model ?? agent?.model
   // Location plugins populate and filter the catalog asynchronously during layer startup.
-  const defaultModel = session.model
+  const defaultModel = chosen
     ? undefined
     : yield* catalog.model
         .default()
@@ -636,19 +765,19 @@ export const select = Effect.fn("SessionRunnerModel.select")(function* (
               : new ModelNotSelectedError({ sessionID: session.id }),
           ),
         )
-  const selected = session.model
+  const selected = chosen
     ? // A session on Vector's shared allowance stays there, even when the user's own OpenRouter account lists the
       // same model; only a free-model resume moves it to that account, by switching the session's model.
       (yield* catalog.model.available()).find(
-        (model) => model.id === session.model?.id && model.providerID === session.model.providerID,
+        (model) => model.id === chosen.id && model.providerID === chosen.providerID,
       )
     : defaultModel && supported(defaultModel)
       ? defaultModel
       : yield* catalog.model.available().pipe(Effect.map(automaticModel))
-  if (!selected && session.model)
+  if (!selected && chosen)
     return yield* new ModelUnavailableError({
-      providerID: session.model.providerID,
-      modelID: session.model.id,
+      providerID: chosen.providerID,
+      modelID: chosen.id,
     })
   if (!selected) return yield* new ModelNotSelectedError({ sessionID: session.id })
   return selected

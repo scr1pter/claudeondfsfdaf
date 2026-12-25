@@ -852,6 +852,15 @@ test("Enter sends the first message and the draft becomes the session", async ({
   const sent = await open(page)
   await page.keyboard.press("Enter")
   await page.keyboard.type("Warn when a finding has no evidence")
+  // What an empty session says is never on the screen on the way there.
+  await page.evaluate(() => {
+    const look = () => {
+      const greeting = document.querySelector("[data-vector-session-empty]")
+      if (greeting && getComputedStyle(greeting).opacity !== "0") document.documentElement.dataset.greeted = ""
+      requestAnimationFrame(look)
+    }
+    look()
+  })
   await page.keyboard.press("Enter")
   await expect.poll(() => sent.prompts.length).toBe(1)
   expect(sent.created).toEqual([`${HOME}/vector`])
@@ -859,6 +868,7 @@ test("Enter sends the first message and the draft becomes the session", async ({
   expect(sent.prompts[0]!.body).toContain('"variant":"medium"')
   await expect(page).toHaveURL(/ses_new/)
   await expect(page.locator("[data-vxs-new-session]")).toHaveCount(0)
+  await expect(page.locator("html")).not.toHaveAttribute("data-greeted")
 })
 
 test("a message written before there is a project waits in the picker and goes out once one is chosen", async ({
@@ -1113,10 +1123,10 @@ test("the safe first task is for the agent, also in a box that waits for a termi
   await open(page, { setup: true })
   await editor(page).click()
   await page.keyboard.type("!")
-  await expect(editor(page)).toHaveClass(/font-mono/)
+  await expect(editor(page)).toHaveAttribute("aria-placeholder", /^Run a terminal command/)
   await step(page, 3).getByRole("button", { name: "Try it" }).click()
   await expect(editor(page)).not.toHaveText("")
-  await expect(editor(page)).not.toHaveClass(/font-mono/)
+  await expect(editor(page)).not.toHaveAttribute("aria-placeholder", /^Run a terminal command/)
 })
 
 test("the engine offline: the notice says so, Reconnect asks again, and nothing is sent", async ({ page }) => {

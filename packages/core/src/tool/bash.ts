@@ -12,8 +12,11 @@ import { LocationMutation } from "../location-mutation"
 import { AppProcess } from "../process"
 import { PermissionV2 } from "../permission"
 import { PositiveInt } from "../schema"
+import { Shell } from "../shell"
 import { which } from "../util/which"
+import { Wildcard } from "../util/wildcard"
 import { WorkTree } from "../util/work-tree"
+import { CommandScan } from "./command-scan"
 import { ToolRegistry } from "./registry"
 import { Tool } from "./tool"
 import { Tools } from "./tools"
@@ -97,18 +100,21 @@ const externalCommandDirectories = (command: string, cwd: string) => {
   return [...directories]
 }
 
-const configuredShell = Effect.fnUntraced(function* (shell: string, cwd: string, fs: FSUtil.Interface) {
-  const candidate = path.isAbsolute(shell)
-    ? shell
-    : shell.includes("/") || shell.includes("\\")
-      ? path.resolve(cwd, shell)
-      : which(shell)
-  if (!candidate) return yield* Effect.fail(new Error(`Configured shell was not found: ${shell}`))
-  const canonical = yield* fs.realPath(candidate)
-  if ((yield* fs.stat(canonical)).type !== "File")
-    return yield* Effect.fail(new Error(`Configured shell is not a file: ${canonical}`))
-  return canonical
-})
+// The shell of the settings by its real path. Undefined where it is not installed or takes no command line of an agent's,
+// and then the computer's own runs the command, as in the engine's shell tool.
+const configuredShell = Effect.fnUntraced(
+  function* (shell: string, cwd: string, fs: FSUtil.Interface) {
+    const candidate = path.isAbsolute(shell)
+      ? shell
+      : shell.includes("/") || shell.includes("\\")
+        ? path.resolve(cwd, shell)
+        : which(shell)
+    if (!candidate) return
+    const canonical = yield* fs.realPath(candidate)
+    return (yield* fs.stat(canonical)).type === "File" && Shell.ok(canonical) ? canonical : undefined
+  },
+  Effect.orElseSucceed(() => undefined),
+)
 
 const layer = Layer.effectDiscard(
   Effect.gen(function* () {
@@ -119,10 +125,14 @@ const layer = Layer.effectDiscard(
     const config = yield* Config.Service
     const permission = yield* PermissionV2.Service
     const local = yield* LocalShell.Service
-    const directory = WorkTree.real((yield* Location.Service).directory)
+    const scan = yield* CommandScan.Service
+    const location = yield* Location.Service
+    const directory = WorkTree.real(location.directory)
     // What a command in Vector Local's sandbox may write: the whole checkout, also for a session in a subfolder of it.
     // Read once, before any command runs, so none can widen it by removing the checkout's own `.git`.
     const workspaceRoot = WorkTree.root(directory) ?? directory
+    // Edit rules name files from here, and a folder of the checkout is not outside.
+    const checkout = location.vcs ? location.project.directory : location.directory
     // The sessions already told, on their first command in Vector Local's sandbox, what it limits.
     const told = new Set<string>()
 
@@ -161,32 +171,89 @@ const layer = Layer.effectDiscard(
                   agent: context.agent,
                   source,
                 })
-              const entries = yield* config.entries()
-              const selectedShell = Object.assign(
-                {},
-                ...entries.flatMap((entry) =>
-                  entry.type === "document" && config.executable?.(entry) !== false ? [entry.info] : [],
-                ),
-              ).shell
-              const shell = selectedShell ? yield* configuredShell(selectedShell, target.canonical, fs) : defaultShell()
-              if (selectedShell)
+              const documents = (yield* config.entries()).filter(
+                (entry): entry is Config.Document => entry.type === "document" && config.executable?.(entry) !== false,
+              )
+              const selected = documents.findLast((document) => document.info.shell !== undefined)
+              const configured = selected?.info.shell
+                ? yield* configuredShell(selected.info.shell, target.canonical, fs)
+                : undefined
+              const shell = configured ?? defaultShell()
+              // The person's own choice of a shell needs no answer. A repository's does.
+              if (configured && selected && config.scope?.(selected) === "project")
                 yield* permission.assert({
                   action: "shell",
-                  resources: [shell],
-                  save: [shell],
-                  metadata: { configured: selectedShell },
+                  resources: [configured],
+                  save: [configured],
+                  metadata: { configured: selected.info.shell },
                   sessionID: context.sessionID,
                   agent: context.agent,
                   source,
                 })
-              yield* permission.assert({
-                action: name,
-                resources: [input.command],
-                save: [input.command],
-                sessionID: context.sessionID,
-                agent: context.agent,
-                source,
+              const line = yield* scan.read({
+                command: input.command,
+                cwd: target.canonical,
+                shell,
+                directory,
+                worktree: WorkTree.real(checkout),
+                git: location.vcs?.type === "git",
               })
+              // What the settings say, without what every agent starts with.
+              const rules = [
+                ...documents.flatMap((document) => document.info.permissions ?? []),
+                ...documents.flatMap((document) => document.info.agents?.[context.agent]?.permissions ?? []),
+                ...(config.ceiling?.(context.agent) ?? []),
+              ]
+              const named = (action: string) => (resource: string) =>
+                rules.some((rule) => Wildcard.match(action, rule.action) && Wildcard.match(resource, rule.resource))
+              if (
+                line.unread !== undefined &&
+                rules.some(
+                  (rule) =>
+                    (rule.effect === "deny" || rule.resource !== "*") &&
+                    [name, "edit", "external_directory"].some((action) => Wildcard.match(action, rule.action)),
+                )
+              )
+                return yield* new ToolFailure({ message: line.unread })
+              // One spelling of a folder of the checkout may lead through a link (/tmp on macOS).
+              const outside = line.directories
+                .filter((folder) => ![location.directory, checkout].some((root) => FSUtil.contains(root, folder)))
+                .map((folder) => path.join(folder, "*").replaceAll("\\", "/"))
+              // A rule that refuses the line as it is written counts too, though none of its commands fits it alone.
+              const refuses = rules.some(
+                (rule) =>
+                  rule.effect === "deny" &&
+                  rule.resource !== "*" &&
+                  Wildcard.match(name, rule.action) &&
+                  Wildcard.match(input.command, rule.resource),
+              )
+              const commands = [...new Set([...line.commands, ...(refuses ? [input.command] : [])])]
+              yield* Effect.forEach(
+                [
+                  // Every agent starts with a question about the folders outside and the files that hold secrets. For a
+                  // command only the person's own rules count there: the rest is told as a warning, as nobody may be
+                  // there to answer.
+                  { action: "external_directory", resources: outside.filter(named("external_directory")) },
+                  { action: "edit", resources: line.writes, save: ["*"] },
+                  {
+                    action: name,
+                    resources: commands.length ? commands : [input.command],
+                    // An "always" is for one command as it is written, never for the parts of a longer line.
+                    save: commands.every((command) => command === input.command) ? [input.command] : [],
+                  },
+                  { action: "read", resources: line.reads.filter(named("read")) },
+                ].filter((asked) => asked.resources.length > 0),
+                (asked) =>
+                  permission.assert({
+                    save: [...asked.resources],
+                    ...asked,
+                    metadata: { command: input.command },
+                    sessionID: context.sessionID,
+                    agent: context.agent,
+                    source,
+                  }),
+                { discard: true },
+              )
               // With Vector Local on, a command that may reach the network asks first, every time: Vector cannot see where
               // it connects, so no saved approval, rule or auto-accept answers it (PermissionPolicy.requiresApproval).
               if (Egress.policy().enabled && LocalCommand.networked(input.command))
@@ -259,7 +326,7 @@ const layer = Layer.effectDiscard(
               Effect.mapError((error) =>
                 error instanceof ToolFailure
                   ? error
-                  : new ToolFailure({ message: `Unable to execute command: ${input.command}` }),
+                  : Tool.failure(`Unable to execute command: ${input.command}`)(error),
               ),
             ),
         }),
@@ -280,5 +347,6 @@ export const node = makeLocationNode({
     Config.node,
     PermissionV2.node,
     LocalShell.node,
+    CommandScan.node,
   ],
 })

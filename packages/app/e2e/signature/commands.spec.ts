@@ -123,6 +123,22 @@ test("with the switch off, today's flat list is unchanged", async ({ page }) => 
   await expect(list.first()).toContainText("guided AGENTS.md setup")
 })
 
+for (const on of [true, false])
+  test(`flag ${on ? "on" : "off"}: a letter typed at once after a command was picked stands behind it`, async ({
+    page,
+  }) => {
+    await open(page, {}, { on })
+    await type(page, "/init")
+    const picked = page.locator('[data-slash-id="custom.init"]')
+    await expect(picked).toBeVisible()
+    // Before the next frame, as a quick hand or a busy computer does it.
+    await picked.evaluate((element: HTMLElement) => {
+      element.click()
+      document.execCommand("insertText", false, "v")
+    })
+    await expect(editor(page)).toHaveText(/^\/init\sv$/)
+  })
+
 const pill = (page: Page) => editor(page).locator('[data-type="computer"]')
 const box = (page: Page) => page.locator('[data-component="session-composer"]')
 const ENGINE_READY = { available: true, protocol: Computer.PROTOCOL }
@@ -608,6 +624,28 @@ test("⌘K says what stops Hands, and adds no pill", async ({ page }) => {
     await expect(pill(page)).toHaveCount(0)
     await expect(page.getByRole("dialog")).toHaveCount(0)
   }
+})
+
+test("a command from ⌘K makes a box that waits for a terminal command a message box", async ({ page }) => {
+  await open(page, { hands: READY, engineHands: ENGINE_READY })
+  const sends = watchSends(page)
+  const pick = async (words: string, name: string) => {
+    await page.keyboard.press("Meta+k")
+    const palette = page.getByRole("dialog", { name: "Search" })
+    await expect(palette.getByRole("combobox")).toBeFocused()
+    await page.keyboard.type(words)
+    await expect(palette.getByRole("option").first()).toContainText(name)
+    await page.keyboard.press("Enter")
+    await expect(palette).toHaveCount(0)
+  }
+  const terminal = editor(page).and(page.locator('[aria-placeholder^="Run a terminal command"]'))
+  await type(page, "!git status")
+  await expect(terminal).toHaveText("git status")
+  await pick("let vector use", "Let Vector use your computer")
+  await expect(pill(page)).toHaveCount(1)
+  await expect(editor(page)).toContainText("git status")
+  await expect(terminal).toHaveCount(0)
+  expect(sends).toEqual([])
 })
 
 test("a guest is told at @Hands too that only the owner can let Vector use the computer", async ({ page }) => {
