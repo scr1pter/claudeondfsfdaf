@@ -464,24 +464,29 @@ export function hold(rules: PermissionV1.Ruleset, company: PermissionV1.Ruleset)
   )
 }
 
-// The refusals that no later rule of the same list lifts for any call, in any letter case.
+// The refusals that no later rule of the same list lifts for any call, in any letter case. A list of sites has hundreds
+// that have next to nothing in common, such as "https://*.one.example/*" and "https://*.two.example/*": there only a
+// rule for part of the same site or for more than it lifts one.
 function lasting(rules: PermissionV1.Ruleset) {
   const others = rules.flatMap((rule, at) =>
     rule.action === "deny" ? [] : [{ at, permission: rule.permission, pattern: holdbackSpelling(rule.pattern) }],
   )
   const sharing = Wildcard.sharing(others.map((other) => other.pattern))
+  const last = others.at(-1)?.at ?? -1
   return new Set(
     rules.filter((rule, at) => {
       if (rule.action !== "deny") return false
+      if (at > last) return true
       const own = holdbackSpelling(rule.pattern)
-      const from = others.findIndex((other) => other.at > at)
-      return (
-        from === -1 ||
-        sharing(own, from).every(
-          (other) =>
-            Wildcard.overlap(own, others[other]!.pattern)?.length === 0 ||
-            Wildcard.overlap(rule.permission, others[other]!.permission)?.length === 0,
-        )
+      const near = sharing(own)
+        .map((place) => others[place]!)
+        .filter((other) => Wildcard.overlap(rule.permission, other.permission)?.length !== 0)
+      return near.every(
+        (other) =>
+          other.at < at ||
+          (near.length > 50
+            ? !Wildcard.covers(own, other.pattern) && !Wildcard.covers(other.pattern, own)
+            : Wildcard.overlap(own, other.pattern)?.length === 0),
       )
     }),
   )
