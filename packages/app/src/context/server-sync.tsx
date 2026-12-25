@@ -153,6 +153,8 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
   // and those whose activity it has read.
   const watched = new Map<string, number>()
   const activityRead = new Set<string>()
+  // The folders that were started (bootstrapInstance). A worktree or copy that only has rows in the sidebar is not.
+  const started = new Set<string>()
   // Folders the engine says are not there, as those of merged agents. Until the connection comes back nothing asks for
   // them again. A repository itself is not among them: its drive can come back, and the person should hear of it.
   const [gone, setGone] = createStore<Record<string, boolean | undefined>>({})
@@ -307,6 +309,7 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
       sessionMeta.delete(key)
       watched.delete(key)
       activityRead.delete(key)
+      started.delete(key)
       setUncounted(key, undefined)
       sdkCache.delete(key)
       estimated.delete(key)
@@ -573,6 +576,7 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
     if (pending) return pending
 
     children.pin(key)
+    started.add(key)
     const promise = Promise.resolve().then(async () => {
       const child = children.ensureChild(directory)
       const cache = children.vcsCache.get(key)
@@ -610,6 +614,26 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
       children.unpin(key)
     })
     return promise
+  }
+
+  /**
+   * A folder that only has rows, with nothing running or waiting in it. A reload of the engine changes nothing there,
+   * and starting each one, as for a new provider, holds up what the person waits for.
+   */
+  const resting = (directory: string) => {
+    const key = directoryKey(directory)
+    if (!watched.has(key) || started.has(key)) return false
+    return untrack(
+      () =>
+        !Object.values(session.data.info).some(
+          (info) =>
+            info &&
+            directoryKey(info.directory) === key &&
+            (session.data.session_working(info.id) ||
+              !!session.data.permission[info.id]?.length ||
+              !!session.data.question[info.id]?.length),
+        ),
+    )
   }
 
   const unsub = serverSDK.event.listen((e) => {
@@ -662,6 +686,7 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
         if (recent) return
         for (const directory of Object.keys(children.children)) {
           if (event.type === "global.disposed" || reconnected) reloaded.add(directoryKey(directory))
+          if (event.type === "global.disposed" && resting(directory)) continue
           queue.push(directory)
         }
       }
@@ -692,7 +717,9 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
       directory,
       store,
       setStore,
-      push: queue.push,
+      push: (folder) => {
+        if (!resting(folder)) queue.push(folder)
+      },
       retainedLimit: sessionMeta.get(key)?.limit,
       sessionContent: false,
       permission: session.data.permission,
