@@ -682,6 +682,7 @@ function handed(
     shell: own ? shell : (found.shell ?? shell),
     // `eval` and `iex` run it in the shell itself, so its changes of folder stay.
     stays: !found.shell || (found.shell === "powershell" && ps),
+    folders: CloudCli.folders(given),
     word,
   })
   if (found.script !== undefined)
@@ -3738,7 +3739,16 @@ const scanner = Effect.gen(function* () {
       const line = handed(node, cwd, ps, shell, settings, input.behind)
       if (!line) continue
       scan.reaches = true
-      const folders = scan.from ? yield* scan.from(node) : [cwd]
+      const from = scan.from ? yield* scan.from(node) : [cwd]
+      const moved = yield* Effect.forEach(from, (folder) =>
+        line.folders.reduce<Effect.Effect<string | undefined>>(
+          (at, to) => Effect.flatMap(at, (at) => (at ? wordPath(to, at, ps, shell) : Effect.succeed(undefined))),
+          Effect.succeed(folder),
+        ),
+      )
+      // Where only a run tells which folder it is, the line may name any.
+      if (moved.includes(undefined)) scan.names = both(scan.names, Effect.succeed({ names: [], unknown: true }))
+      const folders = [...new Set(moved.map((folder, index) => folder ?? from[index]))]
       left.lines -= folders.length
       if (line.open || left.lines < 0) unread(scan, source(node))
       if (!line.text.trim() || left.lines < 0) continue
@@ -3914,14 +3924,16 @@ export const ShellPermission = Effect.gen(function* () {
             )
             const left = reads.flatMap((read) => read.leaves ?? [])
             const last = reads[standing.folders.indexOf(standing.last)]?.leaves?.last ?? standing.last
-            // The likeliest first: where the line leads, then the folders that are there, the ones reached last before
-            // the others, then those that this line or an earlier one may make. No change leads to any other.
+            // The ones that matter most first: where the line leads, then the folders that are there, the ones outside
+            // before the others and the ones reached last before those before, then those that this line or an earlier
+            // one may make. No change leads to any other.
             const reached = [...new Set(left.flatMap((item) => [item.last, ...item.folders.toReversed()]))]
             const there = reached.filter((folder) => !scan.away(folder) && kindOf(folder) === "folder")
             const made = reached.filter(
               (folder) => standing.folders.includes(folder) || left.some((item) => item.made?.has(folder)),
             )
-            const folders = [...new Set([last, ...there, ...made])]
+            const beyond = there.filter((folder) => !containsPath(folder, instance))
+            const folders = [...new Set([last, ...beyond, ...there, ...made])]
             scan.leaves = {
               folders: folders.slice(0, MOST_STANDING),
               last,
