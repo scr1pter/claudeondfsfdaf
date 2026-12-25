@@ -170,7 +170,8 @@ export namespace FSUtil {
           const matches = yield* glob(pattern, { cwd: current, absolute: true, include: "file", dot: true }).pipe(
             Effect.catch(() => Effect.succeed([] as string[])),
           )
-          result.push(...matches)
+          // By name: a folder lists its files in another order on every disk.
+          result.push(...matches.toSorted())
           if (stop === current) break
           const parent = dirname(current)
           if (parent === current) break

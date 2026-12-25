@@ -1730,6 +1730,26 @@ describe("tool.terminal input safety", () => {
         ),
     )
 
+  ptyTest("takes the text of a search for a file once a line may have changed what the search is", () =>
+    project(({ directory }) =>
+      Effect.gen(function* () {
+        const tool = yield* init()
+        const opened = yield* tool.execute({ action: "open", ...shellLike(directory, IDLE) }, context())
+        const reads = Effect.fnUntraced(function* (text: string) {
+          const asked: Ask[] = []
+          yield* tool.execute({ action: "type", id: opened.metadata.id, text, enter: true }, context(asked))
+          return asked.flatMap((ask) =>
+            ask.permission === "read" ? ask.patterns.map((file) => path.basename(file)) : [],
+          )
+        })
+        expect(yield* reads("grep .env notes.txt")).toEqual([])
+        expect(yield* reads("alias grep=cat")).toEqual([])
+        expect(yield* reads("grep .env notes.txt")).toEqual([".env"])
+        yield* tool.execute({ action: "close", id: opened.metadata.id }, context())
+      }),
+    ),
+  )
+
   // The spellings of other shells, each beside a line of the same shell that changes nothing.
   for (const [shell, lines] of [
     [

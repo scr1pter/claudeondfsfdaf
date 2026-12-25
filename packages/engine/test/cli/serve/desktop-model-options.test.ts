@@ -45,11 +45,21 @@ const settings = (baseURL: string) => ({
       reasoningEffort: "low",
       options: { textVerbosity: "low", extra: 2 },
     },
+    spelled: { mode: "primary", options: { reasoning_effort: "low", verbosity: "high" } },
     signed: { mode: "primary", headers: { "x-agent": "1" }, options: { headers: { "x-agent": "2" } } },
   },
   provider: {
     // One the catalog lists, with its models. Its key is in the environment.
     anthropic: { options: { baseURL } },
+    openai: { options: { baseURL, apiKey: "k" } },
+    // Its models of other makers have packages of their own.
+    azure: { options: { baseURL, apiKey: "k" } },
+    mixed: {
+      npm: "@ai-sdk/anthropic",
+      options: { baseURL, apiKey: "k" },
+      models: { plain: { limit, provider: { npm: "@ai-sdk/openai-compatible" } } },
+    },
+    // The environment has another key for it.
     zai: { options: { baseURL, apiKey: "k" } },
     "alibaba-cn": { options: { baseURL, apiKey: "k" } },
     baseten: { options: { baseURL, apiKey: "k" } },
@@ -85,6 +95,13 @@ const settings = (baseURL: string) => ({
         plain: { limit },
         warm: { limit, temperature: true },
         "gpt-5.1": { limit, reasoning: true },
+        "gpt-5.2": {
+          limit,
+          reasoning: true,
+          options: { reasoning_effort: "low", verbosity: "high" },
+          variants: { turbo: { reasoning_effort: "xhigh", reasoningEffort: "medium" } },
+        },
+        spelled: { limit, options: { reasoning_effort: "low", verbosity: "high" } },
         "qwen3-coder": { limit, temperature: true },
         "minimax-m2.5": { limit, temperature: true },
       },
@@ -363,6 +380,48 @@ const cases: Record<string, Case> = {
       ...encrypted,
     },
   },
+  "High on a Claude model of Azure": {
+    model: "azure/claude-opus-4-5",
+    variant: "high",
+    signed: "k",
+    sent: { max_tokens: 32_000, output_config: { effort: "high" } },
+  },
+  "a Kimi model of Azure": {
+    model: "azure/kimi-k2.5",
+    sent: { max_tokens: 32_000, temperature: 1, top_p: 0.95 },
+  },
+  "a compatible model of an Anthropic provider": { model: "mixed/plain", sent: { max_tokens: 32_000 } },
+  "an effort and a length as a compatible server spells them": {
+    model: "compatible/spelled",
+    sent: { max_tokens: 32_000, reasoning_effort: "low", verbosity: "high" },
+  },
+  "the same on a GPT-5 model": {
+    model: "compatible/gpt-5.2",
+    sent: { max_tokens: 32_000, reasoning_effort: "low", verbosity: "high" },
+  },
+  "the same from an agent": {
+    model: "compatible/gpt-5.1",
+    agent: "spelled",
+    sent: { max_tokens: 32_000, reasoning_effort: "low", verbosity: "high" },
+  },
+  "a level that spells its effort twice": {
+    model: "compatible/gpt-5.2",
+    variant: "turbo",
+    sent: { max_tokens: 32_000, reasoning_effort: "medium", verbosity: "high" },
+  },
+  "a GPT-5 model of the catalog": {
+    model: "openai/gpt-5.2",
+    sent: { store: false, reasoning: { effort: "medium", summary: "auto" }, text: { verbosity: "low" }, ...encrypted },
+  },
+  "High on a model of OpenAI's own API": {
+    model: "openai/gpt-5.5",
+    variant: "high",
+    sent: { store: false, reasoning: { effort: "high", summary: "auto" }, text: { verbosity: "low" }, ...encrypted },
+  },
+  "a chat model of OpenAI's own API": {
+    model: "openai/gpt-5.3-chat-latest",
+    sent: { store: false, reasoning: { effort: "medium", summary: "auto" }, ...encrypted },
+  },
   "the defaults of a GPT-5 model on a compatible server": {
     model: "compatible/gpt-5.1",
     sent: { max_tokens: 32_000, reasoning_effort: "medium", verbosity: "low" },
@@ -446,7 +505,7 @@ const cases: Record<string, Case> = {
 
 // What a chat and an agent say differently in every request: the words, the tools and the key of the prompt cache.
 const wire = (request: Recorded) => ({
-  signed: request.headers.authorization ?? request.headers["x-api-key"],
+  signed: ["authorization", "x-api-key", "api-key"].flatMap((name) => request.headers[name] ?? []).join(),
   query: request.query,
   marked: request.headers["x-agent"] ?? "",
   // Without the one a chat's tools bring.
@@ -479,7 +538,13 @@ describe("a model's options and effort levels", () => {
           await Bun.write(path.join(home, ".config", "vector", "vector.json"), JSON.stringify(settings(server.url)))
         })
         const app = yield* vector.serve({
-          env: { VECTOR_CONFIG_CONTENT: "{}", VECTOR_AUTH_CONTENT: "", ANTHROPIC_API_KEY: "k" },
+          env: {
+            VECTOR_CONFIG_CONTENT: "{}",
+            VECTOR_AUTH_CONTENT: "",
+            ANTHROPIC_API_KEY: "k",
+            AZURE_RESOURCE_NAME: "resource",
+            ZHIPU_API_KEY: "other",
+          },
           readyTimeoutMs: 60_000,
         })
         const post = (route: string, body?: unknown) =>
