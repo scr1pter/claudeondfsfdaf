@@ -427,6 +427,17 @@ describe("SubagentModel effort", () => {
     expect(["claude-opus-4-8", "claude-haiku-4-5"].map(level)).toEqual(["off", "off"])
   })
 
+  test("another model's default is no more than a brief without an effort gets, the parent's own can be", async () => {
+    const onClaude = { model: ref("anthropic", "claude-sonnet"), sized: "default" as const }
+    const child = await choose(
+      input({ parent: onClaude, ask: { model: "openai/gpt-5", effort: "default" }, allow: ["openai/gpt-5"] }),
+    )
+    expect(child.model).toEqual(ref("openai", "gpt-5"))
+    expect(child.variant).toBeUndefined()
+    const low = { model: ref("openai", "gpt-5"), variant: "low", sized: "default" as const }
+    expect(await refused(input({ parent: low, ask: { effort: "default" } }))).toContain("above your own (low)")
+  })
+
   test("a brief's effort must be one the child's model has", async () => {
     const parent = { model: ref("solo", "think"), sized: "high" as const }
     expect(await refused(input({ parent, ask: { effort: "low" } }))).toBe(
