@@ -1544,6 +1544,24 @@ console.log(JSON.stringify(await Effect.runPromise(read.pipe(Effect.provide(Laye
     }),
   )
 
+  it.live("a folder on the drive that Vector runs on is outside a project without git", () =>
+    Effect.gen(function* () {
+      const folder = yield* tmpdirScoped()
+      const scan = yield* CommandScan.Service
+      const held = path.join(path.parse(process.cwd()).root, "made-up-folder", "*")
+      const read = yield* scan.read({
+        command: `head ${slashed(path.dirname(held))}/a.txt`,
+        cwd: folder,
+        shell: "/bin/bash",
+        directory: folder,
+        worktree: "/",
+        git: false,
+        names: true,
+      })
+      expect(read.names.flatMap((name) => CommandScan.namesAsked(name, [held])).map(slashed)).toEqual([slashed(held)])
+    }),
+  )
+
   it.live("a conversation asks what a rule says of each folder a line names, and once", () =>
     Effect.gen(function* () {
       const shell = yield* standIn("bash")

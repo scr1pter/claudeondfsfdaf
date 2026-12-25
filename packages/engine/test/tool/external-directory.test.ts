@@ -78,6 +78,17 @@ describe("tool.assertExternalDirectory", () => {
     }),
   )
 
+  it.instance("asks about a folder beside the project on the drive that Vector runs on", () =>
+    Effect.gen(function* () {
+      const { requests, ctx } = makeCtx()
+      const folder = path.join(path.parse(process.cwd()).root, "made-up-folder")
+
+      yield* assertExternalDirectoryEffect(ctx, path.join(folder, "file.txt"))
+
+      expect(requests.map((request) => request.patterns)).toEqual([[glob(path.join(folder, "*"))]])
+    }),
+  )
+
   it.instance("uses target directory when kind=directory", () =>
     Effect.gen(function* () {
       const test = yield* TestInstance
