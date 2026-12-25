@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, describe, expect, mock, test } from "bun:test"
+import { afterAll, afterEach, describe, expect, mock, test } from "bun:test"
 import { createRequire } from "node:module"
 import type { JSX } from "solid-js"
 import type { askMcpSignIn } from "./dialog-mcp-sign-in"
@@ -40,7 +40,8 @@ const dialog = {
 }
 let ask: typeof askMcpSignIn
 
-beforeAll(async () => {
+// At the top of the file, not in a hook: a busy machine may need longer to load the app than a hook has.
+{
   Bun.plugin({
     name: "MCP sign-in dialog Solid DOM fixture",
     setup(build) {
@@ -95,7 +96,7 @@ beforeAll(async () => {
     },
   }))
   ask = (await import("./dialog-mcp-sign-in")).askMcpSignIn
-})
+}
 afterEach(() => {
   open.dispose?.()
   open.onClose = undefined

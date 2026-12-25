@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, expect, mock, test } from "bun:test"
+import { afterAll, afterEach, expect, mock, test } from "bun:test"
 import { createRequire } from "node:module"
 
 // The real outlet and the real router on happy-dom, compiled with the installed Solid preset (as memory-backup.test.tsx
@@ -32,7 +32,8 @@ const loaded: {
   history?: typeof import("../sidebar/top/history")
 } = {}
 
-beforeAll(async () => {
+// At the top of the file, not in a hook: a busy machine may need longer to load the app than a hook has.
+{
   Bun.plugin({
     name: "place outlet Solid DOM fixture",
     setup(build) {
@@ -72,7 +73,7 @@ beforeAll(async () => {
   loaded.createPlaceClose = (await import("../screens/connections/close-place")).createPlaceClose
   loaded.createClose = (await import("../screens/automations/close")).createClose
   loaded.history = await import("../sidebar/top/history")
-})
+}
 
 afterEach(() => {
   for (const cleanup of cleanups.splice(0)) cleanup()

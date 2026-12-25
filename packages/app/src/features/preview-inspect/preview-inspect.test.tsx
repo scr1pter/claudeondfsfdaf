@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, describe, expect, mock, test } from "bun:test"
+import { afterAll, afterEach, describe, expect, mock, test } from "bun:test"
 import { createRequire } from "node:module"
 import type { PreviewReport } from "@vectordevai/core/preview-report"
 import type { ImageAttachmentPart, Prompt } from "@/context/prompt"
@@ -44,7 +44,8 @@ const state: {
   at: "first",
 }
 
-beforeAll(async () => {
+// At the top of the file, not in a hook: a busy machine may need longer to load the app than a hook has.
+{
   Bun.plugin({
     name: "preview tools Solid DOM fixture",
     setup(build) {
@@ -116,7 +117,7 @@ beforeAll(async () => {
   PreviewPanel = (await import("@/pages/session/preview-panel")).PreviewPanel
   // The panel loads its tools only when it shows them; loaded here first, a test need not wait for them to compile.
   await import("@/features/preview-inspect/preview-inspect")
-})
+}
 
 afterEach(() => {
   for (const cleanup of cleanups.splice(0)) cleanup()

@@ -1,4 +1,4 @@
-import { afterEach, beforeAll, expect, mock, test } from "bun:test"
+import { afterEach, expect, mock, test } from "bun:test"
 import type { Tree } from "./use-tree"
 
 // Bun resolves Solid's server build, which some of the imports refuse, so the browser build is named.
@@ -16,7 +16,8 @@ mock.module("solid-js/web", () => web)
 const open: { folder?: string; repository?: string } = {}
 const load: { order?: typeof import("./order"); nav?: typeof import("../../frame/nav-order") } = {}
 
-beforeAll(async () => {
+// At the top of the file, not in a hook: a busy machine may need longer to load the app than a hook has.
+{
   mock.module("../../frame/frame-context", () => ({
     useFrameContext: () => ({
       bridge: { sessionDirectory: () => open.folder, repository: () => open.repository },
@@ -24,7 +25,7 @@ beforeAll(async () => {
   }))
   load.order = await import("./order")
   load.nav = await import("../../frame/nav-order")
-})
+}
 
 const group = (worktree: string, sandboxes: string[] = []) => ({ key: worktree, project: { worktree, sandboxes } })
 const tree = {

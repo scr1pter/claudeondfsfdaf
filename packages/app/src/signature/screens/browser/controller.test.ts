@@ -1,4 +1,4 @@
-import { afterEach, beforeAll, expect, mock, test } from "bun:test"
+import { afterEach, expect, mock, test } from "bun:test"
 
 // The browser's own controller over a desktop that answers as the main process does, with Solid's browser build, whose
 // effects run. The session's contexts say nothing here but for one message that was sent, in the last test.
@@ -64,7 +64,8 @@ const desktop = {
 }
 const saved = () => localStorage.getItem("preview:ses_a")
 const loaded = { create: undefined as unknown as typeof import("./controller").createBrowserController }
-beforeAll(async () => {
+// At the top of the file, not in a hook: a busy machine may need longer to load the app than a hook has.
+{
   window.api = {
     runBrowserAgent: async (input: { command: string; shared?: boolean }) => {
       desktop.commands.push(input.command)
@@ -86,7 +87,7 @@ beforeAll(async () => {
     },
   } as unknown as typeof window.api
   loaded.create = (await import("./controller")).createBrowserController
-})
+}
 const running: { end?: () => void } = {}
 afterEach(() => {
   running.end?.()

@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, beforeEach, expect, mock, test } from "bun:test"
+import { afterAll, afterEach, beforeEach, expect, mock, test } from "bun:test"
 import { createRequire } from "node:module"
 import type { InlineCompleteInput, InlineEditSelection } from "@/components/monaco-code-editor"
 
@@ -92,7 +92,8 @@ const stand = async (path: string, exports: object) => {
   mock.module(path, () => ({ ...own, ...exports }))
 }
 
-beforeAll(async () => {
+// At the top of the file, not in a hook: a busy machine may need longer to load the app than a hook has.
+{
   const file = { loaded: true, content: { type: "text", content: CODE } }
   mock.module("@/components/monaco-code-editor", () => ({
     MonacoCodeEditor: (props: Editor) => {
@@ -180,7 +181,7 @@ beforeAll(async () => {
   await stand("@/utils/toast", { showToast: (toast: (typeof toasts)[number]) => void toasts.push(toast) })
   modules = await load()
   // The panel brings the whole conversation view with it.
-}, 30_000)
+}
 beforeEach(() => {
   for (const list of [asked, written, waits, toasts]) list.length = 0
   zdr.answer = "reading"

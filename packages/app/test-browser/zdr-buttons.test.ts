@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, beforeEach, expect, mock, test } from "bun:test"
+import { afterAll, afterEach, beforeEach, expect, mock, test } from "bun:test"
 import { createRequire } from "node:module"
 import type { Component } from "solid-js"
 
@@ -92,7 +92,8 @@ const unused = (known: object = {}): object =>
     get: (target, key) => (key in target ? target[key as keyof typeof target] : () => undefined),
   })
 
-beforeAll(async () => {
+// At the top of the file, not in a hook: a busy machine may need longer to load the app than a hook has.
+{
   const user = {
     id: "msg_1",
     role: "user",
@@ -174,7 +175,7 @@ beforeAll(async () => {
     }),
   }))
   modules = await load()
-})
+}
 beforeEach(() => {
   sent.length = 0
   waits.length = 0

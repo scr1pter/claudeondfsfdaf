@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, mock, test } from "bun:test"
+import { describe, expect, mock, test } from "bun:test"
 import { createRoot, getOwner, type Owner } from "solid-js"
 import { createStore } from "solid-js/store"
 import type { NormalizedProviderListResponse } from "@vectordevai/session-ui/context"
@@ -52,7 +52,8 @@ function createOwner(callback: (owner: Owner) => void) {
   })
 }
 
-beforeAll(async () => {
+// At the top of the file, not in a hook: a busy machine may need longer to load the app than a hook has.
+{
   mock.module("@tanstack/solid-query", () => ({
     useQuery: (options: () => { queryKey?: unknown[]; enabled?: boolean }) => {
       querySingles.push(options)
@@ -79,7 +80,7 @@ beforeAll(async () => {
   }))
 
   createChildStoreManager = (await import("./child-store")).createChildStoreManager
-})
+}
 
 describe("createChildStoreManager", () => {
   test("does not evict the active directory during mark", () => {
