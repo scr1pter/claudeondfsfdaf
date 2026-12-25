@@ -69,7 +69,7 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         timeout-minutes: 15
         working-directory: packages/engine
-        run: GITHUB_ACTIONS=false bun test --preload=./script/windows-holder-ci.ts --timeout 30000 ./test/tool/command-scan.test.ts ./test/tool/network-word.test.ts ./test/tool/terminal.test.ts ./test/permission/next.test.ts
+        run: GITHUB_ACTIONS=false bun test --preload=./script/windows-holder-ci.ts --timeout 30000 ./test/tool/command-scan.test.ts ./test/tool/network-word.test.ts ./test/tool/as-windows.test.ts ./test/tool/terminal.test.ts ./test/permission/next.test.ts
         env: &holder
           VECTOR_WINDOWS_HOLDER_BUILD_RUN: ${{ steps.build.outputs.build_run_id }}
           VECTOR_WINDOWS_HOLDER_REVISION: ${{ steps.build.outputs.source_revision }}
@@ -80,7 +80,7 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         timeout-minutes: 10
         working-directory: packages/core
-        run: GITHUB_ACTIONS=false bun test --timeout 30000 ./test/network-path.test.ts ./test/tool-elsewhere.test.ts ./test/tool-folder-rules.test.ts ./test/location-mutation.test.ts ./test/permission.test.ts ./test/instruction-context.test.ts ./test/filesystem ./test/tool-read.test.ts ./test/tool-write.test.ts ./test/tool-edit.test.ts ./test/tool-apply-patch.test.ts ./test/tool-glob.test.ts ./test/tool-grep.test.ts ./test/tool-bash.test.ts
+        run: GITHUB_ACTIONS=false bun test --timeout 30000 ./test/network-path.test.ts ./test/as-windows.test.ts ./test/tool-elsewhere.test.ts ./test/tool-folder-rules.test.ts ./test/location-mutation.test.ts ./test/permission.test.ts ./test/instruction-context.test.ts ./test/filesystem ./test/tool-read.test.ts ./test/tool-write.test.ts ./test/tool-edit.test.ts ./test/tool-apply-patch.test.ts ./test/tool-glob.test.ts ./test/tool-grep.test.ts ./test/tool-bash.test.ts
 
       - name: Run the engine's file tools
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
@@ -96,19 +96,12 @@ jobs:
         run: GITHUB_ACTIONS=false bun test --preload=./script/windows-holder-ci.ts --timeout 30000 ./test/session/prompt.test.ts
         env: *holder
 
-      - name: Run the emulated Windows on a real one
-        if: ${{ !cancelled() }}
-        timeout-minutes: 5
-        run: |
-          (cd packages/core && GITHUB_ACTIONS=false bun test --timeout 60000 ./test/as-windows.test.ts) || true
-          (cd packages/engine && GITHUB_ACTIONS=false bun test --timeout 60000 ./test/tool/as-windows.test.ts) || true
-
       - name: Say what Git Bash makes of a path
         if: ${{ !cancelled() }}
         timeout-minutes: 5
         run: |
-          for name in //made-up-host/share/a //made-up-host/other/../share/private/a.txt //made-up-host/share/../x/y //made-up-host/../x/y //made-up-host/./share/a '/\made-up-host/share/a' '\\made-up-host\share\a' //./made-up-host/share /./made-up-host/share ///srv/x //made-up-host // /../x a:/x a:b/x /c/x /C/x /cc/x '//?/C:/x' //made-up-host/share/ //made-up-host//share//a; do
-            printf '%s => ' "$name"; timeout 20 cygpath -w -- "$name" || echo "(none)"
+          for name in '//localhost/C$/Windows' '//localhost/C$/Windows/../Users' '//localhost/C$/../C$/Windows' '//localhost/other/../C$/Windows' '//localhost/../localhost/C$/Windows' '//localhost/../C$/Windows' '//localhost/./C$/Windows' '//./localhost/C$/Windows' '/\localhost/C$/Windows' '\\localhost\C$\Windows' '///localhost/C$/Windows' '/./localhost/C$/Windows' '/../c/Windows' '//localhost//C$//Windows' '//LOCALHOST/c$/windows' '//localhost' '//localhost/C$' '//localhost/C$/..' '/c/Windows/../Users' 'c:Windows' 'a:b/x'; do
+            printf '%s => %s | cd: %s\n' "$name" "$(timeout 20 cygpath -w -- "$name" 2>&1)" "$(cd "$name" 2>&1 && pwd -W)"
           done
 
       # Git's own bash runs this step, and with its PATH Vector does not find Git Bash, so its place is named.
