@@ -1122,6 +1122,154 @@ console.log(JSON.stringify(await Effect.runPromise(read.pipe(Effect.provide(Laye
     }),
   )
 
+  // `{outside}` is a folder outside with a denied folder `private` in it. Each line takes all that lies in it.
+  const TAKES: Record<"bash" | "pwsh" | "cmd", string[]> = {
+    bash: [
+      "rm -rf {outside}",
+      "rm -r {outside}",
+      "rm -fR {outside}",
+      "rm --force --recursive {outside}",
+      "rm {outside} -r",
+      'rm "-rf" {outside}',
+      "sudo rm -rf {outside}",
+      "/bin/rm -rf {outside}",
+      "mv {outside} {outside}2",
+      "chmod -R 777 {outside}",
+      "chown --recursive root {outside}",
+      "chgrp -hR staff {outside}",
+      "ls -R {outside}",
+      "ls -lR {outside}",
+      "ls --recursive {outside}",
+      "cd {outside} && rm -rf .",
+      "cd {outside} && ls -R",
+      "cd {outside} && grep -r x",
+      "cd {outside} && find -name b.txt",
+      "cd {outside} && du -sh",
+      "cd {outside} && rg x",
+    ],
+    pwsh: [
+      "Remove-Item -Recurse -Force {outside}",
+      "Remove-Item {outside} -r",
+      "ri -rec {outside}",
+      "rm -rf {outside}",
+      "Move-Item {outside} {outside}2",
+      "mi {outside} {outside}2",
+      "Rename-Item {outside} other",
+      "Get-ChildItem -Recurse {outside}",
+      "gci {outside} -r",
+      "gci {outside} -Depth 3",
+      "dir -s {outside}",
+      "ls -Recurse {outside}",
+      "cd {outside}; gci -r",
+    ],
+    cmd: [
+      "rmdir /s /q {outside}",
+      "rd /S/Q {outside}",
+      "del /f /s /q {outside}",
+      "erase /s {outside}",
+      "move {outside} {outside}2",
+      "ren {outside} other",
+      "dir /s {outside}",
+      "dir /b/s {outside}",
+      "rm -rf {outside}",
+      "ls -R {outside}",
+      "cd /d {outside} && dir /s",
+    ],
+  }
+  // Lines that touch the folder outside itself, or another file or folder in it.
+  const LEAVES: typeof TAKES = {
+    bash: [
+      "rm {outside}/a.txt",
+      "rm -f {outside}/a.txt",
+      "rm -rf {outside}/open",
+      "mv {outside}/a.txt {outside}/b.txt",
+      "chmod 644 {outside}/a.txt",
+      "chmod -r {outside}",
+      "ls {outside}",
+      "ls -la {outside}",
+      "ls -ltr {outside}",
+      "ls -R {outside}/open",
+      "cd {outside} && ls",
+      "cd {outside} && rm -rf open",
+      "cd {outside} && ls -R open",
+      "cd {outside} && grep x a.txt",
+      "cd {outside} && ls | grep x",
+      "cd {outside} && ls | rg x",
+      "cd {outside} && cat a.txt | less -R",
+      "cd {outside} && rg x a.txt",
+    ],
+    pwsh: [
+      "Remove-Item -Force {outside}/a.txt",
+      "Remove-Item -Recurse {outside}/open",
+      "ls {outside}",
+      "dir {outside}",
+      "Move-Item {outside}/a.txt {outside}/b.txt",
+    ],
+    cmd: ["del /q {outside}/a.txt", "rmdir /s /q {outside}/open", "dir {outside}", "dir /b {outside}"],
+  }
+  // The same work in the folder itself, where a link leads outside.
+  const WITHIN: typeof TAKES = {
+    bash: [
+      "rm -rf src",
+      "rm -rf ./src dist",
+      "mv src lib",
+      "chmod -R 755 .",
+      "chown -R root src",
+      "ls -R",
+      "ls -lR .",
+      "cd src && rm -rf .",
+      "cd src && ls -R",
+    ],
+    pwsh: ["Remove-Item -Recurse -Force src", "Move-Item src lib", "ls -Recurse src", "rm -r src"],
+    cmd: ["rmdir /s /q src", "del /s src", "move src lib", "dir /s", "dir /s /b src"],
+  }
+
+  it.live("a command that takes a folder with all in it is held to the rules for what lies there", () =>
+    Effect.gen(function* () {
+      const folder = yield* tmpdirScoped()
+      const outside = yield* tmpdirScoped()
+      yield* Effect.promise(async () => {
+        await Bun.write(path.join(outside, "a.txt"), "Nothing.\n")
+        await Bun.write(path.join(outside, "open/a.txt"), "Nothing.\n")
+        await Bun.write(path.join(outside, "private/b.txt"), "Nothing.\n")
+        await Bun.write(path.join(folder, "src/a.ts"), "Nothing.\n")
+        await fs.symlink(outside, path.join(folder, "src/link"))
+      })
+      const scan = yield* CommandScan.Service
+      const root = yield* Effect.promise(() => fs.realpath(outside))
+      const asked = (kind: keyof typeof TAKES, command: string, held: string[]) =>
+        scan
+          .read({
+            command,
+            cwd: folder,
+            shell: { bash: "/bin/bash", pwsh: "/usr/bin/pwsh", cmd: "/usr/bin/cmd" }[kind],
+            directory: folder,
+            worktree: folder,
+            git: false,
+            names: true,
+          })
+          .pipe(Effect.map((read) => read.names.flatMap((name) => CommandScan.namesAsked(name, held)).length > 0))
+      // A rule can name the folder with what is in it or without.
+      for (const kind of ["bash", "pwsh", "cmd"] as const)
+        for (const held of [[path.join(root, "private/*")], [path.join(root, "private")]]) {
+          for (const line of TAKES[kind]) {
+            const command = line.replaceAll("{outside}", outside)
+            expect({ kind, command, asked: yield* asked(kind, command, held) }).toEqual({ kind, command, asked: true })
+          }
+          for (const line of LEAVES[kind]) {
+            const command = line.replaceAll("{outside}", outside)
+            expect({ kind, command, asked: yield* asked(kind, command, held) }).toEqual({ kind, command, asked: false })
+          }
+          for (const command of WITHIN[kind])
+            expect({ kind, command, asked: yield* asked(kind, command, ["*", ...held]) }).toEqual({
+              kind,
+              command,
+              asked: false,
+            })
+        }
+    }),
+  )
+
   it.live("a conversation asks what a rule says of each folder a line names, and once", () =>
     Effect.gen(function* () {
       const shell = yield* standIn("bash")

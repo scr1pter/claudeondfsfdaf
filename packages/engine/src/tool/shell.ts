@@ -122,6 +122,11 @@ const THROUGH = new Set([
   "findstr",
   "get-childitem",
   "grep",
+  "move",
+  "move-item",
+  "mv",
+  "ren",
+  "rename-item",
   "rg",
   "robocopy",
   "rsync",
@@ -131,6 +136,25 @@ const THROUGH = new Set([
   "tree",
   "xcopy",
   "zip",
+])
+// The options with which any other program does (`chmod -R`, `ls -lR`), and those that say it for one program alone.
+const DEEP = /^(?:-\w*R|--rec)/
+const DEEP_IN = new Map([
+  ...["egrep", "fgrep", "grep"].map((name) => [name, /^(?:-\w*r|--dereference-r)/] as const),
+  ["rm", /^(?:-\w*r|--r)/i],
+  ["remove-item", /^-(?:r|[dfiv]{1,3}r)/i],
+  ...["dir", "gci", "get-childitem", "ls"].map((name) => ["ps " + name, /^-(?:r|s$|de)/i] as const),
+  ...["del", "dir", "erase", "rd", "rmdir"].map((name) => ["cmd " + name, /\/s(?:\/|$)/i] as const),
+])
+// Those that go through the folder the line is in where none is named: always, or with such an option.
+const HERE = new Set(["ack", "ag", "du", "fd", "find", "rg", "tree"])
+const HERE_DEEP = new Set(["dir", "egrep", "fgrep", "gci", "get-childitem", "grep", "ls", "rm"])
+// Those of them that take the text to look for before a folder, and after which options a word may be no folder.
+const TEXT_FIRST = new Set(["ack", "ag", "egrep", "fd", "fgrep", "grep", "rg"])
+const HERE_VALUED = new Map([
+  ...[...TEXT_FIRST].map((name) => [name, /^-/] as const),
+  ["du", /^-\w*[dtBX]$/],
+  ["tree", /^-\w*[LPIo]$/],
 ])
 // Variable qualifiers that name plain variables or environment variables rather than an item of another provider.
 const PS_SCOPES = new Set(["env", "variable", "global", "local", "script", "private", "using", "workflow"])
@@ -3025,15 +3049,20 @@ const scanner = Effect.gen(function* () {
     })
     scan.reaches = (yield* Effect.forEach(list, inside)).includes(false)
     // What a command prints names files once another one takes it for its words.
-    const given = list.some((item) => !!item.cmd && ["xargs", "parallel"].includes(path.basename(item.cmd)))
+    const handing = list.some((item) => !!item.cmd && ["xargs", "parallel"].includes(path.basename(item.cmd)))
     scan.names = outside({
       line: root.text,
       words: list.flatMap((item, position) => {
-        const through = !!item.cmd && THROUGH.has(path.basename(item.cmd))
+        const run = CloudCli.started(item.tokens) ?? item.tokens
+        const name = path.basename(run === item.tokens ? (item.cmd ?? "") : run[0]).replace(/\.exe$/i, "")
+        const rest = run.slice(1).map((word) => word.replace(/["']/g, ""))
+        const whole = THROUGH.has(name)
+        const deep = DEEP_IN.get(name) ?? DEEP_IN.get(`${ps ? "ps" : shellKind} ${name}`)
+        const says = rest.some((word) => DEEP.test(word) || deep?.test(word))
         const text = renamed ? undefined : searched(item.tokens)
         const opens = !!item.cmd && FILES.has(item.cmd)
         const links =
-          through && item.tokens.some((word) => /^(?:-\w*[LR]\w*|--follow|-follow|--dereference.*)$/.test(word))
+          whole && item.tokens.some((word) => /^(?:-\w*[LR]\w*|--follow|-follow|--dereference.*)$/.test(word))
         const program = item.cmd && path.basename(item.cmd)
         // `sed -es/a/b/ file` has its text in the option, so its first word is a file.
         const attached =
@@ -3041,17 +3070,28 @@ const scanner = Effect.gen(function* () {
           !/^[jy]q$/.test(program) &&
           item.tokens.some((word) => /^["']?(?:-\w*[ef].|--(?:expression|file|source)=)/.test(word))
         const first = attached ? -1 : item.tokens.findIndex((word, index) => index > 0 && !/^["']?-/.test(word))
-        const at = { from: starts[position], through, opens, links }
+        const at = { from: starts[position], through: whole || says, opens, links }
         const words = item.tokens.flatMap((word, index) => {
           if (index === 0 || index === text) return []
           const script =
             !!program &&
-            ((TEXTS.has(program) && !given) ||
+            ((TEXTS.has(program) && !handing) ||
               (SCRIPTS.has(program) && (index === first || /^(?:-\w*e|--expression)$/.test(item.tokens[index - 1]))))
           return [{ ...at, text: word, script }]
         })
         const named = words.filter((word) => !word.text.startsWith("-")).length - (text === undefined ? 1 : 0)
-        return links && named < 1 ? [...words, { ...at, text: ".", script: false }] : words
+        // Without a folder such a program goes through the one the line is in. The word after an option may be its value.
+        const sought = searched(run)
+        const paths = (
+          name === "find" ? rest.filter((word) => !/^-(?:[HLP]|O\d)$/.test(word)).slice(0, 1) : rest
+        ).filter(
+          (word, index, all) =>
+            !/^(?:-|\/\w(?:[/:]|$))/.test(word) && index + 1 !== sought && !HERE_VALUED.get(name)?.test(all[index - 1]),
+        ).length
+        const here =
+          paths < (sought === undefined && TEXT_FIRST.has(name) ? 2 : 1) &&
+          (HERE_DEEP.has(name) ? says : HERE.has(name) && !(["ack", "ag", "rg"].includes(name) && input.fed(item.node)))
+        return (links && named < 1) || here ? [...words, { ...at, text: ".", script: false }] : words
       }),
       places: [...places.all],
       lost: places.unknown,
