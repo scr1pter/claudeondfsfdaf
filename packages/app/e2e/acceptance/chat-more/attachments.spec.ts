@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto"
 import { mkdir, writeFile } from "node:fs/promises"
 import path from "node:path"
 import type { Page } from "@playwright/test"
+import { signature } from "../../utils/app"
 import {
   composer,
   expect,
@@ -52,6 +53,22 @@ async function addFiles(page: Page, files: string[]) {
   await (await chooser).setFiles(files)
 }
 
+/** A picture waiting in the message box: a thumbnail in the old design, a tile that opens it in the new one. */
+function picture(page: Page, name: string) {
+  return page
+    .getByRole("img", { name, exact: true })
+    .or(page.getByRole("button", { name: `Open ${name}`, exact: true }).locator("img"))
+}
+
+async function removePicture(page: Page, name: string) {
+  await page
+    .getByRole("img", { name, exact: true })
+    .locator("..")
+    .getByRole("button", { name: "Remove attachment" })
+    .or(page.getByRole("button", { name: `Remove ${name}`, exact: true }))
+    .click()
+}
+
 /** The project's memory documents, one "name | title" line each. */
 function memoryDocuments(project: string) {
   return engineJSON<{ documents: MemoryDocument[] }>("/memory/documents", project).then((list) =>
@@ -73,14 +90,10 @@ test.describe("with a model that reads images", () => {
     await openProject(page, project)
     await newSession(page)
     await addFiles(page, await pickable({ "red.png": RED, "blue.png": BLUE }))
-    await expect(page.getByRole("img", { name: "red.png" })).toBeVisible()
-    await expect(page.getByRole("img", { name: "blue.png" })).toBeVisible()
-    await page
-      .getByRole("img", { name: "blue.png" })
-      .locator("..")
-      .getByRole("button", { name: "Remove attachment" })
-      .click()
-    await expect(page.getByRole("img", { name: "blue.png" })).toHaveCount(0)
+    await expect(picture(page, "red.png")).toBeVisible()
+    await expect(picture(page, "blue.png")).toBeVisible()
+    await removePicture(page, "blue.png")
+    await expect(picture(page, "blue.png")).toHaveCount(0)
 
     await sendPrompt(page, "What colour is the attached picture?")
     await waitForReply(page, "The picture is red.")
@@ -107,7 +120,7 @@ test("a picture for a model that reads only text is held back with a message", a
   await openProject(page, project)
   await newSession(page)
   await addFiles(page, await pickable({ "red.png": RED }))
-  await expect(page.getByRole("img", { name: "red.png" })).toBeVisible()
+  await expect(picture(page, "red.png")).toBeVisible()
   await composer(page).click()
   await page.keyboard.type("What colour is the attached picture?")
   await page.keyboard.press("Enter")
@@ -116,7 +129,7 @@ test("a picture for a model that reads only text is held back with a message", a
     page.getByText("The connected models only accept text. Choose or connect a model with image input, then send again."),
   ).toBeVisible()
   // Nothing was sent; the prompt and the picture wait in the composer.
-  await expect(page.getByRole("img", { name: "red.png" })).toBeVisible()
+  await expect(picture(page, "red.png")).toBeVisible()
   await expect(composer(page)).toContainText("What colour is the attached picture?")
   expect(await model.hits()).toEqual([])
 })
@@ -128,7 +141,11 @@ test("a file mentioned with @ is read into the prompt", async ({ page, model }) 
   await newSession(page)
   await composer(page).click()
   await page.keyboard.type("Summarize @READ")
-  await page.getByRole("button", { name: /README\.md/ }).first().click()
+  await page
+    .getByRole("button", { name: /README\.md/ })
+    .or(page.getByRole("listbox", { name: "Agents and files" }).getByRole("option", { name: /README\.md/ }))
+    .first()
+    .click()
   await expect(composer(page)).toContainText("@README.md")
   // The mention ends with a space of its own.
   await page.keyboard.type("in one line")
@@ -152,13 +169,16 @@ test("a document too large to send is remembered instead, and its text is not se
   await newSession(page)
   await addFiles(page, await pickable({ "field-notes.md": notes }))
 
-  const suggest = page.locator('[data-slot="prompt-remember-suggest"]')
+  const suggest = page.locator('[data-slot="prompt-remember-suggest"], [data-slot="suggest"]')
   await expect(suggest).toContainText("field-notes.md is 1.2 MB")
   await expect(suggest).toContainText("Remember it instead")
-  await suggest.getByRole("button", { name: "Remember instead" }).click()
-  await expect(page.locator('[data-slot="prompt-remember-instead"]')).toContainText(
-    "Remembered instead of sent: field-notes.md",
-  )
+  await suggest.getByRole("button", { name: /^Remember instead/ }).click()
+  await expect(
+    page
+      .locator('[data-slot="prompt-remember-instead"]')
+      .getByText("Remembered instead of sent: field-notes.md")
+      .or(page.getByRole("button", { name: "Remembered instead of sent: field-notes.md", exact: true, pressed: true })),
+  ).toBeVisible()
   await sendPrompt(page, "Use the attached field notes to plan the next survey")
   await waitForReply(page, "I will use the field notes from memory.")
 
@@ -201,19 +221,26 @@ test("a long pasted text can be kept in memory and is still sent", async ({ page
   }, text)
   await expect(composer(page)).toContainText(marker)
 
-  const chip = page.locator('[data-slot="prompt-remember-paste"]')
-  await expect(chip).toContainText("Remember this text: Deployment checklist for the staging rollout")
+  // One chip says both in the old design; the new one names the text, and its button beside it says what it does.
+  const design = await signature(page)
+  const name = "Deployment checklist for the staging rollout"
+  const chip = page.locator(design ? '[data-slot="document"]' : '[data-slot="prompt-remember-paste"]')
+  await expect(chip).toContainText("Remember this text")
+  await expect(chip).toContainText(design ? name : `Remember this text: ${name}`)
   await chip.getByRole("button", { name: /Remember this text/ }).click()
-  await expect(
-    page.getByText('Vector is reading "Deployment checklist for the staging rollout" as a private document.'),
-  ).toBeVisible()
-  await expect(chip).toHaveCount(0)
+  // The old design says it in a notice and takes the chip away; the new one says it on the chip, which stays.
+  if (design) await expect(chip.getByRole("status")).toHaveText("Remembered")
+  if (!design) {
+    await expect(page.getByText(`Vector is reading "${name}" as a private document.`)).toBeVisible()
+    await expect(chip).toHaveCount(0)
+  }
   await expect
     .poll(() => memoryDocuments(project))
     .toContain("Deployment checklist for the staging rollout")
 
-  // The text stays in the composer and goes with the message.
-  await composer(page).click()
+  // The text stays in the composer and goes with the message. It is longer than the box shows, so its middle may lie
+  // under something else: the click goes on the first line.
+  await composer(page).click({ position: { x: 24, y: 12 } })
   await page.keyboard.press("Enter")
   await waitForReply(page, "I have the checklist.")
   expect(lastUserText((await model.chats())[0].body)).toContain(marker)

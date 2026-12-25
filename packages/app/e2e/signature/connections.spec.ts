@@ -1197,23 +1197,43 @@ const WAITS: [string, Pick<Setup, "questions" | "permissions">][] = [
   ],
 ]
 for (const [what, waits] of WAITS)
-  test(`findings for a conversation that waits for ${what} queue behind it, and are not sent before`, async ({
+  test(`findings for a conversation that waits for ${what} go there once, after it, and are no answer to it`, async ({
     page,
   }) => {
     const sent = messages(page)
-    await open(page, {
-      path: "/place/connections",
-      idle: true,
-      runs: [warnReview()],
-      ...waits,
+    const paths: string[] = []
+    page.on("request", (request) => {
+      if (request.method() === "POST") paths.push(new URL(request.url()).pathname)
     })
+    const app = await open(page, { path: "/place/connections", idle: true, runs: [warnReview()], ...waits })
     await screen(page).locator('[data-part="runs"]').getByRole("button", { name: "Fix", exact: true }).click()
     await expect(page).toHaveURL(/\/session\/ses_warn/)
-    // The message box stays beside the question, so they wait where a typed message would, and can be taken back.
+    // It stands in the conversation, above the message box, and what waits there still waits.
+    const queued = page.locator('[data-component="session-prompt-dock"]').getByText(/cr_fixture/)
+    await expect(queued).toBeVisible()
     const queue = page.getByRole("region", { name: "Follow-up queue" })
-    await expect(queue).toContainText("fix findings")
     await expect(queue.getByRole("button", { name: "Remove from queue" })).toBeVisible()
+    await expect(page.locator('[data-component="prompt-input"]').first()).toHaveText("")
+    await page.waitForTimeout(500)
     expect(sent).toEqual([])
+    expect(paths.filter((path) => /\/(question|permission|permissions)\//.test(path))).toEqual([])
+
+    app.setup.mock.questions = []
+    app.setup.mock.permissions = []
+    if (waits.questions)
+      app.emit(
+        { type: "question.replied", properties: { sessionID: "ses_warn", requestID: "que_fixture" } },
+        "/Users/you/vector",
+      )
+    if (waits.permissions)
+      app.emit(
+        { type: "permission.replied", properties: { sessionID: "ses_warn", requestID: "per_fixture" } },
+        "/Users/you/vector",
+      )
+    await expect.poll(() => sent.length).toBe(1)
+    expect(sent[0]).toContain("cr_fixture")
+    expect(paths.filter((path) => /\/(message|prompt_async)$/.test(path))).toEqual(["/session/ses_warn/prompt_async"])
+    await expect(queued).toHaveCount(0)
   })
 
 test("a review that still runs can be stopped, and a refusal is said beside it", async ({ page }) => {

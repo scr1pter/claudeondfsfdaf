@@ -231,16 +231,13 @@ export const ApplyPatchTool = Tool.define(
             const contentToDelete = Bom.decode(before.bytes).text
             const deleteDiff = trimDiff(createTwoFilesPatch(filePath, filePath, contentToDelete, ""))
 
-            const deletions = contentToDelete.split("\n").length
-
             fileChanges.push({
               filePath,
               oldContent: contentToDelete,
               newContent: "",
               type: "delete",
               diff: deleteDiff,
-              additions: 0,
-              deletions,
+              ...count(contentToDelete, ""),
               bom: false,
               sections: [],
               before,

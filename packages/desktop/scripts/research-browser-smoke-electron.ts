@@ -307,9 +307,11 @@ async function main() {
     session
       .fromPartition("smoke-control")
       .setCertificateVerifyProc((request, callback) => callback(request.hostname === "127.0.0.1" ? 0 : -3))
-    control.webContents.on("select-client-certificate", (event, _url, _list, callback) => {
+    const certificates: string[] = []
+    control.webContents.on("select-client-certificate", (event, _url, list, callback) => {
       event.preventDefault()
-      ;(callback as (certificate?: Electron.Certificate) => void)()
+      certificates.push(...list.map((item) => item.subjectName))
+      ;(callback as (certificate: Electron.Certificate | null) => void)(null)
     })
     await control.loadURL(`https://127.0.0.1:${new URL(tls.url).port}/picker`).catch(() => undefined)
     const offered = String(
@@ -318,6 +320,12 @@ async function main() {
         .catch(() => "unknown"),
     )
     control.destroy()
+    // Without one in its store Electron never asks which to send, and the check below would prove nothing.
+    check(
+      "Electron has a client certificate it could give",
+      certificates.length > 0 || "skip",
+      certificates.join(", ") || "the smoke puts one in the store on Linux only, with certutil and pk12util",
+    )
     const picker = `${tls.url}picker`
     await command({ command: "research.open", sessionID: "ses_picker", url: picker, typed: [picker] })
     const controls = await command({ command: "research.observe", sessionID: "ses_picker" })

@@ -1726,6 +1726,53 @@ describe("tool.terminal input safety", () => {
         ),
     )
 
+  // The spellings of other shells, each beside a line of the same shell that changes nothing.
+  ptyTest('a saved "always" answers no line typed after another shell\'s own way to change', () =>
+    project(({ directory }) =>
+      Effect.gen(function* () {
+        const tool = yield* init()
+        const shells = { pwsh: shellLike(directory, IDLE, "pwsh"), cmd: shellLike(directory, IDLE, "cmd") }
+        const asks = Effect.fnUntraced(function* ([shell, line, kept]: readonly [
+          keyof typeof shells,
+          string,
+          boolean,
+        ]) {
+          const opened = yield* tool.execute({ action: "open", ...shells[shell] }, context())
+          const id = opened.metadata.id
+          yield* tool.execute({ action: "type", id, text: line, enter: true }, context())
+          const asked: Ask[] = []
+          yield* tool.execute({ action: "type", id, text: "npm test", enter: true }, context(asked))
+          const last = asked.findLast((ask) => ask.permission === "bash")
+          expect([shell, line, last?.always, last?.metadata.fed]).toEqual([
+            shell,
+            line,
+            kept ? ["npm test"] : [],
+            kept ? undefined : true,
+          ])
+          yield* tool.execute({ action: "close", id }, context())
+        })
+        yield* Effect.forEach(
+          [
+            ["pwsh", "npm run build", true],
+            ["pwsh", "cd sub", false],
+            ["pwsh", "cd..", false],
+            ["pwsh", "CD..", false],
+            ["pwsh", "cd\\", false],
+            ["pwsh", "ls; cd..", false],
+            ["cmd", "dir/b", true],
+            ["cmd", "cd sub", false],
+            ["cmd", "cd..", false],
+            ["cmd", "cd\\", false],
+            ["cmd", "cd/d sub", false],
+            ["cmd", "dir && ChDir..", false],
+          ] as const,
+          asks,
+          { concurrency: 6, discard: true },
+        )
+      }),
+    ),
+  )
+
   ptyTest("in a shell whose grammar Vector does not read, any line of more than plain words may change it", () =>
     project(({ directory }) =>
       Effect.gen(function* () {

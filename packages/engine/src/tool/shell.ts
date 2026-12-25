@@ -256,6 +256,18 @@ const CHANGES = new Set(
   ].flatMap((words) => words.split(" ")),
 )
 
+// A first word that is a command and its argument: PowerShell has functions named `cd..`, `cd\` and `cd~`, and cmd ends
+// the name of a command of its own at such a character (`cd..`, `cd/d x`, `rd/s/q x`).
+function glued(word: string, kind: ShellID.Kind) {
+  if (kind === "bash") return
+  if (kind !== "cmd") return /^cd(?:\.\.|[\\/~])$/i.test(word) ? { name: "cd", rest: word.slice(2) } : undefined
+  const match = /^([a-z]+)([^\w-].*)$/is.exec(cmdWord(unquote(word)))
+  const name = match?.[1].toLowerCase()
+  // `copy.cmd` is a program.
+  if (!match || !name || !(CWD.has(name) || CMD_FILES.has(name)) || /^\.(?:exe|com|bat|cmd)$/i.test(match[2])) return
+  return { name, rest: match[2] }
+}
+
 // A statement the scan cannot fully read is approved only as written, behind a prefix no allow rule matches (see
 // shell/unread.ts), so the read-only agents refuse it and anyone else is asked.
 function unread(scan: Scan, text: string) {
@@ -275,13 +287,15 @@ function asWritten(scan: Scan, text: string) {
 function plain(line: string, kind: ShellID.Kind = "bash") {
   if (/[^ -~]|[$`\\]/.test(line)) return false
   if (kind === "cmd" ? /['%;]/.test(line) : kind !== "bash" && /[@%:]/.test(line)) return false
-  // cmd also reads `cd..` and `cd/d x` as `cd`.
-  const name = kind === "cmd" ? /[ ./]/ : " "
+  const name = (part: string) => {
+    const word = part.split(" ")[0]
+    return glued(word, kind)?.name ?? (kind === "cmd" ? word.split(/[./]/)[0] : word).toLowerCase()
+  }
   return line
     .replace(kind === "bash" || kind === "cmd" ? /'[^']*'|"[^"!]*"/g : STRINGS, ",")
     .split(/\|\||&&|[|;]/)
     .map((part) => part.trim())
-    .every((part) => /^[\w./:+-]+(?: [\w./:=,@%+ -]*)?$/.test(part) && !CHANGES.has(part.split(name)[0].toLowerCase()))
+    .every((part) => /^[\w./:+-]+(?: [\w./:=,@%+ -]*)?$/.test(part) && !CHANGES.has(name(part)))
 }
 
 // PowerShell joins a string to the text around it, and shellWord does not, so there only a string that is a whole word
@@ -410,14 +424,16 @@ const INPUTS = new Set(["/dev/stdin", "/dev/zero", "/dev/random", "/dev/urandom"
 
 // The files a statement's redirects write. A redirect target is never one of the command's arguments, so without
 // this `git status > src/index.ts` would be checked only as `git status`. `<>` opens its file for writing too.
-function redirects(node: Node, ps: boolean) {
+// zsh's `>!` writes over a file as `>|` does, but the grammar takes the `!` for the name or its first letter.
+function redirects(node: Node, ps: boolean, zsh = false) {
   const targets = ps
     ? psRedirects(node, false)
     : node.descendantsOfType("file_redirect").flatMap((item) => {
         const redirect = item && bashRedirect(item)
         if (!redirect || !(WRITES.has(redirect.operator) || redirect.operator === "<>")) return []
         if (redirect.operator === ">&" && /^(\d+|-)$/.test(redirect.target)) return []
-        return [redirect.target]
+        if (!zsh || !redirect.target.startsWith("!")) return [redirect.target]
+        return [redirect.target.slice(1) || (redirect.rest[0]?.text ?? "")]
       })
   return targets.filter((target) => target && !DEVICES.has(target.toLowerCase()))
 }
@@ -1163,14 +1179,28 @@ function tail(text: string, maxLines: number, maxBytes: number) {
   }
 }
 
-const parse = Effect.fn("ShellTool.parse")(function* (command: string, ps: boolean) {
+const parse = Effect.fn("ShellTool.parse")(function* (command: string, ps: boolean, cmd = false) {
+  // The tree reads its text again for each node's `text`, which is the command as written.
+  const read = { text: cmd ? cmdLine(command) : command }
   // A poisoned runtime (TreeSitter.poison) may misread the command without failing, so it is not parsed at all.
   const tree = TreeSitter.poisoned()
     ? null
-    : yield* Effect.promise(() => (ps ? psParser() : bashParser()).then((parser) => parser.parse(command)))
+    : yield* Effect.promise(() =>
+        (ps ? psParser() : bashParser()).then((parser) => parser.parse((index) => read.text.slice(index))),
+      )
   if (!tree) throw new Error("Failed to parse command")
+  read.text = command
   return tree
 })
+
+// cmd is read with the bash grammar, so what only bash gives a meaning becomes a plain character, one for one: cmd has
+// no `#` comment, single quote, backtick, `$` expansion, backslash escape, `[[ ]]` test or heredoc, `^"` opens no quote,
+// and an open quote ends with its line. Otherwise the scan would miss a command cmd runs (`echo a # b & del c`).
+function cmdLine(command: string) {
+  return command
+    .replace(/"[^"\r\n]*"|\^?"/g, (text) => (/^".*"$/.test(text) ? text : "_".repeat(text.length)))
+    .replace(/[#'`$\\[]|<(?=<)/g, "_")
+}
 
 // The Vercel and Supabase CLI calls a command makes, including those in a
 // command line it runs from a string (`sh -c "vercel --prod"`, `eval ...`),
@@ -1602,8 +1632,12 @@ export const ShellPermission = Effect.gen(function* () {
     const shellKind = ShellID.toKind(Shell.name(shell))
     const win = ps || shellKind === "cmd"
     const list = commands(root).map((node) => {
-      const command = parts(node)
-      const tokens = command.map((item) => item.text)
+      const words = parts(node)
+      const tokens = words.map((item) => item.text)
+      const joined = tokens[0] === undefined ? undefined : glued(tokens[0], shellKind)
+      const command = joined
+        ? [joined.name, joined.rest].map((text) => ({ type: "word", text })).concat(words.slice(1))
+        : words
       // PowerShell runs `Microsoft.PowerShell.Management\Get-Content` and its alias `gc` as Get-Content, cmd runs
       // `ty^pe` as `type`, and bash runs `c''at` as `cat`.
       const name = ps ? tokens[0]?.toLowerCase().replace(/^[\w.]+\\/, "") : tokens[0]
@@ -1611,13 +1645,16 @@ export const ShellPermission = Effect.gen(function* () {
         node,
         command,
         tokens,
-        cmd: ps
-          ? name && (PS_ALIASES.get(name) ?? name)
-          : name === undefined
-            ? name
-            : shellKind === "cmd"
-              ? cmdWord(unquote(name)).toLowerCase()
-              : bashWord(name),
+        joined: joined !== undefined,
+        cmd:
+          joined?.name ??
+          (ps
+            ? name && (PS_ALIASES.get(name) ?? name)
+            : name === undefined
+              ? name
+              : shellKind === "cmd"
+                ? cmdWord(unquote(name)).toLowerCase()
+                : bashWord(name)),
       }
     })
     // `cat .env`, `ssh -i server.pem` or `source .env` name the same files the read tool asks for, so they ask under
@@ -1632,7 +1669,7 @@ export const ShellPermission = Effect.gen(function* () {
     const places = { all: new Set([cwd]), last: cwd, lost: false }
     for (const item of list) {
       if (!item.cmd || !CWD.has(item.cmd)) continue
-      if (item.tokens.length === 1 && item.cmd !== "popd") places.lost = true
+      if (item.command.length === 1 && item.cmd !== "popd") places.lost = true
       for (const arg of pathArgs(item.command, ps, shellKind === "cmd")) {
         const next = [yield* argPath(arg, cwd, ps, shell), yield* argPath(arg, places.last, ps, shell)]
         for (const folder of next) if (folder) places.all.add(folder)
@@ -1771,6 +1808,7 @@ export const ShellPermission = Effect.gen(function* () {
 
     for (const item of list) {
       const tokens = item.tokens
+      const args = item.command.slice(1).map((arg) => arg.text)
       const cmd = item.cmd
       // `git diff` prints any two files once one of them lies outside the work tree (`git diff /dev/null ~/.ssh/id_rsa`),
       // --no-index or not, so its arguments are paths as much as cat's. A revision resolves inside the workspace.
@@ -1788,7 +1826,8 @@ export const ShellPermission = Effect.gen(function* () {
         }
       }
 
-      if (tokens.length && (!cmd || !CWD.has(cmd))) {
+      // A file named as such a word would run in its place, so that one is asked for as a command too.
+      if (tokens.length && (item.joined || !cmd || !CWD.has(cmd))) {
         scan.patterns.add(source(item.node))
         const always = input.joined ? undefined : BashArity.always(tokens, ps)
         if (always) scan.always.add(always)
@@ -1816,7 +1855,7 @@ export const ShellPermission = Effect.gen(function* () {
         const found = ps
           ? psWrites(cmd, psArguments(item.node))
           : shellKind === "cmd"
-            ? cmdWrites(cmd, tokens.slice(1))
+            ? cmdWrites(cmd, args)
             : writes(cmd, tokens.slice(1))
         for (const write of found) {
           const resolved = yield* targetPath(write.target, cwd, ps, shell)
@@ -1842,7 +1881,7 @@ export const ShellPermission = Effect.gen(function* () {
         const mutates = ps
           ? psMutationTargets(mutationCommand, psArguments(item.node))
           : shellKind === "cmd"
-            ? cmdMutationTargets(mutationCommand, tokens.slice(1))
+            ? cmdMutationTargets(mutationCommand, args)
             : mutationTargets(mutationCommand, tokens.slice(1))
         for (const target of mutates) {
           const resolved = yield* targetPath(target, cwd, ps, shell)
@@ -1997,7 +2036,7 @@ export const ShellPermission = Effect.gen(function* () {
     }
 
     // A target that cannot be resolved (`> "$OUT"`) is asked for as written, so a rule that denies edits denies it.
-    for (const target of redirects(root, ps)) {
+    for (const target of redirects(root, ps, Shell.name(shell) === "zsh")) {
       const resolved = yield* targetPath(target, cwd, ps, shell)
       if (resolved) scan.written.add(resolved)
       scan.writes.add(resolved ? path.relative(instance.worktree, resolved) : target)
@@ -2104,7 +2143,8 @@ export const ShellPermission = Effect.gen(function* () {
       const ps = Shell.ps(input.shell)
       return yield* Effect.scoped(
         Effect.gen(function* () {
-          const tree = yield* Effect.acquireRelease(parse(input.command, ps), (tree) =>
+          const kind = ShellID.toKind(Shell.name(input.shell))
+          const tree = yield* Effect.acquireRelease(parse(input.command, ps, kind === "cmd"), (tree) =>
             Effect.sync(() => tree.delete()),
           )
           const rootID = (input.lineage ?? (yield* lineage(ctx))).rootID
@@ -2129,7 +2169,6 @@ export const ShellPermission = Effect.gen(function* () {
           const scan = yield* collect(tree.rootNode, input.cwd, ps, input.shell, instance)
           if (!containsPath(input.cwd, instance)) scan.dirs.add(input.cwd)
           const line = PermissionPolicy.trimmed(input.command)
-          const kind = ShellID.toKind(Shell.name(input.shell))
           // `cd` to the folder the line starts in changes nothing.
           const words = plain(
             line.replace(/^cd (\.|\/[\w./-]*) *(?:&&|;) */, (all, to: string) =>
@@ -2620,7 +2659,10 @@ export const ShellTool = Tool.define(
               const scan = yield* permission.ask(ctx, { command: params.command, cwd, shell, lineage })
               // Reserve resolved targets only after every permission, before any process starts.
               yield* permission.admit(ctx, [scan])
-              const beforeSpawn = permission.beforeRun([scan])
+              // Stop may have come since the answer, while the ownership check or the environment took its time.
+              const beforeSpawn = Effect.suspend(() =>
+                ctx.abort.aborted ? Effect.interrupt : permission.beforeRun([scan]),
+              )
               if (params.background && Option.isSome(jobs) && ops)
                 return yield* background(
                   {

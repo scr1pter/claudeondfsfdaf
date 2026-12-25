@@ -15,10 +15,10 @@ import {
   workerName,
   type Phrase,
 } from "./model"
-import { expectedBranch, otherTarget, readTarget, type Target } from "../review/actions"
+import { asksBranch, heldTo, otherTarget, readTarget, runStart, type Target } from "../review/actions"
 import { intoLabel } from "../review/labels"
 import { onePress } from "../review/parts"
-import { FailedGlyph, Keyed, RunGlyph, useRunAction } from "./parts"
+import { FailedGlyph, Keyed, RunGlyph, useRunAction, useWorkspaceError } from "./parts"
 
 const CONFIRM = 3500
 /** The shortest time that counts as a second press, not a double click. */
@@ -192,11 +192,21 @@ export function RunActionsBar(props: { run: SwarmRunRecord; onGone: () => void }
     })
   }
   const branch = () => runs().branch(props.run.id)
-  const merge = async (id: string, into: Target | undefined) => {
-    const other = await otherTarget(() => runs().branch(id), into)
-    if (other) return ctx.t(other)
-    await runs().merge(id, expectedBranch(into))
-  }
+  const error = useWorkspaceError(() => props.run.id)
+  const askMerge = () =>
+    twice("merge", () => {
+      const run = props.run.id
+      const into = target()
+      // The desktop's question about the branch, still on screen: this press answers it.
+      const asked = () => asksBranch(error.text() ?? "", into)
+      const answered = asked()
+      const merge = async (id: string) => {
+        const other = await otherTarget(() => runs().branch(id), into)
+        if (other) return ctx.t(other)
+        await runs().merge(id, heldTo(await runStart(runs(), id), into, answered))
+      }
+      void action.act("merge", merge).then(() => run === props.run.id && !armed() && asked() && askMerge())
+    })
   const discardLabel = () => {
     if (action.now() === "discard") return ctx.t("vxs.runs.discarding")
     return ctx.t(armed() === "discard" ? "vxs.runs.discardConfirm" : "vxs.runs.discard")
@@ -258,12 +268,7 @@ export function RunActionsBar(props: { run: SwarmRunRecord; onGone: () => void }
               aria-disabled={busy() || !review()}
               aria-busy={action.now() === "merge"}
               onKeyDown={onePress}
-              onClick={() =>
-                twice("merge", () => {
-                  const into = target()
-                  void action.act("merge", (id) => merge(id, into))
-                })
-              }
+              onClick={askMerge}
             >
               {mergeLabel()}
             </VxsButton>

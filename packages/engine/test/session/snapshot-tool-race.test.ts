@@ -12,11 +12,13 @@
  * tools internally during multi-step processing before emitting events.
  */
 import { expect } from "bun:test"
-import { Effect, Layer } from "effect"
+import { Effect, Fiber, Layer } from "effect"
 import { LayerNode } from "@vectordevai/core/effect/layer-node"
 import fs from "fs/promises"
 import path from "path"
+import { Permission } from "@/permission"
 import { Session } from "@/session/session"
+import { Snapshot } from "@/snapshot"
 import { SessionPrompt } from "../../src/session/prompt"
 import { SessionSummary } from "../../src/session/summary"
 import { MessageV2 } from "../../src/session/message-v2"
@@ -81,6 +83,7 @@ const lsp = Layer.succeed(
 )
 
 const root = LayerNode.group([
+  Permission.node,
   SessionPrompt.node,
   Session.node,
   SessionProjector.node,
@@ -94,6 +97,34 @@ const it = testEffect(
     [MCP.node, mcp],
     [LSP.node, lsp],
     [RuntimeFlags.node, RuntimeFlags.layer({ experimentalEventSystem: true })],
+  ]),
+)
+
+// A step whose opening snapshot is held until the test lets it go.
+const opening = { release: Promise.withResolvers<void>() }
+const held = testEffect(
+  LayerNode.compile(root, [
+    [MCP.node, mcp],
+    [LSP.node, lsp],
+    [RuntimeFlags.node, RuntimeFlags.layer({ experimentalEventSystem: true })],
+    [
+      Snapshot.node,
+      Layer.succeed(
+        Snapshot.Service,
+        Snapshot.Service.of({
+          init: () => Effect.void,
+          cleanup: () => Effect.void,
+          track: () => Effect.promise(() => opening.release.promise).pipe(Effect.as("opening")),
+          patch: () => Effect.succeed({ hash: "opening", files: [] }),
+          restore: () => Effect.succeed([]),
+          undo: () => Effect.succeed({}),
+          changed: () => Effect.succeed([]),
+          revert: () => Effect.void,
+          diff: () => Effect.succeed(""),
+          diffFull: () => Effect.succeed([]),
+        }),
+      ),
+    ],
   ]),
 )
 
@@ -190,3 +221,62 @@ it.live("tool execution produces non-empty session diff (snapshot race)", () =>
     { trusted: true, git: true, config: providerCfg },
   ),
 )
+
+const waiting = [
+  { name: "an edit", tool: "write", input: (file: string) => ({ filePath: file, content: "x" }), bash: "allow" },
+  { name: "a command", tool: "bash", input: (file: string) => ({ command: `echo x > ${file}` }), bash: "allow" },
+  {
+    name: "a background command",
+    tool: "bash",
+    input: (file: string) => ({ command: `echo x > ${file}`, background: true }),
+    bash: "allow",
+  },
+  {
+    name: "a command that asks",
+    tool: "bash",
+    input: (file: string) => ({ command: `echo x > ${file}` }),
+    bash: "ask",
+  },
+] as const
+
+for (const call of waiting)
+  held.live(`${call.name} that waits for the opening snapshot does not start after Stop`, () =>
+    provideTmpdirServer(
+      Effect.fnUntraced(function* ({ dir, llm }) {
+        opening.release = Promise.withResolvers<void>()
+        const prompt = yield* SessionPrompt.Service
+        const sessions = yield* Session.Service
+        const permission = yield* Permission.Service
+        const file = path.join(dir, "after-stop.txt")
+        const session = yield* sessions.create({
+          title: "held snapshot",
+          permission: [
+            { permission: "*", pattern: "*", action: "allow" },
+            { permission: "bash", pattern: "*", action: call.bash },
+          ],
+        })
+        yield* llm.tool(call.tool, call.input(file))
+        yield* prompt.prompt({
+          sessionID: session.id,
+          agent: "build",
+          noReply: true,
+          parts: [{ type: "text", text: "create the file" }],
+        })
+        const run = yield* prompt.loop({ sessionID: session.id }).pipe(Effect.forkChild)
+        yield* llm.wait(1)
+        // Let the call reach the wait for its snapshot.
+        yield* Effect.sleep("300 millis")
+        // Stop reaches the run at once and returns after the queued snapshots.
+        const stopping = yield* prompt.cancel(session.id).pipe(Effect.forkChild)
+        yield* Effect.sleep("300 millis")
+        opening.release.resolve()
+        yield* Fiber.join(stopping)
+        yield* Fiber.await(run)
+        // Longer than the call needs to start once its snapshot is there.
+        yield* Effect.sleep("1500 millis")
+        expect(yield* permission.list()).toEqual([])
+        expect(yield* Effect.promise(() => Bun.file(file).exists())).toBe(false)
+      }),
+      { trusted: true, git: true, config: providerCfg },
+    ),
+  )

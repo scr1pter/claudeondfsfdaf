@@ -211,7 +211,7 @@ function fakeHosted(options: Install) {
       return { ok: true, body: { session: session(run) } }
     }
     if (input.kind === "estimate") return { ok: true, body: { band: "1–2%" } }
-    return { ok: true, body: { jobs: [] } }
+    return { ok: true, body: { available: true, queue: "open", jobs: [] } }
   }
   const hosted = {
     request: async (input: HostedCall) => {

@@ -464,7 +464,8 @@ describe("one capture", () => {
       "login",
       "certificate",
     ])
-    expect(credentials).toEqual([[], []])
+    // No certificate is said as null: Electron does not take an empty call for one.
+    expect(credentials).toEqual([[], [null]])
   })
 
   test("goes through the shared dispatcher: one listener, Vector Local first, the page only once", async () => {
