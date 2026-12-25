@@ -315,29 +315,37 @@ function DisconnectButton(props: { name: string; pending: boolean; onDisconnect:
     if (props.pending) return props.t("vxs.connections.disconnect.pending")
     return props.t(asking() ? "vxs.connections.disconnect.question" : "vxs.connections.disconnect")
   }
+  // The whole of it, for who does not see which row the button is in.
+  const full = () => {
+    if (props.pending) return props.t("vxs.connections.disconnect.pending.label", { name: props.name })
+    if (asking()) return props.t("vxs.connections.disconnect.question.label", { name: props.name })
+  }
   return (
-    <button
-      type="button"
-      data-ct="button"
-      data-kind={asking() && !props.pending ? "danger" : "ghost"}
-      data-h={asking() && !props.pending ? undefined : ""}
-      data-action="disconnect"
-      aria-disabled={props.pending ? "true" : undefined}
-      aria-label={
-        asking() || props.pending ? undefined : props.t("vxs.connections.disconnect.label", { name: props.name })
-      }
-      title={props.t("vxs.connections.disconnect.tip", { name: props.name })}
-      onBlur={() => setAsking(false)}
-      onKeyDown={oneKey}
-      onClick={oneClick(() => {
-        if (props.pending) return
-        if (!asking()) return void setAsking(true)
-        setAsking(false)
-        props.onDisconnect()
-      })}
-    >
-      {word()}
-    </button>
+    <>
+      <span data-sr="" role="status">
+        {full()}
+      </span>
+      <button
+        type="button"
+        data-ct="button"
+        data-kind={asking() && !props.pending ? "danger" : "ghost"}
+        data-h={asking() && !props.pending ? undefined : ""}
+        data-action="disconnect"
+        aria-disabled={props.pending ? "true" : undefined}
+        aria-label={full() ?? props.t("vxs.connections.disconnect.label", { name: props.name })}
+        title={props.t("vxs.connections.disconnect.tip", { name: props.name })}
+        onBlur={() => setAsking(false)}
+        onKeyDown={oneKey}
+        onClick={oneClick(() => {
+          if (props.pending) return
+          if (!asking()) return void setAsking(true)
+          setAsking(false)
+          props.onDisconnect()
+        })}
+      >
+        {word()}
+      </button>
+    </>
   )
 }
 

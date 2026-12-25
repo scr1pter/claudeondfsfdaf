@@ -20,6 +20,7 @@ import {
   type ParentProps,
 } from "solid-js"
 import { createStore } from "solid-js/store"
+import { makeEventListener } from "@solid-primitives/event-listener"
 import { ComputerSettings } from "@/components/settings-v2/computer-model"
 import { createComputerSettings } from "@/components/settings-v2/computer-controller"
 import { sections, type SkillEntryView } from "@/components/settings-v2/memory-skills-model"
@@ -430,40 +431,51 @@ const UNREAD: readonly AccountSource[] = [
   { provider: "supabase", unread: true },
 ]
 
-/** The accounts the deploy console of earlier versions connected. The desktop keeps them for the whole computer. */
+// The accounts the deploy console of earlier versions connected. The desktop keeps them for the whole computer, so they
+// are kept here outside the page: one that is being disconnected still says so when the page is opened again.
+const [accounts, setAccounts] = createSignal<readonly AccountSource[]>([])
+const [leaving, setLeaving] = createSignal<readonly AccountSource["provider"][]>([])
+const accountReads = { last: 0 }
+
 function useAccounts() {
   const api = cloudApi()?.connections
-  const [accounts, setAccounts] = createSignal<readonly AccountSource[]>([])
-  const [leaving, setLeaving] = createSignal<readonly AccountSource["provider"][]>([])
-  const reads = { last: 0 }
+  // Only what is saved on this computer: the full list asks Vector's service first, which can take its time.
+  const saved = () =>
+    api
+      ?.saved()
+      .then((items) =>
+        items.filter((item) => item.connected).map((item) => ({ provider: item.provider, account: item.account })),
+      )
   const read = () => {
-    const mine = ++reads.last
-    void api?.list().then(
-      (items) =>
-        mine === reads.last &&
-        setAccounts(
-          items.filter((item) => item.connected).map((item) => ({ provider: item.provider, account: item.account })),
-        ),
+    const mine = ++accountReads.last
+    void saved()
       // Never nothing: an account that cannot be seen could still be used.
-      () => mine === reads.last && setAccounts((before) => (before.length > 0 ? before : UNREAD)),
-    )
+      ?.catch(() => UNREAD)
+      .then((next) => mine === accountReads.last && setAccounts(next))
   }
   read()
+  // Another window can have disconnected one.
+  makeEventListener(window, "focus", read)
   return {
     accounts: () => accounts().map((item) => ({ ...item, leaving: leaving().includes(item.provider) })),
     again: read,
-    /** Says whether the access is gone on the other side too. The row stays until `forget`. */
+    /** Disconnects one. Its row stays until `drop`, so that the page can see to the focus. */
     disconnect: async (provider: AccountSource["provider"]) => {
+      if (!api) return
+      const done = () => setLeaving((before) => before.filter((item) => item !== provider))
       setLeaving((before) => [...before, provider])
-      return api
-        ?.disconnect(provider)
-        .then((answer) => answer.revoked)
-        .finally(() => setLeaving((before) => before.filter((item) => item !== provider)))
-    },
-    forget: (provider: AccountSource["provider"]) => {
-      // What was asked before the account left could still name it.
-      reads.last++
-      setAccounts((before) => before.filter((item) => item.provider !== provider))
+      const answer = await api.disconnect(provider).catch((error) => {
+        done()
+        throw error
+      })
+      const rest = (await saved()?.catch(() => undefined)) ?? accounts().filter((item) => item.provider !== provider)
+      const drop = () => {
+        // What was asked before the account left could still name it.
+        accountReads.last++
+        setAccounts(rest)
+        done()
+      }
+      return { ...answer, drop }
     },
   }
 }
