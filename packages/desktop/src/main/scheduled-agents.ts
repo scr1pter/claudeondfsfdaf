@@ -350,6 +350,7 @@ export function createScheduledAgents(
   const inFlight = new Set<Promise<void>>()
   let engineProvider: (() => Promise<ScheduledAgentEngine>) | undefined
   let tickTimer: NodeJS.Timeout | undefined
+  let stopped = false
   // One slot each rather than a listener list: the main process has exactly one
   // tray, and this module must never keep a torn-down one alive.
   let changeListener: (() => void) | undefined
@@ -688,6 +689,8 @@ export function createScheduledAgents(
       (status) => ({ status }),
       (error) => ({ status: "failed" as const, error: failureMessage(error) }),
     )
+    // Its engine left with Vector. The run stays marked running, which the next start tells as interrupted.
+    if (stopped && "error" in outcome) return undefined
     return patchResult(id, index, (result) => ({
       ...result,
       status: outcome.status,
@@ -718,6 +721,7 @@ export function createScheduledAgents(
       const results = await Promise.all(
         scheduledAgentTargets(started).map((target, index) => runTarget(engine, id, index, target, started.prompt)),
       )
+      if (stopped && results.includes(undefined)) return
       // patchResult returns undefined when the record moved out from under a
       // target mid-run. Compacting those holes would shift every later entry,
       // and the renderer pairs results to targets by position — so a single hole
@@ -785,7 +789,7 @@ export function createScheduledAgents(
   // same record twice, and a six-hour run never stops a later tick from
   // starting other records.
   async function tick() {
-    if (!engineProvider) return
+    if (!engineProvider || stopped) return
     followZone()
     const provider = engineProvider
     const nowMs = clock().getTime()
@@ -801,6 +805,7 @@ export function createScheduledAgents(
       .forEach((record) => {
         const run: Promise<void> = launch(record.id, provider)
           .catch((error) => {
+            if (stopped) return
             const failed = failRecord(record.id, failureMessage(error))
             // A run the user cancelled mid-flight is not a finish worth announcing.
             if (failed && failed.status !== "canceled") announceFinished(failed)
@@ -856,6 +861,7 @@ export function createScheduledAgents(
   return {
     start(awaitEngine: () => Promise<ScheduledAgentEngine>) {
       if (tickTimer) return
+      stopped = false
       engineProvider = awaitEngine
       reconcileInterruptedRecords(readRecords())
       tickTimer = setInterval(() => {
@@ -863,7 +869,9 @@ export function createScheduledAgents(
       }, TICK_INTERVAL_MS)
     },
 
+    // Nothing starts after this: what is due waits for the next start, which catches it up.
     stop() {
+      stopped = true
       if (tickTimer) clearInterval(tickTimer)
       tickTimer = undefined
     },
@@ -1020,6 +1028,11 @@ const scheduler = () => (shared ??= createScheduledAgents())
 
 export function initScheduledAgents(awaitEngine: () => Promise<ScheduledAgentEngine>): void {
   scheduler().start(awaitEngine)
+}
+
+/** Before the engines end: a run that came due after them would run against none and be used up. */
+export function stopScheduledAgents(): void {
+  scheduler().stop()
 }
 
 // Lets the tray redraw its menu the moment the schedule changes, instead of

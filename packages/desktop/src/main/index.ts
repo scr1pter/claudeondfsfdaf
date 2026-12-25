@@ -97,6 +97,7 @@ import {
   runNextScheduledAgent,
   scheduledAgentWorkState,
   setAllScheduledAgentsPaused,
+  stopScheduledAgents,
 } from "./scheduled-agents"
 import {
   createTray,
@@ -262,6 +263,7 @@ const main = Effect.gen(function* () {
   let sidecarsStopping: Promise<void> | undefined
   const stopSidecars = () => {
     if (sidecarsStopping) return sidecarsStopping
+    stopScheduledAgents()
     unregisterManagedAccount()
     stopRemote()
     stopVault()

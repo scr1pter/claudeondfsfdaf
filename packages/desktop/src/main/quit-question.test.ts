@@ -150,4 +150,12 @@ describe("restarting into an update", () => {
     expect(count(main, "showUpdaterDialog(updater, true, () => workInProgress(workState()))")).toBe(2)
     expect(count(main, "showUpdaterDialog(updater")).toBe(2)
   })
+
+  // An automation that comes due while the engines end would run against none and be used up.
+  test("leaving stops the automations before it stops the engines", async () => {
+    const main = await Bun.file(new URL("./index.ts", import.meta.url)).text()
+    const stopping = main.slice(main.indexOf("const stopSidecars = "), main.indexOf("return sidecarsStopping\n  }"))
+    expect(stopping).toContain("stopScheduledAgents()")
+    expect(stopping.indexOf("stopScheduledAgents()")).toBeLessThan(stopping.indexOf("killSidecar()"))
+  })
 })
