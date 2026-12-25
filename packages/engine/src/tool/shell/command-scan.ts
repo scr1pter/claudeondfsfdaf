@@ -33,6 +33,7 @@ export const node = makeGlobalNode({
               directory: input.directory,
               worktree: input.worktree,
               project: { vcs: input.git ? "git" : undefined },
+              files: input.files,
             },
           }).pipe(
             Effect.flatMap((scan) =>

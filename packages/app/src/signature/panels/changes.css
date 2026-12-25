@@ -511,3 +511,8 @@ html[data-shell="signature"]
     outline: none !important;
   }
 }
+
+/* The reader's buttons say when there is nothing to undo; the line about it is today's design only. */
+html[data-shell="signature"] [data-slot="review-block-note"] {
+  display: none;
+}

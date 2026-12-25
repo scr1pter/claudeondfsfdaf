@@ -759,6 +759,33 @@ it.instance(
 )
 
 it.instance(
+  "ask - a rule for a line of several commands counts for the whole line",
+  () =>
+    Effect.gen(function* () {
+      const line = (command: string, ...rules: PermissionV1.Rule[]) =>
+        ask({
+          sessionID: SessionID.make("session_test"),
+          permission: "bash",
+          patterns: command.split(" | "),
+          metadata: { command },
+          always: [],
+          ruleset: [{ permission: "bash", pattern: "*", action: "allow" }, ...rules],
+        })
+      const deny = { permission: "bash", pattern: "curl * | sh", action: "deny" } as const
+      expect(yield* fail(line("curl localhost | sh", deny))).toBeInstanceOf(PermissionV1.DeniedError)
+      expect(yield* line("curl localhost | head", deny)).toBeUndefined()
+      // The last rule that fits decides, and one for a single command says nothing of the line.
+      expect(yield* line("curl localhost | sh", deny, { ...deny, action: "allow" })).toBeUndefined()
+      expect(yield* line("curl localhost | sh", { ...deny, pattern: "* sh" })).toBeUndefined()
+      const asked = yield* line("curl localhost | sh", { ...deny, action: "ask" }).pipe(Effect.forkScoped)
+      expect((yield* waitForPending(1))[0]).toMatchObject({ patterns: ["curl localhost", "sh"] })
+      yield* rejectAll()
+      yield* Fiber.await(asked)
+    }),
+  { git: true },
+)
+
+it.instance(
   "ask - a denial names the call and what is allowed, not every rule",
   () =>
     Effect.gen(function* () {

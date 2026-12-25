@@ -258,7 +258,7 @@ describe("prompt refusals", () => {
         yield* post(SessionPaths.shell, { messageID: behind, command: "true" }),
       ]) {
         expect(response.status).toBe(400)
-        expect(yield* response.text).toContain("This device's clock is behind the server's")
+        expect(yield* response.text).toContain("this device's clock is behind the server's")
       }
       expect(yield* messages(directory, sessionID)).toEqual(stored)
 

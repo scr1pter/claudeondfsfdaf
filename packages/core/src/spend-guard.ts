@@ -483,7 +483,8 @@ export interface Interface {
   readonly resetLoops: (sessionID: SessionID) => Effect.Effect<void>
   readonly stopped: (sessionID: SessionID) => Effect.Effect<Stop | undefined>
   // The active run was stopped and is on its way out, which can take a moment. What it still records counts on it, while
-  // a budget armed from here on is the next run's, and begin() starts that one without waiting for this one to end.
+  // a budget armed from here on is the next run's, and begin() starts that one without waiting for this one to end. One
+  // armed before goes: the message it came with is stopped too.
   readonly leave: (rootID: SessionID) => Effect.Effect<void>
   // Moves the active run into the finished runs, and drops a budget armed for a run that never began. With `run`, only
   // when that run is the active one.
@@ -1076,7 +1077,11 @@ const layer = Layer.effect(
       leave: Effect.fn("SpendGuard.leave")(function* (rootID) {
         yield* Ref.update(state, (current) => {
           const key = current.active.get(rootID)
-          return key === undefined ? current : { ...current, leaving: new Set(current.leaving).add(key) }
+          const armed = new Map(current.armed)
+          armed.delete(rootID)
+          return key === undefined
+            ? { ...current, armed }
+            : { ...current, armed, leaving: new Set(current.leaving).add(key) }
         })
       }),
       end: Effect.fn("SpendGuard.end")(function* (rootID, run) {
