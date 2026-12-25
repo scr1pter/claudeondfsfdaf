@@ -1456,6 +1456,32 @@ describe("the settings both engines answer from", () => {
         ["external_directory", "/work/a", "deny"],
       ] as Effects,
     })),
+    ...["build", "general", "plan"].map((agent) => ({
+      name: `the commands the person asks about in ${agent} beside a repository's and a company's word for others`,
+      own: { permission: { bash: { "*": "ask" as const, "rm *": "deny" as const, "git push *": "ask" as const } } },
+      repository: { permission: { bash: { "git *": "allow" as const, "bun *": "allow" as const } } },
+      trusted: true,
+      company: { permission: { read: { "secrets/*": "deny" as const } } },
+      agent,
+      asked: [
+        ["bash", "git push origin", "ask"],
+        ["bash", "git status", "allow"],
+        ["bash", "bun test", "allow"],
+        ["bash", "rm x", "deny"],
+      ] as Effects,
+    })),
+    {
+      name: "a question of a repository's beside one of the person's that a later rule of theirs answers",
+      own: { permission: { edit: { "*.lock": "deny" }, webfetch: "ask", "web*": "allow" } },
+      repository: { permission: { "*": { "*": "ask" } } },
+      trusted: true,
+      company: { permission: { webfetch: "allow", bash: "deny" } },
+      asked: [
+        ["webfetch", "https://example.com", "ask"],
+        ["websearch", "vector", "ask"],
+        ["edit", "bun.lock", "deny"],
+      ],
+    },
   ] satisfies {
     name: string
     own: Settings

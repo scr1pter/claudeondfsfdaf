@@ -62,7 +62,7 @@ export function ceiling(rules: Rules, company: Rules, before: Rules = {}): Rules
   const theirs = finder(itemsOf(company).filter((item) => item.action !== "deny"))
   return object(
     entries([before, rules, company], (tool) =>
-      refused(own(tool), theirs(tool), tool, { all: Object.keys(before).length > 0 }),
+      refused(own(tool), theirs(tool), tool, { all: Object.keys(before).length > 0, questions: true }),
     ),
   )
 }
@@ -316,13 +316,14 @@ const strictest = (items: Item[]): Action =>
   (["deny", "ask"] as const).find((action) => items.some((item) => item.action === action)) ?? "allow"
 
 // What the person's rules refuse, in their order, with the later ones that except something from it. In what those
-// name, the company's answer counts again. With `asks`, what they ask about is kept as well, and with `all` every rule.
+// name, the company's answer counts again. With `questions`, what they ask about is kept too, but for the company's
+// answer to it, with `asks`, their question holds over that, and with `all` every rule is kept.
 // With `answered`, the others' rules have the person's own among them already, and say alone what holds there.
 function refused(
   own: Item[],
   company: Item[],
   tool: string,
-  keep: { all?: boolean; asks?: boolean; answered?: boolean } = {},
+  keep: { all?: boolean; asks?: boolean; questions?: boolean; answered?: boolean } = {},
 ) {
   if (own.length === 0) return []
   const reached = own.flatMap((item, at) => reach(item, tool).map((pattern) => ({ at, pattern: folded(pattern) })))
@@ -342,11 +343,14 @@ function refused(
   const beside = Wildcard.sharing(theirs.map((item) => item.small))
   // The first of the others' rules after which a question of theirs may stay.
   const first = theirs.reduce((at, item) => (item.action === "allow" ? Math.min(at, item.named) : at), own.length)
+  // A question a later rule of theirs answers has no say, and would bring that rule along.
+  const asks = (item: Item, at: number) =>
+    !own.slice(at + 1).some((rule) => reach(rule, tool).some((pattern) => Wildcard.covers(pattern, item.pattern)))
   const kept = own.reduce(
     (done, item, at) =>
       keep.all ||
       item.action === "deny" ||
-      (item.action === "ask" && (keep.asks || at > first)) ||
+      (item.action === "ask" && (keep.asks || at > first || (keep.questions && asks(item, at)))) ||
       (done.size > 0 && lifts(item, done))
         ? done.add(at)
         : done,
