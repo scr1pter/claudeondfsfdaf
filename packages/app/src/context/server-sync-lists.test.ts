@@ -374,3 +374,29 @@ test("a repository that is itself away still says so", async () => {
   await Bun.sleep(100)
   expect(sync.project.lose("/repo")).toBe(false)
 })
+
+test("a reload of the engine starts no folder that only has rows, but one where something runs", async () => {
+  localStorage.setItem("vector.signature.v1", "1")
+  const from = engine([session("ses_repo", "/repo"), session("ses_idle", "/idle"), session("ses_busy", "/busy")])
+  const sync = await mount(from)
+  const folders = ["/repo", "/idle", "/busy"]
+  hold(sync, folders)
+  solid.createRoot((dispose) => {
+    cleanups.unshift(dispose)
+    solid.createMemo(() => sync.child("/repo"))
+  })
+  await Promise.all(folders.map((directory) => sync.project.watch(directory)))
+  from.emit("/busy", {
+    type: "session.status",
+    properties: { sessionID: "ses_busy", status: { type: "busy" } },
+  })
+  // The reload counts as covered by a start that was just now.
+  await Bun.sleep(1_600)
+  from.asked.length = 0
+  folders.forEach((directory) => from.emit(directory, { type: "server.instance.disposed", properties: { directory } }))
+  from.emit("global", { type: "global.disposed", properties: {} })
+  await Bun.sleep(500)
+  const started = from.asked.filter((url) => url.pathname === "/agent").map((url) => url.searchParams.get("directory"))
+  expect([...new Set(started)].sort()).toEqual(["/busy", "/repo"])
+  expect(from.asked.filter((url) => url.searchParams.get("directory") === "/idle")).toEqual([])
+})
