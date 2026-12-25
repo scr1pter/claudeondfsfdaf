@@ -113,6 +113,7 @@ async function load() {
     query: await import("@tanstack/solid-query"),
     server: await import("@/context/server"),
     global: await import("@/context/global"),
+    settings: await import("@/context/settings"),
     sdk: await import("@/context/server-sdk"),
     sync: await import("@/context/server-sync"),
     zdr: await import("@/features/zdr/use-zdr"),

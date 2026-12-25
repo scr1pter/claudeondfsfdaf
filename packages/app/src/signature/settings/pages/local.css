@@ -41,7 +41,7 @@ html[data-shell="signature"] [data-vxs-local] [data-part="turn"][data-open] {
 }
 
 html[data-shell="signature"] [data-vxs-local] [data-part="covers"] {
-  margin-top: 12px;
+  margin-top: 8px;
   padding: 10px 12px;
   border-radius: 8px;
   background: var(--vxs-code);

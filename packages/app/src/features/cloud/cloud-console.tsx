@@ -47,6 +47,8 @@ import {
 } from "./cloud-handoff"
 import { createCloudOverview } from "./cloud-overview"
 import { OffInLocal } from "@/features/local/off-in-local"
+import { createTwice } from "@/utils/confirm-twice"
+import { oneKey } from "@/utils/one-press"
 import "./cloud-console.css"
 
 type Notice = { tone: "info" | "success" | "error"; text: string }
@@ -362,33 +364,21 @@ export function CloudConsole(props: {
     requiredChecks: { test: false, secrets: true, health: true, browser: true },
   })
 
-  const [confirmId, setConfirmId] = createSignal("")
   const [checkingId, setCheckingId] = createSignal("")
   const [checkingAll, setCheckingAll] = createSignal(false)
   const [detectingBuild, setDetectingBuild] = createSignal(false)
   const [savingBuild, setSavingBuild] = createSignal(false)
-  let confirmTimer: ReturnType<typeof setTimeout> | undefined
   const unsubscribePublish = publish?.subscribe((event) => {
     if (event.runId !== activeRunId()) return
     setPublishEvents((items) => [...items, event].slice(-200))
   })
   onCleanup(() => {
-    clearTimeout(confirmTimer)
     unsubscribePublish?.()
   })
 
   // One-click destructive actions morph into a "Confirm …?" state for 3s
   // instead of firing immediately; a second click within that window commits.
-  const requestConfirm = (id: string, action: () => void) => {
-    clearTimeout(confirmTimer)
-    if (confirmId() === id) {
-      setConfirmId("")
-      action()
-      return
-    }
-    setConfirmId(id)
-    confirmTimer = setTimeout(() => setConfirmId(""), 3000)
-  }
+  const confirm = createTwice(3000)
 
   const refreshAll = async () => {
     if (publish) setPublishTargets(await publish.targets().catch(() => []))
@@ -1179,11 +1169,12 @@ export function CloudConsole(props: {
                               data-variant="danger"
                               type="button"
                               disabled={Boolean(providerActivity.of(provider))}
+                              onKeyDown={oneKey}
                               onClick={() =>
-                                requestConfirm(`disconnect-${provider}`, () => void disconnectProvider(provider))
+                                confirm.run(`disconnect-${provider}`, () => void disconnectProvider(provider))
                               }
                             >
-                              {confirmId() === `disconnect-${provider}` ? "Confirm disconnect?" : "Disconnect"}
+                              {confirm.armed() === `disconnect-${provider}` ? "Confirm disconnect?" : "Disconnect"}
                             </button>
                           </Show>
                         </div>
@@ -1254,15 +1245,16 @@ export function CloudConsole(props: {
                       data-variant={deploymentEnvironment() === "production" || firstRelease() ? "warning" : "primary"}
                       type="button"
                       disabled={!publish || publishing() || !hostingState().ready}
+                      onKeyDown={oneKey}
                       onClick={() =>
                         deploymentEnvironment() === "production" || firstRelease()
-                          ? requestConfirm("publish-production", () => void runPublish())
+                          ? confirm.run("publish-production", () => void runPublish())
                           : void runPublish()
                       }
                     >
                       {publishing()
                         ? "Publishing…"
-                        : confirmId() === "publish-production"
+                        : confirm.armed() === "publish-production"
                           ? deploymentEnvironment() === "production"
                             ? `Confirm: publish ${vercelProjectName()} to production on Vercel?`
                             : `Confirm: ${vercelProjectName()}'s first deployment goes live in production?`
@@ -1404,16 +1396,17 @@ export function CloudConsole(props: {
                                 data-variant="primary"
                                 type="button"
                                 disabled={!publish || publishing() || !hostingState().ready}
+                                onKeyDown={oneKey}
                                 onClick={() =>
                                   firstRelease()
-                                    ? requestConfirm(
+                                    ? confirm.run(
                                         `publish-${workspace.id}`,
                                         () => void runPublish({ environment: "preview", workspace }),
                                       )
                                     : void runPublish({ environment: "preview", workspace })
                                 }
                               >
-                                {confirmId() === `publish-${workspace.id}`
+                                {confirm.armed() === `publish-${workspace.id}`
                                   ? "Confirm: first deployment goes to production?"
                                   : preview()
                                     ? "Redeploy preview"
@@ -1598,11 +1591,12 @@ export function CloudConsole(props: {
                                 ? "The release serving production stays in the history."
                                 : "Remove from Vector's history; the deployment stays on Vercel."
                             }
+                            onKeyDown={oneKey}
                             onClick={() =>
-                              requestConfirm(`forget-${deployment.id}`, () => void forgetDeployment(deployment))
+                              confirm.run(`forget-${deployment.id}`, () => void forgetDeployment(deployment))
                             }
                           >
-                            {confirmId() === `forget-${deployment.id}` ? "Confirm remove?" : "Remove"}
+                            {confirm.armed() === `forget-${deployment.id}` ? "Confirm remove?" : "Remove"}
                           </button>
                         </div>
                       )

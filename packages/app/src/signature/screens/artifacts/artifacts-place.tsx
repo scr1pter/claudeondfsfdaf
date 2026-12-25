@@ -12,6 +12,7 @@ import { createMemo, createSignal, For, onCleanup, onMount } from "solid-js"
 import { useLayout } from "@/context/layout"
 import { displayName } from "@/pages/layout/helpers"
 import { decode64 } from "@/utils/base64"
+import { isCovered } from "../../frame/covers"
 import { useFrameContext } from "../../frame/frame-context"
 import type { PlaceProps } from "../../registry/places"
 import { createClose } from "../automations/close"
@@ -40,7 +41,7 @@ export function ArtifactsPlace(props: PlaceProps) {
     // The preview, the search text and anything open over the page take Escape first.
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return
-      if (document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"]')) return
+      if (isCovered()) return
       if (document.activeElement !== document.body && !root?.contains(document.activeElement)) return
       event.preventDefault()
       close.run()

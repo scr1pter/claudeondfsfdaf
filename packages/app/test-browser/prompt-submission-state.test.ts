@@ -89,12 +89,12 @@ describe("prompt submission state", () => {
     const { draft, session, submission } = started()
     submission.retarget(session)
     submission.clear()
-    // The editor writes its caret with the words.
-    draft.set(words("second"), 6)
+    draft.set(words("second"), 3)
     submission.carry()
 
     expect(text(session.current())).toBe("second")
-    expect(session.cursor()).toBe(6)
+    // The caret stays where the person was typing.
+    expect(session.cursor()).toBe(3)
   })
 
   test("carries it behind a first message that came back", () => {

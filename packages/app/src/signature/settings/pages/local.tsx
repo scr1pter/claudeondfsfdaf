@@ -436,6 +436,32 @@ function SwitchSection(props: {
                 {ctx.t("vxs.settings.local.covers")}
               </VxsButton>
             </span>
+            <Show when={covers()}>
+              <div data-part="covers" id={id}>
+                <h3>{COVERS_TITLE}</h3>
+                <p>{curly(DEFINITION)}</p>
+                <h3>{ctx.t("vxs.settings.local.covers.not")}</h3>
+                <ul>
+                  <For each={NOT_COVERED}>
+                    {(item) => (
+                      <li>
+                        <strong>{item.title}.</strong> {curly(item.body)}
+                      </li>
+                    )}
+                  </For>
+                  {/* NOT_COVERED already says what the programs the agent starts do. */}
+                  <For each={notCovered(props.status).filter((source) => source.id !== "agent-programs")}>
+                    {(source) => (
+                      <li>
+                        <strong>{curly(sourceName(source.id))}.</strong> {curly(source.why)}.
+                        {source.note ? ` ${curly(source.note)}.` : ""}
+                      </li>
+                    )}
+                  </For>
+                  <Show when={props.page.surface()}>{(note) => <li>{curly(note())}</li>}</Show>
+                </ul>
+              </div>
+            </Show>
           </>
         }
       >
@@ -459,32 +485,6 @@ function SwitchSection(props: {
           </>
         )}
       </SettingsRow>
-      <Show when={covers()}>
-        <div data-part="covers" id={id}>
-          <h3>{COVERS_TITLE}</h3>
-          <p>{curly(DEFINITION)}</p>
-          <h3>{ctx.t("vxs.settings.local.covers.not")}</h3>
-          <ul>
-            <For each={NOT_COVERED}>
-              {(item) => (
-                <li>
-                  <strong>{item.title}.</strong> {curly(item.body)}
-                </li>
-              )}
-            </For>
-            {/* NOT_COVERED already says what the programs the agent starts do. */}
-            <For each={notCovered(props.status).filter((source) => source.id !== "agent-programs")}>
-              {(source) => (
-                <li>
-                  <strong>{curly(sourceName(source.id))}.</strong> {curly(source.why)}.
-                  {source.note ? ` ${curly(source.note)}.` : ""}
-                </li>
-              )}
-            </For>
-            <Show when={props.page.surface()}>{(note) => <li>{curly(note())}</li>}</Show>
-          </ul>
-        </div>
-      </Show>
       <For each={notes()}>{(note) => <SettingsNote>{curly(note)}</SettingsNote>}</For>
       <Show when={props.status.held}>
         {(held) => (

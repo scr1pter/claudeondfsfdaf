@@ -684,7 +684,7 @@ export function message(
   return msgs
 }
 
-export function temperature(model: Provider.Model) {
+export function temperature(model: Pick<Traits, "id">) {
   const id = model.id.toLowerCase()
   if (id.includes("north-mini-code")) return 1.0
   if (id.includes("qwen")) return 0.55
@@ -703,7 +703,7 @@ export function temperature(model: Provider.Model) {
   return undefined
 }
 
-export function topP(model: Provider.Model) {
+export function topP(model: Pick<Traits, "id">) {
   const id = model.id.toLowerCase()
   if (id.includes("qwen")) return 1
   if (["minimax-m2", "gemini", "kimi-k2.5", "kimi-k2p5", "kimi-k2-5"].some((s) => id.includes(s))) {
@@ -712,7 +712,7 @@ export function topP(model: Provider.Model) {
   return undefined
 }
 
-export function topK(model: Provider.Model) {
+export function topK(model: Pick<Traits, "id">) {
   const id = model.id.toLowerCase()
   if (id.includes("minimax-m2")) {
     if (["m2.", "m25", "m21"].some((s) => id.includes(s))) return 40
@@ -867,7 +867,7 @@ function wrapInSapModelParams(variants: Record<string, Record<string, any>>): Re
   return Object.fromEntries(Object.entries(variants).map(([k, v]) => [k, { modelParams: v }]))
 }
 
-function googleThinkingVariants(model: Pick<Leveled, "api">): Record<string, Record<string, any>> {
+function googleThinkingVariants(model: Pick<Traits, "api">): Record<string, Record<string, any>> {
   const id = model.api.id.toLowerCase()
   if (id.includes("2.5")) {
     return {
@@ -885,8 +885,8 @@ function googleThinkingVariants(model: Pick<Leveled, "api">): Record<string, Rec
   )
 }
 
-/** What decides a model's effort levels. */
-type Leveled = {
+/** What decides a model's effort levels and what a request to it says by default. */
+type Traits = {
   readonly id: string
   readonly providerID: string
   readonly api: Pick<Provider.Model["api"], "id" | "npm">
@@ -895,7 +895,7 @@ type Leveled = {
   readonly limit: Pick<Provider.Model["limit"], "output">
 }
 
-export function variants(model: Leveled): Record<string, Record<string, any>> {
+export function variants(model: Traits): Record<string, Record<string, any>> {
   if (!model.capabilities.reasoning) return {}
 
   const id = model.id.toLowerCase()
@@ -1304,7 +1304,7 @@ export function variants(model: Leveled): Record<string, Record<string, any>> {
 }
 
 export function options(input: {
-  model: Provider.Model
+  model: Traits
   sessionID: string
   providerOptions?: Record<string, any>
 }): Record<string, any> {

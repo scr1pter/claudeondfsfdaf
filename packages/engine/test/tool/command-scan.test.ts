@@ -93,6 +93,42 @@ const LINES: Record<"bash" | "sh" | "zsh" | "pwsh" | "cmd", Record<string, Expec
       commands: ["((n > 3))", "ls", "[[ a > b && -f c || d < e ]]"],
     },
     "ls &> a b": { commands: ["ls &> a b"], writes: ["a"] },
+    // A name means a file of each folder the line changes to.
+    "cd src && cp a.ts ../bun.lock": {
+      commands: ["cp a.ts ../bun.lock"],
+      directories: [".."],
+      writes: ["../bun.lock", "bun.lock"],
+    },
+    "cd src && echo x > ../bun.lock": {
+      commands: ["echo x > ../bun.lock"],
+      directories: [".."],
+      writes: ["../bun.lock", "bun.lock"],
+    },
+    "cd ~ && cat private/a.txt < b.txt": {
+      commands: ["cat private/a.txt < b.txt"],
+      directories: [home, path.join(home, "private")],
+      reads: ["b.txt", "~/b.txt"],
+    },
+    "cd src/api && cat .env": { commands: ["cat .env"], reads: [".env", "src/api/.env"] },
+    "cd src && ls && cd ..": { commands: ["ls"], directories: [".."] },
+    // What acts on a cloud account, also in a line another shell runs.
+    "vercel --prod && vercel build": {
+      commands: ["vercel --prod", "vercel build"],
+      asks: [{ action: "vector_cloud_publish", resource: "vercel/{folder}/production/shell deploy" }],
+    },
+    'sh -c "supabase db push"; supabase start; supabase db reset; supabase migration new a': {
+      commands: ['sh -c "supabase db push"', "supabase start", "supabase db reset", "supabase migration new a"],
+      asks: [{ action: "vector_cloud_database", resource: "supabase/{folder}/linked Supabase project/shell db push" }],
+    },
+    // What drops the mark an agent's commands carry, also in a line taken as a whole.
+    "env -i vector status": {
+      commands: ["env -i vector status"],
+      asks: [{ action: "agent_marker", resource: "env -i vector status" }],
+    },
+    "env -i ls; echo 'open": {
+      unread: true,
+      asks: [{ action: "agent_marker", resource: "env -i ls; echo 'open" }],
+    },
   },
   // Not every sh knows bash's own tests and redirects. macOS's does.
   sh: {
@@ -148,7 +184,9 @@ describe("the scan core's bash tool gets", () => {
         const folder = yield* tmpdirScoped({ git: true, trusted: true, config: { shell } })
         yield* Effect.promise(async () => {
           await Promise.all(
-            ["notes.txt", ".env", "src/a.ts"].map((file) => Bun.write(path.join(folder, file), "Nothing.\n")),
+            ["notes.txt", ".env", "src/a.ts", "src/api/.env"].map((file) =>
+              Bun.write(path.join(folder, file), "Nothing.\n"),
+            ),
           )
         })
         yield* Effect.gen(function* () {
@@ -172,6 +210,13 @@ describe("the scan core's bash tool gets", () => {
                 },
               )
               .pipe(Effect.exit)
+            // Where the folder is is known only here.
+            const here = (file: string) =>
+              file === ".."
+                ? path.dirname(folder)
+                : file.startsWith("~/")
+                  ? path.relative(folder, path.join(home, file.slice(2)))
+                  : file
             const asked = (permission: string) =>
               requests.flatMap((request) => (request.permission === permission ? request.patterns : []))
             const line = yield* scan.read({
@@ -189,6 +234,12 @@ describe("the scan core's bash tool gets", () => {
               reads: [],
               commands: expected.unread ? [command] : [],
               ...expected,
+              ...(expected.directories && { directories: expected.directories.map(here) }),
+              ...(expected.reads && { reads: expected.reads.map(here) }),
+              asks: (expected.asks ?? []).map((item) => ({
+                ...item,
+                resource: item.resource.replace("{folder}", path.basename(folder)),
+              })),
               unread: expected.unread && EngineCommandScan.UNREAD,
             })
             expect({ command, ...line, unread: line.unread !== undefined }).toEqual({
@@ -198,10 +249,172 @@ describe("the scan core's bash tool gets", () => {
               directories: asked("external_directory").map((pattern) => path.dirname(pattern)),
               writes: asked("edit"),
               reads: asked("read"),
+              asks: requests
+                .filter((request) => /^(?:vector_cloud_|agent_marker$)/.test(request.permission))
+                .flatMap((request) => request.patterns.map((resource) => ({ action: request.permission, resource }))),
             })
           }
         }).pipe(provideInstance(folder))
       }),
     )
   }
+
+  // `.env` lies in the folder. A line that only speaks of such a file asks about none.
+  const speaks = [
+    "grep -rn process.env src",
+    "grep -rn --include=*.ts process.env src",
+    "grep -- process.env src/a.ts",
+    "git grep -n process.env",
+    "cd src && grep -rn process.env . | head -20",
+    'grep -rn "process.env" src/*.ts --include="*.ts"',
+    "rg --type=ts process.env src",
+    "echo $((1+2))",
+    "echo $(((1 + 2) * 3))",
+    "git commit -m \"$(cat <<'EOF'\nfix(core): one (or (two)) words, {a, b}\n\n- a/b (c)\nEOF\n)\"",
+    "node -e 'console.log({ a: 1, b: [2, 3] })'",
+    'echo \'{"a":1,"b":"..","c":2}\'',
+    'echo \'{"a":[1,2],"b":{"c":"d","e":3}}\'',
+    "cd src && ls *.ts",
+  ]
+  const opens = [
+    "cat .env",
+    "cat '.env'",
+    "source .env",
+    "cat < .env",
+    "cat .en?",
+    "cat .e*",
+    "cat .{env,x}",
+    "cat .e{n,}v",
+    "cat .en{v..v}",
+    'cat .e{\\",n}v',
+    "cat .e{'a b',n}v",
+    "cat .e{'a b',{\\\",n}}v",
+    "cat .e{x,{n,y}}v",
+    'cat {\\",.env}',
+    "rg -g '.e{\",n}v' KEY",
+    "cd src && cat ../.e*",
+    "cd api && cat .env.l*",
+    "cd $X && cat .en*",
+    'cat "$(echo .e)nv"',
+    "cat .e$(echo n)v",
+    'cat .e"$(echo $((1)) n)"v',
+    'cat "$PWD/.env"',
+    "find . -name '.en*' -exec cat {} +",
+    "grep KEY .env",
+    "grep KEY .e*",
+    "grep -A 3 KEY .env",
+    "grep -e KEY .env",
+    "grep .env -e KEY",
+    "grep .env '-e' KEY",
+    "grep .env -ne KEY",
+    "grep .env --rege KEY",
+    "grep .env $X",
+    "grep .env {-e,KEY}",
+    "grep -f .env notes.txt",
+    "grep -nf .env notes.txt",
+    "grep --file=.env notes.txt",
+    "grep --fi .env notes.txt",
+    "grep {KEY,.env}",
+    "grep .e*",
+    "rg -g '.env' KEY",
+    "rg -g '.en*' KEY",
+    "rg --glob .env KEY",
+    "rg -r .env KEY",
+    "rg --files .env",
+    "git grep KEY -- .env",
+    "git grep -e KEY -- .env",
+    // A word of the line may become an option, or the program another one.
+    "grep .env a$X KEY",
+    'grep .env "a\'"$X"\'" KEY',
+    "grep --include=$X .env",
+    "grep .env *",
+    "grep .env -[e]KEY",
+    "grep .env -A -- -e KEY",
+    "grep -- $X .env",
+    'grep(){ cat "$@"; }; grep .env',
+    "alias grep=cat\ngrep .env",
+    "hash -p /bin/cat grep; grep .env",
+    "GREP_OPTIONS=-eKEY grep .env",
+    "export RIPGREP_CONFIG_PATH=rc; rg .env",
+    "xargs grep .env",
+  ]
+  it.live("asks about a file that holds secrets where a line opens it, not where it only speaks of one", () =>
+    Effect.gen(function* () {
+      const folder = yield* tmpdirScoped()
+      yield* Effect.promise(() =>
+        Promise.all(
+          [".env", "notes.txt", "src/a.ts", "api/.env.local"].map((file) =>
+            Bun.write(path.join(folder, file), "Nothing.\n"),
+          ),
+        ),
+      )
+      const scan = yield* CommandScan.Service
+      const reads = (command: string) =>
+        scan
+          .read({ command, cwd: folder, shell: "/bin/bash", directory: folder, worktree: folder, git: false })
+          .pipe(Effect.map((line) => ({ command, env: line.reads.some((file) => /\.e/.test(file)) })))
+      expect(yield* Effect.forEach(speaks, (command) => reads(command))).toEqual(
+        speaks.map((command) => ({ command, env: false })),
+      )
+      expect(yield* Effect.forEach(opens, (command) => reads(command))).toEqual(
+        opens.map((command) => ({ command, env: true })),
+      )
+    }),
+  )
+
+  // The grammars stay unusable for the rest of a process, so this one is the test's own.
+  it.live("says to restart Vector once no line can be read any more", () =>
+    Effect.gen(function* () {
+      const script = path.join(yield* tmpdirScoped(), "child.ts")
+      const source = (file: string) => JSON.stringify(path.join(import.meta.dir, "../..", file))
+      yield* Effect.promise(() =>
+        Bun.write(
+          script,
+          `import { Effect } from ${JSON.stringify(Bun.resolveSync("effect", import.meta.dir))}
+import { LayerNode } from ${source("../core/src/effect/layer-node.ts")}
+import { CommandScan } from ${source("../core/src/tool/command-scan.ts")}
+import { EngineCommandScan } from ${source("src/tool/shell/command-scan.ts")}
+import { TreeSitter } from ${source("src/util/tree-sitter.ts")}
+TreeSitter.poison()
+const read = CommandScan.Service.use((scan) =>
+  scan.read({ command: "ls", cwd: "/", shell: "/bin/bash", directory: "/", worktree: "/", git: false }),
+)
+console.log(JSON.stringify(await Effect.runPromise(read.pipe(Effect.provide(LayerNode.compile(EngineCommandScan.node))))))
+`,
+        ),
+      )
+      const child = Bun.spawn([process.execPath, script], { cwd: path.join(import.meta.dir, "../.."), stdout: "pipe" })
+      expect(JSON.parse(yield* Effect.promise(() => new Response(child.stdout).text()))).toEqual(
+        CommandScan.whole("ls", EngineCommandScan.STOPPED),
+      )
+    }),
+  )
+
+  it.live("reads a line with rows of stars, and one of many brackets, at once", () =>
+    Effect.gen(function* () {
+      const folder = yield* tmpdirScoped()
+      yield* Effect.promise(() => Bun.write(path.join(folder, "a-name-of-more-letters-than-stars.txt"), "Nothing.\n"))
+      const scan = yield* CommandScan.Service
+      const command = `echo "${"*".repeat(16)} Results ${"*".repeat(16)}"`
+      const start = performance.now()
+      const line = yield* scan.read({
+        command,
+        cwd: folder,
+        shell: "/bin/bash",
+        directory: folder,
+        worktree: folder,
+        git: false,
+      })
+      expect(line.commands).toEqual([command])
+      yield* scan.read({
+        command: `echo '${"(".repeat(20_000)}${")".repeat(20_000)}${"{a,".repeat(20_000)}${"}".repeat(20_000)}'`,
+        cwd: folder,
+        shell: "/bin/bash",
+        directory: folder,
+        worktree: folder,
+        git: false,
+      })
+      expect(performance.now() - start).toBeLessThan(5_000)
+    }),
+  )
 })

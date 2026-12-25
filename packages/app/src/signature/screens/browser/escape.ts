@@ -4,7 +4,7 @@
 // is there first, since the module loads before any panel is drawn: Esc is the run's Stop here and closes nothing.
 
 import { escapeInPreview } from "@/features/preview-inspect/preview-inspect-model"
-import { ESCAPE_FIRST } from "../../frame/covers"
+import { isCovered } from "../../frame/covers"
 
 type Stop = {
   /** Whether Esc is the run's Stop now: Vector drives, and nothing of the app stands over the page. */
@@ -18,7 +18,7 @@ globalThis.window?.addEventListener(
   "keydown",
   (event) => {
     if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || !state.current?.active()) return
-    if (document.querySelector(ESCAPE_FIRST)) return
+    if (isCovered()) return
     // It stops picking an element, or closes the list of the page's errors it is in.
     if (escapeInPreview(event.target)) return
     const target = event.target

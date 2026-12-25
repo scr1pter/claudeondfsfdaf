@@ -18,6 +18,7 @@ import { useGlobal } from "@/context/global"
 import { ServerConnection, useServer } from "@/context/server"
 import { usePlatform } from "@/context/platform"
 import { sessionHref } from "@/utils/session-route"
+import { oneClick, oneKey } from "@/utils/one-press"
 import { LocalMemoryPanel } from "@/features/memory/local-memory-panel"
 import { clearOutcomes } from "@/features/economics/economics-repository"
 import { Markdown } from "@vectordevai/session-ui/markdown"
@@ -1104,6 +1105,7 @@ function ResearchRunDetail(props: {
     },
     (input) => input.client.memory.research.get({ runID: input.runID }).then((result) => result.data),
   )
+  const [confirming, setConfirming] = createSignal<string>()
   return (
     <div class="settings-memory-research-detail">
       <Show when={detail.latest?.report} fallback={<p class="settings-memory-meta">No report saved for this run.</p>}>
@@ -1123,18 +1125,33 @@ function ResearchRunDetail(props: {
         {(source) => (
           <p class="settings-memory-meta">
             {source.id} · {source.title || source.url} · {source.site} · {statusLabel(source)}{" "}
-            <ButtonV2
-              size="small"
-              variant="ghost"
-              onClick={() =>
-                props.act(
-                  (current) => current.memory.research.forgetSource({ runID: props.runID, sourceID: source.id }),
-                  `Forgot ${source.id}. Notes that quoted it say so.`,
-                )
+            <Show
+              when={confirming() === source.id}
+              fallback={
+                <ButtonV2 size="small" variant="ghost" onClick={() => setConfirming(source.id)}>
+                  Forget source
+                </ButtonV2>
               }
             >
-              Forget source
-            </ButtonV2>
+              <span>Forget this source's page? Notes that quoted it will say so.</span>{" "}
+              <ButtonV2
+                size="small"
+                variant="danger"
+                onKeyDown={oneKey}
+                onClick={oneClick(() => {
+                  setConfirming(undefined)
+                  void props.act(
+                    (current) => current.memory.research.forgetSource({ runID: props.runID, sourceID: source.id }),
+                    `Forgot ${source.id}. Notes that quoted it say so.`,
+                  )
+                })}
+              >
+                Forget
+              </ButtonV2>{" "}
+              <ButtonV2 size="small" variant="ghost" onClick={() => setConfirming(undefined)}>
+                Cancel
+              </ButtonV2>
+            </Show>
           </p>
         )}
       </For>

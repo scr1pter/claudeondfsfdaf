@@ -6,6 +6,7 @@ import { Cause, Effect, Layer } from "effect"
 import { isDeepEqual, mapValues, omit, omitBy } from "remeda"
 import type { Permission } from "@vectordevai/schema/permission"
 import { NATIVE_SPECIALISTS } from "@vectordevai/core/agent/specialists"
+import { AgentApi } from "@vectordevai/core/agent-api"
 import { ConfigSettled } from "@vectordevai/core/config/settled"
 import { ConnectPolicy } from "@vectordevai/core/connect/policy"
 import { makeGlobalNode } from "@vectordevai/core/effect/app-node"
@@ -92,6 +93,8 @@ const layer = Layer.effect(
             project: origin.scope === "local" && origin.source !== "VECTOR_CONFIG_CONTENT",
           })),
           trust: settled.trust,
+          trustInputs: settled.trustInputs,
+          trustInputWorkspace: settled.trustInputWorkspace,
           trusted: settled.trusted,
           current: Effect.fn("SettledSettings.current")(function* (input) {
             const key = sha256(input.key)
@@ -106,20 +109,29 @@ const layer = Layer.effect(
             const listed = (yield* catalog.get())[input.providerID]
             const known = listed && Provider.fromModelCatalogProvider(listed).models[own?.id ?? input.id]
             const reasoning = own?.reasoning ?? known?.capabilities.reasoning ?? false
+            const model = {
+              id: input.id,
+              providerID: input.providerID,
+              api: { id: input.api.id, npm: input.api.package },
+              capabilities: { reasoning },
+              release_date: own?.release_date ?? known?.release_date ?? "",
+              limit: { output: input.output },
+            }
             return {
-              temperature: own?.temperature ?? known?.capabilities.temperature ?? false,
+              // The catalog lists none of Vector's own models, and each of them takes one.
+              temperature: own?.temperature ?? known?.capabilities.temperature ?? AgentApi.OWN.has(input.providerID),
               reasoning,
-              levels: Provider.configuredVariants(
-                ProviderTransform.variants({
-                  id: input.id,
-                  providerID: input.providerID,
-                  api: { id: input.api.id, npm: input.api.package },
-                  capabilities: { reasoning },
-                  release_date: own?.release_date ?? known?.release_date ?? "",
-                  limit: { output: input.output },
-                }),
-                own?.variants,
-              ),
+              levels: Provider.configuredVariants(ProviderTransform.variants(model), own?.variants),
+              defaults: {
+                temperature: ProviderTransform.temperature(model),
+                topP: ProviderTransform.topP(model),
+                topK: ProviderTransform.topK(model),
+                // The other engine names its sessions' caches itself.
+                options: omit(ProviderTransform.options({ model, sessionID: "" }), [
+                  "promptCacheKey",
+                  "prompt_cache_key",
+                ]),
+              },
             }
           }),
         }
@@ -239,6 +251,10 @@ function ruleset(permission: ConfigPermissionV1.Info | undefined): Permission.Ru
 
 // Where the mistake is, for the chat. It never quotes the settings, which may hold a key.
 function explain(error: unknown) {
+  const until = "No agent works in its own workspace until they load, and nothing was sent to a model."
+  if (ConfigErrorV1.RemoteError.isInstance(error)) return `${error.data.message} ${until}`
+  if (ConfigErrorV1.RemoteAuthError.isInstance(error))
+    return `Your organization's settings could not be loaded: ${URL.parse(error.data.url)?.host ?? "their server"} asks you to sign in again. ${until}`
   const after = "No agent works in its own workspace until it is corrected, and nothing was sent to a model."
   if (ConfigErrorV1.JsonError.isInstance(error))
     return `Your settings file ${shown(error.data.path)} cannot be read: ${syntax(error.data.message)}. ${after}`
