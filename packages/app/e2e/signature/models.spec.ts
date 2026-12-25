@@ -984,24 +984,25 @@ test("flag on: on the New session page the picker opens on the side of the box w
   await expect.poll(side).toBe("above")
 })
 
-test("flag on: the Codium ring stays beside a local model", async ({ page }) => {
+test("flag on: what is left of Codium stays said beside a local model, by the one ring's card", async ({ page }) => {
   await open(page, { local: true })
   await expect(chipOf(page)).toContainText("coder-medium")
-  await expect(page.getByRole("button", { name: /^Codium: 64% of this month left/ })).toBeVisible()
+  await expect(page.locator('[data-chip="codium"]')).toHaveCount(0)
+  await page.getByRole("button", { name: "View context usage", exact: true }).hover()
+  await expect(page.getByRole("tooltip")).toContainText("Codium plan64% left")
 })
 
 for (const { left, colour, title } of [
-  { left: 0.21, colour: "--vxs-text-3", title: "Codium · 21% of this month left · renews Dec 1" },
   { left: 0.2, colour: "--vxs-needs", title: "Codium · 20% of this month left · renews Dec 1" },
   { left: 0, colour: "--vxs-failed", title: "Codium · this month’s Codium is used · renews Dec 1" },
 ])
-  test(`flag on: at ${left * 100}% left the Codium ring's number has its board colour and its words`, async ({
+  test(`flag on: at ${left * 100}% left the Codium plan has its words before the ring, in its warning colour`, async ({
     page,
   }) => {
     await open(page, {}, { left })
-    const ring = page.locator('[data-chip="ring"]')
-    const label = ring.locator('[data-slot="label"]')
-    await expect(label).toHaveText(`${left * 100}%`)
+    const plan = page.locator('[data-chip="codium"]')
+    const label = plan.locator('[data-slot="label"]')
+    await expect(label).toHaveText(`Codium ${left * 100}% left`)
     const [shown, wanted] = await label.evaluate((el, name) => {
       const probe = document.createElement("i")
       probe.style.color = `var(${name})`
@@ -1011,7 +1012,7 @@ for (const { left, colour, title } of [
       return [getComputedStyle(el).color, wanted]
     }, colour)
     expect(shown).toBe(wanted)
-    await ring.hover()
+    await plan.hover()
     await expect(page.getByRole("tooltip")).toHaveText(title)
   })
 
@@ -1049,7 +1050,7 @@ for (const { repository, speed } of [
     }
     const row = page.locator('[data-component="vxs-chip-row"]')
     const chips = row.locator('[data-component="vxs-chip"]')
-    await expect(chips).toHaveCount(7)
+    await expect(chips).toHaveCount(6)
     await expect(row.locator('[data-chip="project"]')).toHaveText(repository ?? "vector")
     if (speed !== "Normal") {
       await page.locator('[data-action="prompt-execution-mode"]').click()

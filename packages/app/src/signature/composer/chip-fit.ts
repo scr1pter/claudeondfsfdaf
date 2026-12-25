@@ -1,10 +1,10 @@
 // One row of chips under the composer box, never wrapping and never scrolling. `chipFit` measures what each compaction
 // step saves and applies the fewest steps that fit. `createChipFit` feeds it the real text widths of the row it watches.
 //
-// The chips are words only: no chevron, and a dot only while the engine has yet to take the mode. Steps: 1 the tokens
-// beside the usage go, and Normal speed is its glyph; 2 the usage goes and the Codium ring drops its percentage (the
-// context ring stays: its card and its pop-up say both); 3 the model name truncates (72 px minimum); 4 the model shows
-// only its glyph. A pane beside the chat in a small window can leave less than that: then the row is `tight`, the Mode
+// The chips are words only: no chevron, and a dot only while the engine has yet to take the mode. Steps: 1 the price behind
+// the context ring goes, and Normal speed is its glyph; 2 the ring drops its percentage (its card and its pop-up say both),
+// and a Codium plan that runs low keeps only its share; 3 the model name truncates (72 px minimum); 4 the model shows only
+// its glyph. A pane beside the chat in a small window can leave less than that: then the row is `tight`, the Mode
 // shows only its dot and the project's, the Effort's and the Speed's names end in an ellipsis, so no chip lies over
 // another.
 
@@ -12,7 +12,7 @@ import { createEffect, createSignal, on, onCleanup, type Accessor } from "solid-
 
 export type ChipStep = 0 | 1 | 2 | 3 | 4
 
-/** Text widths in px, in each chip's own type (13 px; the branch in mono 12; the ring's percentage in 12 px). */
+/** Text widths in px, in each chip's own type (13 px; the branch in mono 12; the ring's words in 12 px). */
 export type ChipText = {
   model: number
   mode: number
@@ -22,10 +22,10 @@ export type ChipText = {
   effort?: number
   /** Left out in terminal mode, where the Speed chip is removed. */
   speed?: { width: number; normal: boolean }
-  /** The ring's percentage; left out when there is no ring. */
-  ring?: number
-  /** The context ring, a glyph that no step takes away, with what the session has used so far and its tokens. */
-  usage?: { word?: number; tokens?: number }
+  /** What is left of a Codium plan that runs low: in words, and as the share alone. */
+  codium?: { label: number; share: number }
+  /** The context ring, a glyph that no step takes away, with the share that is used and the session's price. */
+  usage?: { share?: number; price?: number }
   /** The zero data retention chip shows: a glyph that no step takes away. */
   retention?: boolean
 }
@@ -55,7 +55,7 @@ export type ChipFit = {
 /** Both sides of a chip (chips.css draws the same). */
 const PAD = 14
 const GAP = 4
-/** A chip that is a glyph alone, the ring without its percentage too. */
+/** A chip that is a glyph alone, the ring without its words too. */
 const GLYPH = 28
 const CHIP_MIN = 24
 const MODEL_MIN = 72
@@ -73,11 +73,12 @@ export function chipWidths(step: number, text: ChipText, model: number) {
     mode: PAD + text.mode + (text.busy ? 14 : 0),
     effort: text.effort === undefined ? 0 : PAD + text.effort,
     speed: !speed ? 0 : speed.normal && step >= 1 ? GLYPH : PAD + speed.width,
-    ring: text.ring === undefined ? 0 : step >= 2 ? GLYPH : GLYPH + 5 + text.ring,
+    codium: !text.codium ? 0 : PAD + (step >= 2 ? text.codium.share : text.codium.label),
     usage: usageWidth(step, text.usage),
   }
   const others = (text.effort === undefined ? 0 : 1) + (speed ? 1 : 0)
-  const rings = (text.ring === undefined ? 0 : 1) + (text.usage ? 1 : 0)
+  const codium = text.codium ? GAP + PAD + text.codium.share : 0
+  const ring = text.usage ? GAP + GLYPH : 0
   const retention = text.retention ? GAP + GLYPH : 0
   return {
     ...widths,
@@ -86,20 +87,21 @@ export function chipWidths(step: number, text: ChipText, model: number) {
       widths.mode +
       widths.effort +
       widths.speed +
-      widths.ring +
+      widths.codium +
       widths.usage +
-      GAP * (1 + others + rings) +
+      GAP * (1 + others + (codium ? 1 : 0) + (ring ? 1 : 0)) +
       retention,
-    /** With the names cut as far as they go: the model's glyph and the rings keep theirs, any other chip has at least 24. */
-    least: GLYPH + (GAP + CHIP_MIN) * (1 + others) + (GAP + GLYPH) * rings + retention,
+    /** With the names cut as far as they go: the model's glyph, the plan's share and the ring keep theirs, any other chip has at least 24. */
+    least: GLYPH + (GAP + CHIP_MIN) * (1 + others) + codium + ring + retention,
   }
 }
 
-/** The context ring, then what has been used and, after a dot, its tokens. */
+/** The context ring, 5 px, the share that is used, then 8 px and the price. */
 function usageWidth(step: number, usage: ChipText["usage"]) {
   if (!usage) return 0
-  if (step >= 2 || usage.word === undefined) return GLYPH
-  return GLYPH + GAP + PAD + usage.word + (step >= 1 || usage.tokens === undefined ? 0 : usage.tokens)
+  const share = step >= 2 || usage.share === undefined ? 0 : 5 + usage.share
+  const price = step >= 1 || usage.price === undefined ? 0 : 8 + usage.price
+  return GLYPH + share + price
 }
 
 /** The where group: the host button, the project chip, and the branch chip (its glyph and name) when it shows. */
@@ -128,7 +130,7 @@ export function chipFit(input: ChipFitInput): ChipFit {
   return { step: 4, branch, tight: at(4, 0) > room ? chipWidths(4, input.text, 0).least : undefined }
 }
 
-export type UsageLabels = { word?: string; tokens?: string }
+export type UsageLabels = { share?: string; price?: string }
 
 export type ChipLabels = {
   model: string
@@ -136,7 +138,7 @@ export type ChipLabels = {
   busy?: boolean
   effort?: string
   speed?: { label: string; normal: boolean }
-  ring?: string
+  codium?: { label: string; share: string }
   usage?: UsageLabels
   retention?: boolean
   project?: string
@@ -161,11 +163,10 @@ export function measureChipText(row: HTMLElement, labels: ChipLabels): Omit<Chip
       busy: labels.busy,
       effort: labels.effort === undefined ? undefined : ui(labels.effort, 400),
       speed: labels.speed && { ...labels.speed, width: ui(labels.speed.label, 400) },
-      ring: labels.ring === undefined ? undefined : ui(labels.ring, 400, 12),
+      codium: labels.codium && { label: ui(labels.codium.label, 400), share: ui(labels.codium.share, 400) },
       usage: labels.usage && {
-        word: labels.usage.word === undefined ? undefined : ui(labels.usage.word, 400),
-        // 5 px on each side of the dot (chips.css).
-        tokens: labels.usage.tokens === undefined ? undefined : 10 + ui(`·${labels.usage.tokens}`, 400),
+        share: labels.usage.share === undefined ? undefined : ui(labels.usage.share, 400, 12),
+        price: labels.usage.price === undefined ? undefined : ui(labels.usage.price, 400, 12),
       },
       retention: labels.retention,
     },

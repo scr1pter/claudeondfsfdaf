@@ -55,7 +55,8 @@ async function load(page: Page, input: Input = {}) {
 const pane = (page: Page) => page.locator("[data-vxs-context]")
 const part = (page: Page, name: string) => pane(page).getByRole("listitem", { name })
 const compact = (page: Page) => pane(page).getByRole("button", { name: /^Compact/ })
-const usage = (page: Page) => page.getByRole("button", { name: /^Session usage/ })
+const ring = (page: Page) => page.getByRole("button", { name: "View context usage", exact: true })
+const closePane = (page: Page) => page.locator("#review-panel").getByRole("button", { name: "Close panel" }).click()
 const popup = (page: Page) => page.getByRole("dialog", { name: "Context" })
 const details = (page: Page) => pane(page).getByRole("button", { name: "Session details" })
 const fact = (page: Page, name: string) =>
@@ -114,9 +115,12 @@ test("the pane says how full the context is, what fills it and what the session 
   await expect(fact(page, "Messages")).toHaveText("14")
   await expect(fact(page, "Cost")).toHaveText("Codium")
   await expect(pane(page).getByText("Codium sessions count toward your plan, not a bill.")).toBeVisible()
-  // The usage pill in the session's second row leads here too, and closes the pane when it is in front.
-  await usage(page).click()
+  // The ring under the typing bar leads here too, by its pop-up's "Session details".
+  await closePane(page)
   await expect(pane(page)).toHaveCount(0)
+  await ring(page).click()
+  await popup(page).getByRole("button", { name: "Session details" }).click()
+  await expect(pane(page)).toBeVisible()
 })
 
 test("until the conversation is read, the pane does not say that it is empty", async ({ page }) => {
@@ -323,9 +327,10 @@ test("Compact now is sent once while the engine has not answered, and a request 
   await expect(compact(page)).toHaveAttribute("aria-disabled", "true")
   await compact(page).click({ force: true })
   // The pane drawn anew still knows.
-  await usage(page).click()
+  await closePane(page)
   await expect(pane(page)).toHaveCount(0)
-  await usage(page).click()
+  await ring(page).click()
+  await popup(page).getByRole("button", { name: "Session details" }).click()
   await expect(compact(page)).toHaveText("Compacting")
   await compact(page).click({ force: true })
   await page.waitForTimeout(500)

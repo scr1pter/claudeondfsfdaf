@@ -103,11 +103,11 @@ const states: BoardStates = {
         scenarioOptions: { chat: true, plan: { left: 0.2 } },
         settings: { codium: { alert80: true } },
         actions: [
-          { do: "click", selector: '[data-action="prompt-codium-ring"]' },
+          { do: "click", selector: '[data-action="prompt-codium-left"]' },
           { do: "wait", selector: '[data-vxs-codium="mark"]' },
           { do: "press", key: "Escape" },
           { do: "wait", selector: 'body:not(:has([role="dialog"]))' },
-          // The keyboard goes back to the ring, whose tooltip shows then.
+          // The keyboard goes back to the plan's words, whose tooltip shows then.
           { do: "click", selector: '[data-component="prompt-input"]' },
         ],
       },

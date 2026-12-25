@@ -202,7 +202,7 @@ test("flag on: the context ring opens the small pop-up, and the usage pill the C
   await expect(popup).toHaveCount(0)
   await expect(ring).toBeFocused()
 
-  // The ring closes it too, and what it shows in full is the pane the pill opens and closes.
+  // The ring closes it too, and what it shows in full is the Context pane.
   await ring.click()
   await expect(popup).toBeVisible()
   await ring.click()
@@ -211,12 +211,27 @@ test("flag on: the context ring opens the small pop-up, and the usage pill the C
   await popup.getByRole("button", { name: "Session details" }).click()
   await expect(popup).toHaveCount(0)
   await expect(panel.locator('[data-vxs-part="panel-body"]')).toHaveAttribute("data-pane", "context")
-  const pill = page.locator('[data-component="vxs-chip-row"] [data-vxs-part="usage"]')
-  await pill.click()
-  await expect(page.locator('[data-vxs-header] [data-vxs-tool="panels"]')).toHaveAttribute("aria-pressed", "false")
-  await pill.click()
-  await expect(panel.locator('[data-vxs-part="panel-body"]')).toHaveAttribute("data-pane", "context")
-  await expect(popup).toHaveCount(0)
+})
+
+test("flag on: under the typing bar is one ring with the share of the context, and its card says the rest", async ({
+  page,
+}) => {
+  await open(page)
+  const row = page.locator('[data-component="vxs-chip-row"]')
+  const ring = row.getByRole("button", { name: "View context usage", exact: true })
+  await expect(ring).toHaveText("38%")
+  await expect(row.locator("circle[stroke-dasharray]")).toHaveCount(1)
+  // Nowhere else in the chat.
+  await expect(page.locator('[data-vxs-header] [data-vxs-part="ring"]')).toHaveCount(0)
+  await ring.hover()
+  const card = page.locator('[data-vxs-part="ring-tip"]')
+  await expect(card).toContainText("Context38% used")
+  await expect(card).toContainText("Session costCodium")
+  await expect(card).toContainText("Codium plan64% left")
+  await ring.click()
+  await expect(page.getByRole("dialog", { name: "Context", exact: true })).toContainText(
+    "Codium · 64% of this month left · renews Dec 1",
+  )
 })
 
 test("flag on: the pop-up of the context stays open over the ring's hover card, and one Escape closes it", async ({

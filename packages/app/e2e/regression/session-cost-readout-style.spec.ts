@@ -34,22 +34,23 @@ test.describe("the old design", () => {
 test.describe("the new design", () => {
   test.use({ design: "new" })
 
-  test("the usage under the typing bar is quiet words, as the choices beside it, with no box of its own", async ({
+  test("the ring under the typing bar has the price behind its share, both in quiet words with no box", async ({
     page,
   }) => {
     await openSession(page)
-    const pill = page.getByRole("button", { name: "Session usage: $0.05", exact: true })
-    await expect(pill).toHaveText("$0.05·4.6k")
-    const style = await pill.locator('[data-vxs-part="usage-pill"]').evaluate((element) => ({
-      text: getComputedStyle(element.querySelector('[data-vxs-part="usage-label"]')!).color,
-      tokens: getComputedStyle(element.querySelector('[data-vxs-part="usage-tokens"]')!).color,
+    const ring = page.getByRole("button", { name: "View context usage", exact: true })
+    await expect(ring).toHaveAccessibleDescription(/Session usage: \$0\.05$/)
+    await expect(ring.locator('[data-vxs-part="usage-price"]')).toHaveText("$0.05")
+    const style = await ring.evaluate((element) => ({
+      text: getComputedStyle(element).color,
+      price: getComputedStyle(element.querySelector('[data-vxs-part="usage-price"]')!).color,
       background: getComputedStyle(element).backgroundColor,
       border: getComputedStyle(element).borderTopWidth,
-      page: getComputedStyle(element.closest('[data-vxs-composer="box"], [data-component="vxs-chip-row"]')!).color,
+      page: getComputedStyle(element.closest('[data-component="vxs-chip-row"]')!).color,
     }))
     // A color that does not resolve falls back to the row's own full-brightness text.
     expect(style.text).toBe("rgb(149, 146, 156)")
-    expect(style.tokens).toBe(style.text)
+    expect(style.price).toBe(style.text)
     expect(style.page).not.toBe(style.text)
     expect(alpha(style.background), style.background).toBe(0)
     expect(style.border).toBe("0px")

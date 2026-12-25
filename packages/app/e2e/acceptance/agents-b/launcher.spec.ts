@@ -176,7 +176,9 @@ desktopTest(
       { match: hello, text: "Ready to launch." },
       {
         match: mission,
-        tools: [{ name: "bash", input: { command: "echo isolated > isolated.txt", description: "Write isolated.txt" } }],
+        tools: [
+          { name: "bash", input: { command: "echo isolated > isolated.txt", description: "Write isolated.txt" } },
+        ],
       },
       { match: mission, text: "The isolated agent added isolated.txt." },
     )
@@ -213,14 +215,19 @@ desktopTest(
       .poll(async () => (await stand.call<Workspace[]>("/parallel/list", { args: [] }))[0]?.status, { timeout: 90_000 })
       .toMatch(/^(complete|needs review)$/)
     const [workspace] = await stand.call<Workspace[]>("/parallel/list", { args: [] })
-    expect(workspace).toMatchObject({ name: "Notes agent", runtime: "vector", sourcePath: project, isolation: "git-worktree" })
+    expect(workspace).toMatchObject({
+      name: "Notes agent",
+      runtime: "vector",
+      sourcePath: project,
+      isolation: "git-worktree",
+    })
     expect(workspace.isolatedPath).not.toBe(project)
     expect(existsSync(path.join(workspace.isolatedPath, "isolated.txt"))).toBe(true)
     expect(existsSync(path.join(project, "isolated.txt"))).toBe(false)
     expect(workspace.changedFiles).toContain("isolated.txt")
-    expect(
-      execFileSync("git", ["worktree", "list", "--porcelain"], { cwd: project, encoding: "utf8" }),
-    ).toContain(`worktree ${workspace.isolatedPath}`)
+    expect(execFileSync("git", ["worktree", "list", "--porcelain"], { cwd: project, encoding: "utf8" })).toContain(
+      `worktree ${workspace.isolatedPath}`,
+    )
     const session = await engineJSON<{ directory: string }>(`/session/${workspace.agentSessionId}`)
     expect(session.directory).toBe(workspace.isolatedPath)
     const brief = (await model.hits()).find((hit) => lastUserText(hit.body).includes(mission))
@@ -235,74 +242,79 @@ desktopTest(
   },
 )
 
-desktopTest("a launched Vector agent's session shows its work in Vector's chat", async ({ page, model, desktop, pageErrors }) => {
-  const project = await newProject("launcher-transcript")
-  const hello = token("hello")
-  const mission = token("transcript")
-  const answer = "The launched agent wrote its note."
-  await model.queue(
-    { match: hello, text: "Ready to launch." },
-    {
-      match: mission,
-      tools: [{ name: "bash", input: { command: "echo note > note.txt", description: "Write note.txt" } }],
-    },
-    { match: mission, text: answer },
-  )
-  shareScriptedProvider()
-  const stand = await desktop.start()
-  await bridgeDesktop(page, stand, LAUNCHER)
-  await openProject(page, project)
-  await newSession(page)
-  await sendPrompt(page, `Get ready ${hello}`)
-  await waitForReply(page, "Ready to launch.")
-  const launcher = await openLauncher(page)
-  await launcher.getByRole("textbox", { name: "Agent instructions" }).fill(`Write note.txt ${mission}`)
-  await launcher.getByRole("button", { name: "Launch agent", exact: true }).click()
-  await expect
-    .poll(async () => (await stand.call<Workspace[]>("/parallel/list", { args: [] }))[0]?.status, { timeout: 90_000 })
-    .toMatch(/^(complete|needs review)$/)
-  const [workspace] = await stand.call<Workspace[]>("/parallel/list", { args: [] })
-  expect(JSON.stringify(await engineJSON(`/api/session/${workspace.agentSessionId}/message?limit=20`))).toContain(answer)
-  // The agent can finish before the page has opened its session. A reload then comes back to the session it was launched
-  // from.
-  await expect(page.getByRole("button", { name: /^Branch vector-parallel\// })).toBeVisible()
-  await page.reload()
-  await expect(page.getByRole("button", { name: /^Branch vector-parallel\// })).toBeVisible()
-  await expect(page.getByText(answer)).toBeVisible()
-  // Its requests are not measured: the ring reads the messages, and the pop-up says there is no breakdown.
-  const ring = page.getByRole("button", { name: "View context usage", exact: true }).filter({ visible: true }).first()
-  await ring.hover()
-  const tooltip = page
-    .locator('[data-component="tooltip-v2"], [data-vxs-part="ring-tip"]')
-    .filter({ hasText: "Usage" })
-  await expect(tooltip).toContainText(/Tokens\s*[1-9]/)
-  await ring.click()
-  const popup = page.getByRole("dialog", { name: "Context", exact: true })
-  await expect(popup).toContainText(/\d+% used/)
-  await expect(popup).toContainText("No breakdown for this session.")
-  await expect(popup.getByRole("button")).toHaveText(["Session details"])
+desktopTest(
+  "a launched Vector agent's session shows its work in Vector's chat",
+  async ({ page, model, desktop, pageErrors }) => {
+    const project = await newProject("launcher-transcript")
+    const hello = token("hello")
+    const mission = token("transcript")
+    const answer = "The launched agent wrote its note."
+    await model.queue(
+      { match: hello, text: "Ready to launch." },
+      {
+        match: mission,
+        tools: [{ name: "bash", input: { command: "echo note > note.txt", description: "Write note.txt" } }],
+      },
+      { match: mission, text: answer },
+    )
+    shareScriptedProvider()
+    const stand = await desktop.start()
+    await bridgeDesktop(page, stand, LAUNCHER)
+    await openProject(page, project)
+    await newSession(page)
+    await sendPrompt(page, `Get ready ${hello}`)
+    await waitForReply(page, "Ready to launch.")
+    const launcher = await openLauncher(page)
+    await launcher.getByRole("textbox", { name: "Agent instructions" }).fill(`Write note.txt ${mission}`)
+    await launcher.getByRole("button", { name: "Launch agent", exact: true }).click()
+    await expect
+      .poll(async () => (await stand.call<Workspace[]>("/parallel/list", { args: [] }))[0]?.status, { timeout: 90_000 })
+      .toMatch(/^(complete|needs review)$/)
+    const [workspace] = await stand.call<Workspace[]>("/parallel/list", { args: [] })
+    expect(JSON.stringify(await engineJSON(`/api/session/${workspace.agentSessionId}/message?limit=20`))).toContain(
+      answer,
+    )
+    // The agent can finish before the page has opened its session. A reload then comes back to the session it was launched
+    // from.
+    await expect(page.getByRole("button", { name: /^Branch vector-parallel\// })).toBeVisible()
+    await page.reload()
+    await expect(page.getByRole("button", { name: /^Branch vector-parallel\// })).toBeVisible()
+    await expect(page.getByText(answer)).toBeVisible()
+    // Its requests are not measured: the ring reads the messages, and the pop-up says there is no breakdown.
+    const ring = page.getByRole("button", { name: "View context usage", exact: true }).filter({ visible: true }).first()
+    await ring.hover()
+    const tooltip = page
+      .locator('[data-component="tooltip-v2"], [data-vxs-part="ring-tip"]')
+      .filter({ hasText: /Usage|Context/ })
+    await expect(tooltip).toContainText(/Tokens\s*[1-9]/)
+    await ring.click()
+    const popup = page.getByRole("dialog", { name: "Context", exact: true })
+    await expect(popup).toContainText(/\d+% used/)
+    await expect(popup).toContainText("No breakdown for this session.")
+    await expect(popup.getByRole("button")).toHaveText(["Session details"])
 
-  // The engine cannot continue this history yet. The new design has no message box there: one line says how the agent
-  // stands, and what can be done.
-  if (await signature(page)) {
-    const notice = page.getByRole("note").filter({ hasText: "This agent is done." })
-    await expect(notice).toContainText("its changes wait for your review")
-    await expect(notice.getByRole("button", { name: /^Review & merge/ })).toBeVisible()
-    await expect(composer(page)).toHaveCount(0)
-    return
-  }
-  // Today's says so once a message is sent, sends nothing, and the page keeps the message.
-  const followUp = `And one more line ${token("follow-up")}`
-  await composer(page).click()
-  await page.keyboard.type(followUp)
-  await page.keyboard.press("Enter")
-  await expect(page.getByText(/cannot continue it with its history yet\. Start a new chat/).first()).toBeVisible()
-  await expect(composer(page)).toHaveText(followUp)
-  expect((await model.hits()).filter((hit) => lastUserText(hit.body).includes(followUp))).toHaveLength(0)
-  const refusal = new RegExp(` 400\\b.*/session/${workspace.agentSessionId}/prompt_async\\b`)
-  await expect.poll(() => pageErrors.filter((error) => refusal.test(error)).length).toBeGreaterThan(0)
-  pageErrors.splice(0, pageErrors.length, ...pageErrors.filter((error) => !refusal.test(error)))
-})
+    // The engine cannot continue this history yet. The new design has no message box there: one line says how the agent
+    // stands, and what can be done.
+    if (await signature(page)) {
+      const notice = page.getByRole("note").filter({ hasText: "This agent is done." })
+      await expect(notice).toContainText("its changes wait for your review")
+      await expect(notice.getByRole("button", { name: /^Review & merge/ })).toBeVisible()
+      await expect(composer(page)).toHaveCount(0)
+      return
+    }
+    // Today's says so once a message is sent, sends nothing, and the page keeps the message.
+    const followUp = `And one more line ${token("follow-up")}`
+    await composer(page).click()
+    await page.keyboard.type(followUp)
+    await page.keyboard.press("Enter")
+    await expect(page.getByText(/cannot continue it with its history yet\. Start a new chat/).first()).toBeVisible()
+    await expect(composer(page)).toHaveText(followUp)
+    expect((await model.hits()).filter((hit) => lastUserText(hit.body).includes(followUp))).toHaveLength(0)
+    const refusal = new RegExp(` 400\\b.*/session/${workspace.agentSessionId}/prompt_async\\b`)
+    await expect.poll(() => pageErrors.filter((error) => refusal.test(error)).length).toBeGreaterThan(0)
+    pageErrors.splice(0, pageErrors.length, ...pageErrors.filter((error) => !refusal.test(error)))
+  },
+)
 
 desktopTest(
   "a launched Vector agent whose model cannot run is reported failed, not complete",

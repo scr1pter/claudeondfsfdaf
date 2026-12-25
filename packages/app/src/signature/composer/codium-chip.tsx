@@ -1,19 +1,19 @@
-// The Codium ring: how much of this month is left, as a share and never as an amount. It shows for a signed-in Codium
+// What is left of the Codium plan, once it is little: a share, never an amount. Until then the card of the context ring
+// says it (header/usage.tsx), so that the row has one ring (the owner, 2026-12-25). It shows for a signed-in Codium
 // subscriber whatever model the session runs on (ring.ts). A click opens Settings, Usage.
 
-import { Show } from "solid-js"
 import { useDialog } from "@vectordevai/ui/context/dialog"
 import { VxsTooltip } from "@vectordevai/ui/signature/recipes/tooltip"
 import { useLanguage } from "@/context/language"
 import { openDoor } from "../frame/doors"
 import type { Ring } from "./ring"
 
-// The ring's circumference at r 5.5, as the board rounds it.
-const AROUND = 34.6
+/** From this share on the row says it. */
+export const CODIUM_LOW = 20
 
-export function RingChip(props: {
+export function CodiumChip(props: {
   ring: Ring
-  /** The percentage is dropped (row step 1 and up); the ring itself stays. */
+  /** Only the share (row step 2 and up). */
   compact: boolean
 }) {
   const language = useLanguage()
@@ -39,9 +39,9 @@ export function RingChip(props: {
         type="button"
         data-component="vxs-chip"
         data-kind="blend"
-        data-chip="ring"
-        data-action="prompt-codium-ring"
-        data-level={props.ring.left < 5 ? "out" : props.ring.left <= 20 ? "low" : undefined}
+        data-chip="codium"
+        data-action="prompt-codium-left"
+        data-level={props.ring.left < 5 ? "out" : "low"}
         aria-label={
           props.ring.left === 0
             ? language.t("vxs.composer.ring.used.aria", { date: date("long") })
@@ -49,22 +49,9 @@ export function RingChip(props: {
         }
         onClick={openUsage}
       >
-        <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
-          <circle data-part="track" cx="7" cy="7" r="5.5" fill="none" stroke-width="2" />
-          <circle
-            data-part="arc"
-            cx="7"
-            cy="7"
-            r="5.5"
-            fill="none"
-            stroke-width="2"
-            stroke-dasharray={`${((props.ring.left / 100) * AROUND).toFixed(1)} ${AROUND}`}
-            transform="rotate(-90 7 7)"
-          />
-        </svg>
-        <Show when={!props.compact}>
-          <span data-slot="label">{share()}</span>
-        </Show>
+        <span data-slot="label">
+          {props.compact ? share() : language.t("vxs.composer.codium.left", { share: share() })}
+        </span>
       </button>
     </VxsTooltip>
   )

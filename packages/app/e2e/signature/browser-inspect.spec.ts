@@ -628,12 +628,13 @@ test("the page is shown in light with any device, and as it is again once Inspec
   await expect.poll(() => device(page)).toBeUndefined()
 })
 
-test("the keyboard keeps a place when Session usage or Open in a window takes its button away", async ({ page }) => {
+test("the keyboard keeps a place when Session details or Open in a window takes its button away", async ({ page }) => {
   await open(page)
   await button(page, "Expand to full view").click()
+  await page.getByRole("button", { name: "View context usage", exact: true }).last().press("Enter")
   await page
-    .getByRole("button", { name: /^Session usage/ })
-    .last()
+    .getByRole("dialog", { name: "Context", exact: true })
+    .getByRole("button", { name: "Session details" })
     .press("Enter")
   await expect(page.getByRole("tab", { name: "Context", exact: true })).toBeFocused()
   await page.getByRole("tab", { name: "Browser", exact: true }).click()

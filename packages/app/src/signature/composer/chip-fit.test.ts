@@ -9,7 +9,7 @@ const text = (more: Partial<ChipText> = {}): ChipText => ({
   mode: TW.manual,
   effort: TW.balanced,
   speed: { width: 45, normal: true },
-  ring: TW.ring,
+  usage: { share: TW.ring },
   ...more,
 })
 
@@ -31,8 +31,8 @@ describe("chip widths", () => {
       mode: 59,
       effort: 71,
       speed: 59,
-      ring: 57,
-      usage: 0,
+      codium: 0,
+      usage: 57,
       how: 104 + 59 + 71 + 59 + 57 + 4 * 4,
       least: 28 + 28 * 3 + 32,
     })
@@ -42,18 +42,19 @@ describe("chip widths", () => {
     expect([0, 1, 2, 3, 4].map((step) => chipWidths(step, text(), 72).speed)).toEqual([59, 28, 28, 28, 28])
   })
 
-  test("the usage loses its tokens, then its words, and the context ring stays", () => {
-    const used = text({ usage: { word: 45, tokens: 90 } })
-    expect([0, 1, 2, 3, 4].map((step) => chipWidths(step, used, 72).usage)).toEqual([
-      28 + 4 + 14 + 45 + 90,
-      28 + 4 + 14 + 45,
-      28,
-      28,
-      28,
-    ])
-    // Before anything has been used the ring stands alone.
+  test("the ring loses the price behind it, then its percentage, and stays", () => {
+    const used = text({ usage: { share: TW.ring, price: 30 } })
+    expect([0, 1, 2, 3, 4].map((step) => chipWidths(step, used, 72).usage)).toEqual([57 + 38, 57, 28, 28, 28])
+    // A model that lists no context window has no share.
     expect(chipWidths(0, text({ usage: {} }), 72).usage).toBe(28)
-    expect(chipWidths(0, used, 72).least).toBe(chipWidths(0, text(), 72).least + 32)
+    expect(chipWidths(0, used, 72).least).toBe(chipWidths(0, text({ usage: undefined }), 72).least + 32)
+  })
+
+  test("a Codium plan that runs low has its words, then only its share, at every step", () => {
+    const low = text({ codium: { label: 97, share: 28 } })
+    expect([0, 1, 2, 3, 4].map((step) => chipWidths(step, low, 72).codium)).toEqual([111, 111, 42, 42, 42])
+    expect(chipWidths(0, low, 72).how).toBe(chipWidths(0, text(), 72).how + 111 + 4)
+    expect(chipWidths(4, low, 72).least).toBe(chipWidths(4, text(), 72).least + 42 + 4)
   })
 
   test("a speed that is not Normal shows its name at every step", () => {
@@ -88,11 +89,13 @@ describe("the steps", () => {
     expect(chipFit({ ...session, composer: 384 })).toEqual({ step: 4, branch: false })
   })
 
-  test("with everything the usage can say the row still fits a message box of 760", () => {
-    // "Codium", or a price, with its tokens after a dot.
-    const used = { ...session, text: text({ usage: { word: 45, tokens: 90 } }) }
+  test("with a price and a plan that runs low the row still fits a message box of 760", () => {
+    const used = {
+      ...session,
+      text: text({ usage: { share: TW.ring, price: 30 }, codium: { label: 97, share: 28 } }),
+    }
     expect(chipFit({ ...used, composer: 760 }).step).toBe(0)
-    expect(steps(used)).toEqual([462 + 185, 431 + 95, 402 + 32, 384 + 32])
+    expect(steps(used)).toEqual([462 + 153, 431 + 115, 402 + 46, 384 + 46])
   })
 
   test("a new session shows its branch while the whole row fits with it", () => {
@@ -116,7 +119,7 @@ describe("the steps", () => {
     // The glyph 28, mode 59, effort 71, speed 28, ring 28 and four gaps.
     expect(chipFit({ ...session, composer: 97 + 230 }).tight).toBeUndefined()
     expect(chipFit({ ...session, composer: 97 + 229 })).toEqual({ step: 4, branch: false, tight: 144 })
-    expect(chipFit({ ...session, text: text({ ring: undefined }), composer: 216 }).tight).toBe(112)
+    expect(chipFit({ ...session, text: text({ usage: undefined }), composer: 216 }).tight).toBe(112)
     expect(chipFit({ text: text({ effort: undefined, speed: undefined }), composer: 80 }).tight).toBe(88)
   })
 })
@@ -126,7 +129,7 @@ describe("what the row leaves out", () => {
     const full = chipWidths(0, text(), TW.model).how
     expect(chipWidths(0, text({ effort: undefined }), TW.model).how).toBe(full - 71 - 4)
     expect(chipWidths(0, text({ speed: undefined }), TW.model).how).toBe(full - 59 - 4)
-    expect(chipWidths(0, text({ ring: undefined }), TW.model).how).toBe(full - 57 - 4)
+    expect(chipWidths(0, text({ usage: undefined }), TW.model).how).toBe(full - 57 - 4)
   })
 
   test("with no where group the how group has the whole row", () => {
@@ -136,13 +139,13 @@ describe("what the row leaves out", () => {
 
   test("a long model name counts as the 200 px it is drawn at", () => {
     // 14 + 200, then mode 59, effort 71, speed 59 and three gaps: 415.
-    const long = text({ ring: undefined, model: 250 })
+    const long = text({ usage: undefined, model: 250 })
     expect(chipFit({ text: long, composer: 415 }).step).toBe(0)
     expect(chipFit({ text: long, composer: 383 })).toEqual({ step: 3, branch: false, model: 199 })
   })
 
   test("a compact row (no where group) draws the model name at most 96 wide", () => {
-    const long = text({ ring: undefined, model: 150 })
+    const long = text({ usage: undefined, model: 150 })
     expect(chipFit({ text: long, modelMax: 96, composer: 311 }).step).toBe(0)
     expect(chipFit({ text: long, modelMax: 96, composer: 279 })).toEqual({ step: 3, branch: false, model: 95 })
   })

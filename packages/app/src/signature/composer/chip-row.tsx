@@ -1,6 +1,6 @@
 // The chips row under the composer box: where on the left (host, project, branch), how on the
-// right (model, mode, effort, speed), then what it costs: the context ring, the session's usage and the Codium ring. It is
-// the one place in a chat that says those. One row, never wrapping: `createChipFit` measures the
+// right (model, mode, effort, speed), then the one ring with the share of the context that is used. It is the one place in
+// a chat that says it, and what the session costs. One row, never wrapping: `createChipFit` measures the
 // labels and applies the fewest compaction steps that fit, and the chips read the step from here.
 
 import {
@@ -16,13 +16,14 @@ import {
 import { createStore } from "solid-js/store"
 import type { ModelSelectorModelState } from "@/components/dialog-select-model"
 import type { createComposerMode, createEffort, createSpeed } from "@/components/prompt-input/chip-state"
+import { useLanguage } from "@/context/language"
 import type { LocalStatusPill } from "@/features/local/status-pill"
 import { createChipFit, type ChipFit, type ChipLabels, type UsageLabels } from "./chip-fit"
+import { CODIUM_LOW, CodiumChip } from "./codium-chip"
 import { EffortChip } from "./effort-chip"
 import { ModeChip } from "./mode-chip"
 import { ModelChip } from "./model-chip"
 import { useRing } from "./ring"
-import { RingChip } from "./ring-chip"
 import { SpeedChip } from "./speed-chip"
 import { RetentionChip, type Retention } from "./zdr"
 
@@ -83,7 +84,13 @@ export function SignatureChipRow(props: {
   const [row, setRow] = createSignal<HTMLElement>()
   const [where, setWhere] = createStore<WhereLabels>({})
   const [usage, setUsage] = createSignal<UsageLabels>()
-  const ring = useRing()
+  const language = useLanguage()
+  const plan = useRing()
+  /** The Codium plan has its words here only once little is left of it. */
+  const low = () => {
+    const ring = plan()
+    return ring && ring.left <= CODIUM_LOW ? ring : undefined
+  }
   const effort = () => !props.model.loading && props.effort.visible()
   const speed = () => !props.terminal && (!props.coming || props.speed.known())
   const labels = createMemo<ChipLabels>(() => ({
@@ -97,7 +104,10 @@ export function SignatureChipRow(props: {
           label: props.speed.meta().label,
           normal: props.speed.value() === "normal",
         },
-    ring: ring() ? `${ring()!.left}%` : undefined,
+    codium: low() && {
+      label: language.t("vxs.composer.codium.left", { share: `${low()!.left}%` }),
+      share: `${low()!.left}%`,
+    },
     usage: usage(),
     retention: !!props.retention,
     project: where.project,
@@ -145,8 +155,8 @@ export function SignatureChipRow(props: {
               <SpeedChip speed={props.speed} glyph={fit().step >= 1} cut={!!fit().tight} />
             </Show>
           </div>
+          <Show when={low()}>{(ring) => <CodiumChip ring={ring()} compact={fit().step >= 2} />}</Show>
           {props.usage}
-          <Show when={ring()}>{(value) => <RingChip ring={value()} compact={fit().step >= 2} />}</Show>
         </div>
       </div>
     </ChipRowContext.Provider>

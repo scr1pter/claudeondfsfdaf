@@ -66,7 +66,7 @@ const ledger = (page: Page) =>
     .or(page.locator("[data-vxs-context]"))
 /** What says the numbers while the pointer rests on the ring. */
 const tip = (page: Page) =>
-  page.locator('[data-component="tooltip-v2"], [data-vxs-part="ring-tip"]').filter({ hasText: "Usage" })
+  page.locator('[data-component="tooltip-v2"], [data-vxs-part="ring-tip"]').filter({ hasText: /Usage|Context/ })
 /** The side panel stays in the page while it is closed, out of reach of the pointer, the keyboard and a reader. */
 const sidePanelClosed = (page: Page) => expect(page.locator("#review-panel")).toHaveAttribute("aria-hidden", "true")
 async function context(id: string) {

@@ -46,6 +46,7 @@ export const composer = {
   "vxs.composer.effort.group": "Model effort",
   "vxs.composer.speed.aria": "Speed: {{label}}",
   "vxs.composer.speed.heading": "Mode",
+  "vxs.composer.codium.left": "Codium {{share}} left",
   "vxs.composer.ring.title": "Codium · {{share}} of this month left · renews {{date}}",
   "vxs.composer.ring.aria": "Codium: {{share}} of this month left, renews {{date}}",
   "vxs.composer.ring.used.title": "Codium · this month’s Codium is used · renews {{date}}",

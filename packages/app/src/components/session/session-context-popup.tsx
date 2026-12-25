@@ -10,7 +10,9 @@ import { useServerSync } from "@/context/server-sync"
 import { useSync } from "@/context/sync"
 import { ownerFromStatus } from "@/components/settings-v2/subagent-limits"
 import { useSessionLayout } from "@/pages/session/session-layout"
+import { useRing } from "@/signature/composer/ring"
 import { useSignature } from "@/signature/flag"
+import { AFTER_CLOSE, handFocus } from "@/signature/frame/hand-focus"
 import { createObservedQuery } from "@/utils/observed-query"
 import { formatServerError } from "@/utils/server-errors"
 import { showToast } from "@/utils/toast"
@@ -60,6 +62,14 @@ function Body(props: Pick<ComponentProps<typeof SessionContextCard>, "switching"
   const language = useLanguage()
   const wide = createMediaQuery("(min-width: 768px)")
   const signature = useSignature()
+  const codium = useRing()
+  const plan = () => {
+    const ring = signature() ? codium() : undefined
+    if (!ring) return undefined
+    const date = new Date(ring.renewsAt).toLocaleDateString(undefined, { month: "short", day: "numeric" })
+    if (ring.left === 0) return language.t("vxs.composer.ring.used.title", { date })
+    return language.t("vxs.composer.ring.title", { share: `${ring.left}%`, date })
+  }
   const { params, tabs, view } = useSessionLayout()
 
   const running = () => (params.id ? sync().data.session_working(params.id) : false)
@@ -155,8 +165,10 @@ function Body(props: Pick<ComponentProps<typeof SessionContextCard>, "switching"
       switching={props.switching}
       onSwitch={props.onSwitch}
       limit={limit()}
-      // In today's design the side panel, where the ledger is, has no place in a narrow window.
-      onDetails={params.id && (wide() || signature()) ? openDetails : undefined}
+      plan={plan()}
+      // In today's design the side panel, where the ledger is, has no place in a narrow window. On the chat card of the
+      // browser's full view this leaves the full view, and the ring with it: the keyboard goes to the pane.
+      onDetails={params.id && (wide() || signature()) ? () => handFocus(openDetails, AFTER_CLOSE) : undefined}
     />
   )
 }

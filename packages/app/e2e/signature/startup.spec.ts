@@ -171,10 +171,10 @@ async function watchFrames(page: Page) {
       if (node)
         frames.push({
           glass: [...node.querySelectorAll(glass)].some((part) => part.checkVisibility()),
-          // The board's tile is a quarter of the glass's, with the same picture of the chip in it.
+          // The tile of the app icon, 56 wide, with the same picture of the chip in it.
           board:
             !!node.querySelector(".vector-launch-glyph")?.checkVisibility() &&
-            node.querySelector<HTMLElement>(".vector-launch-tile")!.offsetWidth === 28,
+            node.querySelector<HTMLElement>(".vector-launch-tile")!.offsetWidth === 56,
           read: !!node.nextElementSibling,
         })
       requestAnimationFrame(look)

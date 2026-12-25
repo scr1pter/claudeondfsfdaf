@@ -576,10 +576,14 @@ test("a browser call in the chat says what was done, and opens to its picture", 
   await expect(page.getByAltText("The page after this step")).toHaveCount(0)
 })
 
-test("the usage pill opens Context, in the header as in the chat card", async ({ page }) => {
+test("the ring of the chat card opens the context pop-up, and its details the Context pane", async ({ page }) => {
   await open(page, { browser: "driving" })
   await browser(page).getByRole("button", { name: "Expand to full view" }).click()
-  await page.getByRole("button", { name: /^Session usage/ }).click()
+  await page.getByRole("button", { name: "View context usage", exact: true }).click()
+  await page
+    .getByRole("dialog", { name: "Context", exact: true })
+    .getByRole("button", { name: "Session details" })
+    .click()
   // Another pane ends the full view.
   await expect(browser(page)).toHaveCount(0)
   await expect(
@@ -1477,9 +1481,9 @@ async function toOwnWindow(page: Page, answers: boolean) {
         (window as unknown as { __heard: { type: string; key?: string; act?: { do: string; url: string } }[] }).__heard,
     )
   await expect.poll(async () => (await heard()).map((item) => item.type)).toContain("snapshot")
-  // The panel went, so the header's usage is under the pointer now, and its hint would lie over the chat.
+  // The panel went: what stands under the pointer now would show its hint over the chat.
   await page.mouse.move(0, 0)
-  await expect(page.locator('[data-vxs-part="usage-tip"]')).toHaveCount(0)
+  await expect(page.locator('[data-vxs-part="ring-tip"]')).toHaveCount(0)
   return async () => (await heard()).filter((item) => item.act?.do === "link")
 }
 

@@ -115,14 +115,19 @@ for (const mixed of [false, true]) {
     await page.goto(`/${base64Encode(directory)}/session/${sessionID}`)
     await expectSessionTitle(page, title)
 
-    // The new design's pill is a button whose name says the figures too.
+    // In the new design the ring says it: its description, and a price behind its share where there is one.
     const pill = page
       .locator('[data-component="session-cost-readout"]')
-      .or(page.getByRole("button", { name: /^Session usage: / }))
+      .or(page.getByRole("button", { name: "View context usage", exact: true }))
     await expect(pill).toBeVisible()
     await expect(pill).not.toContainText(/99,?000|100,?000|200,?000|cost unknown|unpriced/i)
     await expect(pill).not.toHaveAttribute("aria-label", /99,?000|100,?000|200,?000|cost unknown|unpriced/i)
-    if (mixed) {
+    const signature = (await page.locator("html").getAttribute("data-shell")) === "signature"
+    if (signature) {
+      // The share of the context, and a price only where there is one.
+      await expect(pill).toHaveText(mixed ? "50%$0.12 + Codium" : "50%")
+      await expect(pill).toHaveAccessibleDescription(`50% · Session usage: ${mixed ? "$0.12 + Codium" : "Codium"}`)
+    } else if (mixed) {
       await expect(pill).toContainText("$0.12 + Codium")
       await expect(pill).toContainText("48.2k + Codium")
     } else {
@@ -139,17 +144,19 @@ for (const mixed of [false, true]) {
       await expect(tooltip).toContainText("$0.12 + Codium")
       await expect(tooltip).toContainText("48,213 + Codium")
     } else {
-      await expect(tooltip).not.toContainText(/\d|\$/)
+      // The share of the context window is the one figure a Codium session may show.
+      await expect(tooltip).not.toContainText(signature ? /\$|\d{2,}(?!%)/ : /\d|\$/)
       await expect(tooltip.getByText("Codium", { exact: true })).toHaveCount(2)
     }
 
     const context = page.getByRole("button", { name: "View context usage", exact: true }).first()
     await context.hover()
-    const contextTip = page.getByRole("tooltip").filter({ has: page.getByText("Usage", { exact: true }) })
+    const contextTip = page
+      .getByRole("tooltip")
+      .filter({ has: page.getByText(signature ? "Context" : "Usage", { exact: true }) })
     await expect(contextTip).toBeVisible()
     await expect(contextTip).toContainText("50%")
     await expect(contextTip).not.toContainText(/99,?000|100,?000|200,?000/)
-    // The share of the context window is the one figure a Codium session may show.
     if (!mixed) await expect(contextTip).not.toContainText(/\$|\d{2,}(?!%)/)
     await context.click()
     const popup = page.getByRole("dialog", { name: "Context", exact: true })

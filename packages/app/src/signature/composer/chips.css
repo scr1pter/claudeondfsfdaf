@@ -245,81 +245,58 @@ html[data-shell="signature"] [data-vxs="menu-item"] [data-slot="preview"] {
 }
 
 /*
- * What the session has used, and its context: the ring that opens the context pop-up, then the words. As quiet as the
- * Codium ring's percentage beside them, until the spending limit is near. chip-fit.ts counts the same sizes.
+ * The one ring at the end of the row: the share of the context that is used, then the price where there is one. As quiet as
+ * the choices beside it, until the spending limit is near. chip-fit.ts counts the same sizes. Before it, in the plan's own
+ * warning colours, what is left of a Codium plan that runs low.
  */
 html[data-shell="signature"] [data-component="vxs-chip-row"] [data-part="usage"] {
   display: flex;
   flex: none;
-  align-items: center;
-  gap: 4px;
 }
-html[data-shell="signature"] :is([data-vxs-part="usage"], [data-vxs-part="ring"]) {
+html[data-shell="signature"] [data-vxs-part="ring"] {
   box-sizing: border-box;
-  display: grid;
+  display: inline-flex;
   flex: none;
-  place-items: center;
+  align-items: center;
+  gap: 5px;
   height: 26px;
   margin: 0;
   padding: 0 7px;
   border: 0;
   border-radius: 6px;
   background: transparent;
+  color: var(--vxs-text-3);
+  font: 400 12px/16px var(--vxs-font-ui);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
   cursor: default;
   transition: background-color var(--vxs-dur-hover-out) var(--vxs-ease-exit);
 }
-html[data-shell="signature"] [data-vxs-part="ring"] {
-  width: 28px;
-  padding: 0;
-}
-html[data-shell="signature"] :is([data-vxs-part="usage"], [data-vxs-part="ring"]):is(:hover, [aria-expanded="true"]) {
+html[data-shell="signature"] [data-vxs-part="ring"]:is(:hover, [aria-expanded="true"]) {
   background: var(--vxs-row-hover);
   transition-duration: var(--vxs-dur-hover-in);
 }
-html[data-shell="signature"] :is([data-vxs-part="usage"], [data-vxs-part="ring"]):active {
+html[data-shell="signature"] [data-vxs-part="ring"]:active {
   background: var(--vxs-row-pressed);
-}
-html[data-shell="signature"] [data-vxs-part="usage-pill"] {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  color: var(--vxs-text-3);
-  font: 400 13px/18px var(--vxs-font-ui);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-html[data-shell="signature"] [data-vxs-part="usage"][data-state="warn"] [data-vxs-part="usage-label"] {
-  color: var(--vxs-needs);
 }
 html[data-shell="signature"] [data-vxs-part="ring-track"] {
   stroke: var(--vxs-track);
 }
 html[data-shell="signature"] [data-vxs-part="ring-value"] {
-  stroke: var(--vxs-text-2);
-}
-
-html[data-shell="signature"] [data-component="vxs-chip"][data-chip="ring"] [data-slot="label"] {
-  color: var(--vxs-text-3);
-  font: 400 12px/16px var(--vxs-font-ui);
-  font-variant-numeric: tabular-nums;
-}
-html[data-shell="signature"] [data-component="vxs-chip"][data-chip="ring"][data-level="low"] [data-slot="label"] {
-  color: var(--vxs-needs);
-}
-html[data-shell="signature"] [data-component="vxs-chip"][data-chip="ring"][data-level="out"] [data-slot="label"] {
-  color: var(--vxs-failed);
-}
-html[data-shell="signature"] [data-component="vxs-chip"][data-chip="ring"] [data-part="track"] {
-  stroke: var(--vxs-track);
-}
-html[data-shell="signature"] [data-component="vxs-chip"][data-chip="ring"] [data-part="arc"] {
   stroke: var(--vxs-accent);
 }
-html[data-shell="signature"] [data-component="vxs-chip"][data-chip="ring"][data-level="low"] [data-part="arc"] {
-  stroke: var(--vxs-needs);
+html[data-shell="signature"] [data-vxs-part="usage-price"] {
+  margin-left: 3px;
 }
-html[data-shell="signature"] [data-component="vxs-chip"][data-chip="ring"][data-level="out"] [data-part="arc"] {
-  stroke: var(--vxs-failed);
+html[data-shell="signature"] [data-vxs-part="usage-price"][data-state="warn"] {
+  color: var(--vxs-needs);
+}
+html[data-shell="signature"] [data-component="vxs-chip"][data-chip="codium"] [data-slot="label"] {
+  color: var(--vxs-needs);
+  font-variant-numeric: tabular-nums;
+}
+html[data-shell="signature"] [data-component="vxs-chip"][data-chip="codium"][data-level="out"] [data-slot="label"] {
+  color: var(--vxs-failed);
 }
 
 /*

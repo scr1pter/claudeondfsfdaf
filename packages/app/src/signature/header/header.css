@@ -540,12 +540,12 @@ html[data-shell="signature"] [data-vxs-part="crumb-child"]:hover {
   background: var(--vxs-row-hover);
 }
 
-/* The hover cards of the usage and the context ring (usage.tsx): the menu surface over the row under the typing bar,
+/* The hover card of the context ring (usage.tsx): the menu surface over the row under the typing bar,
    right edges in line; shown after 300 ms. */
-html[data-shell="signature"] [data-vxs-part="usage-tip"],
 html[data-shell="signature"] [data-vxs-part="ring-tip"] {
   z-index: 70;
   box-sizing: border-box;
+  width: 230px;
   padding: 8px 10px;
   border-radius: 10px;
   background: var(--vxs-menu);
@@ -556,19 +556,9 @@ html[data-shell="signature"] [data-vxs-part="ring-tip"] {
   text-align: left;
   pointer-events: none;
 }
-html[data-shell="signature"] [data-vxs-part="usage-tip"] {
-  width: 230px;
-}
-html[data-shell="signature"] [data-vxs-part="ring-tip"] {
-  width: max-content;
-  min-width: 120px;
-  max-width: 230px;
-}
-html[data-shell="signature"] [data-vxs-part="usage-tip"][data-expanded],
 html[data-shell="signature"] [data-vxs-part="ring-tip"][data-expanded] {
   animation: vxs-tip-in var(--vxs-dur-pop-in) var(--vxs-ease);
 }
-html[data-shell="signature"] [data-vxs-part="usage-tip"][data-closed],
 html[data-shell="signature"] [data-vxs-part="ring-tip"][data-closed] {
   animation: vxs-tip-out var(--vxs-dur-pop-out) var(--vxs-ease-exit) forwards;
 }
@@ -579,7 +569,6 @@ html[data-shell="signature"] [data-vxs-part="tip-row"] {
   min-height: 20px;
 }
 html[data-shell="signature"] [data-vxs-part="tip-label"] {
-  /* From its own width: the ring's card is as wide as its words, and a label counted as nothing was cut to a letter. */
   flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
@@ -605,7 +594,6 @@ html[data-shell="signature"] [data-vxs-part="tip-row"] + [data-vxs-part="tip-not
   border-top: 1px solid var(--vxs-hairline);
 }
 @media (prefers-reduced-motion: reduce) {
-  html[data-shell="signature"] [data-vxs-part="usage-tip"],
   html[data-shell="signature"] [data-vxs-part="ring-tip"] {
     animation: none !important;
   }
@@ -655,6 +643,13 @@ html[data-shell="signature"] [data-vxs-header] {
     display: grid;
   }
   html[data-shell="signature"] [data-vxs-header] [data-vxs-part="branch-chip"] > [data-slot="label"] {
+    display: none;
+  }
+}
+@container vxs-header (max-width: 480px) {
+  /* An agent to review has "Review & merge" here too: the arrows leave their room to the title. */
+  html[data-shell="signature"] [data-vxs-header] [data-vxs-part="branch-chip"][data-vxs-part] > [data-slot="chevron"],
+  html[data-shell="signature"] [data-vxs-header] [data-vector-session-tool] > [data-slot="chevron"] {
     display: none;
   }
 }
