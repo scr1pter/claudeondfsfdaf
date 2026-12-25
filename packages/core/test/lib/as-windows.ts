@@ -4,9 +4,10 @@ import { mock } from "bun:test"
 import * as nodeFs from "node:fs"
 import * as nodeFsPromises from "node:fs/promises"
 import nodePath from "node:path"
+import { LayerNodePlatform } from "@vectordevai/core/effect/app-node-platform"
 import { LayerNode } from "@vectordevai/core/effect/layer-node"
 import { FSUtil } from "@vectordevai/core/fs-util"
-import { Effect, Layer, Stream } from "effect"
+import { Effect, FileSystem, Layer, Option, PlatformError, Stream } from "effect"
 import { ChildProcessSpawner } from "effect/unstable/process/ChildProcessSpawner"
 
 const win = nodePath.win32
@@ -19,18 +20,36 @@ export type Disk = {
   readonly links?: Readonly<Record<string, string>>
 }
 
+// What no test asks about a file.
+const UNSAID = {
+  ...Object.fromEntries(
+    ["mtime", "atime", "birthtime", "ino", "nlink", "uid", "gid", "rdev", "blksize", "blocks"].map((key) => [
+      key,
+      Option.none(),
+    ]),
+  ),
+  dev: 1,
+  mode: 0o644,
+  size: FileSystem.Size(1),
+} as Omit<FileSystem.File.Info, "type">
+
 type Entry = { readonly name: string; readonly type: "file" | "directory" | "symlink"; readonly to?: string }
 
 /** Every name that something looked for on the disk (`lstatSync C:\a`), and what was started (`cygpath /usr/x`). */
 export const looked: string[] = []
 
-/** Those of them that lie on the computer `srv`, or behind a link on this one that leads there. */
-export const away = (links: readonly string[] = []) =>
+const SHARED = /^(?:\\{2,}|\\\\\?\\UNC\\)srv(?:\\|$)/i
+const leaving = new Set<string>()
+
+/** Those of them that lie on the computer `srv`, or that follow a link which leads there. */
+export const away = () =>
   looked.filter((item) => {
-    const name = item.slice(item.indexOf(" ") + 1).replaceAll("/", "\\")
-    return (
-      /^(?:\\{2,}|\\\\\?\\UNC\\)srv(?:\\|$)/i.test(name) ||
-      links.some((link) => name.toLowerCase().startsWith(`${link.toLowerCase()}\\`))
+    const [call, name] = [item.slice(0, item.indexOf(" ")), item.slice(item.indexOf(" ") + 1).replaceAll("/", "\\")]
+    if (SHARED.test(name)) return true
+    return [...leaving].some(
+      (link) =>
+        name.toLowerCase().startsWith(`${link}\\`) ||
+        (name.toLowerCase() === link && !/^(?:lstat|readlink)/.test(call)),
     )
   })
 
@@ -43,7 +62,10 @@ export function asWindows(disk: Disk) {
     const above = win.dirname(file)
     if (above !== file) add(above, { type: "directory" })
   }
-  for (const [link, to] of Object.entries(disk.links ?? {})) add(link, { type: "symlink", to })
+  for (const [link, to] of Object.entries(disk.links ?? {})) {
+    add(link, { type: "symlink", to })
+    if (SHARED.test(to)) leaving.add(link.toLowerCase())
+  }
   for (const file of [...disk.files, win.join(disk.cwd, "package.json")]) add(file, { type: "file" })
 
   // Where a name lands once the links on its way are followed. The last one stays where `last` says so.
@@ -127,36 +149,63 @@ export function asWindows(disk: Disk) {
     ]),
   )
   const paths = { ...win, win32: win, posix: nodePath.posix }
-  const all = { ...nodeFs, ...sync, promises: { ...nodeFsPromises, ...promises } }
+  const awaited = { ...real(nodeFsPromises), ...promises }
+  const all = { ...real(nodeFs), ...sync, promises: awaited }
   for (const name of ["path", "node:path"]) void mock.module(name, () => ({ ...paths, default: paths }))
   for (const name of ["fs", "node:fs"]) void mock.module(name, () => ({ ...all, default: all }))
   for (const name of ["fs/promises", "node:fs/promises"])
-    void mock.module(name, () => ({ ...nodeFsPromises, ...promises, default: { ...nodeFsPromises, ...promises } }))
+    void mock.module(name, () => ({ ...awaited, default: awaited }))
   Object.defineProperty(process, "platform", { value: "win32" })
   process.cwd = () => disk.cwd
 }
 
-/** The file service, which keeps the functions of `node:fs` that it started with. */
-export const files = Layer.effect(
-  FSUtil.Service,
+// The functions of the real disk, for a name of its own that Windows' path module has spelled (`\tmp\a` for `/tmp/a`).
+function real(own: object) {
+  const spelled = (arg: unknown) => (typeof arg === "string" && /^\\(?!\\)/.test(arg) ? arg.replaceAll("\\", "/") : arg)
+  return Object.fromEntries(
+    Object.entries(own).map(([key, value]) => [
+      key,
+      typeof value === "function" && !/^[A-Z]/.test(key)
+        ? new Proxy(value, { apply: (target, self, args) => Reflect.apply(target, self, args.map(spelled)) })
+        : value,
+    ]),
+  )
+}
+
+// Effect's file system keeps the functions of `node:fs` that it started with, so the ones a test needs are given anew. A
+// name of the real disk, such as Vector's own settings, goes to it as it is.
+const disk = Layer.effect(
+  FileSystem.FileSystem,
   Effect.gen(function* () {
-    const own = yield* FSUtil.Service
+    const own = yield* FileSystem.FileSystem
     const fs = yield* Effect.promise(() => import("node:fs"))
-    const kind = (item: nodeFs.Dirent) =>
-      item.isDirectory() ? "directory" : item.isSymbolicLink() ? "symlink" : "file"
-    const exists = (file: string) => Effect.sync(() => fs.existsSync(file))
-    return FSUtil.Service.of({
+    const look = <A>(method: string, file: string, call: () => A) =>
+      Effect.try({
+        try: call,
+        catch: () =>
+          PlatformError.systemError({ _tag: "NotFound", module: "FileSystem", method, pathOrDescriptor: file }),
+      })
+    const stat = (file: string) => {
+      const type = fs.statSync(file).isDirectory() ? ("Directory" as const) : ("File" as const)
+      return { ...UNSAID, type }
+    }
+    return FileSystem.FileSystem.of({
       ...own,
-      exists,
-      existsSafe: exists,
-      isDir: (file) => Effect.sync(() => fs.statSync(file, { throwIfNoEntry: false })?.isDirectory() ?? false),
-      readDirectoryEntries: (folder) =>
-        Effect.sync(() =>
-          fs.readdirSync(folder, { withFileTypes: true }).map((item) => ({ name: item.name, type: kind(item) })),
-        ),
+      exists: (file) => (native.test(file) ? Effect.sync(() => fs.existsSync(file)) : own.exists(file)),
+      realPath: (file) =>
+        native.test(file) ? look("realPath", file, () => fs.realpathSync(file)) : own.realPath(file),
+      stat: (file) => (native.test(file) ? look("stat", file, () => stat(file)) : own.stat(file)),
+      // A file says its own name.
+      readFileString: (file, encoding) =>
+        native.test(file)
+          ? look("readFileString", file, () => fs.realpathSync(file))
+          : own.readFileString(file, encoding),
     })
   }),
-).pipe(Layer.provide(LayerNode.compile(FSUtil.node)))
+).pipe(Layer.provide(LayerNode.compile(LayerNodePlatform.filesystem)))
+
+/** The file service on that disk. */
+export const files = LayerNode.compile(FSUtil.node, [[LayerNodePlatform.filesystem, disk]])
 
 /** Git Bash's `cygpath`, for the places Git has of its own. Nothing else is started. */
 export const programs = Layer.succeed(
