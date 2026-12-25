@@ -28,6 +28,7 @@ import { sessionHref } from "@/utils/session-route"
 import { askedSite } from "../../composer/asked-site"
 import { projectFolders } from "../../data/live-items"
 import { hostCounts, orderProjects, rowState, type TreeSession, type ViewOptions } from "./model"
+import { shownTitle } from "../../data/session-title"
 import type { TreeGroup, TreeHost } from "./use-tree"
 
 /** "All": without a limit the server stops at a hundred. */
@@ -302,7 +303,7 @@ export function useServerHosts(input: {
       const message = failure?.type === "error" ? failure.error?.data : undefined
       return {
         id: onServer(key, session.id),
-        title: session.title,
+        title: shownTitle(session.title, language.t("vxs.frame.newSession")),
         parentID: session.parentID ? onServer(key, session.parentID) : undefined,
         archived: !!session.time.archived,
         archivedAbove: archivedAbove(session, held),

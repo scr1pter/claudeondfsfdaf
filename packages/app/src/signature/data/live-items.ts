@@ -10,6 +10,7 @@ import { useGlobal } from "@/context/global"
 import type { LocalProject } from "@/context/layout"
 import { usePermission } from "@/context/permission"
 import { ServerConnection, useServer } from "@/context/server"
+import { useLanguage } from "@/context/language"
 import { useServerSDK } from "@/context/server-sdk"
 import { useServerSync } from "@/context/server-sync"
 import { roots } from "@/pages/layout/helpers"
@@ -19,6 +20,7 @@ import { pathKey } from "@/utils/path-key"
 import { sessionHref } from "@/utils/session-route"
 import { placeHref } from "../registry/places"
 import { orderLive, summarizeLive, type LiveSource, type LiveState } from "./live-order"
+import { shownTitle } from "./session-title"
 import { signatureSample } from "./sample"
 
 export { LIVE_VISIBLE, compactAge, orderLive, summarizeLive } from "./live-order"
@@ -50,6 +52,7 @@ export function useLiveItems() {
   const serverSync = useServerSync()
   const permission = usePermission()
   const serverSDK = useServerSDK()
+  const language = useLanguage()
   const projects = () => global.ensureServerCtx(serverSDK().server).projects.list()
   const params = useParams()
   const elsewhere = () =>
@@ -77,7 +80,7 @@ export function useLiveItems() {
 
   const source = (input: { session: Session; state: LiveState }): LiveSource => ({
     key: input.session.id,
-    title: input.session.title,
+    title: shownTitle(input.session.title, language.t("vxs.frame.newSession")),
     state: input.state,
     created: input.session.time.created,
     updated: input.session.time.updated ?? input.session.time.created,
