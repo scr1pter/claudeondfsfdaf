@@ -1921,8 +1921,10 @@ describe("tool.terminal input safety", () => {
             const tool = yield* init()
             const ruled = (pattern?: string): Tool.Context => ({
               ...context([], {
+                // A rule that denies a folder without a star holds for what is in it, and that is what is asked about.
                 reject: (ask) =>
-                  ask.permission === "external_directory" && ask.patterns.some((item) => item === pattern),
+                  ask.permission === "external_directory" &&
+                  ask.patterns.some((item) => item === pattern || item === `${pattern}/*`),
               }),
               heldRules: () =>
                 Effect.succeed(pattern ? [{ permission: "external_directory", pattern, action: "deny" }] : []),
