@@ -663,7 +663,16 @@ export type Source = {
 /** What loading a folder settles, as the second engine is handed it (SettledSettings). */
 export type Settled = Pick<
   State,
-  "config" | "directories" | "trust" | "trusted" | "ceiling" | "company" | "research" | "sources"
+  | "config"
+  | "directories"
+  | "trust"
+  | "trustInputs"
+  | "trustInputWorkspace"
+  | "trusted"
+  | "ceiling"
+  | "company"
+  | "research"
+  | "sources"
 >
 
 /**
