@@ -835,6 +835,13 @@ async function deployAndCheck(
   const accountId =
     context.link.accountId ?? context.auth.teamId ?? (await readVercelProject(context, options.request)).accountId
   const place = await vercelPlace(command[0], directory)
+  // Read before the deployment, which takes minutes in which the person or an agent can commit something newer.
+  const git = await readGitMetadata(directory).catch((error: unknown) => {
+    // It is made all the same and recorded without the commit it came from, and the person hears why.
+    if (!(error instanceof GitGuard.Refused)) throw error
+    notes.push(`Vector recorded this deployment without its commit. ${error.message}`)
+    return undefined
+  })
   const run = await runVercel({
     command,
     args: ["deploy", "--yes", ...(production ? ["--prod", "--skip-domain"] : []), "--cwd", directory],
@@ -907,12 +914,6 @@ async function deployAndCheck(
     )
   }
 
-  const git = await readGitMetadata(directory).catch((error: unknown) => {
-    // The deployment is made, so it is recorded without the commit it came from, and the person hears why.
-    if (!(error instanceof GitGuard.Refused)) throw error
-    notes.push(`Vector recorded this deployment without its commit. ${error.message}`)
-    return undefined
-  })
   let deployment = recordDeployment({
     slug: new URL(remote.url).hostname.replace(/\./g, "-"),
     url: remote.url,
