@@ -115,9 +115,15 @@ const layer = Layer.effectDiscard(
     const find = (item: string, start: string, stop: string) => {
       const file = item.startsWith("~/") ? join(global.home, item.slice(2)) : item
       if (isAbsolute(file))
-        return fs
-          .glob(basename(file), { cwd: dirname(file), absolute: true, include: "file" })
-          .pipe(Effect.catch(() => Effect.succeed([] as string[])))
+        return (
+          fs
+            .glob(basename(file), { cwd: dirname(file), absolute: true, include: "file" })
+            // By name: a folder lists its files in another order on every disk.
+            .pipe(
+              Effect.map((files) => files.toSorted()),
+              Effect.catch(() => Effect.succeed([] as string[])),
+            )
+        )
       if (Flag.VECTOR_DISABLE_PROJECT_CONFIG) return fs.globUp(file, global.config, global.config).pipe(Effect.orDie)
       return fs.globUp(file, start, stop).pipe(Effect.orDie)
     }

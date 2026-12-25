@@ -17,7 +17,6 @@ import { VECTORSCOPE_AGENT } from "@vectordevai/core/review/prompt"
 import { sha256 } from "@vectordevai/core/util/sha256"
 import { ConfigErrorV1 } from "@vectordevai/core/v1/config/error"
 import type { ConfigPermissionV1 } from "@vectordevai/core/v1/config/permission"
-import { WorkspaceTrust } from "@vectordevai/core/workspace-trust/workspace-trust"
 import { Auth } from "@/auth"
 import { Permission as Rules } from "@/permission"
 import { Provider } from "@/provider/provider"
@@ -85,6 +84,8 @@ const layer = Layer.effect(
             mapValues(settled.config.agent ?? {}, (agent) => agent?.permission),
           ),
           ceiling: settled.ceiling && rules(settled.ceiling.permission, settled.ceiling.agent),
+          company: rules(settled.company.permission, settled.company.agent),
+          avoid: settled.config.research?.domains?.avoid?.filter((site) => !settled.research.avoid.includes(site)),
           policies: policies(settled),
           plugins: (settled.config.plugin_origins ?? []).map((origin) => ({
             package: ConfigPlugin.pluginSpecifier(origin.spec),
@@ -93,17 +94,6 @@ const layer = Layer.effect(
           })),
           trust: settled.trust,
           trusted: settled.trusted,
-          outdated: Effect.fn("SettledSettings.outdated")(function* () {
-            if (settled.trusted)
-              return !(yield* Effect.promise(() => WorkspaceTrust.hasApproval(Global.Path.state, settled.trust)))
-            // The approval counts for the files as they are now. Opening the folder in this engine may have added a line
-            // to them since, so they are read again.
-            return yield* read(location).pipe(
-              Effect.map((now) => now.trusted),
-              // The folder opens anew and says what is wrong.
-              Effect.orElseSucceed(() => true),
-            )
-          }),
           current: Effect.fn("SettledSettings.current")(function* (input) {
             const key = sha256(input.key)
             if (known.get(input.integrationID) === key) return true
@@ -172,6 +162,13 @@ function info(settled: Config.Settled, directory: string) {
       settled.config.provider &&
       mapValues(settled.config.provider, (provider, id) => (unnamed.has(id) ? omit(provider, ["env"]) : provider)),
     references: references(settled, directory),
+    // Without the sites only a repository avoids, which go over beside it.
+    research: settled.config.research?.domains?.avoid
+      ? {
+          ...settled.config.research,
+          domains: { ...settled.config.research.domains, avoid: [...settled.research.avoid] },
+        }
+      : settled.config.research,
     skills: {
       ...settled.config.skills,
       paths: [
@@ -182,7 +179,9 @@ function info(settled: Config.Settled, directory: string) {
   }
 }
 
-// A repository may name no variable of the person's as a key there, trusted or not.
+// A repository the person approved may name a variable for a provider's key or a header (`{env:NAME}`), in both engines,
+// and the value goes over filled in. Only a provider's own list of variables (`env`) is left out there when it is a
+// repository's.
 function repositoryEnvironment(settled: Config.Settled) {
   const owners = new Map(
     settled.sources.flatMap((item) =>

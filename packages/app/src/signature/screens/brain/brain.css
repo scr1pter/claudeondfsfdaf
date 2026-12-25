@@ -1138,7 +1138,7 @@ html[data-shell="signature"] [data-vxs-brain] [data-brain="model"] > [data-part=
   margin-top: 6px;
 }
 
-html[data-shell="signature"] [data-brain="model"] > [data-download] {
+html[data-shell="signature"] [data-brain="model"] > [data-component][data-download] {
   margin-top: 10px;
   gap: 5px;
   padding: 0 12px 0 10px;

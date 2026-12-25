@@ -41,6 +41,7 @@ import type { SQL } from "drizzle-orm"
 import { MessageTable, PartTable, SessionMessageTable, SessionTable } from "@vectordevai/core/session/sql"
 import { subagentTokens } from "@vectordevai/core/session/info"
 import { ProjectTable } from "@vectordevai/core/project/sql"
+import { SessionLive } from "./live"
 import { MessageV2 } from "./message-v2"
 import type { InstanceContext } from "../project/instance-context"
 import { InstanceState } from "@/effect/instance-state"
@@ -1008,6 +1009,7 @@ const layer: Layer.Layer<
           part: structuredClone(part),
           time: Date.now(),
         })
+        SessionLive.stored(part)
         return event.data.part as T
       }).pipe(Effect.withSpan("Session.updatePart"))
 
@@ -1291,7 +1293,10 @@ const layer: Layer.Layer<
       field: string
       delta: string
     }) {
-      yield* events.publish(MessageV2.Event.PartDelta, input)
+      yield* events.publish(
+        MessageV2.Event.PartDelta,
+        input.field === "text" ? { ...input, at: SessionLive.add(input.partID, input.delta) } : input,
+      )
     })
 
     /** Finds the first message matching the predicate, searching newest-first. */

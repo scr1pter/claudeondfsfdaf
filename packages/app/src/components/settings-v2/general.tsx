@@ -3,6 +3,7 @@ import { ButtonV2 } from "@vectordevai/ui/v2/button-v2"
 import { useLanguage } from "@/context/language"
 import { useSettings } from "@/context/settings"
 import { useShellPicker } from "./shell-picker"
+import { createPinchZoom } from "./use-pinch-zoom"
 import "./settings-v2.css"
 
 import { usePlatform } from "@/context/platform"
@@ -36,20 +37,6 @@ const TerminalCard: Component = () => {
       />
     </Card>
   )
-}
-
-// The desktop's pinch-to-zoom choice, shared with the Signature page. Off by default (windows.ts).
-export function createPinchZoom() {
-  const platform = usePlatform()
-  const [enabled, { mutate }] = createResource(
-    () => Promise.resolve(platform.getPinchZoomEnabled?.() ?? false).catch(() => false),
-    { initialValue: false },
-  )
-  const set = (checked: boolean) => {
-    mutate(checked)
-    void Promise.resolve(platform.setPinchZoomEnabled?.(checked)).catch(() => mutate(!checked))
-  }
-  return { enabled: () => enabled.latest, set }
 }
 
 // Its own component so only the Accessibility page asks the desktop for this setting.
