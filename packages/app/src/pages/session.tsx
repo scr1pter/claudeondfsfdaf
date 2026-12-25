@@ -49,6 +49,7 @@ import { handFocus } from "@/signature/frame/hand-focus"
 import { setPanelFacts } from "@/signature/session/panel-slots"
 import { RouteStage } from "@/signature/frame/route-stage"
 import { giveToBox } from "@/signature/composer/keep-keyboard"
+import { agentSource } from "@/signature/data/agent-folders"
 import { SignatureHeader } from "@/signature/header"
 import { isBrowserShot } from "@/signature/screens/browser/steps"
 import { SessionNotFound } from "@/signature/screens/session-tools/not-found"
@@ -134,7 +135,7 @@ import { BrowserStage } from "@/signature/screens/browser/browser-stage"
 import { askCopies, browserRuns, chatInCard, onCopyAsks, surface } from "@/signature/screens/browser/control-store"
 import { BackgroundTasksPane } from "@/features/background-tasks/background-tasks-pane"
 import { BrowserActivity } from "@/features/browser-agent/browser-activity"
-import { backgroundTasksPane } from "@/features/background-tasks/background-tasks-state"
+import { backgroundTasksPane, DOCKED_WIDTH } from "@/features/background-tasks/background-tasks-state"
 import { BackgroundTasksProvider } from "@/features/background-tasks/use-background-tasks"
 import { SessionReviewEmptyChangesV2 } from "@vectordevai/session-ui/v2/session-review-empty-changes-v2"
 import { SessionReviewEmptyNoGitV2 } from "@vectordevai/session-ui/v2/session-review-empty-no-git-v2"
@@ -152,7 +153,13 @@ import { diffs as list } from "@/utils/diffs"
 import { Persist, persisted } from "@/utils/persist"
 import { WORKSPACE_FILE_SAVED_EVENT, workspaceFileSavedMatchesDirectory } from "@/utils/workspace-file-saved"
 import { extractPromptFromParts, ranCommand, takenBack } from "@/utils/prompt"
-import { formatServerError, isLocalSessionNotFoundError, isSessionNotFoundError } from "@/utils/server-errors"
+import {
+  formatServerError,
+  isFolderGoneError,
+  isLocalSessionNotFoundError,
+  isPassingError,
+  isSessionNotFoundError,
+} from "@/utils/server-errors"
 import { legacySessionHref, requireServerKey, sessionHref } from "@/utils/session-route"
 import { stopWaits } from "@/utils/stop-signal"
 import { isInternalSession } from "@/utils/internal-sessions"
@@ -233,18 +240,44 @@ function SessionRouteErrorBoundary(
 ) {
   const settings = useSettings()
   const signature = useSignature()
+  const servers = useGlobal().servers
+  const sync = useServerSync()
   return (
     <ErrorBoundary
       fallback={(error, reset) => {
         // One route shows every session of a server: another session starts afresh, not on this one's error.
         createEffect(on(() => props.sessionID, reset, { defer: true }))
+        // One its server could not be asked for comes once the server is back.
+        createEffect(
+          on(
+            () => props.serverKey && servers.health[props.serverKey]?.healthy,
+            (healthy, before) => {
+              if (signature() && healthy && before === false) reset()
+            },
+          ),
+        )
+        // The event stream sees a short outage that the health check misses.
+        createEffect(
+          on(
+            () => sync().reconnects(),
+            () => {
+              if (signature()) reset()
+            },
+            { defer: true },
+          ),
+        )
         return settings.general.newLayoutDesigns() ? (
           <SessionRouteFrame padded={props.padded}>
             <Show when={signature()}>
               <SignatureHeader kind="place" />
             </Show>
             <SessionPanelFrame newLayout raised={!!props.sessionID}>
-              <SessionErrorFallback error={error} sessionID={props.sessionID} serverKey={props.serverKey} />
+              <SessionErrorFallback
+                error={error}
+                sessionID={props.sessionID}
+                serverKey={props.serverKey}
+                onRetry={reset}
+              />
             </SessionPanelFrame>
           </SessionRouteFrame>
         ) : (
@@ -257,7 +290,12 @@ function SessionRouteErrorBoundary(
   )
 }
 
-function SessionErrorFallback(props: { error: unknown; sessionID?: string; serverKey?: ServerConnection.Key }) {
+function SessionErrorFallback(props: {
+  error: unknown
+  sessionID?: string
+  serverKey?: ServerConnection.Key
+  onRetry: () => void
+}) {
   const language = useLanguage()
   const server = useServer()
   const tabs = useTabs()
@@ -278,6 +316,16 @@ function SessionErrorFallback(props: { error: unknown; sessionID?: string; serve
       return navigate("/")
     tabs.removeSessionTab({ server: key, sessionId: props.sessionID })
   }
+  if (signature() && isFolderGoneError(props.error))
+    return (
+      <SessionNotFound
+        gone
+        server={conn() ?? displayServer()}
+        sessionID={props.sessionID}
+        onRetry={props.onRetry}
+        onClose={closeTab}
+      />
+    )
   if (isCurrentSessionNotFoundError(props.error, props.sessionID)) {
     if (signature())
       return <SessionNotFound server={conn() ?? displayServer()} sessionID={props.sessionID} onClose={closeTab} />
@@ -307,7 +355,9 @@ function SessionErrorFallback(props: { error: unknown; sessionID?: string; serve
       </div>
     )
   }
-  return <ErrorPage error={props.error} />
+  return (
+    <ErrorPage error={props.error} onRetry={signature() && isPassingError(props.error) ? props.onRetry : undefined} />
+  )
 }
 
 function ResolvedTargetSessionRoute() {
@@ -673,18 +723,20 @@ export default function Page() {
   let split: HTMLDivElement | undefined
   const [splitWidth, setSplitWidth] = createSignal<number>()
   createResizeObserver(
-    () =>
-      signature() && (desktopReviewOpen() || backgroundTasksPane.wantedWidth(window.innerWidth) > 0)
-        ? split
-        : undefined,
+    () => (signature() && (desktopReviewOpen() || backgroundTasksPane.opened()) ? split : undefined),
     () => setSplitWidth(split?.offsetWidth),
   )
-  // Docked Tasks leaves the chat its least width: with less room it floats over the chat.
+  // Docked Tasks leaves the chat its least width: with less room it floats over the chat. Its narrow width counts, since
+  // an expanded one takes only what the chat can spare. The browser's full view has no chat beside it.
   createEffect(() => {
     const width = splitWidth()
-    const wanted = backgroundTasksPane.wantedWidth(window.innerWidth)
     backgroundTasksPane.setCrowded(
-      signature() && isDesktop() && !!width && wanted > 0 && width - wanted < MIN_CHAT_WIDTH,
+      signature() &&
+        isDesktop() &&
+        !!width &&
+        backgroundTasksPane.opened() &&
+        !browserRuns(sessionKey()) &&
+        width - DOCKED_WIDTH < MIN_CHAT_WIDTH,
     )
   })
   onCleanup(() => backgroundTasksPane.setCrowded(false))
@@ -2751,6 +2803,11 @@ export default function Page() {
         error={error}
         sessionID={params.id}
         serverKey={params.serverKey ? requireServerKey(params.serverKey) : undefined}
+        onRetry={() => {
+          // A folder that was away has not started, so its agents are read again too.
+          void serverSync().project.open(sdk().directory)
+          timeline.retry()
+        }}
       />
     )
   }
@@ -2845,7 +2902,11 @@ export default function Page() {
       <SessionTaskCommands />
       <SessionRouteFrame>
         <Show when={signature()} fallback={<SessionHeader />}>
-          <SignatureHeader kind="session" title={info()?.title} project={getFilename(sdk().directory)} />
+          <SignatureHeader
+            kind="session"
+            title={info()?.title}
+            project={getFilename(agentSource(info()) ?? sdk().directory)}
+          />
         </Show>
         <div
           ref={split}

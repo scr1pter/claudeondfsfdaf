@@ -333,6 +333,8 @@ export function Editor(props: {
  */
 export function escape(event: KeyboardEvent & { currentTarget: Element }, close: () => void, written?: boolean) {
   if (event.key !== "Escape" || event.isComposing) return
+  // A menu of the box is drawn elsewhere in the page, but Solid hands its keys on to here: that Escape is the menu's.
+  if (!(event.target instanceof Node) || !event.currentTarget.contains(event.target)) return
   event.preventDefault()
   event.stopPropagation()
   // Wherever in the box the focus is. A single line is forgotten as the focus leaves it: a box with some says itself

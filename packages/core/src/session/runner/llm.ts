@@ -8,6 +8,7 @@ import {
   Message,
   SystemPart,
   isContextOverflowFailure,
+  isThinkingMismatchFailure,
   type ProviderErrorEvent,
 } from "@vectordevai/llm"
 import { Cause, DateTime, Effect, FiberSet, Layer, Option, Semaphore, Stream } from "effect"
@@ -47,6 +48,7 @@ import { codiumError } from "./model-plan-route"
 import { createLLMEventPublisher } from "./publish-llm-event"
 import { toLLMMessages } from "./to-llm-message"
 import { MAX_STEPS_PROMPT } from "./max-steps"
+import { SignedThinking } from "./signed-thinking"
 import { Snapshot } from "../../snapshot"
 import { SpendGuard } from "../../spend-guard"
 import { ResearchPlan } from "../../research/plan"
@@ -214,6 +216,8 @@ const layer = Layer.effect(
       | { readonly _tag: "ContinueAfterCompaction"; readonly step: number }
       // Overflow compaction completed; rebuild once through the path without overflow recovery.
       | { readonly _tag: "ContinueAfterOverflowCompaction"; readonly step: number }
+      // The provider refused the signed thoughts and they have left the history; send the step without them.
+      | { readonly _tag: "ContinueWithoutSignedThinking"; readonly step: number }
 
     class TurnTransitionError extends Error {
       constructor(readonly transition: TurnTransition) {
@@ -224,6 +228,38 @@ const layer = Layer.effect(
     const continueAfterCompaction = (step: number) => new TurnTransitionError({ _tag: "ContinueAfterCompaction", step })
     const continueAfterOverflowCompaction = (step: number) =>
       new TurnTransitionError({ _tag: "ContinueAfterOverflowCompaction", step })
+    const continueWithoutSignedThinking = (step: number) =>
+      new TurnTransitionError({ _tag: "ContinueWithoutSignedThinking", step })
+
+    // A thought Claude refused behind this history is refused in every later request too, so the signatures leave the
+    // stored history. All of them do: the refusal names only the first that does not fit, by a place counted in the
+    // provider's own way. Claude goes on without them, also between a tool call and its result. Says whether there was
+    // any, so a step is not sent again unchanged.
+    const dropSignedThinking = Effect.fn("SessionRunner.dropSignedThinking")(function* (
+      sessionID: SessionSchema.ID,
+      messages: readonly SessionMessage.Message[],
+    ) {
+      const signed = messages.flatMap((message) =>
+        message.type === "assistant"
+          ? message.content.flatMap((item) =>
+              item.type === "reasoning" && SignedThinking.isSigned(item.providerMetadata)
+                ? [{ assistantMessageID: message.id, item }]
+                : [],
+            )
+          : [],
+      )
+      for (const thought of signed)
+        yield* events.publish(SessionEvent.Reasoning.Ended, {
+          sessionID,
+          // The thought ended when it did; how long it took is shown from this.
+          timestamp: thought.item.time?.completed ?? (yield* DateTime.now),
+          assistantMessageID: thought.assistantMessageID,
+          reasoningID: thought.item.id,
+          text: thought.item.text,
+          providerMetadata: {},
+        })
+      return signed.length > 0
+    })
 
     const loadSystemContext = (agent: AgentV2.Selection) =>
       Effect.all([systemContext.load(), skillGuidance.load(agent), referenceGuidance.load()], {
@@ -325,13 +361,22 @@ const layer = Layer.effect(
       // no tools and any other request every tool. V2 has no subagents or judge, so no size brings them in. Vector's
       // own helper sessions keep every tool they were given.
       const size = session.internal ? undefined : requestSize(context)
-      const withheld = size ? TaskSize.withheld(size.tier, size.agents.length) : new Set<string>()
-      const definitions =
-        size?.tier === "chat"
-          ? []
-          : (toolMaterialization?.definitions ?? []).filter((definition) => !withheld.has(definition.name))
+      const social = size?.tier === "chat"
+      const withheld = size ? TaskSize.withheld(social ? "standard" : size.tier, size.agents.length) : new Set<string>()
+      const offered = (toolMaterialization?.definitions ?? []).filter((definition) => !withheld.has(definition.name))
+      const instructions = [agent.info?.system, system.baseline]
+        .filter((part): part is string => part !== undefined && part.length > 0)
+        .map(SystemPart.make)
+      // A thanks after work goes with the tools of that work while signed thoughts hold behind them. Without the tools
+      // the model would lose those thoughts, and the provider the whole cached conversation, which costs more than the
+      // tools do. Forbidding their use for this one request would lose the cached messages as well.
+      const bare =
+        social &&
+        !SignedThinking.holds(context, model, SignedThinking.prefix(model, { system: instructions, tools: offered }))
+      const definitions = bare ? [] : offered
       const promptCacheKey = /^ses_[0-9a-f]{64}$/.test(session.id) ? session.id.slice(4) : session.id
       const output = model.route.defaults.limits?.output
+      const prefix = SignedThinking.prefix(model, { system: instructions, tools: definitions })
       const request = LLM.request({
         model,
         providerOptions: { openai: { promptCacheKey } },
@@ -342,11 +387,9 @@ const layer = Layer.effect(
         // the steps before it from the cache. A breakpoint only on the user's prompt re-sends every tool call and
         // result after it at the full input price on every step.
         cache: { tools: true, system: true, messages: { tail: 2 } },
-        system: [agent.info?.system, system.baseline]
-          .filter((part): part is string => part !== undefined && part.length > 0)
-          .map(SystemPart.make),
+        system: instructions,
         messages: [
-          ...toLLMMessages(context, model, {
+          ...toLLMMessages(SignedThinking.fitting(context, model, prefix), model, {
             computerScreenshots: !session.internal && SessionRunnerModel.computerScreenshotsAllowed(model),
           }),
           // Current Claude models refuse a request that ends with a reply.
@@ -373,18 +416,22 @@ const layer = Layer.effect(
       const withPublication = Semaphore.makeUnsafe(1).withPermit
       const publish = (event: LLMEvent, outputPaths: ReadonlyArray<string> = []) =>
         withPublication(publisher.publish(event, outputPaths))
-      let overflowFailure: ProviderErrorEvent | undefined
+      // A refusal that came before any output, held back until it is known whether the step can be repaired.
+      let refusal: ProviderErrorEvent | undefined
       const providerStream = llm.stream(SessionRunnerModel.sent(request)).pipe(
         Stream.runForEach((event) =>
           Effect.gen(function* () {
-            if (overflowFailure || publisher.hasProviderError()) return
+            if (refusal || publisher.hasProviderError()) return
             if (LLMEvent.is.providerError(event)) {
-              if (isContextOverflowFailure(event) && !publisher.hasAssistantStarted()) {
-                overflowFailure = event
+              if (
+                (isContextOverflowFailure(event) || isThinkingMismatchFailure(event)) &&
+                !publisher.hasAssistantStarted()
+              ) {
+                refusal = event
                 return
               }
             }
-            yield* publish(event)
+            yield* publish(SignedThinking.stamp(event, prefix))
             if (event.type !== "tool-call" || event.providerExecuted) return
             if (!toolMaterialization) {
               yield* withPublication(publisher.failUnsettledTools("Tools are disabled after the maximum agent steps"))
@@ -427,11 +474,17 @@ const layer = Layer.effect(
           if (
             recoverOverflow &&
             !publisher.hasAssistantStarted() &&
-            isContextOverflowFailure(overflowFailure ?? failure) &&
+            isContextOverflowFailure(refusal ?? failure) &&
             (yield* restore(recoverOverflow({ sessionID: session.id, entries, model, request })))
           )
             return yield* Effect.die(continueAfterOverflowCompaction(currentStep))
-          if (overflowFailure) yield* publish(overflowFailure)
+          if (
+            !publisher.hasAssistantStarted() &&
+            isThinkingMismatchFailure(refusal ?? failure) &&
+            (yield* dropSignedThinking(session.id, context))
+          )
+            return yield* Effect.die(continueWithoutSignedThinking(currentStep))
+          if (refusal) yield* publish(refusal)
           const llmFailure = failure instanceof LLMError ? failure : undefined
           if (llmFailure && !publisher.hasProviderError()) {
             yield* withPublication(publisher.failUnsettledTools("Provider did not return a tool result", true))

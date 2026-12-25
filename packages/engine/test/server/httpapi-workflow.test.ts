@@ -307,13 +307,24 @@ it.live(
       )).data!
       expect(reply.info.role).toBe("assistant")
       if (reply.info.role === "assistant") expect(reply.info.error).toBeUndefined()
-      const inputs = yield* f.llm.inputs
-      expect(inputs, JSON.stringify(reply)).toHaveLength(2)
-      const wire = inputs[1].messages as {
-        role: string
-        tool_call_id?: string
-        tool_calls?: { id: string; function: { name: string } }[]
-      }[]
+      const asked = (yield* f.llm.inputs).slice(1).map((input) => {
+        const messages = input.messages as {
+          role: string
+          content: unknown
+          tool_call_id?: string
+          tool_calls?: { id: string; function: { name: string } }[]
+        }[]
+        return { messages, last: JSON.stringify(messages.at(-1)?.content) }
+      })
+      // The run's own note joins this turn or comes right after it, and gets an answer of its own. Nothing else asks a
+      // model: a coordinator's request would end with neither.
+      const questions = asked.filter((request) => request.last.includes("Summarize the workflow result."))
+      expect(questions, JSON.stringify(reply)).toHaveLength(1)
+      expect(
+        asked.filter((request) => !questions.includes(request) && !request.last.includes(`id=\\"${started.runID}\\"`)),
+      ).toEqual([])
+      expect(asked.length, JSON.stringify(asked.map((request) => request.last))).toBeLessThanOrEqual(2)
+      const wire = questions[0].messages
       const index = wire.findIndex((message) => message.tool_calls?.some((tool) => tool.function.name === "workflow"))
       expect(index).toBeGreaterThan(0)
       expect(wire.slice(0, index).some((message) => message.role === "user")).toBe(true)

@@ -16,8 +16,10 @@ import {
 } from "solid-js"
 import { Option } from "effect"
 import { createStore, produce } from "solid-js/store"
-import { sendFollowupDraft, showComputerRefusal, type FollowupDraft } from "@/components/prompt-input/submit"
+import { saidAt } from "@/components/prompt-input/chip-state"
+import { draftText, sendFollowupDraft, showComputerRefusal, type FollowupDraft } from "@/components/prompt-input/submit"
 import { useGlobal } from "@/context/global"
+import type { FolderNeed } from "@/context/global-sync/types"
 import { directoryKey } from "@/context/global-sync/utils"
 import { useLanguage } from "@/context/language"
 import { PermissionProvider, usePermission } from "@/context/permission"
@@ -49,6 +51,7 @@ import {
   nextToSend,
   pause,
   putBack,
+  queuedAt,
   release,
   remove,
   resume,
@@ -64,11 +67,13 @@ import {
 } from "./followup-model"
 import {
   broadcastChannel,
+  claimsOf,
   createFollowupStore,
   drainsSession,
   followupBackend,
   KEEP,
   navigatorLocks,
+  type FollowupChange,
   type FollowupLocks,
   type FollowupStore,
 } from "./followup-store"
@@ -83,7 +88,7 @@ import type { UnreadQueue } from "./unread"
 
 /** What a drainer needs from the server it drains; the app wires it to the server sync, the tests to fakes. */
 export type DrainEnv = {
-  /** The directory bootstrap (agents, commands, config, session statuses) has loaded and the server answers health. */
+  /** The engine has answered what the item needs of its folder (`folderNeeds`), and answers health. */
   ready(item: FollowupItem): boolean
   /** Loads the session (`serverSync.session.sync`); rejects with a not-found error when the session is gone. */
   sync(sessionID: string): Promise<void>
@@ -110,6 +115,10 @@ export type DrainEnv = {
   messageID(sessionID: string): Promise<string> | string
   now(): number
 }
+
+/** The pause before what the engine did not answer is asked again. A folder's gets twice as long each time, up to a minute. */
+const READ_AGAIN_MS = 5_000
+const READ_AGAIN_MAX_MS = 60_000
 
 export type DrainResult = "sent" | "delivered" | "dropped" | "failed" | "held" | "waiting" | "busy" | "empty"
 
@@ -140,6 +149,30 @@ export function holdLock(locks: FollowupLocks, name: string, held: (value: boole
   }
 }
 
+/**
+ * Reads a conversation for its queue: from this copy, and anew where the connection was lost since it was last read
+ * here. How a run ended meanwhile, with a spend stop or an error, came as no event, and the copy does not say it.
+ */
+export function readsOf(input: {
+  /** Counts how often the connection came back. */
+  reconnects: () => number
+  sync: (sessionID: string, options?: { force?: boolean }) => Promise<void>
+}) {
+  const reads = new Map<string, number>()
+  const read = async (sessionID: string): Promise<void> => {
+    const connection = input.reconnects()
+    const missed = connection !== (reads.get(sessionID) ?? 0)
+    // A read on its way is shared, and may have been asked for before the connection was lost: it is waited out.
+    await input.sync(sessionID).catch((error: unknown) => {
+      if (!missed) throw error
+    })
+    if (missed) await input.sync(sessionID, { force: true })
+    if (connection !== input.reconnects()) return read(sessionID)
+    reads.set(sessionID, connection)
+  }
+  return read
+}
+
 /** The drainer itself, free of Solid so the tests drive it directly. */
 export function createFollowupDrain(input: {
   server: string
@@ -150,10 +183,13 @@ export function createFollowupDrain(input: {
   showing?: () => ReadonlySet<string>
   onHolding?: (holding: boolean) => void
   onSending?: (session: string, id: string | undefined) => void
+  /** Before a conversation that could not be read is read again, in milliseconds. */
+  pause?: number
 }) {
   const { server, store, env } = input
   const running = new Set<string>()
   const again = new Set<string>()
+  const later = new Map<string, ReturnType<typeof setTimeout>>()
   let holding = false
   let disposed = false
   let releaseDrain: (() => void) | undefined
@@ -245,7 +281,18 @@ export function createFollowupDrain(input: {
     try {
       await env.sync(session)
     } catch (error) {
-      if (!env.notFound(error, session)) return "waiting"
+      if (!env.notFound(error, session)) {
+        // Nothing else wakes a queue whose conversation could not be read.
+        if (!disposed && !later.has(session))
+          later.set(
+            session,
+            setTimeout(() => {
+              later.delete(session)
+              void attempt(session)
+            }, input.pause ?? READ_AGAIN_MS),
+          )
+        return "waiting"
+      }
       await update(session, () => undefined)
       return "dropped"
     }
@@ -301,6 +348,8 @@ export function createFollowupDrain(input: {
     },
     dispose() {
       disposed = true
+      later.forEach(clearTimeout)
+      later.clear()
       unlisten()
       releaseDrain?.()
       releaseDrain = undefined
@@ -362,6 +411,16 @@ export async function sendQueued(input: {
     leave: () => mayLeave(input.allowed, input.changing),
     stop: input.stop,
   })
+}
+
+/**
+ * What has to be known of its folder before an item goes out by itself: what runs and what waits for an answer there,
+ * and the agent and the budget it runs with. One that begins like a command waits for their names too, as without them
+ * it would go out as words. Nothing else of the folder holds it: its branch or its project say nothing to a message.
+ */
+export function folderNeeds(item: Pick<FollowupItem, "prompt" | "shell">): FolderNeed[] {
+  const needs: FolderNeed[] = ["status", "permission", "question", "agent", "config"]
+  return !item.shell && draftText(item.prompt).startsWith("/") ? [...needs, "command"] : needs
 }
 
 /** The item a draft becomes when it is queued: always mid-session, so it is marked replied (no repository file map). */
@@ -442,14 +501,31 @@ function createFollowups() {
       })
       .catch(() => undefined)
   }
-  onCleanup(store.subscribe((change) => reload(change.server, change.session)))
+  // One window sends every queue, so what was queued here can leave from another, and the other way round. Which one
+  // sends it says nothing about the speed: when it was queued does.
+  const queuedHere = new Set<string>()
+  const queueHere = (draft: FollowupDraft) => {
+    const item = queuedItem(draft)
+    queuedHere.add(item.id)
+    return item
+  }
+  const leaving = (claims: FollowupChange["claims"]) =>
+    claims?.forEach((claim) => saidAt.set(claim.messageID, queuedHere.has(claim.id) ? 0 : queuedAt(claim.id)))
+  onCleanup(
+    store.subscribe((change) => {
+      leaving(change.claims)
+      reload(change.server, change.session)
+    }),
+  )
 
   void store
     .load()
     .then((all) => {
       for (const [server, sessions] of Object.entries(all))
-        for (const [session, queue] of Object.entries(sessions))
+        for (const [session, queue] of Object.entries(sessions)) {
+          leaving(claimsOf(queue))
           if (!touched.has(`${server}\0${session}`)) put(server, session, queue)
+        }
     })
     .catch(() => undefined)
     .finally(() => setState("loaded", true))
@@ -481,7 +557,7 @@ function createFollowups() {
      * storage errors show a toast; the answer is undefined when it was queued.
      */
     async enqueue(server: string, draft: FollowupDraft): Promise<Refusal | "failed" | undefined> {
-      const item = queuedItem(draft)
+      const item = queueHere(draft)
       let refused: Refusal | undefined
       const error = await store
         .update(server, draft.sessionID, (current, context) => {
@@ -513,7 +589,7 @@ function createFollowups() {
     /** Holds what a stopped run had not read in front of the queue, unless it does not fit or cannot be stored. */
     unread: (server: string, session: string): UnreadQueue => ({
       keep(drafts) {
-        const items = drafts.map((draft) => queuedItem(draft))
+        const items = drafts.map(queueHere)
         return store
           .update(server, session, (current, context) => {
             const result = putBack(current, items, context.total, Date.now())
@@ -613,9 +689,13 @@ function ServerDrain() {
       // This window's own setting is the mode of a conversation that has none yet.
       if (!permission.ready()) return false
       if (!global.servers.health[server as ServerConnection.Key]?.healthy) return false
-      return directoryOf(item.sessionDirectory)?.status === "complete"
+      const known = directoryOf(item.sessionDirectory)?.data.known
+      return folderNeeds(item).every((need) => known?.[need])
     },
-    sync: (sessionID) => serverSync().session.sync(sessionID),
+    sync: readsOf({
+      reconnects: () => serverSync().reconnects(),
+      sync: (sessionID, options) => serverSync().session.sync(sessionID, options),
+    }),
     working: (sessionID) => serverSync().session.data.session_working(sessionID),
     gate(item) {
       const sync = serverSync()
@@ -802,12 +882,38 @@ function ServerDrain() {
       {(path) => {
         // Holding the directory's sync keeps its bootstrap (agents, commands, config, statuses) loaded and current.
         const sync = serverSync().ensureDirSyncContext(path)
+        void serverSync().project.open(path)
         const key = directoryKey(path)
         directories.set(key, sync)
         setHeld((count) => count + 1)
         onCleanup(() => {
           if (directories.get(key) === sync) directories.delete(key)
           setHeld((count) => count + 1)
+        })
+        const missing = () => {
+          const known = sync.data.known
+          return [
+            ...new Set(
+              sessions()
+                .flatMap((session) => followups.items(server, session))
+                .filter((item) => item.sessionDirectory === path)
+                .flatMap(folderNeeds),
+            ),
+          ].filter((need) => !known?.[need])
+        }
+        const waits = createMemo(() => (!followups.locked || holding()) && missing().length > 0)
+        // One request that failed, or that nobody answered, would hold the queue for as long as the window is open.
+        createEffect(() => {
+          if (!waits()) return
+          const next: { timer?: ReturnType<typeof setTimeout> } = {}
+          const again = (pause: number) => {
+            next.timer = setTimeout(() => {
+              void untrack(serverSync).project.readAgain(path, untrack(missing))
+              again(Math.min(pause * 2, READ_AGAIN_MAX_MS))
+            }, pause)
+          }
+          again(READ_AGAIN_MS)
+          onCleanup(() => clearTimeout(next.timer))
         })
         return null
       }}

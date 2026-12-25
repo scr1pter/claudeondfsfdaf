@@ -11,12 +11,17 @@
 //
 //   bun e2e/tools/build-compare.ts --off <main url> <build url> [surface ...]
 //
+// `PICTURES=<folder>` before the command also draws each surface there and counts the pixels that differ.
+//
 // It exits 1 when a surface differs or cannot be opened. No sample data: a packed app ignores it.
 
 import { chromium, type Page } from "@playwright/test"
+import { mkdirSync } from "node:fs"
+import { join } from "node:path"
 import { seedSignature } from "../signature/flag"
 import scenario from "./signature-scenarios/account"
-import { installScenario } from "./signature-scenarios/base"
+import { installScenario, type Scenario } from "./signature-scenarios/base"
+import { compareImages } from "./signature-compare"
 import { answerMemory } from "./signature-scenarios/memory"
 
 const help = async (page: Page, name: string) => {
@@ -40,7 +45,18 @@ const pages = [
  * `path` is where it starts (the session without one); `shown` must be on screen before the comparison and after it.
  * `hold` keeps the pointer on it: a toast goes away by itself, but not from under the pointer.
  */
-type Surface = { path?: string; open: (page: Page) => Promise<unknown>; shown: string; hold?: boolean }
+type Surface = {
+  path?: string
+  /** Changes the sample before the app reads it. */
+  sample?: (setup: Scenario) => Scenario
+  /** Routes that win over the sample's. */
+  routes?: (page: Page) => Promise<unknown>
+  open: (page: Page) => Promise<unknown>
+  shown: string
+  hold?: boolean
+  /** Reads only what `shown` names: it stands in another place of the page in one of the two. */
+  alone?: boolean
+}
 
 const signature: Record<string, Surface> = {
   sidebar: { open: async () => {}, shown: "[data-vxs-sidebar]" },
@@ -91,6 +107,55 @@ const menu = (name: string | RegExp): Surface => ({
   open: press(name),
   shown: '[role="menu"], [role="listbox"], [role="dialog"]',
 })
+/** A picture, wide enough to show the preview's own size. */
+const picture = `data:image/svg+xml;base64,${btoa('<svg xmlns="http://www.w3.org/2000/svg" width="900" height="500"><rect width="900" height="500" fill="#3b6b9a"/></svg>')}`
+/** The first message of the session, with that picture. */
+const withPicture = (setup: Scenario): Scenario => ({
+  ...setup,
+  mock: {
+    ...setup.mock,
+    pageMessages: (id, limit, before) => {
+      const page = setup.mock.pageMessages(id, limit, before) as { items: { info: { id: string }; parts: object[] }[] }
+      if (id !== setup.sessionID) return page
+      const file = { type: "file", mime: "image/svg+xml", filename: "panel.svg", url: picture }
+      return {
+        ...page,
+        items: page.items.map((item, index) =>
+          index
+            ? item
+            : {
+                ...item,
+                parts: [...item.parts, { ...file, id: "prt_picture", sessionID: id, messageID: item.info.id }],
+              },
+        ),
+      }
+    },
+  },
+})
+const held = ["/home/you/.vector/AGENTS.md", "/home/you/.vector/agent/review.md"]
+/** Two prompt files that the engine holds back. */
+const heldFiles = (page: Page) =>
+  page.route(/\/config\/prompt-trust(?:\?|$)/, (route) =>
+    route.fulfill({
+      json: { held, files: held.map((path) => ({ path, hash: "1" })) },
+      headers: { "access-control-allow-origin": "*", "access-control-allow-headers": "*" },
+    }),
+  )
+/** A list of choices in Settings, by keyboard: `main` closes what the mouse opens, and draws the list behind Settings. */
+const choices = (tab: string, title: string): Surface => ({
+  open: async (page) => {
+    await press("Settings")(page)
+    await page.getByRole("tab", { name: tab, exact: true }).click()
+    await page
+      .locator(".settings-v2-row-modern")
+      .filter({ has: page.getByText(title, { exact: true }) })
+      .locator('[data-component="select-v2"]')
+      .press("Enter")
+  },
+  shown: '[data-slot="select-v2-content"]',
+  alone: true,
+})
+
 /** Today's design: its pages, the panes and menus of a session, and Settings. */
 const today: Record<string, Surface> = {
   session: { open: async () => {}, shown: "main" },
@@ -116,6 +181,19 @@ const today: Record<string, Surface> = {
   mcp: { open: press("MCP"), shown: "main" },
   plugins: { open: press("Plugins"), shown: "main" },
   help: { open: press("Help"), shown: "[data-vector-help-panel], [role='dialog']" },
+  "image preview": {
+    sample: withPicture,
+    open: (page) => page.locator('[data-slot="user-message-attachment"][data-type="image"]').click(),
+    shown: '[data-component="image-preview"] img',
+  },
+  "held files": { routes: heldFiles, open: async () => {}, shown: '[data-component="prompt-trust-banner"]' },
+  "held files, listed": {
+    routes: heldFiles,
+    open: (page) => page.locator('[data-component="prompt-trust-banner"] [aria-expanded]').click(),
+    shown: '[data-component="prompt-trust-banner"] [aria-expanded="true"]',
+  },
+  "short list": choices("General", "Follow-up behavior"),
+  "long list": choices("Notifications", "Agent sound"),
   settings: { open: press("Settings"), shown: '[role="dialog"]' },
   ...Object.fromEntries(
     [
@@ -145,7 +223,7 @@ const today: Record<string, Surface> = {
 }
 
 /** One line per element: where it is in the page, what it is, and its styles with those of its two pseudo-elements. */
-function read() {
+function read(alone?: string) {
   // Without margins: Chrome gives an "auto" one as 0 or as its size from one reading to the next, and the place of the
   // box says the same.
   // The packer writes some values shorter: a gradient without its first and last place, 0 for 0%.
@@ -189,11 +267,11 @@ function read() {
       ...[...element.children].filter(drawn).flatMap((child, index) => walk(child, `${path}/${index}`)),
     ]
   }
-  return walk(document.body, "")
+  return walk((alone && document.querySelector(alone)) || document.body, "")
 }
 
-async function shoot(page: Page, url: string, surface: Surface) {
-  const setup = scenario()
+async function shoot(page: Page, url: string, surface: Surface, picture?: string) {
+  const setup = surface.sample?.(scenario()) ?? scenario()
   await page.clock.setFixedTime(new Date("2026-11-20T12:00:00"))
   await installScenario(page, setup, url)
   // A plain packed app asks its own address, not the development server's engine.
@@ -201,6 +279,7 @@ async function shoot(page: Page, url: string, surface: Surface) {
   await page.route(/\/experimental\/session\/usage/, (route) =>
     route.fulfill({ json: { currentStreak: 5, lifetimeTokens: 0, codiumResponses: 40, favoriteModels: [], days: [] } }),
   )
+  await surface.routes?.(page)
   const { "vector.signature.sample.v1": _, ...storage } = setup.storage ?? {}
   await seedSignature(page, { on: !off, storage })
   await page.goto(
@@ -220,13 +299,14 @@ async function shoot(page: Page, url: string, surface: Surface) {
   // Two readings alike: everything has arrived and come to rest.
   const settle = async (last: string, left: number): Promise<ReturnType<typeof read>> => {
     await page.waitForTimeout(400)
-    const next = await page.evaluate(read)
+    const next = await page.evaluate(read, surface.alone ? surface.shown : undefined)
     const text = JSON.stringify(next)
     if (text === last || left === 0) return next
     return settle(text, left - 1)
   }
   const elements = await settle("", 15)
   if (!(await shown.isVisible())) throw new Error("it went away before it was read")
+  if (picture) await page.screenshot({ path: picture })
   return elements
 }
 
@@ -245,14 +325,22 @@ const off = process.argv.includes("--off")
 const surfaces = off ? today : signature
 const [dev, build, ...only] = process.argv.slice(2).filter((word) => word !== "--off")
 if (!dev || !build) throw new Error("usage: build-compare.ts [--off] <dev url> <build url> [surface ...]")
+if (process.env.PICTURES) mkdirSync(process.env.PICTURES, { recursive: true })
 const browser = await chromium.launch({ channel: process.env.PW_CHANNEL ?? "chrome", headless: true })
 const results: boolean[] = []
+/** With PICTURES set, each surface is also drawn, and the two pictures are compared. */
+const pictures = (title: string) =>
+  process.env.PICTURES
+    ? ["first", "second"].map((side) => join(process.env.PICTURES!, `${title.replace(/\W+/g, "-")}-${side}.png`))
+    : undefined
 for (const [title, surface] of Object.entries(surfaces).filter(([name]) => !only.length || only.includes(name))) {
   const found = await Promise.all(
-    [dev, build].map(async (url) => {
+    [dev, build].map(async (url, index) => {
       const context = await browser.newContext({ viewport: { width: 1360, height: 860 }, reducedMotion: "reduce" })
       const page = await context.newPage()
-      const elements = await shoot(page, url.replace(/\/$/, ""), surface).catch((error: Error) => error.message)
+      const elements = await shoot(page, url.replace(/\/$/, ""), surface, pictures(title)?.[index]).catch(
+        (error: Error) => error.message,
+      )
       await context.close()
       return elements
     }),
@@ -284,12 +372,20 @@ for (const [title, surface] of Object.entries(surfaces).filter(([name]) => !only
   console.log(
     `${same ? "ok  " : "FAIL"} ${title}: ${one.length} elements, ${two.length} in the build, ${differences.length} differ`,
   )
+  const [drawn, against] = pictures(title) ?? []
+  if (drawn && against) {
+    const picture = await compareImages(drawn, against, {}, browser)
+    console.log(`     picture: ${picture.different} pixels differ`, JSON.stringify(picture.clusters.slice(0, 3)))
+  }
   missing.slice(0, 5).forEach((element) => console.log(`     only on the first: ${element.path} ${element.name}`))
   extra.slice(0, 5).forEach((element) => console.log(`     only on the second: ${element.path} ${element.name}`))
   differences.sort((a, b) => Number(followed(a)) - Number(followed(b)))
   // The same change on many elements is one line.
   const lines = Map.groupBy(differences, (line) => line)
   ;[...lines].slice(0, 12).forEach(([line, all]) => console.log(`     ${all.length} x ${line.slice(0, 400)}`))
+  // Said, so that nobody takes the start of a list for the whole of it.
+  const cut = Math.max(0, missing.length - 5) + Math.max(0, extra.length - 5) + Math.max(0, lines.size - 12)
+  if (cut) console.log(`     … and ${cut} more kinds of difference`)
 }
 await browser.close()
 process.exit(results.every(Boolean) ? 0 : 1)

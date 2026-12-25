@@ -1121,6 +1121,88 @@ test("a read that failed as the window opened is made up for, and only said when
   await expect.poll(() => archivedNames(page)).toEqual(SHOWN)
 })
 
+test("the archived sessions of a worktree that is away for a moment come once it is back, and nothing is said", async ({
+  page,
+}) => {
+  const server = archiveServer()
+  const tree = `${projects[0]!.directory}-tree`
+  server.worktrees.push(tree)
+  server.state.away = tree
+  server.create("ses_tree", "Try it in a worktree", tree)
+  const info = server.sessions.get("ses_tree")!
+  info.time.archived = info.time.updated + 1
+  await open(page, server, {})
+  await showArchived(page)
+  await expect.poll(() => archivedNames(page)).toEqual(SHOWN)
+  await expect(row(page, "ses_tree")).toHaveCount(0)
+  await expect(page.locator('[data-vxs="toast"], [data-component="toast-v2"], [data-component="toast"]')).toHaveCount(0)
+  server.state.away = ""
+  // It is read once more after a pause.
+  await expect(row(page, "ses_tree")).toHaveCount(1, { timeout: 8_000 })
+  expect(server.reads.filter((folder) => folder === tree)).toHaveLength(2)
+})
+
+for (const on of [true, false])
+  test(`a worktree that is away is told of when its chat is opened, and is loaded when it is back and opened again (${on ? "new design" : "switch off"})`, async ({
+    page,
+  }) => {
+    const server = archiveServer()
+    const tree = `${projects[0]!.directory}-tree`
+    server.worktrees.push(tree)
+    server.create("ses_tree", "Try it in a worktree", tree)
+    server.state.away = tree
+    await open(page, server, {}, on)
+    const notice = page.getByText("Failed to reload vector-tree")
+    const go = (path: string) =>
+      page.evaluate((path) => {
+        history.pushState({}, "", path)
+        dispatchEvent(new PopStateEvent("popstate"))
+      }, path)
+    await page.waitForTimeout(500)
+    await expect(page.getByText("vector-tree")).toHaveCount(0)
+    await go(`/${base64Encode(tree)}/session/ses_tree`)
+    await expect(notice).toHaveCount(1)
+    await go(server.setup.paths.session)
+    await expect(page).toHaveURL(new RegExp(WARN_ID))
+    server.state.away = ""
+    const agents = page.waitForRequest((request) => {
+      const url = new URL(request.url())
+      return url.pathname === "/config" && url.searchParams.get("directory") === tree
+    })
+    await go(`/${base64Encode(tree)}/session/ses_tree`)
+    await agents
+  })
+
+test("a message that waits in a worktree that is away says so, though nobody opens its chat", async ({ page }) => {
+  const server = archiveServer()
+  const tree = `${projects[0]!.directory}-tree`
+  server.worktrees.push(tree)
+  server.create("ses_tree", "Try it in a worktree", tree)
+  server.state.away = tree
+  const content = "And the tests?"
+  await page.addInitScript(
+    (input) => {
+      const key = `queue:${encodeURIComponent(input.server)}:ses_tree`
+      localStorage.setItem("vector.followup.dat:index", JSON.stringify({ [input.server]: { ses_tree: 1 } }))
+      localStorage.setItem(`vector.followup.dat:${key}`, JSON.stringify({ items: [input.item] }))
+    },
+    {
+      server: `http://127.0.0.1:${process.env.PLAYWRIGHT_SERVER_PORT ?? "4096"}`,
+      item: {
+        id: "fol_tree",
+        sessionID: "ses_tree",
+        sessionDirectory: tree,
+        prompt: [{ type: "text", content, start: 0, end: content.length }],
+        context: [],
+        agent: "build",
+        model: { providerID: "vector", modelID: "codium-auto" },
+      },
+    },
+  )
+  await open(page, server, {})
+  await expect(page.getByText("Failed to reload vector-tree")).toHaveCount(1)
+})
+
 test("an extra worktree folder that never answers is not complained about", async ({ page }) => {
   const server = archiveServer()
   const gone = `${projects[0]!.directory}-gone`

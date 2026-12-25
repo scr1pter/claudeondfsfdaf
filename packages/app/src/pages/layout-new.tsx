@@ -179,6 +179,7 @@ import {
   type ExternalAgentFollowUpDrafts,
 } from "@/features/agents/external-agent-follow-up"
 import { fileFindShown, findCovered } from "@/utils/find-shortcut"
+import { isCovered } from "@/signature/frame/covers"
 import {
   adoptCollaborationGraph,
   collaborationLinkKey,
@@ -1262,7 +1263,6 @@ export default function NewLayout(props: ParentProps) {
   type WorkspacePlace = Pick<ParallelWorkspaceRecord, "id" | "isolatedPath" | "sourcePath" | "parentSessionId">
   const [workspacePlaces, setWorkspacePlaces] = createSignal<Record<string, WorkspacePlace>>({})
   const rememberPlaces = (records: ParallelWorkspaceRecord[]) => {
-    noteAgentFolders(records)
     setWorkspacePlaces((places) => ({
       ...places,
       ...Object.fromEntries(
@@ -2069,6 +2069,8 @@ export default function NewLayout(props: ParentProps) {
     const record = pending && parallelRecords().find((item) => item.id === pending.id)
     if (!record?.agentSessionId) return
     setPendingAgentOpen(undefined)
+    // The person is already writing the next agent's task: leaving the page would close its launcher.
+    if (signature() && untrack(surfaces.launcher.open)) return
     void openParallelWorkspace(record)
   })
 
@@ -2742,6 +2744,7 @@ export default function NewLayout(props: ParentProps) {
     const current = activeWorkspaceScope()
     if (current.sourcePath !== scope.sourcePath || current.parentSessionId !== scope.parentSessionId) return
     if (alone !== dashboardAlone()) return
+    noteAgentFolders(allRecords)
     rememberPlaces(allRecords)
     setParallelRecords(allRecords)
     setWorkspacesRead(true)
@@ -2756,7 +2759,8 @@ export default function NewLayout(props: ParentProps) {
   }
 
   // The page lists one task's agents. Whose folder a copy is has to be known for every one, also after a restart.
-  onMount(() => {
+  // The settings that say which design this is are read only after the page is there.
+  createEffect(() => {
     if (signature())
       void parallelApi()
         ?.list?.()
@@ -2845,6 +2849,8 @@ export default function NewLayout(props: ParentProps) {
         taskScopeId({ projectPath: scope.sourcePath, taskId: scope.parentSessionId })
     )
       return false
+    // Alone it cannot say that its copy is gone: another agent of its group may work there.
+    if (record.mergeState === "none") noteAgentFolders([record])
     rememberPlaces([record])
     setParallelRecords((records) =>
       records.some((item) => item.id === id)
@@ -2987,8 +2993,10 @@ export default function NewLayout(props: ParentProps) {
     }
     setParallelBusy(true)
     setParallelError("")
-    const scope = await ensureTaskWorkspaceParent(unresolvedScope, true).catch((error: unknown) => {
-      setParallelError(error instanceof Error ? error.message : String(error))
+    // Only one of Vector's own agents has a row in the lists. Any other is found through the session it was launched from.
+    const listed = runtimes.every((runtime) => runtime === "vector")
+    const scope = await ensureTaskWorkspaceParent(unresolvedScope, listed).catch((error: unknown) => {
+      setParallelError(desktopWords(error))
       return undefined
     })
     if (!scope?.parentSessionId) {
@@ -3025,7 +3033,7 @@ export default function NewLayout(props: ParentProps) {
           sharedPath: topology === "shared-main" ? sourcePath : undefined,
         })
         .catch((error: unknown) => {
-          setParallelError(error instanceof Error ? error.message : String(error))
+          setParallelError(desktopWords(error))
           return undefined
         })
     })()
@@ -3036,7 +3044,7 @@ export default function NewLayout(props: ParentProps) {
     }
 
     const sharedPath = await resolveTeamSharedPath({ team, list: api.list }).catch((error: unknown) => {
-      setParallelError(error instanceof Error ? error.message : String(error))
+      setParallelError(desktopWords(error))
       return null
     })
     if (sharedPath === null) {
@@ -3071,7 +3079,7 @@ export default function NewLayout(props: ParentProps) {
           sharedPath: team ? (sharedPath ?? current[0]?.isolatedPath) : undefined,
         })
         .catch((error: unknown) => {
-          setParallelError(error instanceof Error ? error.message : String(error))
+          setParallelError(desktopWords(error))
           return undefined
         })
       if (record && team && teamsApi) await teamsApi.addMember(team.id, record.id).catch(() => undefined)
@@ -3107,7 +3115,7 @@ export default function NewLayout(props: ParentProps) {
       })
       const stored = persist
         ? await teamsApi.setGraph(team.id, graph).catch((error: unknown) => {
-            setParallelError(`Pairing was not saved: ${error instanceof Error ? error.message : String(error)}`)
+            setParallelError(`Pairing was not saved: ${desktopWords(error)}`)
             return undefined
           })
         : undefined
@@ -3214,8 +3222,9 @@ export default function NewLayout(props: ParentProps) {
     }
     setParallelBusy(true)
     setParallelError("")
-    const scope = await ensureTaskWorkspaceParent(unresolvedScope, true).catch((error: unknown) => {
-      setParallelError(error instanceof Error ? error.message : String(error))
+    // A run is shown in the session it was started from, which so stays in the lists.
+    const scope = await ensureTaskWorkspaceParent(unresolvedScope).catch((error: unknown) => {
+      setParallelError(desktopWords(error))
       return undefined
     })
     if (!scope?.parentSessionId) {
@@ -3248,7 +3257,7 @@ export default function NewLayout(props: ParentProps) {
         maxConcurrency: swarmConcurrency(),
       })
       .catch((error: unknown) => {
-        setParallelError(error instanceof Error ? error.message : String(error))
+        setParallelError(desktopWords(error))
         return undefined
       })
     setParallelBusy(false)
@@ -3551,7 +3560,7 @@ export default function NewLayout(props: ParentProps) {
       return
     }
     const record = await api.run(id, Number.POSITIVE_INFINITY).catch((error: unknown) => {
-      setParallelError(error instanceof Error ? error.message : String(error))
+      setParallelError(desktopWords(error))
       return undefined
     })
     if (!record) return
@@ -3961,6 +3970,8 @@ export default function NewLayout(props: ParentProps) {
       return undefined
     })
     if (!removed) return
+    // The list is without it now. Its folder is deleted, unless another agent of its group works there.
+    noteAgentFolders([{ ...record, mergeState: "discarded" }, ...removed])
     if (parallelSelectedID() === record.id) setParallelSelectedID(undefined)
     await loadParallelWorkspaces()
     void loadBackgroundTasks()
@@ -3982,7 +3993,7 @@ export default function NewLayout(props: ParentProps) {
     const run = await api
       .stop(id)
       .catch((error: unknown) => {
-        setParallelError(error instanceof Error ? error.message : String(error))
+        setParallelError(desktopWords(error))
         return undefined
       })
       .finally(() => setStoppingSwarms((ids) => new Set([...ids].filter((item) => item !== id))))
@@ -3998,7 +4009,7 @@ export default function NewLayout(props: ParentProps) {
       return
     }
     const run = await api.resume(id).catch((error: unknown) => {
-      setParallelError(error instanceof Error ? error.message : String(error))
+      setParallelError(desktopWords(error))
       return undefined
     })
     if (!run) return
@@ -4070,7 +4081,7 @@ export default function NewLayout(props: ParentProps) {
       return
     }
     const run = await api.discard(id).catch((error: unknown) => {
-      setParallelError(error instanceof Error ? error.message : String(error))
+      setParallelError(desktopWords(error))
       return undefined
     })
     if (!run) return
@@ -4832,6 +4843,9 @@ export default function NewLayout(props: ParentProps) {
       return
     }
     if (event.key === "Escape" && chatSearchOpen()) {
+      // What is open over the page, or a field that is not the find bar's, has this Escape: the bar takes the next one.
+      const at = event.target instanceof Element ? event.target : undefined
+      if (signature() && !at?.closest("[data-vxs-find]") && (isCovered() || at?.closest("input, textarea"))) return
       event.preventDefault()
       setChatSearchOpen(false)
       setChatSearchValue("")
@@ -5499,9 +5513,7 @@ export default function NewLayout(props: ParentProps) {
         await stopParallelWorkspace(id)
         await Promise.all(
           others.map((sessionID) =>
-            client?.session
-              .abort({ sessionID })
-              .catch((error: unknown) => setParallelError(error instanceof Error ? error.message : String(error))),
+            client?.session.abort({ sessionID }).catch((error: unknown) => setParallelError(desktopWords(error))),
           ),
         )
       },

@@ -5,7 +5,7 @@
 import { expect, test, type Page } from "@playwright/test"
 import { base64Encode } from "@vectordevai/core/util/encode"
 import { AgentBrief } from "@vectordevai/core/agent-brief"
-import scenario, { boardRecord, PARENT_ID, WORKTREE } from "../tools/signature-scenarios/agent-session"
+import scenario, { boardRecord, PARENT_ID, WORKSPACE_ID, WORKTREE } from "../tools/signature-scenarios/agent-session"
 import { installScenario } from "../tools/signature-scenarios/base"
 import { SIDEBAR_KEY } from "../tools/signature-states/types"
 import { seedSignature } from "./flag"
@@ -73,9 +73,55 @@ type Options = {
   width?: number
   /** The desktop's list of agents comes only once `window.answerList()` is called. */
   held?: boolean
+  /** The coordinated runs of the task. Their workers are listed under their run only, as the desktop lists them. */
+  runs?: ReturnType<typeof coordinatedRun>[]
   /** Opened from the sidebar, whose link does not name the session the agent works for. */
   sidebar?: boolean
 }
+
+/** A run as the desktop keeps it, whose one task the agent of these tests works on. */
+const coordinatedRun = (id: string, name: string, workspaceId?: string) => ({
+  id,
+  name,
+  objective: TASK,
+  sourcePath: boardRecord.sourcePath,
+  parentSessionId: PARENT_ID,
+  strategy: "balanced",
+  status: "failed",
+  currentStep: "",
+  planSummary: "",
+  riskLevel: "low",
+  summary: "",
+  diff: "",
+  progress: 50,
+  maxAgents: 2,
+  maxConcurrency: 1,
+  modelPool: [],
+  plannerProvider: model.providerID,
+  plannerModel: model.modelID,
+  tasks: [
+    {
+      id: "task_1",
+      title: TASK,
+      prompt: TASK,
+      role: "implement",
+      dependsOn: [],
+      fileHints: [],
+      provider: model.providerID,
+      model: model.modelID,
+      status: "failed",
+      lastAction: "",
+      changedFilesCount: 0,
+      riskLevel: "low",
+      summary: "",
+      ...(workspaceId ? { workspaceId } : {}),
+    },
+  ],
+  changedFiles: [],
+  logs: [],
+  createdAt: boardRecord.createdAt,
+  updatedAt: boardRecord.lastActivityAt,
+})
 
 async function open(page: Page, record: Record<string, unknown>, options: Options = {}) {
   const setup = scenario({
@@ -137,6 +183,24 @@ async function open(page: Page, record: Record<string, unknown>, options: Option
       api.parallelWorkspaces.list = (scope) => answered.promise.then(() => list(scope))
     })
   }
+  if (options.runs)
+    await page.addInitScript((runs) => {
+      type Scope = { sourcePath?: string; parentSessionId?: string }
+      const fake = window as unknown as {
+        agentSession: { record: { parentSessionId?: string } }
+        api: { parallelWorkspaces: { list: (scope?: Scope) => Promise<unknown> } }
+      }
+      const list = fake.api.parallelWorkspaces.list
+      fake.api.parallelWorkspaces.list = async (scope) =>
+        scope?.parentSessionId?.startsWith("swarm:")
+          ? [structuredClone(fake.agentSession.record)].filter((item) => item.parentSessionId === scope.parentSessionId)
+          : list(scope)
+      Object.assign(fake.api, {
+        swarmOrchestrator: {
+          list: async (scope?: Scope) => runs.filter((run) => run.parentSessionId === scope?.parentSessionId),
+        },
+      })
+    }, options.runs)
   const here = `http://${process.env.PLAYWRIGHT_SERVER_HOST ?? "127.0.0.1"}:${process.env.PLAYWRIGHT_SERVER_PORT ?? "4096"}`
   await page.goto(
     `/server/${base64Encode(here)}/session/${CHAT}${options.sidebar ? "" : `?${new URLSearchParams({ project: boardRecord.sourcePath, parentSession: PARENT_ID })}`}`,
@@ -325,12 +389,35 @@ test("a failed agent says why", async ({ page }) => {
 })
 
 test("a task of a coordinated run is not run by itself: its line opens the run", async ({ page }) => {
-  await open(page, { status: "failed", swarmRole: "worker", swarmRunId: "run_1", error: "Model unavailable" })
+  await open(
+    page,
+    {
+      status: "failed",
+      parentSessionId: "swarm:run_1",
+      swarmRole: "worker",
+      swarmRunId: "run_1",
+      error: "Model unavailable",
+    },
+    { runs: [coordinatedRun("run_2", "Another run"), coordinatedRun("run_1", "News page run", WORKSPACE_ID)] },
+  )
   await expect(notice(page)).toContainText("Its coordinated run can take up the task again")
   await expect(notice(page).getByRole("button", { name: "Run again" })).toHaveCount(0)
   await expect(notice(page).getByRole("button", { name: "Review & merge" })).toHaveCount(0)
   await notice(page).getByRole("button", { name: "Open run" }).click()
-  await expect(page.getByRole("dialog", { name: "Coordinated runs" })).toBeVisible()
+  const drawer = page.getByRole("dialog", { name: "Coordinated runs" })
+  await expect(drawer).toBeVisible()
+  await expect(drawer.getByRole("button", { name: /^News page run/ })).toHaveAttribute("aria-current", "true")
+})
+
+test("an agent that cannot run again says why in the desktop's own words", async ({ page }) => {
+  await open(page, { status: "failed", changedFilesCount: 0, changedFiles: [], diff: "", error: "Model unavailable" })
+  await page.evaluate(() => {
+    const api = (window as unknown as { api: { parallelWorkspaces: { run: () => Promise<never> } } }).api
+    api.parallelWorkspaces.run = () =>
+      Promise.reject(new Error("Error invoking remote method 'parallel-workspaces-run': Error: The disk is full."))
+  })
+  await notice(page).getByRole("button", { name: "Run again" }).click()
+  await expect(page.getByText("The disk is full.", { exact: true })).toBeVisible()
 })
 
 test("the earlier chat of an agent that ran again takes no message", async ({ page }) => {

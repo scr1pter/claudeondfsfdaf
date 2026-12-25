@@ -1707,6 +1707,14 @@
               "type": "string"
             },
             "required": false
+          },
+          {
+            "name": "fingerprint",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
           }
         ],
         "responses": {
@@ -1748,7 +1756,7 @@
             }
           }
         },
-        "description": "Approve the project's config and .vector content as the folder last reported them, so Vector loads them once no work runs in the folder. If they changed since, nothing is approved and the reply reports them untrusted as they are now, which approving again covers. Any later change to anything that can run needs approval again.",
+        "description": "Approve the project's config and .vector content in the version `fingerprint` names, or without one as the folder last reported them, so Vector loads them once no work runs in the folder. If they are others by now, nothing is approved and the reply reports them untrusted as they are now, which approving again covers. Any later change to anything that can run needs approval again.",
         "summary": "Trust project",
         "x-codeSamples": [
           {
@@ -42732,6 +42740,9 @@
           },
           "changed": {
             "type": "boolean"
+          },
+          "fingerprint": {
+            "type": "string"
           }
         },
         "required": ["workspace", "trusted", "ignored", "settings", "approvable"],

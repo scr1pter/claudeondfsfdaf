@@ -692,3 +692,9 @@ html[data-shell="signature"] [data-vxs-part="tip-row"] + [data-vxs-part="tip-not
     padding: 0 7px 0 6px;
   }
 }
+/* Beside the sidebar a narrower window has no room for a title and a branch name both. The chip's tooltip names it. */
+@media (max-width: 800px) {
+  html[data-shell="signature"] [data-vxs-header] [data-vxs-part="branch-chip"] > [data-slot="label"] {
+    display: none;
+  }
+}

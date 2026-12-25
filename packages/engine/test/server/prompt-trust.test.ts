@@ -6,7 +6,7 @@ import { GUEST_REQUEST_HEADER } from "@vectordevai/core/free-model-guests"
 import { Global } from "@vectordevai/core/global"
 import { ServerAuth } from "../../src/server/auth"
 import { Server } from "../../src/server/server"
-import { disposeAllInstances, tmpdir } from "../fixture/fixture"
+import { disposeAllInstances, resetPromptTrust, tmpdir } from "../fixture/fixture"
 
 // The held prompt files over a real listener with the owner and a request marked as a guest's, as the app's banner reads them: the
 // owner sees the global prompt files that changed since they last approved them and approves them; a guest can do
@@ -26,6 +26,8 @@ let listener: Awaited<ReturnType<typeof Server.listen>>
 let shared: Awaited<ReturnType<typeof tmpdir>>
 
 beforeAll(async () => {
+  // What an earlier file's instances recorded, a settings file that is gone since, would be held here.
+  resetPromptTrust()
   shared = await tmpdir({ git: true, trusted: true, config: { formatter: false, lsp: false } })
   Object.assign(process.env, {
     VECTOR_SERVER_USERNAME: "vector",

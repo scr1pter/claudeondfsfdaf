@@ -71,6 +71,7 @@ import { Shell } from "@vectordevai/core/shell"
 import { ShellID } from "@/tool/shell/id"
 import { FSUtil } from "@vectordevai/core/fs-util"
 import { Token } from "@vectordevai/core/util/token"
+import { Wildcard } from "@vectordevai/core/util/wildcard"
 import { Truncate } from "@/tool/truncate"
 import { Image } from "@/image/image"
 import { decodeDataUrl } from "@/util/data-url"
@@ -474,6 +475,10 @@ function formatMcpResourceBytes(value: number) {
   return `${Math.ceil(value / (1024 * 1024))} MB`
 }
 
+function compacts(part: SessionV1.Part) {
+  return part.type === "compaction"
+}
+
 function isOrphanedInterruptedTool(part: SessionV1.ToolPart) {
   // cleanup() marks abandoned tool_use blocks this way after retries/aborts.
   // They are not pending work and must not trigger an assistant-prefill request.
@@ -642,6 +647,8 @@ const layer = Layer.effect(
     // How often each conversation was stopped. A message still being taken in has no run yet that a Stop could end, so it
     // notes the count as it arrives and compares it once its run would begin.
     const stops = new Map<SessionID, number>()
+    // When each conversation was stopped, until the compactions that waited then are ended.
+    const halts = new Map<SessionID, number>()
     // The person's messages whose prompt has not returned yet, by conversation, with the count of stops they came at: a
     // Stop ends those no run has read.
     const waiting = new Map<SessionID, Map<MessageID, { info: SessionV1.User; stopsBefore: number | undefined }>>()
@@ -813,11 +820,13 @@ const layer = Layer.effect(
     const cancelHere = Effect.fn("SessionPrompt.cancel")(function* (sessionID: SessionID) {
       yield* Effect.logInfo("cancel", { "session.id": sessionID })
       stops.set(sessionID, (stops.get(sessionID) ?? 0) + 1)
+      halts.set(sessionID, Date.now())
       yield* computerSessions.halt(sessionID)
       // The run can take a moment to end, and a message sent meanwhile starts the next one, under its own budget.
       yield* guard.leave(sessionID)
       yield* state.cancel(sessionID)
       yield* endUnread(sessionID)
+      yield* endCompactions(sessionID)
       // A tool waiting on the user runs outside the stopped loop, so its request is answered here: rejecting it ends
       // the wait, stops the tool from running if approved later, and tells every client to drop the prompt.
       const asked = (yield* permission.list().pipe(TaskPlace.atHome(sessionID))).find(
@@ -1095,7 +1104,7 @@ const layer = Layer.effect(
       const assistantMessage: SessionV1.Assistant = yield* sessions.updateMessage({
         id: yield* nextMessageID(sessionID),
         role: "assistant",
-        parentID: lastUser.id,
+        parentID: task.messageID,
         sessionID,
         mode: task.agent,
         agent: task.agent,
@@ -3170,7 +3179,11 @@ const layer = Layer.effect(
         ? result.info.role === "assistant" && result.info.parentID === message.info.id
         : began ||
           (result.info.id > message.info.id &&
-            !(result.info.role === "assistant" && result.info.parentID < message.info.id))
+            !(
+              result.info.role === "assistant" &&
+              // The summary of a compaction asked for after it answers nothing, and one that failed ends the run there.
+              ((result.info.summary && result.info.error) || result.info.parentID < message.info.id)
+            ))
       if (answered) return result
       if (
         result.info.role === "assistant" &&
@@ -3198,6 +3211,8 @@ const layer = Layer.effect(
       resumed?: ResumeFreeModelsInput & { parentID: MessageID },
     ) {
       const session = yield* sessions.get(sessionID).pipe(Effect.orDie)
+      // A run can begin while the Stop before it still closes.
+      yield* endCompactions(sessionID)
       // A new prompt cancels the model learner and the skill drafter still reading the run before it.
       const learning = learners.get(sessionID)
       if (learning) yield* Fiber.interrupt(learning)
@@ -3319,18 +3334,23 @@ const layer = Layer.effect(
       yield* endUnanswered(input.user, error)
     })
 
-    /** Ends the turn of a user message no step answered, with an assistant message that carries only why. */
+    /**
+     * Ends the turn of a user message no step answered, with an assistant message that carries only why: for a
+     * compaction, a summary that does.
+     */
     const endUnanswered = Effect.fnUntraced(function* (
       user: SessionV1.User,
       error: NonNullable<SessionV1.Assistant["error"]>,
+      summary = false,
     ): Effect.fn.Return<SessionV1.WithParts> {
       const ctx = yield* InstanceState.context
       const info = yield* sessions.updateMessage({
         id: yield* nextMessageID(user.sessionID),
         parentID: user.id,
         role: "assistant" as const,
-        mode: user.agent,
-        agent: user.agent,
+        mode: summary ? "compaction" : user.agent,
+        agent: summary ? "compaction" : user.agent,
+        ...(summary ? { summary } : {}),
         variant: user.model.variant,
         path: { cwd: ctx.directory, root: ctx.worktree },
         cost: 0,
@@ -3380,6 +3400,34 @@ const layer = Layer.effect(
                 ),
             { discard: true },
           )
+        }),
+      )
+
+    /**
+     * After a Stop, ends each compaction that has no summary yet, or the next message would begin with it. One asked for
+     * after the Stop is left alone.
+     */
+    const endCompactions = (sessionID: SessionID) =>
+      ending.withLock(sessionID)(
+        Effect.gen(function* () {
+          const stopped = halts.get(sessionID)
+          if (stopped === undefined) return
+          const msgs = yield* MessageV2.filterCompactedEffect(sessionID).pipe(
+            Effect.provideService(Database.Service, database),
+          )
+          const open = new Set(
+            MessageV2.latest(msgs).tasks.flatMap((task) => (task.type === "compaction" ? [task.messageID] : [])),
+          )
+          yield* Effect.forEach(
+            msgs.flatMap((message) =>
+              message.info.role === "user" && open.has(message.info.id) && message.info.time.created <= stopped
+                ? [message.info]
+                : [],
+            ),
+            (user) => endUnanswered(user, new SessionV1.AbortedError({ message: "Aborted" }).toObject(), true),
+            { discard: true },
+          )
+          if (halts.get(sessionID) === stopped) halts.delete(sessionID)
         }),
       )
 
@@ -3656,7 +3704,11 @@ const layer = Layer.effect(
         const planning = yield* planningOf(live, agentName, msgs)
         const above = planning === "helper" ? yield* rootSession(live) : undefined
         const approved = above !== undefined && !PlanHold.waits(above.metadata) && !(yield* plans(above))
-        const task = tasks.pop()
+        // A request that was too long is summarised first, and puts back the message before it, a command as well. Of the
+        // others the oldest goes first, where the newest compaction covers what one before it would.
+        const task =
+          tasks.find((item) => item.type === "compaction" && item.overflow) ??
+          tasks.find((item, index) => !compacts(item) || !tasks.slice(index + 1).some(compacts))
         // The request a root session's subagent launches count against (5.B.2): the message that opened it, or for a
         // Chat message a completion note made work, the request that launched that subagent.
         const delegationContext: TaskLimits.Context | undefined =
@@ -3689,15 +3741,23 @@ const layer = Layer.effect(
         if (task?.type === "compaction") {
           // A summary answers nothing. A message sent after the compaction was asked for gets its turn once the summary
           // names its own message, not that one; for one sent before it, still unread, the run goes on as after an
-          // automatic one.
-          const unread = [...(waiting.get(sessionID)?.keys() ?? [])].some(
-            (messageID) => messageID < task.messageID && (!answered || messageID > answered),
+          // automatic one. So it does for a note, such as a finished subagent's, that came while this run was at work.
+          const unread = msgs.some(
+            (message) =>
+              message.info.role === "user" &&
+              message.info.id < task.messageID &&
+              (!answered || message.info.id > answered) &&
+              !message.parts.some(compacts) &&
+              (waiting.get(sessionID)?.has(message.info.id) || (step > 1 && !SessionTaskSize.quiet(message))),
           )
+          // Asked for while this run was at work, whose last step called tools: no step has read their results yet.
+          const unfinished =
+            step > 1 && !lastAssistant?.error && (lastAssistant?.finish === "tool-calls" || hasToolCalls)
           const result = yield* compaction.process({
             messages: msgs,
             parentID: task.messageID,
             sessionID,
-            auto: task.auto || unread,
+            auto: task.auto || unread || unfinished,
             overflow: task.overflow,
             context: yield* researchDigest(sessionID),
             // A fork's summary covers what it inherited; only its own messages can be kept word for word.
@@ -5618,6 +5678,12 @@ const layer = Layer.effect(
 
       // Shell snippets belong to the command template: an argument never creates a new snippet, and inside one each
       // argument is a quoted literal, so it cannot become shell syntax.
+      const held = (permission: string) =>
+        (planning ? PlanGuard.own(snippetRuleset) : snippetRuleset).filter(
+          (rule) =>
+            Wildcard.match(permission, rule.permission) &&
+            (rule.action === "deny" || (rule.action === "ask" && rule.pattern !== "*")),
+        )
       const shellOutputs = yield* Effect.gen(function* () {
         if (prepared.shellCommands.length === 0) return []
         const shellTool = (yield* registry.all()).find((item) => item.id === ShellID.ToolID)
@@ -5638,6 +5704,13 @@ const layer = Layer.effect(
                   ...(planning ? { extra: { [PlanShell.EXTRA]: true } } : {}),
                   metadata: () => Effect.void,
                   manual: () => manual,
+                  heldRules: (permission) => Effect.succeed(held(permission)),
+                  deniedResources: (request) =>
+                    Effect.succeed(
+                      request.patterns.filter(
+                        (pattern) => Permission.evaluate(request.permission, pattern, snippetRuleset).action === "deny",
+                      ),
+                    ),
                   ask: (request) =>
                     (planning || !Manual.ACTS.includes(request.permission)
                       ? Effect.succeed(snippetRuleset)
@@ -5655,7 +5728,23 @@ const layer = Layer.effect(
                     ),
                 },
               )
-              .pipe(Effect.map((result) => result.output)),
+              .pipe(
+                Effect.map((result) => result.output),
+                // The person sent it, so the person is told, and nothing of the command goes out.
+                Effect.catchDefect((error) => {
+                  if (error instanceof PermissionV1.DeniedError)
+                    return refusePlan(
+                      input.sessionID,
+                      `/${input.command} was not sent. It runs \`${command}\`, and a rule in your settings denies that (${error.permission} "${error.pattern}").`,
+                    )
+                  if (error instanceof PermissionV1.RejectedError || error instanceof PermissionV1.CorrectedError)
+                    return refusePlan(
+                      input.sessionID,
+                      `/${input.command} was not sent, because you did not allow \`${command}\`.`,
+                    )
+                  return Effect.die(error)
+                }),
+              ),
           { concurrency: "unbounded" },
         ).pipe(Effect.onInterrupt(() => Effect.sync(() => controller.abort())))
       })

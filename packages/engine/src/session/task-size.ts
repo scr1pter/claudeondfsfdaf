@@ -628,8 +628,8 @@ export function real(message: SessionV1.WithParts) {
 /** Where a note Vector recorded without starting a turn is marked, on its text parts' metadata. */
 export const QUIET = "taskQuiet"
 
-// A user message made only of such notes.
-function quiet(message: SessionV1.WithParts) {
+/** A user message made only of such notes. */
+export function quiet(message: SessionV1.WithParts) {
   return (
     message.info.role === "user" &&
     message.parts.length > 0 &&

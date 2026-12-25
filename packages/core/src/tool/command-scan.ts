@@ -29,6 +29,8 @@ export type OutsideName = {
   readonly path: string
   /** The folder itself where it is one, else the one it lies in. */
   readonly folder: string
+  /** A plain file that is there, so nothing can lie in it. */
+  readonly file?: boolean
   /** The command goes through all that is in it. */
   readonly through: boolean
   /** It counts for a rule about every folder too, not only for one that names its folder. */
@@ -62,18 +64,20 @@ export const UNAVAILABLE =
 
 /**
  * What is asked about a name outside, given the folders the rules hold: its folder where a rule names that, and the
- * rule's own where it lies above, or in what the command goes through.
+ * rule's own where it lies above, or in what the command goes through. A rule that denies a folder holds for each one
+ * below by itself (PermissionV2.holdsFolder), so of those the folder is asked about: a later rule may allow it.
  */
-export const namesAsked = (name: OutsideName, held: readonly string[]) => {
+export const namesAsked = (name: OutsideName, held: readonly string[], denied: readonly string[] = []) => {
   const folder = path.join(name.folder, "*").replaceAll("\\", "/")
   return held.flatMap((rule) => {
     if (!name.all && rule === "*") return []
     if (Wildcard.match(folder, rule)) return [folder]
     if (Wildcard.match(name.path, rule)) return [name.path.replaceAll("\\", "/")]
+    if (denied.includes(rule) && Wildcard.match(folder, `${rule}/*`)) return [folder]
     const own =
       Wildcard.match(folder, `${rule}/*`) ||
       // The folder of a rule for all that is in it (`~/private/*`), named before it is there.
-      Wildcard.match(`${name.path}/*`, rule) ||
+      (!name.file && Wildcard.match(`${name.path}/*`, rule)) ||
       (name.through && Wildcard.match(rule, folder))
     return own ? [rule] : []
   })

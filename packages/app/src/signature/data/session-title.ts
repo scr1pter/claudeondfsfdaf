@@ -12,11 +12,14 @@ export const shownTitle = (title: string, name: string) => (unnamed(title) ? nam
 /** Written into the session that an agent launched from a new session works for. Its box was empty then. */
 export const LAUNCH_ONLY = { vector: { kind: "agent-launch" } }
 
-/** Nothing was ever said in it and it was not renamed: a list has the agent, and no empty chat beside it. */
-export function launchOnly(session: Pick<Session, "title" | "metadata" | "time">) {
-  const written = session.metadata?.vector
-  if (!written || typeof written !== "object" || !("kind" in written)) return false
-  return (
-    written.kind === LAUNCH_ONLY.vector.kind && unnamed(session.title) && session.time.updated === session.time.created
-  )
+export function madeForLaunch(session: Pick<Session, "metadata"> | undefined) {
+  const written = session?.metadata?.vector
+  return !!written && typeof written === "object" && "kind" in written && written.kind === LAUNCH_ONLY.vector.kind
 }
+
+/**
+ * Nothing was ever said in it and it was not renamed: a list has the agent, and no empty chat beside it. The first
+ * message writes its agent and model into the session. When it changed says nothing: the desktop writes to it as well.
+ */
+export const launchOnly = (session: Pick<Session, "title" | "metadata" | "agent" | "model">) =>
+  madeForLaunch(session) && unnamed(session.title) && !session.agent && !session.model

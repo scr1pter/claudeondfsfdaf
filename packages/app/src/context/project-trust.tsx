@@ -60,11 +60,14 @@ export const { use: useProjectTrust, provider: ProjectTrustProvider } = createSi
       // trust. Resolves to the engine's new status, or undefined when the engine could not save the approval. A status
       // that is not trusted means the settings changed after the engine last read them: it approved nothing and now
       // reports the changed ones, which approving again covers.
-      async approve(client: VectorClient, scope: ServerScope) {
+      // `asked` is the version the person was asked about: any other one is refused.
+      async approve(client: VectorClient, scope: ServerScope, asked?: string) {
         const status = await client.config.trust
-          .approve()
+          .approve({ fingerprint: asked })
           .then((result) => projectTrustStatus(result.data))
           .catch(() => undefined)
+        // Whoever shows a status reads the one the settings have by now, which the next approval has to name.
+        if (status && !status.trusted && asked !== undefined) setVersion((value) => value + 1)
         if (!status?.trusted) return status
         batch(() => {
           setVersion((value) => value + 1)

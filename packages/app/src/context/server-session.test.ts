@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import type { retry } from "@vectordevai/core/util/retry"
 import type { Message, VectorClient, Part, Session } from "@vectordevai/sdk/v2/client"
+import { SIGNATURE_MIRROR_KEY } from "@/signature/flag"
 import { Identifier } from "@/utils/id"
 import { stopSignal } from "@/utils/stop-signal"
 import { createServerSession } from "./server-session"
@@ -186,6 +187,37 @@ describe("server session", () => {
     expect(ctx.store.lineage.peek("child")).toEqual(result)
   })
 
+  test("a chat's page asks again after a moment without its server, and not for a folder that is not there", async () => {
+    const answers: (() => Promise<unknown>)[] = []
+    const asked: string[] = []
+    const store = createServerSession({
+      session: {
+        get: async (input: { sessionID: string }) => {
+          asked.push(input.sessionID)
+          return answers.shift()?.() ?? { data: session(input.sessionID) }
+        },
+      },
+    } as unknown as VectorClient)
+    localStorage.setItem(SIGNATURE_MIRROR_KEY, "1")
+    try {
+      answers.push(() => Promise.reject(new Error("The server is away", { cause: { status: 503 } })))
+      expect((await store.lineage.resolve("away")).session.id).toBe("away")
+      expect(asked).toEqual(["away", "away"])
+
+      const gone = { name: "DirectoryUnavailableError", data: { message: "The requested directory is unavailable." } }
+      answers.push(() => Promise.reject(gone))
+      expect(await store.lineage.resolve("gone").catch((error: unknown) => error)).toBe(gone)
+      expect(asked).toEqual(["away", "away", "gone"])
+    } finally {
+      localStorage.removeItem(SIGNATURE_MIRROR_KEY)
+    }
+    // Today's design asks once and says it at once.
+    const away = new Error("The server is away", { cause: { status: 503 } })
+    answers.push(() => Promise.reject(away))
+    expect(await store.lineage.resolve("today").catch((error: unknown) => error)).toBe(away)
+    expect(asked).toEqual(["away", "away", "gone", "today"])
+  })
+
   // The V2 engine runs the agents the desktop launches, and sends no message.updated for them.
   test("reads an open conversation again as the V2 engine records its steps", async () => {
     const prompt = { info: userMessage("msg_1"), parts: [textPart("msg_1")] }
@@ -254,6 +286,33 @@ describe("server session", () => {
     expect(client.requests).toHaveLength(3)
     expect(client.requests[2]).toMatchObject({ before: undefined, limit })
     expect(store.data.message.child?.map((message) => message.id)).toEqual(["msg_1", "msg_2", "msg_3"])
+  })
+
+  test("a read of a session ends once all who wait for it gave it up, and the next one starts anew", async () => {
+    const reads: { signal?: AbortSignal; answer: (value: { data: Session }) => void }[] = []
+    const store = createServerSession({
+      session: {
+        get: (_: unknown, options?: { signal?: AbortSignal }) =>
+          new Promise((resolve, reject) => {
+            reads.push({ signal: options?.signal, answer: resolve })
+            options?.signal?.addEventListener("abort", () => reject(options.signal?.reason))
+          }),
+      },
+    } as unknown as VectorClient)
+    const [first, second] = [new AbortController(), new AbortController()]
+    const alone = store.resolve("root", { signal: first.signal }).catch(() => "ended")
+    first.abort()
+    expect(await alone).toBe("ended")
+    expect(await store.resolve("root", { signal: first.signal }).catch(() => "ended")).toBe("ended")
+    expect(reads).toHaveLength(1)
+
+    // Another one waits for this read too, so it goes on.
+    void store.resolve("root", { signal: second.signal }).catch(() => undefined)
+    const other = store.resolve("root")
+    second.abort()
+    expect(reads.map((read) => read.signal?.aborted)).toEqual([true, false])
+    reads[1].answer({ data: session("root") })
+    expect((await other).id).toBe("root")
   })
 
   test("ancillary spend re-reads only that session's metadata", async () => {

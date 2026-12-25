@@ -78,6 +78,7 @@ const requests: LLMRequest[] = []
 let response: LLMEvent[] = []
 let responses: LLMEvent[][] | undefined
 let responseStream: Stream.Stream<LLMEvent, LLMError> | undefined
+let refusals: Stream.Stream<LLMEvent, LLMError>[] = []
 let streamGate: Deferred.Deferred<void> | undefined
 let streamStarted: Deferred.Deferred<void> | undefined
 let streamFailure: LLMError | undefined
@@ -92,6 +93,8 @@ const client = Layer.succeed(
     prepare: () => Effect.die("unused"),
     stream: ((request: LLMRequest) => {
       requests.push(request)
+      const refusal = refusals.shift()
+      if (refusal) return refusal
       if (responseStream) {
         const stream = responseStream
         responseStream = undefined
@@ -378,6 +381,7 @@ const setup = Effect.gen(function* () {
   responses = undefined
   streamFailure = undefined
   responseStream = undefined
+  refusals = []
   streamGate = undefined
   streamStarted = undefined
   toolExecutionGate = undefined
@@ -3189,6 +3193,193 @@ describe("SessionRunnerLLM", () => {
           text: "Encrypted thought",
           providerMetadata: { openai: { itemId: "rs_1", reasoningEncryptedContent: "encrypted-state" } },
         },
+      ])
+    }),
+  )
+
+  // One finished step of a tool loop whose thought is signed, then `refused` as the answer to the request behind it.
+  const refuseSignedThinking = (refused: Stream.Stream<LLMEvent, LLMError>[]) =>
+    Effect.gen(function* () {
+      yield* setup
+      const session = yield* SessionV2.Service
+      yield* session.prompt({ sessionID, prompt: Prompt.make({ text: "Think first" }), resume: false })
+      response = [
+        LLMEvent.stepStart({ index: 0 }),
+        LLMEvent.reasoningStart({ id: "reasoning-0" }),
+        LLMEvent.reasoningDelta({ id: "reasoning-0", text: "Signed thought" }),
+        LLMEvent.reasoningEnd({ id: "reasoning-0", providerMetadata: { anthropic: { signature: "sig_1" } } }),
+        LLMEvent.reasoningStart({ id: "reasoning-1" }),
+        LLMEvent.reasoningEnd({ id: "reasoning-1", providerMetadata: { anthropic: { redactedData: "hidden_1" } } }),
+        LLMEvent.reasoningStart({ id: "reasoning-2" }),
+        LLMEvent.reasoningEnd({ id: "reasoning-2", providerMetadata: { openai: { itemId: "rs_1" } } }),
+        LLMEvent.textStart({ id: "text-0" }),
+        LLMEvent.textDelta({ id: "text-0", text: "First answer" }),
+        LLMEvent.textEnd({ id: "text-0" }),
+        LLMEvent.stepFinish({ index: 0, reason: "stop" }),
+        LLMEvent.finish({ reason: "stop" }),
+      ]
+      yield* session.resume(sessionID)
+      requests.length = 0
+      refusals = refused
+      responses = [
+        fragmentFixture("text", "text-again", ["Second answer"]).completeEvents,
+        fragmentFixture("text", "text-third", ["Third answer"]).completeEvents,
+      ]
+      yield* session.prompt({ sessionID, prompt: Prompt.make({ text: "Continue" }), resume: false })
+      return session
+    })
+  const thinkingMismatch = (message = "The block is bound to a different conversation") =>
+    new LLMError({
+      module: "test",
+      method: "stream",
+      reason: new InvalidRequestReason({ message, classification: "thinking-mismatch" }),
+    })
+  const signedThoughts = () =>
+    requests.map((request) => JSON.stringify(request.messages).match(/sig_1|hidden_1/g) ?? [])
+
+  for (const refusal of [
+    { name: "answers", stream: Stream.fail(thinkingMismatch()) },
+    {
+      name: "says in its stream",
+      stream: Stream.make(LLMEvent.providerError({ message: "bound elsewhere", classification: "thinking-mismatch" })),
+    },
+  ])
+    it.effect(`goes on without the signed thoughts once the provider ${refusal.name} that they do not fit`, () =>
+      Effect.gen(function* () {
+        const session = yield* refuseSignedThinking([refusal.stream])
+        yield* session.resume(sessionID)
+
+        expect(signedThoughts()).toEqual([["sig_1", "hidden_1"], []])
+        expect(JSON.stringify(requests[1].messages)).toContain("First answer")
+        expect(JSON.stringify(requests[1].messages)).toContain("rs_1")
+        expect(requests[1].messages.at(-1)?.content).toEqual(requests[0].messages.at(-1)?.content)
+        const answered = yield* session.context(sessionID)
+        expect(answered).toMatchObject([
+          { type: "user", text: "Think first" },
+          {
+            type: "assistant",
+            finish: "stop",
+            content: [{ text: "Signed thought" }, {}, {}, { text: "First answer" }],
+          },
+          { type: "user", text: "Continue" },
+          { type: "assistant", finish: "stop", content: [{ type: "text", text: "Second answer" }] },
+        ])
+
+        // The next message, also after the history is built anew from its events, does not bring them back.
+        yield* replaySessionProjection(sessionID)
+        yield* session.prompt({ sessionID, prompt: Prompt.make({ text: "And again" }), resume: false })
+        yield* session.resume(sessionID)
+        expect(signedThoughts()).toEqual([["sig_1", "hidden_1"], [], []])
+      }),
+    )
+
+  // Each message is answered with a thought signed by the word given for it.
+  const thinkingSession = (modelID: string) =>
+    Effect.gen(function* () {
+      yield* setup
+      currentModel = Model.make({ id: modelID, provider: "fake", route: OpenAIChat.route })
+      const session = yield* SessionV2.Service
+      return Effect.fnUntraced(function* (text: string, signature: string) {
+        requests.length = 0
+        response = [
+          LLMEvent.stepStart({ index: 0 }),
+          LLMEvent.reasoningStart({ id: "reasoning-0" }),
+          LLMEvent.reasoningDelta({ id: "reasoning-0", text: `Thought ${signature}` }),
+          LLMEvent.reasoningEnd({ id: "reasoning-0", providerMetadata: { anthropic: { signature } } }),
+          LLMEvent.textStart({ id: "text-0" }),
+          LLMEvent.textDelta({ id: "text-0", text: "Done." }),
+          LLMEvent.textEnd({ id: "text-0" }),
+          LLMEvent.stepFinish({ index: 0, reason: "stop" }),
+          LLMEvent.finish({ reason: "stop" }),
+        ]
+        yield* session.prompt({ sessionID, prompt: Prompt.make({ text }), resume: false })
+        yield* session.resume(sessionID)
+        expect(requests).toHaveLength(1)
+        return {
+          tools: requests[0].tools.length > 0,
+          signed: requests[0].messages.flatMap((message) =>
+            message.content.flatMap((part) =>
+              part.type === "reasoning" ? [part.providerMetadata?.anthropic?.signature ?? "unsigned"] : [],
+            ),
+          ),
+        }
+      })
+    })
+
+  it.effect("leaves out signed thoughts from before the offered tools changed, for a Claude that checks them", () =>
+    Effect.gen(function* () {
+      const answer = yield* thinkingSession("claude-opus-5-6")
+      expect(yield* answer("hi", "sig_1")).toEqual({ tools: false, signed: [] })
+      expect(yield* answer("fix the login page", "sig_2")).toEqual({ tools: true, signed: ["unsigned"] })
+      expect(yield* answer("fix the start page", "sig_3")).toEqual({ tools: true, signed: ["unsigned", "sig_2"] })
+
+      const registry = yield* ToolRegistry.Service
+      yield* registry.register({
+        late: Tool.make({
+          description: "late",
+          input: Schema.Struct({}),
+          output: Schema.String,
+          execute: () => Effect.succeed("late"),
+        }),
+      })
+      const unsigned = ["unsigned", "unsigned", "unsigned"]
+      expect(yield* answer("fix the search page", "sig_4")).toEqual({ tools: true, signed: unsigned })
+      // None comes back once a later one was written without it: the provider refuses a gap as well.
+      expect(yield* answer("fix the help page", "sig_5")).toEqual({ tools: true, signed: [...unsigned, "sig_4"] })
+    }),
+  )
+
+  it.effect("offers a social message the tools of the work before it while a signed thought holds behind them", () =>
+    Effect.gen(function* () {
+      const answer = yield* thinkingSession("claude-opus-5-6")
+      yield* answer("fix the login page", "sig_1")
+      const tools = requests[0].tools
+      expect(yield* answer("thanks", "sig_2")).toEqual({ tools: true, signed: ["sig_1"] })
+      expect(requests[0].tools).toEqual(tools)
+      expect(requests[0].toolChoice).toBeUndefined()
+      expect(yield* answer("fix the start page", "sig_3")).toEqual({ tools: true, signed: ["sig_1", "sig_2"] })
+    }),
+  )
+
+  it.effect("sends every signed thought to a Claude that does not check what stood in front of it", () =>
+    Effect.gen(function* () {
+      const answer = yield* thinkingSession("claude-opus-5")
+      yield* answer("fix the login page", "sig_1")
+      expect(yield* answer("thanks", "sig_2")).toEqual({ tools: false, signed: ["sig_1"] })
+      expect(yield* answer("fix the start page", "sig_3")).toEqual({ tools: true, signed: ["sig_1", "sig_2"] })
+    }),
+  )
+
+  it.effect("sends a step without the signed thoughts once, and then says what the provider said", () =>
+    Effect.gen(function* () {
+      const failure = thinkingMismatch("Still refused")
+      const session = yield* refuseSignedThinking([Stream.fail(thinkingMismatch()), Stream.fail(failure)])
+
+      expect(yield* session.resume(sessionID).pipe(Effect.flip)).toBe(failure)
+      expect(signedThoughts()).toEqual([["sig_1", "hidden_1"], []])
+      expect((yield* session.context(sessionID)).at(-1)).toMatchObject({
+        type: "assistant",
+        finish: "error",
+        error: { message: "Still refused" },
+      })
+    }),
+  )
+
+  it.effect("keeps the signed thoughts when the provider refuses a request for another reason", () =>
+    Effect.gen(function* () {
+      const failure = new LLMError({
+        module: "test",
+        method: "stream",
+        reason: new InvalidRequestReason({ message: "Invalid `signature` in `thinking` block" }),
+      })
+      const session = yield* refuseSignedThinking([Stream.fail(failure)])
+
+      expect(yield* session.resume(sessionID).pipe(Effect.flip)).toBe(failure)
+      yield* session.prompt({ sessionID, prompt: Prompt.make({ text: "And again" }), resume: false })
+      yield* session.resume(sessionID)
+      expect(signedThoughts()).toEqual([
+        ["sig_1", "hidden_1"],
+        ["sig_1", "hidden_1"],
       ])
     }),
   )

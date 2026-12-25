@@ -2,7 +2,9 @@ import type { ModelMessage, ProviderMetadata, ToolResultPart } from "ai"
 import { mergeDeep, unique } from "remeda"
 import type { JSONSchema7 } from "@ai-sdk/provider"
 import type * as Provider from "./provider"
+import { ClaudeVersion } from "@vectordevai/core/claude-version"
 import type { ModelCatalog } from "@vectordevai/core/model-catalog"
+import { ModelSampling } from "@vectordevai/core/model-sampling"
 import type { TaskSize } from "@vectordevai/core/task-size"
 import { JsonSchemaCheck } from "@vectordevai/core/json-schema-check"
 import { Option, Schema } from "effect"
@@ -743,6 +745,24 @@ export function topK(model: Pick<Traits, "id">) {
   return undefined
 }
 
+/** Whether a request to `model` may set a temperature, top_p or top_k. */
+export function takesSampling(model: Pick<Traits, "id" | "api">) {
+  return ModelSampling.taken(model.id) && ModelSampling.taken(model.api.id)
+}
+
+// The options that hold fields of the request itself, on Bedrock and SAP.
+const FIELDS = ["additionalModelRequestFields", "modelParams"]
+const SAMPLING = ["temperature", "topP", "top_p", "topK", "top_k"]
+
+/** Options without the sampling fields, which some packages copy into the request as they are. */
+export function withoutSampling(options: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.entries(options)
+      .filter(([key]) => !SAMPLING.includes(key))
+      .map(([key, value]) => [key, FIELDS.includes(key) && isPlainObject(value) ? withoutSampling(value) : value]),
+  )
+}
+
 const WIDELY_SUPPORTED_EFFORTS = ["low", "medium", "high"]
 const OPENAI_EFFORTS = ["none", "minimal", ...WIDELY_SUPPORTED_EFFORTS, "xhigh"]
 const OPENAI_GPT5_1_EFFORTS = ["none", ...WIDELY_SUPPORTED_EFFORTS]
@@ -833,38 +853,28 @@ function openaiCompatibleReasoningEfforts(id: string) {
   return gpt5CodexReasoningEfforts(apiId) ?? versionedGpt5ReasoningEfforts(apiId) ?? OPENAI_EFFORTS
 }
 
-function anthropicOpus47OrLater(apiId: string) {
-  // Matches "opus-4.7" (Anthropic/Bedrock/Vertex) and "claude-4.7-opus" (SAP AI Core inverted).
-  // Greedy \d+ correctly extends to multi-digit majors (e.g. "claude-10.0-opus") for forward compatibility.
-  const version = /opus-(\d+)[.-](\d+)(?:[.@-]|$)|claude-(\d+)[.-](\d+)-opus(?:[.@-]|$)/i.exec(apiId)
-  if (!version) return false
-  const major = Number(version[1] ?? version[3])
-  const minor = Number(version[2] ?? version[4])
-  return major > 4 || (major === 4 && minor >= 7)
+// The name in the settings tells what an address without one, such as a Bedrock inference profile, stands for.
+function claudeVersion(model: Pick<Traits, "id" | "api">) {
+  return ClaudeVersion.read(model.api.id) ?? ClaudeVersion.read(model.id)
 }
 
-function anthropicSonnet5OrLater(apiId: string) {
-  const version = /sonnet-(\d+)(?:[.@-]|$)|claude-(\d+)-sonnet(?:[.@-]|$)/i.exec(apiId)
-  if (!version) return false
-  return Number(version[1] ?? version[2]) >= 5
+// The effort levels of a Claude that decides itself how long to think. One before 4.6 takes a budget instead.
+function anthropicAdaptiveEfforts(model: Pick<Traits, "id" | "api">) {
+  const claude = claudeVersion(model)
+  if (!claude || claude.version < 406) return undefined
+  if (claude.version < 407 || claude.preview) return ["low", "medium", "high", "max"]
+  return ["low", "medium", "high", "xhigh", "max"]
 }
 
-function anthropicAdaptiveEfforts(apiId: string): string[] | null {
-  if (anthropicOpus47OrLater(apiId) || anthropicSonnet5OrLater(apiId) || apiId.includes("fable-5")) {
-    return ["low", "medium", "high", "xhigh", "max"]
-  }
-  if (
-    ["opus-4-6", "opus-4.6", "4-6-opus", "4.6-opus", "sonnet-4-6", "sonnet-4.6", "4-6-sonnet", "4.6-sonnet"].some((v) =>
-      apiId.includes(v),
-    )
-  ) {
-    return ["low", "medium", "high", "max"]
-  }
-  return null
+function anthropicOmitsThinking(model: Pick<Traits, "id" | "api">) {
+  return (claudeVersion(model)?.version ?? 0) >= 407
 }
 
-function anthropicOmitsThinking(apiId: string) {
-  return anthropicOpus47OrLater(apiId) || anthropicSonnet5OrLater(apiId) || apiId.includes("fable-5")
+// These think on every request and refuse one that turns it off.
+function anthropicAlwaysThinks(model: Pick<Traits, "id" | "api">) {
+  const claude = claudeVersion(model)
+  if (!claude || claude.family === "haiku") return false
+  return ["fable", "mythos"].includes(claude.family) || claude.version >= 505
 }
 
 function googleThinkingLevelEfforts(apiId: string) {
@@ -932,8 +942,8 @@ export function variants(model: Traits): Record<string, Record<string, any>> {
       thinking: { thinking: { type: "adaptive" } },
     }
   }
-  const adaptiveThinkingOmitted = anthropicOmitsThinking(model.api.id)
-  const adaptiveEfforts = anthropicAdaptiveEfforts(model.api.id)
+  const adaptiveThinkingOmitted = anthropicOmitsThinking(model)
+  const adaptiveEfforts = anthropicAdaptiveEfforts(model)
   if (glm52 && model.api.npm === "@openrouter/ai-sdk-provider") {
     // OpenRouter maps xhigh to GLM-5.2's native max effort.
     return {
@@ -1524,7 +1534,8 @@ export function smallOptions(model: Provider.Model) {
     if (
       model.providerID === "openrouter" &&
       small.reasoning?.effort === "low" &&
-      !requiresGpt6Reasoning(model.api.id)
+      !requiresGpt6Reasoning(model.api.id) &&
+      !anthropicAlwaysThinks(model)
     ) {
       return { reasoning: { effort: "none" } }
     }

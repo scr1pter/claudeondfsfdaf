@@ -669,17 +669,21 @@ describe("MessageV2.filterCompacted", () => {
       Effect.gen(function* () {
         const u1 = yield* addUser(sessionID, "hello")
         yield* addCompactionPart(sessionID, u1)
+        const c1 = yield* addUser(sessionID)
+        yield* addCompactionPart(sessionID, c1)
 
         const error = new SessionV1.APIError({
           message: "boom",
           isRetryable: true,
         }).toObject() as SessionV1.Assistant["error"]
         yield* addAssistant(sessionID, u1, { summary: true, finish: "end_turn", error })
-        yield* addUser(sessionID, "retry")
+        yield* addAssistant(sessionID, c1, { summary: true, finish: "end_turn", error })
+        const u2 = yield* addUser(sessionID, "retry")
 
         const result = MessageV2.filterCompacted(yield* MessageV2.stream(sessionID))
-        // Error assistant doesn't add to completed, so compaction boundary never triggers
-        expect(result).toHaveLength(3)
+        // Nothing is left of the compactions but what the person wrote.
+        expect(result.map((item) => item.info.id)).toEqual([u1, u2])
+        expect(result[0]?.parts).toMatchObject([{ type: "text", text: "hello" }])
       }),
     ),
   )

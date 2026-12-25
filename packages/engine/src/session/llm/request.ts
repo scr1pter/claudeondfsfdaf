@@ -282,6 +282,16 @@ export const prepare = Effect.fn("LLMRequestPrep.prepare")(function* (input: Pre
     },
   )
 
+  // After the hooks too, so that neither a setting nor a plugin makes a request these models refuse.
+  if (!ProviderTransform.takesSampling(input.model)) {
+    params.temperature = undefined
+    params.topP = undefined
+    params.topK = undefined
+    params.options = ProviderTransform.withoutSampling(params.options)
+  }
+  // The Claude models before them take a temperature or a top_p, never both.
+  if (params.temperature !== undefined && input.model.api.id.includes("claude-")) params.topP = undefined
+
   // Apply after the final model/agent/variant and hook merge. A transport's
   // runtime-owned OAuth instructions are rebuilt from the admitted system
   // context afterwards; an ambient `systemMessageMode: remove` cannot erase it.

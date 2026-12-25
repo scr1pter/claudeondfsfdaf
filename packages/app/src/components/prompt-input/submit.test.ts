@@ -42,6 +42,7 @@ const promoted: Array<{ directory: string; sessionID: string; model?: Choice }> 
 // Every model the composer was moved to.
 const chosen: Choice[] = []
 const sentShell: string[] = []
+const sessionUpdates: unknown[] = []
 const sentShellAgents: string[] = []
 const sentPrompts: Array<{
   directory: string
@@ -185,6 +186,7 @@ const clientFor = (directory: string) => {
           },
         }
       },
+      update: async (input: unknown) => void sessionUpdates.push(input),
       shell: async (input: { agent: string }) => {
         if (shellError) throw shellError
         sentShellAgents.push(input.agent)
@@ -3338,6 +3340,22 @@ describe("the first send of a draft", () => {
     expect(box.text()).toBe("ls")
   })
 
+  test("a command brings a session that was made for an agent's launch into the lists", async () => {
+    params = { id: "session-1" }
+    const metadata = { vector: { kind: "agent-launch" }, kept: true }
+    for (const [info, writes] of [
+      [{ id: "session-1", metadata }, [{ sessionID: "session-1", metadata: { kept: true } }]],
+      [{ id: "session-1", metadata: { kept: true } }, []],
+    ] as const) {
+      sentShell.length = 0
+      sessionUpdates.length = 0
+      await composer({ prompt: written("git status"), info: () => info, mode: () => "shell" }).handleSubmit(enter)
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      expect(sentShell).toHaveLength(1)
+      expect(sessionUpdates).toEqual([...writes])
+    }
+  })
+
   describe("a picture that stands beside a terminal command", () => {
     const picture = { type: "image" as const, id: "one", filename: "a.png", mime: "image/png", dataUrl: "data:," }
     const beside = (command: string, over: Parameters<typeof composer>[0] = {}) => {
@@ -4008,7 +4026,7 @@ describe("the first send of a draft", () => {
           serverSync: { session: { set: () => undefined } } as unknown as SendInput["serverSync"],
           sync: {
             data: { command: [{ name: "review" }], message: {}, config: {}, agent: [{ name: "build" }] },
-            session: { optimistic: { add: () => undefined, remove: () => undefined } },
+            session: { get: () => undefined, optimistic: { add: () => undefined, remove: () => undefined } },
           } as unknown as SendInput["sync"],
           draft: {
             sessionID: "session-queue",
@@ -4298,6 +4316,36 @@ describe("pasted text", () => {
   test("a typed message carries no paste marks", async () => {
     const { pastedSpans } = await import("./submit")
     expect(pastedSpans("When I say ship it, I mean open a PR, wait for CI, then merge", [email])).toEqual([])
+  })
+
+  test("a slash command of the new design goes out under an id this window knows, today's as before", async () => {
+    const { saidAt } = await import("./chip-state")
+    params = { id: "session-1" }
+    commands = [{ name: "review" }]
+    const send = async (signature: boolean) => {
+      promptValue = [{ type: "text", content: "/review src", start: 0, end: 11 }]
+      await createPromptSubmit({
+        prompt,
+        info: () => ({ id: "session-1" }),
+        imageAttachments: () => [],
+        commentCount: () => 0,
+        autoAccept: () => false,
+        mode: () => "normal",
+        working: () => false,
+        editor: () => undefined,
+        queueScroll: () => undefined,
+        promptLength: (value) => value.reduce((sum, part) => sum + ("content" in part ? part.content.length : 0), 0),
+        addToHistory: () => undefined,
+        resetHistoryNavigation: () => undefined,
+        setMode: () => undefined,
+        setPopover: () => undefined,
+        signature: () => signature,
+        onSubmit: () => undefined,
+      }).handleSubmit({ preventDefault: () => undefined } as unknown as Event)
+      return sentCommands.at(-1)!
+    }
+    expect(saidAt.has(String((await send(true)).messageID))).toBe(true)
+    expect(await send(false)).not.toHaveProperty("messageID")
   })
 
   test("a slash command's pasted arguments are marked from where the arguments start", async () => {
@@ -4797,6 +4845,48 @@ describe("computer mention send gate", () => {
     ])
   })
 
+  for (const kind of ["prompt", "command", "shell"] as const)
+    test(`a queued ${kind} is known as this window's before it is echoed or asked for`, async () => {
+      const { sendFollowupDraft } = await import("./submit")
+      const { saidAt } = await import("./chip-state")
+      const id = `msg_own_${kind}`
+      const known: [string, boolean][] = []
+      const note = (name: string) => async () => void known.push([name, saidAt.has(id)])
+      await sendFollowupDraft({
+        scope: ServerScope.local,
+        client: {
+          session: { promptAsync: note("prompt"), command: note("command"), shell: note("shell") },
+        } as unknown as SendInput["client"],
+        serverSync: { session: { set: () => undefined } } as unknown as SendInput["serverSync"],
+        sync: {
+          data: { agent: [{ name: "build" }], command: [{ name: "review" }], message: {}, config: {} },
+          session: {
+            get: () => undefined,
+            optimistic: { add: () => void known.push(["echo", saidAt.has(id)]), remove: () => undefined },
+          },
+        } as unknown as SendInput["sync"],
+        computer: undefined,
+        messageID: id,
+        draft: {
+          sessionID: "session-own",
+          sessionDirectory: "/repo/main",
+          prompt: typed(kind === "command" ? "/review src" : "ls"),
+          context: [],
+          agent: "build",
+          model: { providerID: "p", modelID: "m" },
+          ...(kind === "shell" ? { shell: true as const } : {}),
+        },
+      })
+      expect(known).toEqual(
+        kind === "prompt"
+          ? [
+              ["echo", true],
+              [kind, true],
+            ]
+          : [[kind, true]],
+      )
+    })
+
   describe("queued dispatch", () => {
     let sendFollowupDraft: typeof import("./submit").sendFollowupDraft
     beforeAll(async () => {
@@ -5049,6 +5139,7 @@ describe("follow-ups while Vector works", () => {
   test("a queued shell draft runs as a shell command when it is sent", async () => {
     const { sendFollowupDraft } = await import("./submit")
     const ran: Array<{ command: string; agent: string }> = []
+    const updated: unknown[] = []
     let prompted = false
     const sent = await sendFollowupDraft({
       scope: ServerScope.local,
@@ -5056,6 +5147,7 @@ describe("follow-ups while Vector works", () => {
       client: {
         local: { get: async () => ({ data: undefined }) },
         session: {
+          update: async (input: unknown) => void updated.push(input),
           shell: async (input: { command: string; agent: string }) => {
             ran.push(input)
             return { data: undefined }
@@ -5069,7 +5161,10 @@ describe("follow-ups while Vector works", () => {
       serverSync: { session: { set: () => undefined } } as never,
       sync: {
         data: { command: [], agent: engineAgents, message: {}, part: {}, config: {} },
-        session: { optimistic: { add: () => undefined, remove: () => undefined } },
+        session: {
+          optimistic: { add: () => undefined, remove: () => undefined },
+          get: () => ({ metadata: { vector: { kind: "agent-launch" }, kept: true } }),
+        },
       } as never,
       draft: {
         sessionID: "session-1",
@@ -5083,6 +5178,8 @@ describe("follow-ups while Vector works", () => {
     })
     expect(sent).toBe(true)
     expect(ran).toEqual([expect.objectContaining({ command: "bun test", agent: "build" })])
+    // Made for an agent's launch and left out of the lists until now: a command is something said in it.
+    expect(updated).toEqual([{ sessionID: "session-1", metadata: { kept: true } }])
     expect(prompted).toBe(false)
   })
 
