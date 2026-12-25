@@ -478,4 +478,24 @@ describe("run runtime queue", () => {
     ui.submit("one")
     await expect(task).rejects.toThrow("boom")
   })
+
+  test("in a resumed conversation a prompt's ID sorts after its newest message", async () => {
+    const ui = footer()
+    // From before the time in an ID started over, so every ID the clock makes now sorts before it.
+    const newest = "msg_f7cd28800001aaaaaaaaaaaaaa"
+    const sent: string[] = []
+
+    await runPromptQueue({
+      footer: ui.api,
+      initialInput: "go on",
+      newestMessageID: async () => newest,
+      run: async (input) => {
+        sent.push(input.messageID ?? "")
+        ui.api.close()
+      },
+    })
+
+    expect(sent).toHaveLength(1)
+    expect(sent[0] > newest).toBe(true)
+  })
 })
