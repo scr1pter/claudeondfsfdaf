@@ -49,7 +49,7 @@ import {
 import { WORKFLOW_COMMAND } from "@/components/prompt-input/slash-popover"
 import { contextPopup } from "@/components/session/session-context-popup-state"
 import { useUndoFiles } from "@/components/session/undo-files-dialog"
-import { giveToBox } from "@/signature/composer/keep-keyboard"
+import { giveToBox, guardBox } from "@/signature/composer/keep-keyboard"
 import { ZDR_CONFIRM_MS, ZDR_UNKNOWN } from "@/features/zdr/ask"
 
 export type SessionCommandContext = {
@@ -874,8 +874,14 @@ export const useSessionTaskCommands = () => {
           next,
           next.reduce((end, part) => (part.type === "image" ? end : Math.max(end, part.end)), 0),
         )
-        // A second Enter was meant for the button: here it would send the message.
-        requestAnimationFrame(() => giveToBox(document.querySelector<HTMLElement>('[data-component="prompt-input"]')))
+        // A second Enter was meant for the button: here it would send the message. The form, which closes now, can give
+        // the box the focus before the next frame, so it is guarded at once; the focus itself waits until the form is gone.
+        const box = document.querySelector<HTMLElement>('[data-component="prompt-input"]')
+        if (!box) return
+        guardBox(box)
+        requestAnimationFrame(() => {
+          if (document.activeElement !== box) giveToBox(box)
+        })
       },
     }
     openDoor("workflow", props, () => {
