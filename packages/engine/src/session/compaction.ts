@@ -312,7 +312,8 @@ function left(model: Provider.Model, size: { counted: number; estimated: number 
  * all is estimated, with `fixed` for the instructions and tools. There is no `reply` for a model with no listed window,
  * or one that has taken more than it, which then says nothing. `fits` says whether a short reply fits by the same
  * numbers, unless the model has refused this conversation for good before, which includes the shortest reply. `little`
- * says whether a summary would find next to nothing to shorten where none was counted.
+ * says whether a summary would find next to nothing to shorten where none was counted: behind one, the message still to
+ * be answered stays as it is.
  */
 export const room = Effect.fn("SessionCompaction.room")(function* (input: {
   messages: SessionV1.WithParts[]
@@ -350,10 +351,14 @@ export const room = Effect.fn("SessionCompaction.room")(function* (input: {
   const estimated =
     (since === input.messages ? newer : yield* estimate({ messages: input.messages, model: input.model })) +
     (yield* input.fixed)
+  const waits = since === input.messages ? undefined : since.findLast((message) => message.info.role === "user")
+  const rest = waits
+    ? yield* estimate({ messages: since.filter((message) => message !== waits), model: input.model })
+    : newer
   return {
     ...(passed ? {} : { reply: left(input.model, { counted: 0, estimated }) }),
     fits: !refused && (passed || estimated + HEADROOM <= context),
-    little: newer < HEADROOM,
+    little: rest < HEADROOM,
   }
 })
 

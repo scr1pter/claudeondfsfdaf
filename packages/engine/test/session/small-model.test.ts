@@ -842,6 +842,30 @@ describe("a cloud API that counts the reply it is asked for, on a model whose re
   )
 
   it.instance(
+    "answers a long message that a summary leaves no more room for with a short reply",
+    () =>
+      Effect.gen(function* () {
+        const test = yield* setup({ cloud: true })
+        test.state.fixed = 36_000
+        test.state.strict = true
+        // The summary keeps some of these word for word, so the message does not stand alone behind it.
+        for (const index of [1, 2, 3]) yield* test.send(work(index, 3_000), "large")
+        const { reply, sent } = yield* test.send(work(4, 84_000), "middle")
+        expect(failure(reply)).toBeUndefined()
+        // Refused with its whole reply before the summary and behind it, where all that came since is the message.
+        expect(sent.map((item) => (item.summary ? "summary" : [item.asked, item.refused]))).toEqual([
+          [OUTPUT, true],
+          "summary",
+          [OUTPUT, true],
+          [4_096, false],
+        ])
+        expect(sent.at(-1)!.text).toContain("x".repeat(84_000))
+      }),
+    { git: true },
+    60_000,
+  )
+
+  it.instance(
     "is not refused a step because it counts more tokens in a command's output than we do",
     () =>
       Effect.gen(function* () {
