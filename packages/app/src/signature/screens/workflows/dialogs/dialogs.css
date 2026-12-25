@@ -256,7 +256,13 @@ html[data-shell="signature"] [data-vxs="toast"][data-stacked]:has([data-vxs-work
 html[data-shell="signature"] [data-vxs="toast"][data-stacked]:has([data-vxs-workflow-started]) [data-part="icon"] {
   align-self: flex-start;
   height: 18px;
+  margin-top: 0;
   color: var(--vxs-running);
+}
+html[data-shell="signature"]
+  [data-vxs="toast"][data-stacked]:has([data-vxs-workflow-started])
+  [data-vxs="toast-close"] {
+  margin-top: 0;
 }
 html[data-shell="signature"] [data-vxs="toast"][data-stacked]:has([data-vxs-workflow-started]) [data-part="title"] {
   font: 500 13px/18px var(--vxs-font-ui);

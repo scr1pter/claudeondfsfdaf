@@ -40,19 +40,21 @@ export function signatureToast(input: ToastOptions | string): VxsToastOptions {
   const options = typeof input === "string" ? { description: input } : input
   const title = options.title ?? options.description ?? ""
   const description = options.title ? options.description : undefined
-  const icon = resolveIcon(options.icon, undefined)
   // The card always has the ×, so an action that only dismisses is not drawn a second time.
   const actions = (options.actions ?? []).flatMap((action) =>
     typeof action.onClick === "function" ? [{ label: action.label, onClick: action.onClick }] : [],
   )
   // Only good news in one line is the boards' line with its check. Anything else can be read at leisure and closed.
-  const done = options.variant === "success" || options.icon === "check" || options.icon === "circle-check"
+  const check = options.icon === "check" || options.icon === "circle-check"
+  const done = options.variant === "success" || check
   const line = done && !description && !options.persistent && !options.actions?.length
   return {
     title,
     description,
     variant: line ? "line" : "card",
-    icon: line ? undefined : icon,
+    // Good news has the boards' green check, unless the caller has a mark of its own.
+    icon: line || check ? undefined : resolveIcon(options.icon, undefined),
+    done,
     actions,
     duration: options.duration,
     persistent: options.persistent,

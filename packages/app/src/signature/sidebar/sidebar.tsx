@@ -47,8 +47,8 @@ export function SignatureSidebar() {
   )
 }
 
-/** Where rows can slip from under the pointer: Live's rows and the list. */
-const ROWS = '[data-vxs-part="live"] ul, [data-vxs-part="sidebar-scroller"]'
+/** Where rows can slip from under the pointer: Live, which goes with its last row, and the list. */
+const ROWS = '[data-vxs-part="live"], [data-vxs-part="sidebar-scroller"]'
 
 /** Where the list was scrolled: the rail and hidden unmount it, and it comes back to the same place. */
 let scrolled = 0

@@ -338,6 +338,9 @@ function Group(props: { tree: Tree; group: TreeGroup; drag: ProjectDrag }) {
         <Show when={list().live.length && !list().rows.length && !list().more && !list().uncounted}>
           <InLive tree={props.tree} sessions={list().live} />
         </Show>
+        <Show when={props.group.none && !list().more && !list().uncounted}>
+          <div data-vxs-part="tree-none">{ctx.t("vxs.tree.host.empty")}</div>
+        </Show>
         <Show when={list().more || list().uncounted}>
           <div data-vxs-part="tree-more">
             <button type="button" data-component="vxs-tree-more" onClick={showMore}>
