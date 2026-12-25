@@ -468,12 +468,15 @@ export async function allowOnce(page: Page, what: string | RegExp) {
   await expect(dock).toHaveCount(0)
 }
 
+/** What the question about a change to files says: in the new design it names the file, or how many. */
+export const CHANGES_FILES = /Modify files, including edits, writes, and patches|Vector wants to change /
+
 /**
  * Allows a command that writes a file through a redirect. A new conversation is in Manual, which asks before every
  * change to a file and every command: here for the file first, then for the command.
  */
 export async function allowWritingCommand(page: Page) {
-  await allowOnce(page, "Modify files, including edits, writes, and patches")
+  await allowOnce(page, CHANGES_FILES)
   await answerPermission(page, "once")
 }
 
