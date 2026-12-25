@@ -464,6 +464,13 @@ html[data-shell="signature"]
   min-height: 50px;
 }
 
+/* Larger click targets: the one line of a 42 px row stands in its middle. */
+html[data-shell="signature"][data-vector-larger-targets="true"]
+  [data-component="vxs-tree-row"]:not([data-lines="2"], [data-level="1"]) {
+  padding-top: 12px;
+  padding-bottom: 12px;
+}
+
 html[data-shell="signature"] [data-component="vxs-tree-row"][data-emphasis] {
   color: var(--vxs-text);
 }
