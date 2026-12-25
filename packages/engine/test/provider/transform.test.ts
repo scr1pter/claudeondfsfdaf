@@ -4918,10 +4918,10 @@ test("ProviderTransform.smallOptions keeps an OpenRouter model thinking when its
   for (const [id, options, weakest] of [
     ["openai/gpt-5", effort("minimal", "low", "medium", "high"), "minimal"],
     ["google/gemini-3.8-flash", effort("low", "medium", "high"), "low"],
+    ["google/gemini-2.5-pro", [{ type: "budget_tokens", min: 128, max: 32_768 }], "low"],
     ["anthropic/claude-opus-5.6", effort("low", "medium", "high", "xhigh", "max"), "low"],
   ] as const)
     expect(small(id, options), id).toEqual({ reasoning: { effort: weakest } })
-  expect(small("google/gemini-2.5-pro", [{ type: "budget_tokens", min: 128, max: 32_768 }])).toEqual({})
 
   for (const [id, options] of [
     ["openai/gpt-5.1", effort("none", "low", "medium", "high")],
@@ -4979,11 +4979,14 @@ test("a small request switches reasoning off only where the entry or the name sa
   // A thinking budget is more than a small request needs.
   expect(small("zenmux", "anthropic/claude-sonnet-4")).toEqual({})
 
-  // An entry that lists nothing leaves the model at its default.
-  expect(small("neosmith", "neosmith.intelligent-pro")).toEqual({ store: false })
+  // The weakest usual effort, where the entry lists none.
+  expect(small("neosmith", "neosmith.intelligent-pro")).toMatchObject({ store: false, reasoningEffort: "low" })
+  expect(small("clarifai", "arcee_ai/AFM/models/trinity-mini")).toEqual({ reasoningEffort: "low" })
+  expect(small("openrouter", "google/gemini-2.5-pro")).toEqual({ reasoning: { effort: "low" } })
+  expect(small("openrouter", "openai/gpt-5-image")).toEqual({ reasoning: { effort: "minimal" } })
+  // These have no usual effort either, so they run at their default.
   expect(small("edenai", "minimax/MiniMax-M3")).toEqual({})
   expect(small("venice", "grok-4-20")).toEqual({})
-  expect(small("openrouter", "google/gemini-2.5-pro")).toEqual({})
 
   // What the name says comes before the list, and a listed way to switch reasoning off is used.
   expect(small("zenmux", "openai/gpt-5.2")).toMatchObject({ reasoningEffort: "none" })

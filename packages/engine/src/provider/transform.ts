@@ -1588,7 +1588,7 @@ export function smallOptions(model: Provider.Model) {
   const openai =
     model.providerID === "openai" || model.api.npm === "@ai-sdk/openai" || model.api.npm === "@ai-sdk/github-copilot"
   // Reasoning is switched off only where the model's name or its catalog entry says it can be. Any other model runs at
-  // the weakest effort listed, and at its default where none is.
+  // the weakest effort listed, or the weakest usual one where none is.
   const named = namedReasoningEfforts(model.api.id.toLowerCase())
   if (model.efforts && !model.efforts.includes("none") && !named?.includes("none"))
     return { ...(openai ? { store: false } : {}), ...weakestSetting(model, named ?? model.efforts) }
@@ -1633,13 +1633,14 @@ const REASONING_EFFORT_SDKS = [
 // the model has none for it.
 function weakestSetting(model: Provider.Model, efforts: readonly string[]): Record<string, any> {
   const effort = efforts[0]
-  if (!effort) return {}
-  if (model.variants?.[effort]) return model.variants[effort]
-  if (model.api.npm === "@openrouter/ai-sdk-provider") return { reasoning: { effort } }
-  if (REASONING_EFFORT_SDKS.includes(model.api.npm)) return { reasoningEffort: effort }
+  if (effort && model.variants?.[effort]) return model.variants[effort]
+  if (effort && model.api.npm === "@openrouter/ai-sdk-provider") return { reasoning: { effort } }
+  if (effort && REASONING_EFFORT_SDKS.includes(model.api.npm)) return { reasoningEffort: effort }
   // Variants that start at "high" are thinking budgets, which a small request does not need.
-  const offered = efforts.find((item) => model.variants?.[item])
-  return offered && offered !== "high" ? (model.variants?.[offered] ?? {}) : {}
+  const usual = ["minimal", "low", "medium"].find(
+    (item) => model.variants?.[item] && (!effort || efforts.includes(item)),
+  )
+  return usual ? (model.variants?.[usual] ?? {}) : {}
 }
 
 /**
