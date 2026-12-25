@@ -260,7 +260,8 @@ const desktop = async (page: Page) => {
     }),
   )
   await page.route(/\/src\/entry\.tsx(?:\?|$)/, async (route) => {
-    const response = await route.fetch()
+    // The dev server closes a connection it did not use for five seconds. One used again in that moment breaks: ask again.
+    const response = await route.fetch({ maxRetries: 3 })
     const body = (await response.text())
       .replace("void bootstrap()", "Object.assign(platform, __platform);\nvoid bootstrap()")
       .replace(/const server = \{\s*type: "http",/, "$& ...window.__ownEngine,")
@@ -593,7 +594,8 @@ for (const on of [true, false]) {
     // app has it from e2e/vite.config.ts, which reads this.
     await page.addInitScript(() => Object.assign(window, { __ownEngine: { type: "sidecar", variant: "base" } }))
     await page.route(/\/src\/entry\.tsx(?:\?|$)/, async (route) => {
-      const response = await route.fetch()
+      // The dev server closes a connection it did not use for five seconds. One used again in that moment breaks: ask again.
+      const response = await route.fetch({ maxRetries: 3 })
       const body = (await response.text())
         .replace(/const platform(?:: Platform)? = \{/, "$& ...window.__hostedPlatform,")
         .replace(/(const server = \{\s*)type: "http",/, '$1type: "sidecar", variant: "base",')

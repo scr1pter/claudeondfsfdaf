@@ -1815,6 +1815,8 @@ export default function Page() {
 
   // Counts the files and lists asked for in Changes, so that a read which ends late does not undo a newer choice.
   let reviewPick = 0
+  // What was pressed in the chat's card. The list takes the focus from it once it is read.
+  let reviewAsker: Element | undefined
   const focusReviewDiff = (path: string) => {
     reviewPick += 1
     openReviewPanel()
@@ -1827,6 +1829,8 @@ export default function Page() {
   const reviewFromChat = (path?: string) => {
     if (!signature()) return openReviewPanel()
     if (surface() === "chat") return askCopies(sessionKey(), { do: "pane", pane: "review", file: path })
+    const pressed = document.activeElement
+    reviewAsker = pressed?.closest('[data-component="vxs-edited-card"]') ? pressed : undefined
     const shown = desktopReviewOpen()
     openReviewPanel()
     tabs().setActive("review")
@@ -1883,10 +1887,9 @@ export default function Page() {
     requestAnimationFrame(() => {
       const panel = document.getElementById("review-panel")
       if (file) panel?.querySelector('[data-slot="session-review-v2-diff-scroll"]')?.scrollTo({ top: 0 })
-      // Not from someone who went on, to the message box for one.
+      // Not from someone who went on meanwhile, to the message box or to the card's next button.
       const active = document.activeElement
-      if (active && active !== document.body && !active.closest('#review-panel, [data-component="vxs-edited-card"]'))
-        return
+      if (active && active !== document.body && active !== reviewAsker && !active.closest("#review-panel")) return
       const target = [
         '[data-slot="session-review-v2-back"]',
         '[data-slot="session-review-v2-file-row"][data-opened]',

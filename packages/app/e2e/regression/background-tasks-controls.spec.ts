@@ -1,7 +1,18 @@
 import { expect, test } from "../utils/test"
 import type { Task } from "@vectordevai/schema/task"
 import { reply } from "../utils/mock-server"
-import { card, child, openFinished, openTasks, posts, rootID, setup, task, type Setup } from "../utils/multiagent"
+import {
+  card,
+  child,
+  confirm,
+  openFinished,
+  openTasks,
+  posts,
+  rootID,
+  setup,
+  task,
+  type Setup,
+} from "../utils/multiagent"
 
 // Tasks pane controls (5.I.3, 5.I.4): Move to background (route 2), the batch note on an engine without taskPromote,
 // Resume for helpers a restart interrupted (route 3) from the dock and the pane, and an isolated child's Merge and
@@ -162,6 +173,8 @@ test("Merge needs a second click and lists the paths that conflict", async ({ pa
   await worktree.getByRole("button", { name: "Merge", exact: true }).click()
   await expect(worktree.getByRole("button", { name: "Confirm merge", exact: true })).toBeVisible()
   expect(posts(app.capture.tasks, tasksRoute(`${isolatedID}/merge`))).toHaveLength(0)
+  // Two quick presses are one: the second counts once the button could be read.
+  await page.waitForTimeout(500)
   await worktree.getByRole("button", { name: "Confirm merge", exact: true }).click()
 
   await expect.poll(() => posts(app.capture.tasks, tasksRoute(`${isolatedID}/merge`)).length).toBe(1)
@@ -182,6 +195,8 @@ test("Discard needs a second click", async ({ page }) => {
   await worktree.getByRole("button", { name: "Discard", exact: true }).click()
   await expect(worktree.getByRole("button", { name: "Confirm discard", exact: true })).toBeVisible()
   expect(posts(app.capture.tasks, tasksRoute(`${isolatedID}/discard`))).toHaveLength(0)
+  // Two quick presses are one: the second counts once the button could be read.
+  await page.waitForTimeout(500)
   await worktree.getByRole("button", { name: "Confirm discard", exact: true }).click()
 
   await expect.poll(() => posts(app.capture.tasks, tasksRoute(`${isolatedID}/discard`)).length).toBe(1)
@@ -203,8 +218,7 @@ test("a merge refused with 403 says only the server owner can merge", async ({ p
   await app.open()
   const item = await openFinished(await openTasks(page), "Rewrite the tokenizer")
   const worktree = item.locator(".vector-bg-tasks-worktree")
-  await worktree.getByRole("button", { name: "Merge", exact: true }).click()
-  await worktree.getByRole("button", { name: "Confirm merge", exact: true }).click()
+  await confirm(worktree, "Merge")
 
   await expect(worktree.getByRole("alert")).toHaveText(
     "Only the server owner can merge or discard a subagent's worktree.",
