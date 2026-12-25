@@ -2116,6 +2116,9 @@ describe("tool.terminal input safety", () => {
           ["sleep 20", `cd ${outside}`, `(cd ${directory} && ls)`, cat],
           ["sleep 20", `cd ${outside}`, back, cat],
           ["x=$(sleep 20)", `cd ${outside}`, back, cat],
+          // `eval` runs a line in the shell itself.
+          ["sleep 20", `eval "cd ${outside}"`, cat],
+          ["sleep 20", `eval cd ${outside} && ls`, back, cat],
           ...(process.platform === "linux" ? [["sleep 20 & wait", `cd ${outside}`, back, cat]] : []),
         ])
           expect({ calls, outcome: yield* run(calls, {}) }).toEqual({ calls, outcome: rejected })
