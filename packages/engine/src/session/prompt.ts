@@ -3796,11 +3796,18 @@ const layer = Layer.effect(
           continue
         }
 
+        // The quick lane sends a message of its own, whatever the conversation has grown to, so it costs no summary, and
+        // its count says nothing about the conversation.
+        const lane = sized?.tier === "chat" && (yield* agents.get("quick"))
+        const grown = MessageV2.latest(
+          msgs.filter((message) => message.info.role !== "assistant" || message.info.agent !== "quick"),
+        ).finished
         if (
-          lastFinished &&
-          lastFinished.summary !== true &&
-          (yield* compaction.isOverflow({ tokens: lastFinished.tokens, model })) &&
-          (yield* SessionCompaction.helps({ messages: msgs, reply: lastFinished, model }))
+          !lane &&
+          grown &&
+          grown.summary !== true &&
+          (yield* compaction.isOverflow({ tokens: grown.tokens, model })) &&
+          (yield* SessionCompaction.helps({ messages: msgs, reply: grown, model }))
         ) {
           yield* compaction.create({
             sessionID,

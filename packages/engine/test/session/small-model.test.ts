@@ -359,6 +359,22 @@ describe("a model whose window Vector's own instructions and tools almost fill",
   )
 
   it.instance(
+    "a thanks after a long answer costs no summary, and the work after it does",
+    () =>
+      Effect.gen(function* () {
+        const test = yield* setup()
+        yield* test.send(work(1))
+        yield* test.send(work(2, 20_000))
+        const thanks = yield* test.send("thanks")
+        expect(thanks.sent.map((item) => (item.summary ? "summary" : item.tools > 5))).toEqual([false])
+        const next = yield* test.send(work(3))
+        expect(next.sent.map((item) => (item.summary ? "summary" : item.tools > 5))).toEqual(["summary", true])
+      }),
+    { git: true },
+    60_000,
+  )
+
+  it.instance(
     "a reserve set far too high does not have every answer summarised",
     () =>
       Effect.gen(function* () {
