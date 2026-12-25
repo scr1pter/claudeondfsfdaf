@@ -629,11 +629,29 @@ test("flag on: the Morning line opens its jobs", async ({ page }) => {
   await expect(page.getByText("Something went wrong")).toHaveCount(0)
 })
 
-test("flag on: a subagent's session opened by keyboard keeps the focus in the pane", async ({ page }) => {
-  const pane = await open(page, { opens: true })
+for (const floating of [false, true])
+  for (const row of [
+    { name: /^Swarm worker 3$/, session: "ses_worker3" },
+    { in: "Review 1/1", name: /^Open Review the changes since 9f8e7d6/, session: "ses_scope_review" },
+    { in: "Double-check 1/2", name: /^Open Verify review\.render\.ts:97/, session: "ses_scope_97" },
+  ])
+    test(`flag on: ${row.session} opened by keyboard keeps the focus in the ${floating ? "popped-out" : "docked"} pane`, async ({
+      page,
+    }) => {
+      const pane = await open(page, { opens: true, layout: { floating } })
+      if (row.in) await pane.getByRole("button", { name: row.in }).press("Enter")
+      await pane.getByRole("button", { name: row.name }).focus()
+      await page.keyboard.press("Enter")
+      await expect(page).toHaveURL(new RegExp(row.session))
+      await expect(page.locator('[data-vxs-composer="child"]')).toBeVisible()
+      // On the row while the pane stays as it is, on the pane's title when it is drawn anew.
+      await expect(pane.locator(":focus")).toHaveCount(1)
+    })
+
+test("flag on: a subagent whose session is gone leaves the keyboard on what says so", async ({ page }) => {
+  const pane = await open(page)
   await pane.getByRole("button", { name: "Swarm worker 3", exact: true }).focus()
   await page.keyboard.press("Enter")
   await expect(page).toHaveURL(/ses_worker3/)
-  await expect(page.locator('[data-vxs-composer="child"]')).toBeVisible()
-  await expect(page.locator("#vector-bg-tasks-title")).toBeFocused()
+  await expect(page.locator("[data-vxs-session-missing]").getByRole("heading", { level: 1 })).toBeFocused()
 })

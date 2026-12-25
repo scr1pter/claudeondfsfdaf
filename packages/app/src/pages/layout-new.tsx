@@ -155,6 +155,7 @@ import { ParallelDiffReview } from "@/components/parallel-diff-review"
 import { WorkspaceNavigation, type WorkspaceNavigationItem } from "@/components/workspace-navigation"
 import { readSignatureMirror, useSignature } from "@/signature/flag"
 import { FindBar } from "@/signature/screens/session-dialogs/find-bar"
+import { handToPage } from "@/signature/frame/hand-focus"
 import { createDoorSurface, doorOpen, hasDoor, openDoor, provideDoors, settingsTab } from "@/signature/frame/doors"
 import { SignatureFrame } from "@/signature/frame/frame-root"
 import { createPresentFolder } from "@/signature/frame/present-folder"
@@ -5572,7 +5573,7 @@ export default function NewLayout(props: ParentProps) {
         openAgentReviewByID(id)
         void readAgentSessions(parallelRecords().find((record) => record.id === id))
       },
-      workspace: openAgentByID,
+      workspace: (id) => handToPage(() => openAgentByID(id)),
       run: (id) => {
         const run = swarmRuns().find((item) => item.id === id)
         if (run) openSwarmRun(run)
