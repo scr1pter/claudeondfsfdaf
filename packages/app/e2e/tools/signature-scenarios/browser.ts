@@ -544,7 +544,7 @@ function fakeDesktop(seed: { report: string; logs?: typeof inspectLogs; picker: 
   // The desktop's element picker: while it is on, a click on the page picks what is under it.
   const pickListeners = new Set<Listener<unknown>>()
   const pick = { on: false }
-  const inspectState = { issues: [] as unknown[] }
+  const inspectState = { issues: [] as unknown[], ends: false }
   const sayPick = (event: object) => pickListeners.forEach((listener) => listener({ contextId: seed.context, ...event }))
   document.addEventListener(
     "click",
@@ -645,6 +645,10 @@ function fakeDesktop(seed: { report: string; logs?: typeof inspectLogs; picker: 
         if (event.issues) inspectState.issues = event.issues
         sayPick(event)
       },
+      /** From now on the page ends a pick while it starts: the desktop says so before it answers that it began. */
+      endPicks: () => {
+        inspectState.ends = true
+      },
       /** Vector's own command: it reaches the desktop without going through the panel. */
       agent: (input: FakeCommand) => act(input, true),
       /** Another session's Vector at work in a browser of its own: every window hears of it. */
@@ -714,7 +718,16 @@ function fakeDesktop(seed: { report: string; logs?: typeof inspectLogs; picker: 
               const was = pick.on
               pick.on = input.command === "pick"
               view().toggleAttribute("data-picking", pick.on)
-              if (was && !pick.on) setTimeout(() => sayPick({ type: "stopped", reason: "user" }), 0)
+              // As the desktop does: a moment later it says that picking stopped, and then answers.
+              if (was && !pick.on) {
+                await new Promise((resolve) => setTimeout(resolve, 0))
+                sayPick({ type: "stopped", reason: "user" })
+              }
+              if (pick.on && inspectState.ends) {
+                pick.on = false
+                view().toggleAttribute("data-picking", false)
+                sayPick({ type: "stopped", reason: "user" })
+              }
               return { ok: true }
             },
             onPreviewInspect: (listener: Listener<unknown>) => {
