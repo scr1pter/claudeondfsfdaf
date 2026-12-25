@@ -91,6 +91,22 @@ const deny = (...folders: string[]) =>
     })),
   )
 
+// Every tool that opens a file, on one folder.
+const calls = (folder: string): Record<string, readonly [string, Record<string, unknown>]> => ({
+  read: ["read", { path: path.join(folder, "a.txt") }],
+  "read a folder": ["read", { path: folder }],
+  "read below": ["read", { path: path.join(folder, "deep/b.txt") }],
+  grep: ["grep", { pattern: "Words", path: folder }],
+  "grep a file": ["grep", { pattern: "Words", path: path.join(folder, "a.txt") }],
+  glob: ["glob", { pattern: "**/*", path: folder }],
+  edit: ["edit", { path: path.join(folder, "a.txt"), oldString: "Words", newString: "New" }],
+  write: ["write", { path: path.join(folder, "new.txt"), content: "New" }],
+  apply_patch: [
+    "apply_patch",
+    { patchText: `*** Begin Patch\n*** Add File: ${path.join(folder, "added.txt")}\n+New\n*** End Patch` },
+  ],
+})
+
 describe("a rule that denies a folder outside", () => {
   beforeAll(prepareRipgrep, 65_000)
 
@@ -98,20 +114,6 @@ describe("a rule that denies a folder outside", () => {
     Effect.gen(function* () {
       const outside = yield* setup
       const held = path.join(outside, "private")
-      const calls = (folder: string): Record<string, readonly [string, Record<string, unknown>]> => ({
-        read: ["read", { path: path.join(folder, "a.txt") }],
-        "read a folder": ["read", { path: folder }],
-        "read below": ["read", { path: path.join(folder, "deep/b.txt") }],
-        grep: ["grep", { pattern: "Words", path: folder }],
-        "grep a file": ["grep", { pattern: "Words", path: path.join(folder, "a.txt") }],
-        glob: ["glob", { pattern: "**/*", path: folder }],
-        edit: ["edit", { path: path.join(folder, "a.txt"), oldString: "Words", newString: "New" }],
-        write: ["write", { path: path.join(folder, "new.txt"), content: "New" }],
-        apply_patch: [
-          "apply_patch",
-          { patchText: `*** Begin Patch\n*** Add File: ${path.join(folder, "added.txt")}\n+New\n*** End Patch` },
-        ],
-      })
       for (const rule of [held, `${held}/`, path.join(held, "*")]) {
         deny(rule)
         for (const [tool, [name, input]] of Object.entries(calls(held)))
@@ -120,6 +122,39 @@ describe("a rule that denies a folder outside", () => {
       expect((yield* Effect.promise(() => fs.readdir(held))).sort()).toEqual(["a.txt", "deep"])
       for (const [tool, [name, input]] of Object.entries(calls(path.join(outside, "shared"))))
         expect({ tool, type: (yield* call(name, input)).type }).not.toEqual({ tool, type: "error" })
+    }),
+  )
+
+  it.live("holds under a link's name, wherever the link leads, and before the folder exists", () =>
+    Effect.gen(function* () {
+      const outside = yield* setup
+      const link = path.join(yield* setup, "link")
+      yield* Effect.promise(() => fs.symlink(outside, link, "junction"))
+      const refused = Effect.fnUntraced(function* (folder: string) {
+        for (const [tool, [name, input]] of Object.entries(calls(folder)))
+          expect({ folder, tool, type: (yield* call(name, input)).type }).toEqual({ folder, tool, type: "error" })
+      })
+      deny(path.join(link, "private"))
+      yield* refused(path.join(link, "private"))
+      // The rule names the link: the same folder under its own name is another rule's matter.
+      expect((yield* call("read", { path: path.join(outside, "private/a.txt") })).type).not.toBe("error")
+
+      deny(path.join(outside, "private"))
+      yield* refused(path.join(link, "private"))
+
+      deny(path.join(outside, "later"))
+      expect((yield* call("write", { path: path.join(outside, "later/new.txt"), content: "New" })).type).toBe("error")
+      expect((yield* Effect.promise(() => fs.readdir(outside))).sort()).toEqual(["private", "shared"])
+
+      // Only the folder's own name is allowed, so a search under the link's name is refused, not empty.
+      deny("*")
+      rules.push({
+        action: "external_directory",
+        resource: path.join(outside, "*").replaceAll("\\", "/"),
+        effect: "allow",
+      })
+      expect((yield* call("grep", { pattern: "Words", path: outside })).value).toContain("a.txt")
+      expect((yield* call("grep", { pattern: "Words", path: link })).type).toBe("error")
     }),
   )
 

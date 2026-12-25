@@ -67,13 +67,11 @@ const layer = Layer.effectDiscard(
                 callID: context.toolCallID,
               }
               const target = yield* mutation.resolve({ path: input.path ?? ".", kind: "directory" })
-              if (target.externalDirectory)
-                yield* permission.assert({
-                  ...LocationMutation.externalDirectoryPermission(target.externalDirectory),
-                  sessionID: context.sessionID,
-                  agent: context.agent,
-                  source,
-                })
+              yield* ExternalDirectory.assert(
+                permission,
+                { sessionID: context.sessionID, agent: context.agent, source },
+                [target],
+              )
               yield* permission.assert({
                 action: name,
                 resources: [input.pattern],
