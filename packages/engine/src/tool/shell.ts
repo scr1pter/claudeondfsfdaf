@@ -2092,11 +2092,11 @@ function lookups(instance: Pick<ScanPlace, "directory" | "worktree">) {
     reached,
     // What is there under a name, links followed.
     kind: (file: string) => (away(file) ? "away" : kindOf(file)),
-    // A path as Windows spells what is there.
+    // A path as Windows spells what is there. One that a link leads to another computer is its place there, by its name
+    // alone, as the link itself may lie in the project.
     spelled: (file: string) =>
-      process.platform === "win32" && !away(file) && found.there(path.dirname(file))
-        ? FSUtil.normalizePath(file)
-        : file,
+      found.away(file) ??
+      (process.platform === "win32" && found.there(path.dirname(file)) ? FSUtil.normalizePath(file) : file),
     // The same, but for a link on the way, which keeps its own name.
     named: (file: string) => (process.platform === "win32" && !away(file) ? named(file) : file),
   }
@@ -3117,7 +3117,7 @@ const scanner = Effect.gen(function* () {
         if (file) return file
       }
     }
-    return path.resolve(root, FSUtil.windowsPath(text))
+    return path.resolve(root, NetworkPath.short(FSUtil.windowsPath(text)))
   })
 
   // The same as Windows spells what is there.
@@ -3145,7 +3145,8 @@ const scanner = Effect.gen(function* () {
     shell: string,
     resolve: typeof namedPath,
   ) {
-    const file = text && prefix(text)
+    // The `?` of Windows' long form (`\\?\UNC\host\share`) is no wildcard.
+    const file = text && prefix(NetworkPath.short(text))
     if (!file || dynamic(file, ps, Shell.name(shell) === "cmd")) return
     const next = ps ? provider(file) : file
     if (!next) return
@@ -3302,8 +3303,10 @@ const scanner = Effect.gen(function* () {
         // `cmd //c dir`, `findstr //S x`: Git Bash gives a program of Windows `//c` alone as its option `/c`.
         const option =
           /^\\\\[^\\]+\\\*\\$/.test(file) && (word.windows || (!word.opens && !word.through && !word.lists))
-        // No computer has such a name (`//%h`, `// a comment`), and no path such a colon (`//c/a:/b`).
+        // No computer has such a name (`//%h`, `// a comment`), and no path such a colon (`//c/a:/b`). A link's name is
+        // no such text.
         const text =
+          /^\\\\/.test(file) &&
           input.lookup.away(file) &&
           (word.script || option || !/^\\\\(?:\?|[\p{L}\p{N}._@-]+)\\/u.test(file) || /:[\\/]/.test(file))
         const all =
@@ -3407,8 +3410,9 @@ const scanner = Effect.gen(function* () {
     }
     // A name can also start from a folder the line names elsewhere: `git -C ~ -C private`, `CDPATH=~ cd private`.
     const said = input.within ? relative.map((text) => ({ text, through: false, moves: false })) : []
+    const each = new Map([...whole, ...said].map((word) => [`${word.through} ${word.moves} ${word.text}`, word]))
     for (const from of [...visited].slice(0, 16))
-      for (const word of [...whole, ...said])
+      for (const word of each.values())
         if (
           !path.isAbsolute(word.text) &&
           !/^[./\\]+$/.test(word.text) &&
@@ -4012,7 +4016,9 @@ const scanner = Effect.gen(function* () {
           places.untold = true
         }
         if (inner.some((item) => !made.apart.has(item.node.id))) for (const at of found) places.left.add(led(at))
-        return { loop, found: [...found].map(led) }
+        // On another computer any name may be a folder, so there the first of them stand for the rest, which count as
+        // unknown above.
+        return { loop, found: [...found].filter((at, index) => index < MOST_ROUNDS || !away(at)).map(led) }
       }),
     )
     // Where the line leaves open which of the folders a command runs in, its words are looked up from each. A line with
