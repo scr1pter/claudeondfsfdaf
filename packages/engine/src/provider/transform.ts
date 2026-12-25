@@ -3,6 +3,7 @@ import { mergeDeep, unique } from "remeda"
 import type { JSONSchema7 } from "@ai-sdk/provider"
 import type * as Provider from "./provider"
 import type { ModelCatalog } from "@vectordevai/core/model-catalog"
+import { ModelSampling } from "@vectordevai/core/model-sampling"
 import type { TaskSize } from "@vectordevai/core/task-size"
 import { JsonSchemaCheck } from "@vectordevai/core/json-schema-check"
 import { Option, Schema } from "effect"
@@ -698,6 +699,24 @@ export function topK(model: Pick<Traits, "id">) {
   }
   if (id.includes("gemini")) return 64
   return undefined
+}
+
+/** Whether a request to `model` may set a temperature, top_p or top_k. */
+export function takesSampling(model: Pick<Traits, "id" | "api">) {
+  return ModelSampling.taken(model.id) && ModelSampling.taken(model.api.id)
+}
+
+// The options that hold fields of the request itself, on Bedrock and SAP.
+const FIELDS = ["additionalModelRequestFields", "modelParams"]
+const SAMPLING = ["temperature", "topP", "top_p", "topK", "top_k"]
+
+/** Options without the sampling fields, which some packages copy into the request as they are. */
+export function withoutSampling(options: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.entries(options)
+      .filter(([key]) => !SAMPLING.includes(key))
+      .map(([key, value]) => [key, FIELDS.includes(key) && isPlainObject(value) ? withoutSampling(value) : value]),
+  )
 }
 
 const WIDELY_SUPPORTED_EFFORTS = ["low", "medium", "high"]
