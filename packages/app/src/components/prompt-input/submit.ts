@@ -27,6 +27,7 @@ import { buildRequestParts, withSyntheticText } from "./build-request-parts"
 import { getCursorPosition, setCursorPosition } from "./editor-dom"
 import { formatServerError } from "@/utils/server-errors"
 import { ScopedKey, ServerScope } from "@/utils/server-scope"
+import { sharedPageLocks } from "@/utils/page-locks"
 import { stopped, stopSignal, stopWaits } from "@/utils/stop-signal"
 import {
   blank,
@@ -236,6 +237,27 @@ const echoes = new Set<string>()
 // Settles once every message on its way out of a conversation has left or was taken back. The engine answers messages in
 // the order of their ids: one that came after a younger one had been answered would never be.
 const leaving = new Map<string, Promise<unknown>>()
+
+// A place behind all that is on its way out of the conversation. One that was stopped does not go any more, whatever it
+// still waits for.
+function queueToLeave(sessionID: string, stop?: AbortSignal) {
+  const earlier = leaving.get(sessionID)
+  const own = Promise.withResolvers<void>()
+  const halted = stop ? [stopped(stop)] : []
+  const all = Promise.all([earlier, Promise.race([own.promise, ...halted])])
+  leaving.set(sessionID, all)
+  return {
+    waits: earlier !== undefined,
+    turn: () => Promise.race([earlier, ...halted]),
+    left: () => {
+      own.resolve()
+      void all.then(() => {
+        if (leaving.get(sessionID) === all) leaving.delete(sessionID)
+      })
+    },
+  }
+}
+
 /**
  * Whether a message on screen still waits to go out, for its worktree or its file map. The engine has not heard of it:
  * once its conversation is stopped, it goes back by itself to where it was sent from, so there is nothing to undo.
@@ -374,14 +396,23 @@ export async function sendFollowupDraft(input: FollowupSendInput) {
     return true
   }
 
+  // A shell line or a command has no echo to take back. True once it is its turn and it may still go.
+  const goes = async (place: ReturnType<typeof queueToLeave>, ready: boolean) => {
+    if (!ready) return false
+    if (place.waits) await place.turn()
+    if (input.stop?.aborted) return false
+    return !place.waits || !input.leave || (await input.leave())
+  }
+
   if (input.draft.shell) {
     setBusy()
+    const place = queueToLeave(input.draft.sessionID, input.stop)
     try {
-      if (!(await wait()) || input.stop?.aborted) {
+      if (!(await goes(place, await wait()))) {
         setIdle()
         return false
       }
-      await input.client.session.shell({
+      const running = input.client.session.shell({
         sessionID: input.draft.sessionID,
         // A queued item's claim names this ID, so a reload finds the command it already ran and never runs it again.
         ...(input.messageID ? { messageID: input.messageID } : {}),
@@ -389,10 +420,15 @@ export async function sendFollowupDraft(input: FollowupSendInput) {
         model: input.draft.model,
         command: text,
       })
+      // The answer comes once the command has ended, and what is sent meanwhile does not wait for that.
+      place.left()
+      await running
       return true
     } catch (err) {
       setIdle()
       throw err
+    } finally {
+      place.left()
     }
   }
 
@@ -403,6 +439,7 @@ export async function sendFollowupDraft(input: FollowupSendInput) {
     if (ComputerSendGate.marked(input.draft.prompt))
       throw new ComputerSendGate.Refusal("computer.mention.command", "local")
     setBusy()
+    const place = queueToLeave(input.draft.sessionID, input.stop)
     try {
       const ready = await wait()
       // A command starts a run like a chat message does, so it gets the same per-run cap.
@@ -410,13 +447,13 @@ export async function sendFollowupDraft(input: FollowupSendInput) {
         configured: input.sync.data.config.budget?.run,
         policy: await cachedSpendPolicy(),
       })
-      if (!ready || input.stop?.aborted) {
+      if (!(await goes(place, ready))) {
         setIdle()
         return false
       }
       const args = tail.join(" ")
       const pasted = within(input.draft.pasted ?? [], text.length - args.length, args.length)
-      await input.client.session.command({
+      const running = input.client.session.command({
         sessionID: input.draft.sessionID,
         // As for shell input: the claim's ID, so a reload drops a command the engine already took.
         ...(input.messageID ? { messageID: input.messageID } : {}),
@@ -441,16 +478,26 @@ export async function sendFollowupDraft(input: FollowupSendInput) {
           filename: getFilename(attachment.filename),
         })),
       })
+      place.left()
+      await running
       return true
     } catch (err) {
       setIdle()
       throw err
+    } finally {
+      place.left()
     }
   }
 
   const echo =
     input.shown ??
-    draftEcho({ ...input, agent, images, text, messageID: input.messageID ?? Identifier.ascending("message") })
+    draftEcho({
+      ...input,
+      agent,
+      images,
+      text,
+      messageID: input.messageID ?? Identifier.next(input.sync.data.message?.[input.draft.sessionID]),
+    })
   const messageID = echo.message.id
   const baseParts = echo.parts
 
@@ -468,11 +515,7 @@ export async function sendFollowupDraft(input: FollowupSendInput) {
     setBusy()
     if (!input.shown) addEcho(input.sync, echo)
   })
-  const earlier = leaving.get(input.draft.sessionID)
-  const left = Promise.withResolvers<void>()
-  // One that was stopped does not go any more, whatever it still waits for.
-  const all = Promise.all([earlier, Promise.race([left.promise, ...(input.stop ? [stopped(input.stop)] : [])])])
-  leaving.set(input.draft.sessionID, all)
+  const place = queueToLeave(input.draft.sessionID, input.stop)
 
   try {
     if (!(await wait())) {
@@ -500,8 +543,8 @@ export async function sendFollowupDraft(input: FollowupSendInput) {
       policy: await cachedSpendPolicy(),
     })
     // Words that need no file map would overtake a first message that still waits for its own.
-    if (earlier) await Promise.race([earlier, ...(input.stop ? [stopped(input.stop)] : [])])
-    if (input.stop?.aborted || ((mapping || earlier) && input.leave && !(await input.leave()))) {
+    if (place.waits) await place.turn()
+    if (input.stop?.aborted || ((mapping || place.waits) && input.leave && !(await input.leave()))) {
       takeBack()
       return false
     }
@@ -529,10 +572,7 @@ export async function sendFollowupDraft(input: FollowupSendInput) {
     takeBack()
     throw err
   } finally {
-    left.resolve()
-    void all.then(() => {
-      if (leaving.get(input.draft.sessionID) === all) leaving.delete(input.draft.sessionID)
-    })
+    place.left()
   }
 }
 
@@ -940,7 +980,10 @@ type Sending = {
   back: () => boolean
   /** Aborted once its session is stopped. */
   stop?: AbortSignal
-  /** Takes the message out of the chat of the session it has just made, where it stands before it was sent. */
+  /**
+   * Takes the message back out of the chat of the session it has just made, where it stands before it was sent, and puts
+   * its words back in their box.
+   */
   unshow?: () => void
 }
 
@@ -1322,14 +1365,16 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     onCleanup(() => drafting.get(draftID) === take && drafting.delete(draftID))
   })
 
-  /** Copies of a session's messages that wait, where this browser can tell a page that is gone from one that waits. */
-  const copies = (scope: ServerScope, sessionID: string) => {
-    const locks = navigatorLocks()
-    return locks && waitingCopies({ backend: followupBackend(platform), locks, key: waitingKey(scope, sessionID) })
-  }
+  /** Copies of a session's messages that wait. */
+  const copies = (scope: ServerScope, sessionID: string) =>
+    waitingCopies({
+      backend: followupBackend(platform),
+      locks: navigatorLocks() ?? sharedPageLocks(),
+      key: waitingKey(scope, sessionID),
+    })
   // The conversation this box writes in, once both are read.
   const written = createMemo(() => {
-    if (!navigatorLocks() || !params.id || !prompt.ready() || !sync().data.message?.[params.id]) return undefined
+    if (!params.id || !prompt.ready() || !sync().data.message?.[params.id]) return undefined
     return params.id
   })
   // A message that waited when the app ended without a word stands in no box. Unless the engine got it, it comes back.
@@ -1338,7 +1383,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       if (!sessionID) return
       const box = prompt.capture()
       const client = sdk().client
-      void copies(sdk().scope, sessionID)?.left(async (message) => {
+      void copies(sdk().scope, sessionID).left(async (message) => {
         const answer = await client.session
           .message({ sessionID, messageID: message.messageID }, { throwOnError: false })
           .catch(() => undefined)
@@ -2330,8 +2375,8 @@ export function createPromptSubmit(input: PromptSubmitInput) {
         const there = new Set(box.current().flatMap((part) => (part.type === "image" ? [part.id] : [])))
         box.set([...box.current(), ...waiting.filter((part) => !there.has(part.id))], box.cursor())
       }
-      // The box is free again: the same words in it from now on are another message.
-      release(own)
+      // The box is free again: the same words in it from now on are another message. One in the chat still asks.
+      if (!own.unshow) release(own)
       if (cleared.left && !command) restorePastes(box, "", marks)
       if (cleared.left && !command && caret !== undefined) goOnAt(box, box.cursor() ?? 0)
       if (cleared.left && command) input.addToHistory(cleared.left, "shell")
@@ -2377,9 +2422,32 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       return true
     }
 
+    const commentItems = context.filter((item) => item.type === "file" && !!item.comment?.trim())
+
+    /** The words are back in the box, with their comments: nothing went out. False: the box had no place for them. */
+    const restoreMessage = () => {
+      const boxed = restoreInput()
+      restoreCommentItems(submission.target(), commentItems)
+      return boxed
+    }
+
+    /** The words leave their box. Until the message is with the engine or back in the box, a copy is kept (`settled`). */
+    const takeOut = (messageID: string) => {
+      // It can wait for its worktree or its file map, which are for a conversation's start.
+      const replied =
+        draft.replied || (sync().data.message?.[session.id] ?? []).some((message) => message.role === "assistant")
+      const settled = replied
+        ? undefined
+        : copies(destination.scope, session.id).keep({ messageID, prompt: currentPrompt, context: commentItems })
+      for (const item of commentItems) submission.target().context.remove(item.key)
+      clearInput()
+      return settled
+    }
+
     // Its page opens now, while the engine is still asked whether the message may leave: the words stand in the chat
-    // meanwhile, not nowhere. A computer mention and a command are looked at first.
+    // meanwhile, and only there. A computer mention and a command are looked at first.
     const synced = sync()
+    const conversation = serverSync().session
     const shownFirst =
       isNewSession && input.signature?.() && mode === "normal" && !marked && !text.startsWith("/")
         ? draftEcho({
@@ -2391,14 +2459,40 @@ export function createPromptSubmit(input: PromptSubmitInput) {
             messageID: Identifier.ascending("message"),
           })
         : undefined
+    const chat = { out: false, boxed: true, settled: undefined as (() => void) | undefined }
+    /** The chat is on screen with the message in it: the words leave the box. */
+    const toChat = (messageID: string) => {
+      if (chat.out) return
+      chat.out = true
+      // What is written in the box from now on is another message, also with the same words.
+      own.same = () => false
+      chat.settled = takeOut(messageID)
+    }
     if (shownFirst) {
       addEcho(synced, shownFirst)
-      own.unshow = () => removeEcho(synced, shownFirst)
+      own.unshow = () => {
+        own.unshow = undefined
+        removeEcho(synced, shownFirst)
+        if (!chat.out) return
+        chat.boxed = restoreMessage()
+        chat.settled?.()
+      }
+      // The box it was written in stays on screen until the session's page is drawn.
+      const pass = started.get(target)
+      if (!pass) toChat(shownFirst.message.id)
+      if (pass)
+        started.set(target, (shell, caret) => {
+          const more = pass(shell, caret)
+          if (own.unshow) toChat(shownFirst.message.id)
+          return more
+        })
     }
 
     const stop = stopSignal(session.id)
-    // The words never left their box. Those of a first message go on to the session that was made for it.
+    // Unless they stand in the chat, the words never left their box. Those of a first message go on to its session.
     own.back = () => {
+      own.unshow?.()
+      if (chat.out) return chat.boxed
       restorePastes(submission.box(), "", marks)
       follow(mode === "shell")
       return !first || mode !== "shell"
@@ -2428,7 +2522,12 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     // Asked only once the message before it has its answers, or the one that is answered sooner would go out first.
     const answer = (lastAsked.get(session.id) ?? Promise.resolve())
       .catch(() => undefined)
-      .then(async () => (await reachable()) && leave())
+      .then(async () => {
+        if (!(await reachable())) return false
+        // Right after its page opened, the conversation is still being read, and this message goes after all of it.
+        if (mode === "normal") await Promise.race([conversation.readLastID(session.id), stopped(stop)])
+        return leave()
+      })
       .finally(() => {
         if (lastAsked.get(session.id) === answer) lastAsked.delete(session.id)
       })
@@ -2478,22 +2577,35 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     // A first message has a session of its own, and another one may be open by now.
     if (!isNewSession) messageSent()
 
+    // A shell line or a command goes once all that was sent before it has left. Stopped by then, or not allowed any
+    // more, it comes back as a message does.
+    const inTurn = async (send: () => Promise<unknown>) => {
+      const place = queueToLeave(session.id, stop)
+      try {
+        if (place.waits) await place.turn()
+        if (stop.aborted || (place.waits && !(await leave()))) {
+          const boxed = restoreInput()
+          if (stop.aborted) dropped(own, boxed)
+          return
+        }
+        const running = send()
+        // The answer comes once it has ended, and what is sent meanwhile does not wait for that.
+        place.left()
+        await running
+      } finally {
+        place.left()
+      }
+    }
+
     if (mode === "shell") {
       clearInput()
-      client.session
-        .shell({
-          sessionID: session.id,
-          agent,
-          model,
-          command: text,
+      inTurn(() => client.session.shell({ sessionID: session.id, agent, model, command: text })).catch((err) => {
+        showToast({
+          title: language.t("prompt.toast.shellSendFailed.title"),
+          description: errorMessage(err),
         })
-        .catch((err) => {
-          showToast({
-            title: language.t("prompt.toast.shellSendFailed.title"),
-            description: errorMessage(err),
-          })
-          restoreInput()
-        })
+        restoreInput()
+      })
       return
     }
 
@@ -2513,8 +2625,8 @@ export function createPromptSubmit(input: PromptSubmitInput) {
         const reader = named ? allModels.find((item) => `${item.provider.id}/${item.id}` === named) : routed.model
         const seen = !!reader && routeModelForImages({ current: reader, available: [] }).model !== undefined
         if (!seen) tellLeftOut(reader ?? named ?? routed.model)
-        client.session
-          .command({
+        inTurn(() =>
+          client.session.command({
             sessionID: session.id,
             command: commandName,
             arguments: typed,
@@ -2534,36 +2646,24 @@ export function createPromptSubmit(input: PromptSubmitInput) {
               url: attachment.dataUrl,
               filename: getFilename(attachment.filename),
             })),
+          }),
+        ).catch((err) => {
+          showToast({
+            title: language.t("prompt.toast.commandSendFailed.title"),
+            description: formatServerError(err, language.t, language.t("common.requestFailed")),
           })
-          .catch((err) => {
-            showToast({
-              title: language.t("prompt.toast.commandSendFailed.title"),
-              description: formatServerError(err, language.t, language.t("common.requestFailed")),
-            })
-            restoreInput()
-          })
+          restoreInput()
+        })
         return
       }
     }
 
-    const commentItems = context.filter((item) => item.type === "file" && !!item.comment?.trim())
-    const messageID = shownFirst?.message.id ?? Identifier.ascending("message")
-
-    /** The words are back in the box, with their comments: nothing went out. False: the box had no place for them. */
-    const restoreMessage = () => {
-      const boxed = restoreInput()
-      restoreCommentItems(submission.target(), commentItems)
-      return boxed
-    }
-
-    // It can wait for its worktree or its file map, which are for a conversation's start.
-    const replied =
-      draft.replied || (sync().data.message?.[session.id] ?? []).some((message) => message.role === "assistant")
-    const settled = replied
-      ? undefined
-      : copies(destination.scope, session.id)?.keep({ messageID, prompt: currentPrompt, context: commentItems })
-    for (const item of commentItems) submission.target().context.remove(item.key)
-    clearInput()
+    const messageID = shownFirst?.message.id ?? conversation.nextID(session.id)
+    if (shownFirst) toChat(messageID)
+    // From here on the send itself takes it back.
+    own.unshow = undefined
+    if (shownFirst) release(own)
+    const settled = shownFirst ? chat.settled : takeOut(messageID)
 
     const waitForWorktree = async () => {
       const worktree = WorktreeState.get(sdk().scope, sessionDirectory)
@@ -2597,7 +2697,6 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       return leave()
     }
 
-    own.unshow = undefined
     const sending = sendFollowupDraft({
       client,
       scope: destination.scope,

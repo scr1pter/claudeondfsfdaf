@@ -13,6 +13,8 @@ export type AutomationSession = {
   title: string
   directory: string
   repository: string
+  /** The model it was last sent with: a run that continues it uses that one. */
+  model?: { providerID: string; id: string }
   /** It has sent under zero data retention, so the engine refuses every run in it, also once that is off. */
   held?: boolean
 }

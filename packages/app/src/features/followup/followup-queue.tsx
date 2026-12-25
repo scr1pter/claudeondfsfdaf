@@ -105,7 +105,7 @@ export type DrainEnv = {
   notFound(error: unknown, sessionID: string): boolean
   failed(item: FollowupItem, error: unknown): void
   paused(sessionID: string, reason: PauseReason, lastRunID: string | undefined): void
-  messageID(): string
+  messageID(sessionID: string): Promise<string> | string
   now(): number
 }
 
@@ -197,7 +197,7 @@ export function createFollowupDrain(input: {
       }
       messageID = head.claim.messageID
     } else {
-      const fresh = env.messageID()
+      const fresh = await env.messageID(session)
       let claimed = false
       await update(session, (current) => {
         const item = current?.items.find((entry) => entry.id === head.id)
@@ -355,6 +355,8 @@ export async function sendQueued(input: {
     draft: input.item,
     messageID: input.messageID,
     optimisticBusy: !steering,
+    // Asked once more where it waited for the message before it.
+    leave: () => mayLeave(input.allowed, input.changing),
     stop: input.stop,
   })
 }
@@ -616,6 +618,8 @@ function ServerDrain() {
       const sync = serverSync()
       const info = sync.session.get(item.sessionID)
       const plan = Option.getOrUndefined(SessionPlan.decodeSummary(info?.metadata?.plan))
+      const waits = plan && ["drafting", "ready"].includes(plan.state) ? plan.messageID : undefined
+      const messages = sync.session.data.message[item.sessionID]
       const sessions = directoryOf(info?.directory ?? item.sessionDirectory)?.data.session ?? []
       return {
         busy: env.working(item.sessionID),
@@ -625,8 +629,9 @@ function ServerDrain() {
         child: !!info?.parentID,
         lastRun: lastRunBefore(
           item,
-          lastRunEnded(sync.session.data.message[item.sessionID]),
-          plan && ["drafting", "ready"].includes(plan.state) ? plan.messageID : undefined,
+          lastRunEnded(messages),
+          waits,
+          messages?.find((message) => message.id === waits)?.time.created,
         ),
       }
     },
@@ -717,7 +722,11 @@ function ServerDrain() {
         ],
       })
     },
-    messageID: () => Identifier.ascending("message"),
+    messageID: async (sessionID) => {
+      const session = serverSync().session
+      await session.readLastID(sessionID)
+      return session.nextID(sessionID)
+    },
     now: () => Date.now(),
   }
 

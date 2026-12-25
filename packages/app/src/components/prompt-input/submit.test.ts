@@ -4,6 +4,7 @@ import type { Computer } from "@vectordevai/schema/computer"
 import { Hands } from "@vectordevai/schema/hands"
 import type { ContextItem, ImageAttachmentPart, Prompt } from "@/context/prompt"
 import { createFakeComputer } from "@/features/computer/fake-platform"
+import { Identifier } from "@/utils/id"
 import { ServerScope } from "@/utils/server-scope"
 
 let createPromptSubmit: typeof import("./submit").createPromptSubmit
@@ -101,11 +102,16 @@ let abortError: Error | undefined
 // What a stop request waits for, and what the engine answers when the conversation is read then.
 let abortGate: Promise<void> | undefined
 let conversation: unknown[] = []
+// The messages the open conversations show.
+let shownMessages: Record<string, unknown[]> = {}
 const capable = { backgroundSubagents: false, computer: { available: true, protocol: 1 } }
 let capabilities: () => Promise<unknown> = async () => ({ data: capable })
 const capabilityCalls: string[] = []
 // Runs as session creation starts, so a test can change the route while the session is being created.
 let beforeCreate: (() => void) | undefined
+// What reading the conversation waits for, and its last message, once that is known.
+let conversationRead: Promise<void> | undefined
+let lastMessage: string | undefined
 // The repository's folder of every new worktree, and what making one waits for.
 const createdWorktrees: string[] = []
 let worktreeGate: Promise<void> | undefined
@@ -353,6 +359,9 @@ beforeAll(async () => {
         get agent_read() {
           return agentsRead
         },
+        get message() {
+          return shownMessages
+        },
         get command() {
           return commands
         },
@@ -394,6 +403,12 @@ beforeAll(async () => {
       session: {
         remember: () => undefined,
         begin: () => undefined,
+        readLastID: () => conversationRead ?? Promise.resolve(),
+        nextID: (sessionID: string) =>
+          Identifier.next([
+            ...((shownMessages[sessionID] ?? []) as { id: string }[]),
+            ...(lastMessage ? [{ id: lastMessage }] : []),
+          ]),
         set: (key: string, sessionID: string, value: { type: string }) => {
           if (key === "session_status") statusSets.push({ sessionID, type: value.type })
         },
@@ -486,7 +501,10 @@ beforeEach(() => {
   platformComputer = undefined
   abortError = undefined
   abortGate = undefined
+  conversationRead = undefined
+  lastMessage = undefined
   conversation = []
+  shownMessages = {}
   capabilities = async () => ({ data: capable })
   capabilityCalls.length = 0
   commands = []
@@ -1153,6 +1171,17 @@ describe("follow-up optimistic echo", () => {
     return steps
   }
 
+  test("a message goes out after the last one of the conversation, also where the clock says it is older", async () => {
+    // From before the time in an ID started over, as every conversation of July 2026.
+    const last = "msg_f7cd28800001aaaaaaaaaaaaaa"
+    const sent = await send({}, [
+      { id: "msg_f7cd28700001aaaaaaaaaaaaaa", role: "user", time: { created: 1 } },
+      { id: last, role: "assistant", parentID: "msg_f7cd28700001aaaaaaaaaaaaaa", time: { created: 2, completed: 3 } },
+    ])
+    const id = (sent.find((step) => step.kind === "echo")?.parts[0] as { messageID?: string } | undefined)?.messageID
+    expect(id! > last).toBe(true)
+  })
+
   test("refuses queued research after switching to an engine without research", async () => {
     engineAgents = [{ name: "build" }]
     await expect(send({ agent: "research" })).rejects.toThrow("not available on this engine")
@@ -1605,6 +1634,20 @@ describe("code review after each task", () => {
       expect(sentPrompts.at(-1)?.input).not.toHaveProperty("codeReview")
     }
     expect(sentPrompts).toHaveLength(4)
+  })
+
+  test("a message sorts behind the reply it follows, also when the engine's clock is ahead of this device's", async () => {
+    params = { id: "session-1" }
+    const time = (BigInt(Date.now() + 30_000) * 0x1000n).toString(16).slice(-12).padStart(12, "0")
+    const reply = `msg_${time}zzzzzzzzzzzzzz`
+    shownMessages = {
+      "session-1": [{ id: reply, role: "assistant", finish: "stop", time: { created: 1, completed: 2 } }],
+    }
+    promptValue = typed("and now the tests")
+    await composer({ codeReview: false, judge: false }).handleSubmit(event)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    const sent = sentPrompts.at(-1)?.input as unknown as { messageID: string }
+    expect(sent.messageID > reply).toBe(true)
   })
 
   test("a file of a custom command, now or queued, goes by its name also when it holds the path", async () => {
@@ -2447,6 +2490,39 @@ describe("image attachments", () => {
     // One the app does not know gets the words alone.
     expect(await files(vision, { name: "look", model: "anthropic/gone" })).toEqual(["text/plain"])
   })
+})
+
+test("a message sent while its conversation is still being read waits for it, and goes out after all of it", async () => {
+  params = { id: "session-1" }
+  promptValue = typed("and what now")
+  const last = "msg_f7cd28800001aaaaaaaaaaaaaa"
+  const read = Promise.withResolvers<void>()
+  conversationRead = read.promise.then(() => void (lastMessage = last))
+  const before = sentPrompts.length
+  void createPromptSubmit({
+    prompt,
+    info: () => ({ id: "session-1" }),
+    imageAttachments: () => [],
+    commentCount: () => 0,
+    autoAccept: () => false,
+    mode: () => "normal",
+    working: () => false,
+    editor: () => undefined,
+    queueScroll: () => undefined,
+    promptLength: (value) => value.reduce((sum, part) => sum + ("content" in part ? part.content.length : 0), 0),
+    addToHistory: () => undefined,
+    resetHistoryNavigation: () => undefined,
+    setMode: () => undefined,
+    setPopover: () => undefined,
+    onSubmit: () => undefined,
+  }).handleSubmit({ preventDefault: () => undefined } as unknown as Event)
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  expect(sentPrompts).toHaveLength(before)
+
+  read.resolve()
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  expect(sentPrompts).toHaveLength(before + 1)
+  expect((sentPrompts.at(-1)!.input as { messageID?: string }).messageID! > last).toBe(true)
 })
 
 describe("automatic model routing", () => {
@@ -3870,6 +3946,96 @@ describe("the first send of a draft", () => {
           { text: "thanks!" },
         ])
         expect(ids).toEqual(ids.toSorted())
+      } finally {
+        delete window.api
+      }
+    })
+
+    for (const kind of ["a shell line", "a slash command"])
+      test(`${kind} waits for a first message that still waits for its file map, and goes nowhere once stopped`, async () => {
+        window.api = { prepareAgentTask: () => map.promise } as never
+        const map = Promise.withResolvers<undefined>()
+        commands = [{ name: "review" }]
+        try {
+          let mode: "normal" | "shell" = "normal"
+          const box = written("rewrite the parser so that it keeps the comments")
+          const submit = composer({ ...here, prompt: box, mode: () => mode })
+          const out = () => sentShell.length + sentCommands.length
+          const send = async () => {
+            mode = "normal"
+            box.set(typed("rewrite the parser so that it keeps the comments"))
+            const before = optimistic.length
+            await submit.handleSubmit(enter)
+            await until(() => optimistic.length === before + 1)
+            mode = kind === "a shell line" ? "shell" : "normal"
+            box.set(typed(kind === "a shell line" ? "git status" : "/review src"))
+            await submit.handleSubmit(enter)
+            await later()
+          }
+          await send()
+          expect([sentPrompts.length, out()]).toEqual([0, 0])
+          await submit.abort()
+          await later()
+          expect([sentPrompts.length, out()]).toEqual([0, 0])
+          await send()
+          expect([sentPrompts.length, out()]).toEqual([0, 0])
+          map.resolve(undefined)
+          await until(() => out() === 1)
+          expect(sentPrompts).toHaveLength(1)
+        } finally {
+          delete window.api
+        }
+      })
+
+    test("a shell line or a command from the queue waits for it too, and what comes after waits for neither's end", async () => {
+      const { sendFollowupDraft } = await import("./submit")
+      type SendInput = Parameters<typeof sendFollowupDraft>[0]
+      const map = Promise.withResolvers<undefined>()
+      window.api = { prepareAgentTask: () => map.promise } as never
+      const sent: string[] = []
+      const send = (words: string, shell?: true) =>
+        sendFollowupDraft({
+          scope: "https://build-box.test" as ServerScope,
+          client: {
+            session: {
+              promptAsync: async () => void sent.push(words),
+              // They answer once they have ended, which these never do.
+              shell: () => new Promise(() => sent.push(words)),
+              command: () => new Promise(() => sent.push(words)),
+            },
+          } as unknown as SendInput["client"],
+          computer: undefined,
+          serverSync: { session: { set: () => undefined } } as unknown as SendInput["serverSync"],
+          sync: {
+            data: { command: [{ name: "review" }], message: {}, config: {}, agent: [{ name: "build" }] },
+            session: { optimistic: { add: () => undefined, remove: () => undefined } },
+          } as unknown as SendInput["sync"],
+          draft: {
+            sessionID: "session-queue",
+            sessionDirectory: "/repo/main",
+            prompt: typed(words),
+            context: [],
+            agent: "build",
+            model: { providerID: "anthropic", modelID: "claude-sonnet-4-5" },
+            shell,
+          },
+        })
+      try {
+        const first = send("rewrite the parser so that it keeps the comments")
+        await later()
+        void send("git status", true)
+        void send("/review src")
+        const last = send("thanks!")
+        await later()
+        expect(sent).toEqual([])
+        map.resolve(undefined)
+        await Promise.all([first, last])
+        expect(sent).toEqual([
+          "rewrite the parser so that it keeps the comments",
+          "git status",
+          "/review src",
+          "thanks!",
+        ])
       } finally {
         delete window.api
       }

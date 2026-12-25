@@ -136,8 +136,8 @@ const layer = Layer.effect(
       const work = Effect.gen(function* () {
         yield* status.set(sessionID, { type: "busy" })
         // Reserve transcript order before slow validation; concurrent human messages must remain newer.
-        const userID = MessageID.ascending()
-        const assistantID = MessageID.ascending()
+        const userID = MessageID.after(yield* sessions.newestMessageID(sessionID))
+        const assistantID = MessageID.after(userID)
         const now = yield* Clock.currentTimeMillis
         const parent = yield* sessions.get(sessionID)
         if (parent.parentID || parent.agent === WorkflowMarkers.WORKFLOW_AGENT)

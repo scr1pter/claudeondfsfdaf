@@ -1,0 +1,145 @@
+import { afterEach, describe, expect } from "bun:test"
+import fs from "node:fs/promises"
+import path from "node:path"
+import { Effect } from "effect"
+import { Config } from "@/config/config"
+import { AppRuntime, type AppServices } from "@/effect/app-runtime"
+import { InstanceStore } from "@/project/instance-store"
+import { SessionID } from "@/session/schema"
+import { SessionStatus } from "@/session/status"
+import { Server } from "../../src/server/server"
+import { resetDatabase } from "../fixture/db"
+import { disposeAllInstances, tmpdir, trustWorkspace } from "../fixture/fixture"
+import { it, pollWithTimeout } from "../lib/effect"
+
+// A pull or an editor changes a repository's settings while Vector has the repository open. A new agent gets a copy of
+// the files as they are by then, without the approval, so the open window has to learn that there is something to ask.
+afterEach(async () => {
+  await disposeAllInstances()
+  await resetDatabase()
+})
+
+const folder = (config?: object) =>
+  Effect.acquireRelease(
+    Effect.promise(() => tmpdir({ git: true, config, trusted: false })),
+    (tmp) => Effect.promise(() => tmp[Symbol.asyncDispose]()),
+  ).pipe(Effect.map((tmp) => tmp.path))
+const request = (directory: string, route: string, method = "GET") =>
+  Effect.promise(async () => {
+    const response = await Server.Default().app.request(route, {
+      method,
+      headers: { "content-type": "application/json", "x-vector-directory": directory },
+    })
+    return response.json()
+  })
+
+type Status = { trusted: boolean; ignored: boolean; settings: boolean; changed?: boolean; revoked?: boolean }
+
+const trust = (directory: string, method?: string) =>
+  request(directory, "/config/trust", method).pipe(Effect.map((body) => body as Status))
+const rule = (directory: string) =>
+  request(directory, "/config").pipe(
+    Effect.map((body) => (body as { permission?: { edit?: unknown } }).permission?.edit),
+  )
+const write = (directory: string, config: object) =>
+  Effect.promise(() => fs.writeFile(path.join(directory, "vector.json"), JSON.stringify(config)))
+const denies = { permission: { edit: { "welcome.txt": "deny" as const } } }
+const approved = Effect.gen(function* () {
+  const directory = yield* folder(denies)
+  yield* Effect.promise(() => trustWorkspace(directory))
+  expect(yield* trust(directory)).toMatchObject({ trusted: true, ignored: false })
+  expect(yield* rule(directory)).toEqual(denies.permission.edit)
+  return directory
+})
+
+describe("a repository's settings change while it is open", () => {
+  it.live("the approval no longer covers them, and the folder keeps the approved ones until the new are approved", () =>
+    Effect.gen(function* () {
+      const directory = yield* approved
+      yield* write(directory, { username: "earlier" })
+      expect(yield* trust(directory)).toMatchObject({ trusted: false, changed: true, ignored: true, settings: true })
+      expect(yield* rule(directory)).toEqual(denies.permission.edit)
+
+      expect(yield* trust(directory, "POST")).toMatchObject({ trusted: true })
+      yield* pollWithTimeout(
+        rule(directory).pipe(Effect.map((edit) => (edit ? undefined : true))),
+        "The folder never took the settings approved last.",
+      )
+      expect(yield* trust(directory)).toMatchObject({ trusted: true, ignored: false })
+    }),
+  )
+
+  it.live("with the approved files back there is nothing to ask", () =>
+    Effect.gen(function* () {
+      const directory = yield* approved
+      const before = yield* Effect.promise(() => fs.readFile(path.join(directory, "vector.json")))
+      yield* write(directory, {})
+      expect((yield* trust(directory)).trusted).toBe(false)
+      yield* Effect.promise(() => fs.writeFile(path.join(directory, "vector.json"), before))
+      expect(yield* trust(directory)).toMatchObject({ trusted: true, ignored: false })
+    }),
+  )
+
+  it.live("settings that change again after they were reported are not approved unseen", () =>
+    Effect.gen(function* () {
+      const directory = yield* approved
+      yield* write(directory, { username: "reported" })
+      expect((yield* trust(directory)).trusted).toBe(false)
+      yield* write(directory, { username: "later" })
+      expect((yield* trust(directory)).trusted).toBe(false)
+      expect((yield* trust(directory, "POST")).trusted).toBe(false)
+      expect((yield* trust(directory, "POST")).trusted).toBe(true)
+    }),
+  )
+
+  it.live("a repository that gets its first settings asks for them, and one never approved goes on asking", () =>
+    Effect.gen(function* () {
+      const directory = yield* folder()
+      expect(yield* trust(directory)).toMatchObject({ trusted: false, settings: false })
+      yield* write(directory, denies)
+      expect(yield* trust(directory)).toMatchObject({ trusted: false, settings: true, ignored: true, changed: false })
+      yield* write(directory, { username: "later" })
+      expect(yield* trust(directory)).toMatchObject({ trusted: false, settings: true, ignored: true, changed: false })
+    }),
+  )
+
+  it.live("a folder opened without the approval takes the approved files up once they are back", () =>
+    Effect.gen(function* () {
+      const directory = yield* folder(denies)
+      const file = path.join(directory, "vector.json")
+      yield* Effect.promise(() => trustWorkspace(directory))
+      const before = yield* Effect.promise(() => fs.readFile(file))
+      yield* write(directory, { username: "another branch" })
+      expect(yield* trust(directory)).toMatchObject({ trusted: false, changed: true })
+      yield* Effect.promise(() => fs.writeFile(file, before))
+      expect((yield* trust(directory)).trusted).toBe(true)
+      yield* pollWithTimeout(
+        trust(directory).pipe(Effect.map((status) => (status.ignored ? undefined : true))),
+        "The folder never loaded the approved settings.",
+      )
+      expect(yield* rule(directory)).toEqual(denies.permission.edit)
+    }),
+  )
+
+  it.live("an agent's copy takes over settings approved while the repository still works on the earlier ones", () =>
+    Effect.gen(function* () {
+      const directory = yield* approved
+      const inRepository = <A, E>(effect: Effect.Effect<A, E, AppServices>) =>
+        Effect.promise(() =>
+          AppRuntime.runPromise(InstanceStore.Service.use((store) => store.provide({ directory }, effect))),
+        )
+      yield* inRepository(
+        SessionStatus.Service.use((statuses) => statuses.set(SessionID.make("ses_works"), { type: "busy" })),
+      )
+      const copy = yield* folder()
+      const inherits = () => inRepository(Config.Service.use((config) => config.inheritTrust(copy)))
+      yield* write(directory, { username: "new" })
+      yield* write(copy, { username: "new" })
+      expect((yield* trust(directory)).trusted).toBe(false)
+      expect(yield* inherits()).toBe(false)
+      expect(yield* trust(directory, "POST")).toMatchObject({ trusted: true, ignored: true })
+      expect(yield* rule(directory)).toEqual(denies.permission.edit)
+      expect(yield* inherits()).toBe(true)
+    }),
+  )
+})

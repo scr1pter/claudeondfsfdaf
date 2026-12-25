@@ -411,7 +411,8 @@ export interface Interface {
   readonly init: () => Effect.Effect<void>
   readonly branch: () => Effect.Effect<string | undefined>
   readonly defaultBranch: () => Effect.Effect<string | undefined>
-  readonly status: () => Effect.Effect<FileStatus[], ReadError>
+  /** `stats: false` leaves every line count at 0: counting starts one git for each untracked file. */
+  readonly status: (options?: { stats?: boolean }) => Effect.Effect<FileStatus[], ReadError>
   /** The commit `mode` compares the files with, none before the first commit; undefined when it compares nothing. */
   readonly base: (mode: Mode) => Effect.Effect<{ readonly ref?: string } | undefined, ReadError>
   readonly diff: (mode: Mode, options?: DiffOptions) => Effect.Effect<FileDiff[], ReadError>
@@ -491,11 +492,12 @@ const layer: Layer.Layer<Service, never, Git.Service | EventV2Bridge.Service> = 
       defaultBranch: Effect.fn("Vcs.defaultBranch")(function* () {
         return yield* InstanceState.use(state, (x) => x.root?.name)
       }),
-      status: Effect.fn("Vcs.status")(function* () {
+      status: Effect.fn("Vcs.status")(function* (options?: { stats?: boolean }) {
         const ctx = yield* InstanceState.context
         if (ctx.project.vcs !== "git") return []
         yield* readable(ctx.directory)
-        const ref = (yield* git.hasHead(ctx.directory)) ? "HEAD" : undefined
+        const counts = options?.stats !== false
+        const ref = counts && (yield* git.hasHead(ctx.directory)) ? "HEAD" : undefined
         const [list, stats] = yield* Effect.all(
           [git.status(ctx.directory), ref ? git.stats(ctx.directory, ref) : Effect.succeed([])],
           { concurrency: 2 },
@@ -507,7 +509,7 @@ const layer: Layer.Layer<Service, never, Git.Service | EventV2Bridge.Service> = 
             Effect.gen(function* () {
               const stat =
                 map.get(item.file) ??
-                (item.status === "added" ? yield* git.statUntracked(ctx.worktree, item.file) : undefined)
+                (counts && item.status === "added" ? yield* git.statUntracked(ctx.worktree, item.file) : undefined)
               return {
                 file: item.file,
                 additions: stat?.additions ?? 0,

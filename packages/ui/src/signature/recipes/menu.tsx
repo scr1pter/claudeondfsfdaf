@@ -116,7 +116,7 @@ function useNav(open: Accessor<boolean>, parent?: { set(next: Nav): void }) {
     set,
     // Keys are heard on the way down, so a row that acts on one already reads `key`. Keys in a submenu drive its
     // parent too: the row the focus goes back to draws the keyboard fill.
-    listen: (el: HTMLElement) =>
+    listen: (el: HTMLElement) => {
       el.addEventListener(
         "keydown",
         (event) => {
@@ -127,9 +127,20 @@ function useNav(open: Accessor<boolean>, parent?: { set(next: Nav): void }) {
           }
           set("key")
           parent?.set("key")
+          // The Space that opened the menu, held down: the menu would look for a row that begins with spaces, and the
+          // letter pressed next would find none.
+          if (event.key !== " " || !event.repeat) return
+          event.preventDefault()
+          event.stopImmediatePropagation()
         },
         true,
-      ),
+      )
+      // The row was picked as the finger left, and the menu is shut. The click that follows would be aimed anew, at what
+      // lies under the row.
+      el.addEventListener("touchend", (event) => {
+        if (!open() && event.cancelable) event.preventDefault()
+      })
+    },
     focus: (event: FocusEvent) => {
       if (touched || event.target === event.currentTarget) return
       // A menu can put the focus on its checked row itself. Opened with the pointer it draws no fill there (the boards
@@ -182,15 +193,22 @@ function surface(local: SurfaceProps, nav: ReturnType<typeof useNav>) {
   }
 }
 
-/** A press on a menu's button is being handled: that is what opened the menu. */
-const openedByKey = () =>
-  globalThis.event?.type === "keydown" && document.activeElement?.hasAttribute("aria-haspopup") === true
+/** The press on a menu's button that is being handled: that is what opened the menu. */
+const openingKey = () => {
+  const event = globalThis.event
+  return event instanceof KeyboardEvent && document.activeElement?.hasAttribute("aria-haspopup") ? event.key : undefined
+}
+
+/** The row a menu opened by `key` begins at, as Kobalte picks it in its timer. */
+const rowFor = (surface: HTMLElement, key: string) =>
+  [...surface.querySelectorAll('[role^="menuitem"]:not([aria-disabled="true"])')].at(key === "ArrowUp" ? -1 : 0)
 
 /**
  * Gives a row of a surface that was just drawn the focus, and holds it there while Kobalte gives its own first focus,
- * in timers that are set by now. A key pressed in the meantime moves the focus, and the row it moved to is held then.
+ * in timers that are set by now: to the surface, or to the row it would begin at (`own`). A key pressed in the meantime
+ * moves the focus, as the pointer does, and the row it moved to is held then.
  */
-function holdRow(surface: HTMLElement, first: HTMLElement) {
+function holdRow(surface: HTMLElement, first: HTMLElement, own?: Element) {
   const held = { row: first, key: false }
   const done = new AbortController()
   const signal = done.signal
@@ -201,7 +219,8 @@ function holdRow(surface: HTMLElement, first: HTMLElement) {
     "focusin",
     () => {
       const now = document.activeElement
-      if (held.key && now instanceof HTMLElement) return void (held.row = now)
+      const moved = held.key || (now !== surface && now !== own)
+      if (moved && now instanceof HTMLElement) return void (held.row = now)
       if (now !== held.row) held.row.focus({ preventScroll: true })
     },
     { signal },
@@ -231,13 +250,16 @@ export function VxsMenuContent(props: VxsMenuContentProps) {
     // would act on another row. This timer comes before Kobalte's. A menu opened by key takes the next key as well,
     // however soon it comes, so there the row has the focus within the press; a press of the mouse would take it back.
     onMount(() => {
+      const key = openingKey()
       const take = () => {
         const surface = panel
         if (!surface?.isConnected || !open()) return
         const at = document.activeElement
-        const row = at !== surface && surface.contains(at) ? at : local.start && surface.querySelector(CHECKED)
+        const own = key && rowFor(surface, key)
+        const row =
+          at !== surface && surface.contains(at) ? at : (local.start && surface.querySelector(CHECKED)) || own
         if (!(row instanceof HTMLElement)) return
-        holdRow(surface, row)
+        holdRow(surface, row, own || undefined)
         // How long the list may be in the window is known by the next frame.
         if (!local.start) return
         requestAnimationFrame(() => {
@@ -245,7 +267,7 @@ export function VxsMenuContent(props: VxsMenuContentProps) {
           if (now !== surface && surface.contains(now)) now?.scrollIntoView({ block: "nearest" })
         })
       }
-      if (openedByKey()) queueMicrotask(take)
+      if (key) queueMicrotask(take)
       setTimeout(take)
     })
     // Also from a submenu's row, which stands in a surface of its own. A menu a right click opened has no button.

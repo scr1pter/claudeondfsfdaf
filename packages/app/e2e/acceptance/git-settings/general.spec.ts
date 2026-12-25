@@ -157,7 +157,8 @@ test("a list stays open, with the focus on its option, when its options come whi
   const options = page.getByRole("option").or(page.getByRole("menuitemradio"))
   await expect(options).toHaveText(["Auto (Default)"])
   gate.resolve()
-  await expect(options.filter({ hasText: /^dash$/ })).toBeVisible()
+  // In the new design the shell's name is followed by where it is.
+  await expect(options.filter({ hasText: /^dash(\/\S*\/dash)?$/ })).toBeVisible()
   // Longer than a list takes to close.
   await page.waitForTimeout(500)
   await expect(options.first()).toBeFocused()

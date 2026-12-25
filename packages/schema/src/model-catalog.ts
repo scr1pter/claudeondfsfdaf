@@ -352,6 +352,8 @@ export function normalizePackages(catalog: typeof Catalog.Type) {
           Object.entries(provider.models).map(([modelID, model]) => {
             const settings = model.provider ? { ...model.provider } : undefined
             if (id === "qvac" && settings) delete settings.api
+            // A gateway's model without an address of its own goes through the gateway, whoever makes it.
+            if (provider.npm === "ai-gateway-provider" && settings && !settings.api) delete settings.npm
             return [
               modelID,
               {

@@ -36,6 +36,7 @@ import { eq } from "drizzle-orm"
 import { inArray } from "drizzle-orm"
 import { lt } from "drizzle-orm"
 import { or } from "drizzle-orm"
+import { Identifier } from "@vectordevai/core/id/id"
 import { MemoryWords } from "@vectordevai/core/session/memory-words"
 import { MessageTable, PartTable, SessionTable } from "@vectordevai/core/session/sql"
 import { ProviderError } from "@/provider/error"
@@ -125,6 +126,9 @@ export const part = (row: typeof PartTable.$inferSelect) =>
     messageID: row.message_id,
   } as Part)
 
+// The time in an ID starts over every 795 days, so what a message got after such a day has the lower ID.
+const inOrder = (parts: Part[]) => parts.toSorted((a, b) => Identifier.compare(a.id, b.id))
+
 const older = (row: Cursor) =>
   or(lt(MessageTable.time_created, row.time), and(eq(MessageTable.time_created, row.time), lt(MessageTable.id, row.id)))
 
@@ -150,7 +154,7 @@ function hydrate(db: Database.Interface["db"], rows: (typeof MessageTable.$infer
 
     return rows.map((row) => ({
       info: info(row),
-      parts: partByMessage.get(row.id) ?? [],
+      parts: inOrder(partByMessage.get(row.id) ?? []),
     }))
   })
 }
@@ -172,11 +176,14 @@ function providerOwned(metadata: Record<string, unknown> | undefined) {
 }
 
 // Whether a failed turn is left out of the history. An aborted or budget-stopped turn stays in it: its tool calls
-// already ran, and a model that never sees them repeats them, re-spending what tripped the cap.
+// already ran, and a model that never sees them repeats them, re-spending what tripped the cap. One that was stopped
+// while it thought said nothing yet, whatever marks its steps left.
 export function withheld(info: Assistant, parts: readonly Part[]) {
   if (!info.error) return false
   if (!AbortedError.isInstance(info.error) && !SessionV1.BudgetStopError.isInstance(info.error)) return true
-  return !parts.some((part) => part.type !== "step-start" && part.type !== "reasoning")
+  return !parts.some(
+    (part) => part.type === "tool" || part.type === "file" || (part.type === "text" && part.text !== ""),
+  )
 }
 
 export const toModelMessagesEffect = Effect.fnUntraced(function* (
@@ -633,7 +640,7 @@ export function parts(messageID: MessageID) {
       .orderBy(PartTable.id)
       .all()
       .pipe(Effect.orDie)
-    return rows.map(part)
+    return inOrder(rows.map(part))
   })
 }
 
@@ -732,18 +739,22 @@ export function latest(msgs: WithParts[]) {
   let user: User | undefined
   let assistant: Assistant | undefined
   let finished: Assistant | undefined
+  // The latest user message a reply was begun for. One after it waits for its own, also where its ID, made on a device
+  // whose clock is a little behind or sent over a slow connection, sorts before that of the reply before it.
+  let answered: MessageID | undefined
   for (const msg of msgs) {
     const info = msg.info
+    if (info.role === "assistant" && (!answered || info.parentID > answered)) answered = info.parentID
     if (info.role === "user" && (!user || info.id > user.id)) user = info
     if (info.role === "assistant" && (!assistant || info.id > assistant.id)) assistant = info
     if (info.role === "assistant" && info.finish && (!finished || info.id > finished.id)) finished = info
   }
   const tasks = msgs.flatMap((m) =>
-    finished && m.info.id <= finished.id
+    finished && answered && m.info.id <= finished.id && m.info.id <= answered
       ? []
       : m.parts.filter((p): p is CompactionPart | SubtaskPart => p.type === "compaction" || p.type === "subtask"),
   )
-  return { user, assistant, finished, tasks }
+  return { user, assistant, finished, answered, tasks }
 }
 
 export function fromError(

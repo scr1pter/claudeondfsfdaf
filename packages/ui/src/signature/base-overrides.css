@@ -48,4 +48,15 @@
   html[data-shell="signature"][data-vector-larger-targets="true"] button[data-component^="vxs-"] {
     min-height: 42px !important;
   }
+  /* The boxes these stand in are drawn at a set height, and grow with them: a field's border, a segmented control's
+     border and padding. */
+  html[data-shell="signature"][data-vector-larger-targets="true"] [data-component="vxs-text-field"] {
+    min-height: 44px !important;
+  }
+  html[data-shell="signature"][data-vector-larger-targets="true"] [data-component="vxs-segmented"] {
+    min-height: 46px !important;
+  }
+  html[data-shell="signature"][data-vector-larger-targets="true"] [data-component="vxs-segmented"] [data-slot="thumb"] {
+    height: 42px !important;
+  }
 }

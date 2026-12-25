@@ -100,7 +100,7 @@ afterAll(() => {
 const JOB = "/home/me/.local/share/vector/everywhere-worktree/prj_1/job_1"
 
 /** The prompt in a project whose engine answers every trust read with `status`; `refresh` reads it again. */
-function mount(status: { workspace: string; settings: boolean; approvable: boolean }) {
+function mount(status: { workspace: string; settings: boolean; approvable: boolean; trusted?: boolean }) {
   const reads = { count: 0 }
   const target = () => ({
     client: {
@@ -171,6 +171,22 @@ describe("ProjectTrustPrompt", () => {
     mount({ workspace: "/work/site", settings: true, approvable: true })
     await settle()
     expect(toasts).toEqual([])
+    expect(asked).toHaveLength(1)
+  })
+
+  test("asks when the person comes back to the window and the settings changed meanwhile", async () => {
+    const status = { workspace: "/work/app", settings: true, approvable: true, trusted: true, ignored: false }
+    const view = mount(status)
+    await settle()
+    expect(asked).toEqual([])
+    Object.assign(status, { trusted: false, ignored: true, changed: true })
+    window.dispatchEvent(new Event("focus"))
+    await settle()
+    expect(view.reads.count).toBe(2)
+    expect(asked).toHaveLength(1)
+    // Asked already: another look at the window asks nothing more.
+    window.dispatchEvent(new Event("focus"))
+    await settle()
     expect(asked).toHaveLength(1)
   })
 })

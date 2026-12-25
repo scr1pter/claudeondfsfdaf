@@ -609,6 +609,20 @@ async function runInteractiveRuntime(input: RunRuntimeInput, deps: RunRuntimeDep
           })
         }
       },
+      // Words typed while a reply is written are older than its next step, so every conversation is asked.
+      newestMessageID: async () =>
+        state.sessionID
+          ? ctx.sdk.session.messages({ sessionID: state.sessionID, limit: 20 }).then(
+              (result) =>
+                (result.data ?? [])
+                  .map((message) => message.info.id)
+                  // An ID that was not made from a time says nothing about the next one.
+                  .filter((id) => /^msg_[0-9a-f]{12}/.test(id))
+                  .toSorted()
+                  .at(-1),
+              () => undefined,
+            )
+          : undefined,
       onNewSession: createSession
         ? async () => {
             try {

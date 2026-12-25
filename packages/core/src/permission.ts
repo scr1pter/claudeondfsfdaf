@@ -151,12 +151,22 @@ export class ConfirmationRequiredError extends Schema.TaggedErrorClass<Confirmat
 
 export type Error = DeniedError | RejectedError | CorrectedError | UnansweredError
 
+/**
+ * Whether a pattern that denies a folder by its name alone (`~/private`) holds a resource, which names what is in a
+ * folder outside (`~/private/*`).
+ */
+export function holdsFolder(action: string, resource: string, pattern: string) {
+  return action === "external_directory" && Wildcard.match(resource, `${pattern.replace(/[\\/]+$/, "")}/*`)
+}
+
 export function evaluate(action: string, resource: string, ...rulesets: Permission.Ruleset[]): Permission.Rule {
   const pattern = PermissionPolicy.commandPattern(action, resource)
   // A rule that asks before a file is read, or refuses it, means the file in any case: `.ENV` is `.env` on some disks.
   const folded = action === "read" ? holdbackSpelling(pattern) : pattern
   const fits = (rule: Permission.Rule) =>
-    Wildcard.match(pattern, rule.resource) || (rule.effect !== "allow" && Wildcard.match(folded, rule.resource))
+    Wildcard.match(pattern, rule.resource) ||
+    (rule.effect !== "allow" && Wildcard.match(folded, rule.resource)) ||
+    (rule.effect === "deny" && holdsFolder(action, pattern, rule.resource))
   const effective = rulesets.flatMap((rules) => {
     const rule = rules.findLast((rule) => Wildcard.match(action, rule.action) && fits(rule))
     return rule ? [rule] : []

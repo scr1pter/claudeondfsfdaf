@@ -97,6 +97,7 @@ import { SubagentTaskChip } from "@/features/background-tasks/subagent-task-chip
 import { useBackgroundTasks } from "@/features/background-tasks/use-background-tasks"
 import { ResearchRow } from "@/features/research/research-rows"
 import { researchSpeaks } from "@/features/research/speaking"
+import { shownTitle } from "@/signature/data/session-title"
 import { taskBatchEntries } from "@vectordevai/ui/task-batch"
 
 const emptyMessages: MessageType[] = []
@@ -294,7 +295,10 @@ export function MessageTimeline(props: {
     if (!id) return emptyMessages
     return sync().data.message[id] ?? emptyMessages
   })
-  const parentTitle = createMemo(() => sessionTitle(parent()?.title) ?? language.t("command.session.new"))
+  const parentTitle = createMemo(() => {
+    const title = sessionTitle(parent()?.title) ?? language.t("command.session.new")
+    return vxs() ? shownTitle(title, language.t("vxs.frame.newSession")) : title
+  })
   const getMsgParts = (msgId: string) => sync().data.part[msgId] ?? emptyParts
   const getMsgPart = (messageID: string, partID: string) => getMsgParts(messageID).find((part) => part.id === partID)
   /** Signature: a subagent's session begins with who started it, once its beginning is loaded. */
