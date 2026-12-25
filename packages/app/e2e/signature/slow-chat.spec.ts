@@ -390,20 +390,35 @@ for (const [what, status, json, words] of [
     await expect(wrong).toHaveCount(0)
   })
 
-test("a chat whose workspace is gone says so when the app starts on it, and closes", async ({ page }) => {
+test("a chat whose folder is not there says so when the app starts on it, comes once it is back, and closes", async ({
+  page,
+}) => {
   const target = TARGETS[0]!
   // As the engine answers for the chat of an agent that was merged: it reads a chat in its folder.
   const gone = { name: "DirectoryUnavailableError", data: { message: "The requested directory is unavailable." } }
-  await open(page, target.id)
+  const { read } = await open(page, target.id)
+  read.answer.resolve()
+  const folder = { away: true }
   await page.route(new RegExp(`/session/${target.id}(?:/message)?(?:\\?|$)`), (route) =>
-    route.request().resourceType() !== "document"
+    folder.away && route.request().resourceType() !== "document"
       ? route.fulfill({ status: 500, headers: { "access-control-allow-origin": "*" }, json: gone })
       : route.fallback(),
   )
-  await page.goto(`/server/${base64Encode("http://127.0.0.1:4096")}/session/${target.id}`)
+  const address = `/server/${base64Encode("http://127.0.0.1:4096")}/session/${target.id}`
+  await page.goto(address)
   const missing = page.locator("[data-vxs-session-missing]")
-  await expect(missing.getByRole("heading")).toHaveText("The workspace of this chat is gone")
+  await expect(missing.getByRole("heading")).toHaveText("This chat’s folder can’t be found")
   await expect(page.getByRole("textbox", { name: "Error Details" })).toHaveCount(0)
+  // Still away, and then back.
+  await missing.getByRole("button", { name: "Try again" }).click()
+  await expect(missing.getByRole("heading")).toBeFocused()
+  folder.away = false
+  await missing.getByRole("button", { name: "Try again" }).click()
+  await expect(question(page, LAST)).toBeVisible()
+  await expect(missing).toHaveCount(0)
+
+  folder.away = true
+  await page.goto(address)
   await missing.getByRole("button", { name: "Close tab" }).click()
   await expect(missing).toHaveCount(0)
 })

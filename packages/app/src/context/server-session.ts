@@ -16,7 +16,7 @@ import { createStore, produce, reconcile, unwrap } from "solid-js/store"
 import { ComputerScreenshotHistory } from "@/features/computer/screenshot-history"
 import { diffs as cleanDiffs, message as cleanMessage } from "@/utils/diffs"
 import { Identifier } from "@/utils/id"
-import { sessionNotFoundError } from "@/utils/server-errors"
+import { isFolderGoneError, isPassingError, sessionNotFoundError } from "@/utils/server-errors"
 import { rootSession } from "@/utils/session-route"
 import { stopWaits } from "@/utils/stop-signal"
 import { dropSessionCaches, pickSessionCacheEvictions, SESSION_CACHE_LIMIT } from "./global-sync/session-cache"
@@ -1276,7 +1276,10 @@ export function createServerSession(client: VectorClient, options?: { retry?: ty
     lineage: {
       peek: peekLineage,
       async resolve(sessionID: string) {
-        const session = await resolve(sessionID)
+        // The page of a chat asks once. A folder that is not there is said at once.
+        const session = await (options?.retry ?? retry)(() => resolve(sessionID), {
+          retryIf: (error) => isPassingError(error) && !isFolderGoneError(error),
+        })
         return { session, root: await rootSession(session, resolve) }
       },
     },

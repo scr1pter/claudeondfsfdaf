@@ -240,6 +240,7 @@ function SessionRouteErrorBoundary(
   const settings = useSettings()
   const signature = useSignature()
   const servers = useGlobal().servers
+  const sync = useServerSync()
   return (
     <ErrorBoundary
       fallback={(error, reset) => {
@@ -254,13 +255,28 @@ function SessionRouteErrorBoundary(
             },
           ),
         )
+        // The event stream sees a short outage that the health check misses.
+        createEffect(
+          on(
+            () => sync().reconnects(),
+            () => {
+              if (signature()) reset()
+            },
+            { defer: true },
+          ),
+        )
         return settings.general.newLayoutDesigns() ? (
           <SessionRouteFrame padded={props.padded}>
             <Show when={signature()}>
               <SignatureHeader kind="place" />
             </Show>
             <SessionPanelFrame newLayout raised={!!props.sessionID}>
-              <SessionErrorFallback error={error} sessionID={props.sessionID} serverKey={props.serverKey} />
+              <SessionErrorFallback
+                error={error}
+                sessionID={props.sessionID}
+                serverKey={props.serverKey}
+                onRetry={reset}
+              />
             </SessionPanelFrame>
           </SessionRouteFrame>
         ) : (
@@ -273,7 +289,12 @@ function SessionRouteErrorBoundary(
   )
 }
 
-function SessionErrorFallback(props: { error: unknown; sessionID?: string; serverKey?: ServerConnection.Key }) {
+function SessionErrorFallback(props: {
+  error: unknown
+  sessionID?: string
+  serverKey?: ServerConnection.Key
+  onRetry: () => void
+}) {
   const language = useLanguage()
   const server = useServer()
   const tabs = useTabs()
@@ -295,7 +316,15 @@ function SessionErrorFallback(props: { error: unknown; sessionID?: string; serve
     tabs.removeSessionTab({ server: key, sessionId: props.sessionID })
   }
   if (signature() && isFolderGoneError(props.error))
-    return <SessionNotFound gone server={conn() ?? displayServer()} sessionID={props.sessionID} onClose={closeTab} />
+    return (
+      <SessionNotFound
+        gone
+        server={conn() ?? displayServer()}
+        sessionID={props.sessionID}
+        onRetry={props.onRetry}
+        onClose={closeTab}
+      />
+    )
   if (isCurrentSessionNotFoundError(props.error, props.sessionID)) {
     if (signature())
       return <SessionNotFound server={conn() ?? displayServer()} sessionID={props.sessionID} onClose={closeTab} />

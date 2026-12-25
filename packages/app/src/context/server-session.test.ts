@@ -186,6 +186,27 @@ describe("server session", () => {
     expect(ctx.store.lineage.peek("child")).toEqual(result)
   })
 
+  test("a chat's page asks again after a moment without its server, and not for a folder that is not there", async () => {
+    const answers: (() => Promise<unknown>)[] = []
+    const asked: string[] = []
+    const store = createServerSession({
+      session: {
+        get: async (input: { sessionID: string }) => {
+          asked.push(input.sessionID)
+          return answers.shift()?.() ?? { data: session(input.sessionID) }
+        },
+      },
+    } as unknown as VectorClient)
+    answers.push(() => Promise.reject(new Error("The server is away", { cause: { status: 503 } })))
+    expect((await store.lineage.resolve("away")).session.id).toBe("away")
+    expect(asked).toEqual(["away", "away"])
+
+    const gone = { name: "DirectoryUnavailableError", data: { message: "The requested directory is unavailable." } }
+    answers.push(() => Promise.reject(gone))
+    expect(await store.lineage.resolve("gone").catch((error: unknown) => error)).toBe(gone)
+    expect(asked).toEqual(["away", "away", "gone"])
+  })
+
   // The V2 engine runs the agents the desktop launches, and sends no message.updated for them.
   test("reads an open conversation again as the V2 engine records its steps", async () => {
     const prompt = { info: userMessage("msg_1"), parts: [textPart("msg_1")] }

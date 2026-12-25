@@ -43,9 +43,10 @@ export const conversation = {
   "vxs.chatReview.unfinished": "Not finished",
   "vxs.chatReview.ready": "Ready to review",
   "vxs.chatReview.rechecked": "Vectorscope re-checked · no open findings",
-  "vxs.notFound.gone": "The workspace of this chat is gone",
+  "vxs.notFound.gone": "This chat’s folder can’t be found",
   "vxs.notFound.gone.description":
-    "Vector cannot open a chat without its folder. An agent’s workspace is removed once its work is merged.",
+    "Vector can’t open a chat without its folder. An agent’s workspace is removed once its work is merged. If the folder is on a drive that isn’t connected, connect it and try again.",
+  "vxs.notFound.again": "Try again",
   "vxs.notFound.id": "Session ID",
   "vxs.notFound.close": "Close tab",
   "vxs.child.startedBy": "Started by {{title}}",
