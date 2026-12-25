@@ -266,6 +266,13 @@ export function createInspect(browser: BrowserController) {
     const stop = picker?.onPreviewInspect((event) => {
       if (event.contextId !== browser.contextId || !pick.aiming) return
       if (event.type === "picked") return picked(event.picked, event.more)
+      // Picking goes on: only this field is never read.
+      if (event.type === "refused")
+        return void showToast({
+          variant: "error",
+          title: browser.t("vxs.inspect.pick.never"),
+          description: browser.t("vxs.inspect.pick.never.hint"),
+        })
       if (event.type !== "stopped" || event.reason === "picked" || begun !== turn) return
       // They made the tab private themselves: picking is over, and nothing went wrong.
       if (event.reason !== "user" && event.reason !== "private") refused(event.reason)
