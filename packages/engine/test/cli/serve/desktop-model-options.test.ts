@@ -154,6 +154,8 @@ const settings = (baseURL: string) => ({
         reasons: { limit, reasoning: true },
         warm: { limit, temperature: true, options: { sendReasoning: true, extra: 1 } },
         early,
+        none: { limit, options: { container: { skills: [] }, fallbacks: [], mcpServers: [] } },
+        kept: { limit, options: { container: { id: "container_1", skills: [] } } },
         "claude-opus-4-8": { limit, reasoning: true },
         "kimi-k2.5": { limit, reasoning: true, temperature: true },
         "kimi-k2.6": { limit, reasoning: true, options: { thinking: { type: "disabled" } } },
@@ -616,6 +618,8 @@ const cases: Record<string, Case> = {
     sent: { max_tokens: 32_000 },
   },
   "options Anthropic takes only beside their names": { model: "messages/early", sent: begun, beta: names },
+  "empty lists of an Anthropic model": { model: "messages/none", sent: { max_tokens: 32_000 } },
+  "a container without skills": { model: "messages/kept", sent: { max_tokens: 32_000, container: "container_1" } },
   "those names beside the ones the settings write": {
     model: "signed/early",
     signed: "own",
