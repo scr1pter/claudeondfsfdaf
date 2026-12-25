@@ -9,7 +9,8 @@ import {
   createComposerMode,
   createEffort,
   createSpeed,
-  sentHere,
+  saidAt,
+  sendsHere,
   type SpeedPick,
   draftBlank,
   effortFill,
@@ -368,7 +369,7 @@ describe("speed", () => {
       const said: Said[] = [{ id: "msg_1", agent: "build" }]
       const chat = conversation(said)
       chat.open().set("normal")
-      sentHere.add("msg_20")
+      sendsHere("msg_20")
       said.push({ id: "msg_20", agent: "research" })
       expect(chat.open().value()).toBe("normal")
       // One from elsewhere after it is still the newest word.
@@ -395,7 +396,7 @@ describe("speed", () => {
     })
 
     test("the clock of this window does not decide what is newer", () => {
-      sentHere.add("msg_31")
+      sendsHere("msg_31")
       const said: Said[] = [
         { id: "msg_30", agent: "research" },
         { id: "msg_31", agent: "research", at: 5_000 },
@@ -403,6 +404,21 @@ describe("speed", () => {
       const chat = conversation(said)
       chat.open().set("normal")
       said.push({ id: "msg_32", agent: "research" })
+      expect(chat.open().value()).toBe("research")
+    })
+
+    test("a message queued in another window counts from when it was queued, not from when it leaves", () => {
+      const said: Said[] = [{ id: "msg_1", agent: "build" }]
+      const chat = conversation(said)
+      chat.open().set("normal")
+      saidAt.set("msg_40", Date.now() - 60_000)
+      said.push({ id: "msg_40", agent: "research" })
+      expect(chat.open().value()).toBe("normal")
+      saidAt.set("msg_41", Date.now() + 60_000)
+      said.push({ id: "msg_41", agent: "research" })
+      expect(chat.open().value()).toBe("research")
+      // Sent by this window all the same: whose words they are was noted before.
+      sendsHere("msg_41")
       expect(chat.open().value()).toBe("research")
     })
 

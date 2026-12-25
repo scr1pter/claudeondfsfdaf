@@ -115,6 +115,9 @@ export function lastRunBefore(
   return { ...lastRun, ended: "plan" }
 }
 
+/** When an item was queued, by the clock of this computer: its ID says so. 0 for one whose ID does not. */
+export const queuedAt = (id: string) => (/^msg_[0-9a-f]{12}/.test(id) ? Identifier.timestamp(id) : 0)
+
 /**
  * The bytes a draft's attachments take as they are stored: pasted images, the picture of an element picked in Preview,
  * and any file carried as a data URL.
