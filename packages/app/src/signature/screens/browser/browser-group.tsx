@@ -97,6 +97,8 @@ export function BrowserGroup(props: {
     return end?.id === props.parts.at(-1)?.id
   })
   const paused = () => latest() && browserControl(layout.sessionKey()).takenOver === props.userMessageID
+  /** The page Vector is on was made private, so its step stands still. */
+  const onPrivate = () => latest() && running() && !!browserControl(layout.sessionKey()).held
   /** Vector went on elsewhere since: the row is named after the page it opened, and the size it had. */
   const visit = () => {
     const opened = latest() ? undefined : steps().find((step) => OPENED.includes(step.verb ?? "") && step.target)
@@ -121,6 +123,7 @@ export function BrowserGroup(props: {
       return [t(run() ? "vxs.browser.row.tookOver" : "vxs.browser.row.paused"), page() || step.target]
         .filter(Boolean)
         .join(" · ")
+    if (onPrivate()) return [t("vxs.browser.card.private"), page()].filter(Boolean).join(" · ")
     const words = step.verb ? [t(step.verb), plain(step.target ?? "")].filter(Boolean).join(" ") : label(step)
     return visit() ?? [words, page() === step.target ? "" : page()].filter(Boolean).join(" · ")
   }
@@ -192,8 +195,8 @@ export function BrowserGroup(props: {
           <Collapsible open={props.open} onOpenChange={toggle} variant="ghost" class="tool-collapsible">
             <Collapsible.Trigger>
               <div data-component="context-tool-group-trigger">
-                <span data-slot="vxs-tool-glyph" data-pending={running() && !paused() ? "" : undefined}>
-                  <Show when={!paused()} fallback={<PausedGlyph />}>
+                <span data-slot="vxs-tool-glyph" data-pending={running() && !paused() && !onPrivate() ? "" : undefined}>
+                  <Show when={!paused() && !onPrivate()} fallback={<PausedGlyph />}>
                     <Show when={running()} fallback={<ToolGlyph name="globe" />}>
                       <Orbit />
                     </Show>

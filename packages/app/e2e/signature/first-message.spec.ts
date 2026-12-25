@@ -387,9 +387,11 @@ for (const on of [true, false]) {
       await expect.poll(() => copies(page)).toBe(1)
       await page.waitForTimeout(300)
       const context = page.context()
-      const kill = await context.newCDPSession(page)
-      void kill.send("Page.crash").catch(() => undefined)
-      await page.waitForEvent("crash")
+      // Its process ends at once, as when the system takes it. One that crashes leaves a dump first, which GitHub's Linux
+      // machines do not get done with.
+      const killed = page.waitForEvent("crash")
+      void page.goto("chrome://kill").catch(() => undefined)
+      await killed
 
       const next = await context.newPage()
       // The engine that is there now lists the session.

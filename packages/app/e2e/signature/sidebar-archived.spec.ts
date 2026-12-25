@@ -566,7 +566,7 @@ test("a row's menu gives the focus back to its button, also when the list change
   await page.keyboard.press("Enter")
   // On a busy computer it is there a moment before it has the focus.
   await expect(page.getByRole("menuitem", { name: "Open in new window" })).toBeFocused()
-  // The menu stays drawn until its animation is ended below; its button has the focus from the moment it closes.
+  // The menu stays until its animation is ended below, and has given the focus back by then.
   await page.addStyleTag({ content: "[data-vxs=menu][data-closed] { animation-duration: 60s !important }" })
   await page.keyboard.press("Escape")
   await expect(more).toBeFocused()

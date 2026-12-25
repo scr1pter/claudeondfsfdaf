@@ -22,6 +22,7 @@ import {
 import { availableParallelism, tmpdir } from "node:os"
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
 import { app } from "electron"
+import { AgentBrief } from "@vectordevai/core/agent-brief"
 import { untrustedChildEnvironment } from "@vectordevai/core/child-environment"
 import { GitGuard } from "@vectordevai/core/git-guard"
 import { GitStage } from "@vectordevai/core/git-stage"
@@ -135,6 +136,8 @@ export type ParallelWorkspaceRecord = {
   sourcePath: string
   // The folder the person opened, when it is one inside the repository: sourcePath is git's top folder.
   openedPath?: string
+  // The main checkout, when sourcePath is a worktree of it: the agent is listed there too, and still merges into its own.
+  repositoryPath?: string
   // The branch checked out in the repository when the workspace was made. Its pull request goes into this branch.
   sourceBranch?: string
   // The branch checked out in the repository when the changes were last read: a merge goes into it.
@@ -315,6 +318,8 @@ export type CreateParallelWorkspaceInput = {
   parentSessionId?: string
   engineParentSessionId?: string
   name?: string
+  // Without a name, the agent is called after the first words of its task instead of "Agent 2".
+  nameFromTask?: boolean
   taskPrompt: string
   runtime?: ParallelWorkspaceRuntime
   provider?: string
@@ -909,7 +914,7 @@ async function waitForEngineSessionIdle(
 const EXTERNAL_RUNTIME_RULES_POLICY =
   "Read .vector/RULES.md when present before making changes. It is authoritative for this repository, including teammate-authored content outside Vector's managed rules block."
 
-function parallelAgentPrompt(record: ParallelWorkspaceRecord) {
+export function parallelAgentPrompt(record: ParallelWorkspaceRecord) {
   const contextPack = record.contextFiles?.length
     ? [
         record.contextSummary || `Vector indexed ${record.contextIndexedFiles ?? 0} source files locally.`,
@@ -922,10 +927,15 @@ function parallelAgentPrompt(record: ParallelWorkspaceRecord) {
     record.swarmRunId
       ? `You are Vector's ${record.agent || "general"} worker inside an automatically orchestrated engineering swarm.`
       : "You are Vector's Parallel Workspace engineering agent.",
-    `You are operating only inside this ${record.isolatedPath === record.sourcePath || teamForWorkspace(record.id)?.topology === "collaborative" ? "shared" : "isolated"} workspace: ${record.isolatedPath}`,
+    AgentBrief.place(
+      record.isolatedPath === record.sourcePath || teamForWorkspace(record.id)?.topology === "collaborative"
+        ? "shared"
+        : "isolated",
+      record.isolatedPath,
+    ),
     record.isolatedPath === record.sourcePath
       ? "This workspace is the repository itself. Your edits apply directly; preserve other agents' and the user's changes."
-      : `The repository at ${record.sourcePath} must remain untouched.`,
+      : AgentBrief.untouched(record.sourcePath),
     record.teamId ? "Other teammates share this work. Coordinate overlapping edits and preserve their changes." : "",
     record.swarmTaskId ? `Swarm task ID: ${record.swarmTaskId}` : "",
     "Inspect the repository before editing. Make the smallest complete implementation that satisfies the task.",
@@ -950,8 +960,8 @@ function parallelAgentPrompt(record: ParallelWorkspaceRecord) {
     "",
     contextPack,
     "",
-    `Mission: ${record.name}`,
-    `Task: ${record.taskPrompt}`,
+    // Last: its chat shows the person what follows as their message (AgentBrief.read).
+    AgentBrief.asked(record.name, record.taskPrompt),
   ]
     .filter((line) => line !== undefined)
     .join("\n")
@@ -1134,6 +1144,33 @@ async function gitRoot(sourcePath: string) {
   const result = await runGit(["rev-parse", "--show-toplevel"], sourcePath, { allowFailure: true })
   const root = result.stdout.trim()
   return root || undefined
+}
+
+/** The main checkout of the repository a worktree belongs to; undefined for the main checkout itself. */
+async function mainCheckout(root: string) {
+  const result = await runGit(["rev-parse", "--path-format=absolute", "--git-common-dir"], root, { allowFailure: true })
+  const common = result.stdout.trim()
+  // A submodule's or a bare repository's folder is not called .git: neither has a checkout beside it.
+  if (result.failed || !isAbsolute(common) || basename(common) !== ".git" || sameProject(dirname(common), root))
+    return undefined
+  return dirname(common)
+}
+
+/** A name no other agent of the repository has: the first words of the task, or "Agent 2". */
+function agentName(input: Pick<CreateParallelWorkspaceInput, "nameFromTask" | "taskPrompt">, repository: string) {
+  const taken = new Set(
+    readRecords()
+      .filter((record) => inProject(record, repository))
+      .map((record) => record.name),
+  )
+  const line = input.nameFromTask ? (input.taskPrompt.trim().split("\n")[0] ?? "") : ""
+  const flat = line.trim().replace(/\s+/g, " ")
+  // Whole words up to 39 letters; a first word longer than that is cut.
+  const words = (flat.match(/^.{1,39}(?=\s|$)/u)?.[0] ?? [...flat].slice(0, 60).join("")).replace(/[\s.,:;]+$/, "")
+  const free = (named: (count: number) => string, from: number): string =>
+    taken.has(named(from)) ? free(named, from + 1) : named(from)
+  if (!words) return free((count) => `Agent ${count}`, 1)
+  return free((count) => (count === 1 ? words : `${words} (${count})`), 1)
 }
 
 async function checkedOutBranch(path: string) {
@@ -2009,7 +2046,8 @@ export async function createParallelWorkspace(input: CreateParallelWorkspaceInpu
     throw new Error(ExternalAgent.RUN_LIMIT_MESSAGE)
   // A Vector-runtime agent is measured by the engine, so it shows no guess.
   const estimatedCost = runtime === "vector" ? "" : "Reported by runtime when available"
-  const name = input.name?.trim() || `Agent ${activeInScope.length + 1}`
+  const repositoryPath = await mainCheckout(sourceRoot)
+  const name = input.name?.trim() || agentName(input, repositoryPath ?? sourceRoot)
   const runtimeName = runtimeLabel(runtime)
   const provider = runtime === "vector" ? input.provider?.trim() || "Current Vector provider" : runtimeName
   const runtimeModel = runtime === "vector" ? undefined : externalModelValue(input.runtimeModel)
@@ -2158,6 +2196,7 @@ export async function createParallelWorkspace(input: CreateParallelWorkspaceInpu
     runtimeModel,
     sourcePath: sourceRoot,
     openedPath,
+    repositoryPath,
     sourceBranch: host?.sourceBranch ?? sourceBranch,
     parentSessionId: input.parentSessionId,
     engineParentSessionId: input.engineParentSessionId,

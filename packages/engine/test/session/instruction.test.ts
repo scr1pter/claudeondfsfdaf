@@ -317,6 +317,39 @@ describe("Instruction.system", () => {
     }),
   )
 
+  it.live("takes the files a pattern names by name, the nearest folder first", () =>
+    Effect.gen(function* () {
+      const names = ["f", "b", "h", "d", "a", "g", "c", "e"].map((name) => `${name}.md`)
+      const files = Object.fromEntries(names.map((name) => [`rules/${name}`, name]))
+      const home = yield* tmpWithFiles(files)
+      const repository = yield* tmpWithFiles({
+        ...files,
+        ...Object.fromEntries(names.map((name) => [`app/rules/${name}`, name])),
+      })
+      const layer = AppNodeBuilder.build(LayerNode.group([Instruction.node, Brain.node]), [
+        [
+          Config.node,
+          Layer.succeed(
+            Config.Service,
+            TestConfig.make({
+              get: () => Effect.succeed({ instructions: ["~/rules/*.md", "rules/*.md"] }),
+            }),
+          ),
+        ],
+        [Global.node, Global.layerWith({ home, config: home })],
+        [RuntimeFlags.node, RuntimeFlags.layer({})],
+      ])
+      yield* Effect.gen(function* () {
+        const instruction = yield* Instruction.Service
+        expect([...(yield* instruction.systemPaths())]).toEqual(
+          [home, path.join(repository, "app"), repository].flatMap((folder) =>
+            names.toSorted().map((name) => path.join(folder, "rules", name)),
+          ),
+        )
+      }).pipe(provideInstance(path.join(repository, "app")), Effect.provide(layer))
+    }),
+  )
+
   it.live("tells the repository's instruction files from the user's own, remote ones included", () =>
     Effect.gen(function* () {
       const globalTmp = yield* tmpWithFiles({ "AGENTS.md": "# Global Instructions" })

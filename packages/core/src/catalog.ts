@@ -11,6 +11,7 @@ import { EventV2 } from "./event"
 import { Policy } from "./policy"
 import { State } from "./state"
 import { Integration } from "./integration"
+import { ConfigProviderOptionsV1 } from "./v1/config/provider-options"
 import { FREE_ROUTER_ID, isFreeModelRef } from "@vectordevai/schema/free-model"
 
 export type ProviderRecord = {
@@ -53,6 +54,16 @@ export function carriesKey(item: Pick<ProviderV2.Info, "api" | "request">) {
   if (typeof item.request.body.apiKey === "string") return true
   if (typeof item.api.settings?.apiKey === "string") return true
   return Object.keys(item.request.headers).some((name) => KEY_HEADERS.has(name.toLowerCase()))
+}
+
+// A model with a package of its own sends the key in the settings as that package does, so it leaves out the header the
+// provider's package makes of it.
+function providerHeaders(provider: ProviderV2.Info, model: ModelV2.Info) {
+  const headers = provider.request.headers
+  if (provider.api.type !== "aisdk" || model.api.type !== "aisdk" || provider.api.package === model.api.package)
+    return headers
+  const key = ConfigProviderOptionsV1.get(provider.api.package).provider({ apiKey: provider.api.settings?.apiKey })
+  return Object.fromEntries(Object.entries(headers).filter(([name, value]) => key.headers?.[name] !== value))
 }
 
 export const Event = Catalog.Event
@@ -131,7 +142,7 @@ const layer = Layer.effect(
               ? { ...model.api, settings: { ...provider.api.settings, ...model.api.settings } }
               : model.api
       const request = {
-        headers: { ...provider.request.headers, ...model.request.headers },
+        headers: { ...providerHeaders(provider, model), ...model.request.headers },
         body: { ...provider.request.body, ...model.request.body },
         variant: model.request.variant,
       }
