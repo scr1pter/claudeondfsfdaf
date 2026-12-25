@@ -2742,6 +2742,7 @@ async function executeParallelWorkspace(id: string, engine: ParallelWorkspaceEng
       workspaceName: initial.name,
       isolatedPath: initial.isolatedPath,
       sourcePath: initial.sourcePath,
+      openedPath: initial.openedPath,
       parentSessionId: initial.parentSessionId,
       engineParentSessionId: initial.engineParentSessionId,
       provider: initial.provider,

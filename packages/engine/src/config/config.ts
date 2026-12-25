@@ -877,6 +877,9 @@ export const use = serviceUse(Service)
 // Machine-local config layer inside .vector directories (ConfigUserFiles says why they stay gitignored).
 const LOCAL_CONFIG_FILES = ConfigUserFiles.LOCAL_CONFIG_FILES
 
+/** What each folder from the open one up to the top of the workspace may hold as settings of its own. */
+const FOLDER_SETTINGS = new Set(["vector.json", "vector.jsonc", "tui.json", "tui.jsonc", ".vector"])
+
 /** The folder the desktop copies a repository to for an agent in a workspace of its own. */
 const AGENT_COPY = /[\\/]parallel-workspace-runs[\\/][^\\/]+[\\/]workspace$/
 
@@ -3340,12 +3343,13 @@ const layer = Layer.effect(
     })
 
     const inheritTrust = Effect.fn("Config.inheritTrust")(function* (directory: string) {
+      const opened = (yield* InstanceState.context).directory
       return yield* InstanceState.useEffect(state, (s) =>
         Effect.tryPromise({
           try: async () => {
             if (Flag.VECTOR_PURE) return false
             // loaded() omits TUI settings and declined inputs; inheritance must compare the exact capture inputs.
-            const inputs = s.trustInputs.map((input) => {
+            const rebase = (input: string) => {
               if (FSUtil.contains(s.trustInputWorkspace, input)) {
                 return path.join(directory, path.relative(s.trustInputWorkspace, input))
               }
@@ -3353,13 +3357,27 @@ const layer = Layer.effect(
                 return path.join(directory, path.relative(s.trust.workspace, input))
               }
               return input
-            })
+            }
+            const inputs = s.trustInputs.map(rebase)
+            // The copy is opened at its top, which reads no settings of the folders between it and the open one.
+            const top = s.trustInputs
+              .filter((input) => {
+                const folder = path.dirname(input)
+                return !(
+                  FOLDER_SETTINGS.has(path.basename(input)) &&
+                  folder !== s.trustInputWorkspace &&
+                  FSUtil.contains(s.trustInputWorkspace, folder) &&
+                  FSUtil.contains(folder, opened)
+                )
+              })
+              .map(rebase)
             // Or the ones approved since, which the folder loads once its own work ends. Either has to have the approval.
             for (const parent of [s.trustedSnapshot, s.trust]) {
               if (!parent || !(await WorkspaceTrust.status(Global.Path.state, parent)).trusted) continue
               const added = await copyIgnored(parent, await WorkspaceTrust.snapshot(directory, inputs))
               const child = await WorkspaceTrust.snapshot(directory, inputs)
-              if (await WorkspaceTrust.inherit(Global.Path.state, parent, child)) return true
+              const read = top.length === inputs.length ? child : await WorkspaceTrust.snapshot(directory, top)
+              if (await WorkspaceTrust.inherit(Global.Path.state, parent, child, read)) return true
               await Promise.all(added.map((file) => fsNode.rm(file, { force: true })))
             }
             return false
