@@ -68,7 +68,19 @@ const toolResult = (tool: SessionMessage.AssistantTool, providerMetadata: Provid
   }
 }
 
+// Anthropic signs a thought once it is complete and wants it before the tool call it led to, also when the turn failed
+// later. What other providers note of a thought refers to a response that never finished.
+const signed = (metadata: ProviderMetadata | undefined) =>
+  metadata?.anthropic === undefined ? undefined : { anthropic: metadata.anthropic }
+
 const assistant = (message: SessionMessage.Assistant, model: Model) => {
+  // As in a chat: a turn that failed or was stopped before it said or did anything is not sent. A server can refuse a
+  // message that holds only reasoning.
+  if (
+    message.error !== undefined &&
+    message.content.every((item) => item.type === "reasoning" || (item.type === "text" && item.text === ""))
+  )
+    return []
   const sameModel =
     String(message.model.providerID) === String(model.provider) && String(message.model.id) === String(model.id)
   const reuseProviderMetadata = sameModel && message.error === undefined
@@ -80,7 +92,7 @@ const assistant = (message: SessionMessage.Assistant, model: Model) => {
             {
               type: "reasoning",
               text: item.text,
-              providerMetadata: reuseProviderMetadata ? item.providerMetadata : undefined,
+              providerMetadata: reuseProviderMetadata ? item.providerMetadata : signed(item.providerMetadata),
             },
           ]
         : item.text.length > 0

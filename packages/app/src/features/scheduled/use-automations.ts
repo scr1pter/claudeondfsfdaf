@@ -98,12 +98,15 @@ export function useAutomations(input: {
       })
       return false
     }
-    const sync = global.ensureServerCtx(here).sync
-    await models.ready.promise
-    // The run happens in this project, whose own settings can close a provider the rest of the app offers.
-    await sync.providersSettled(input.directory)
-    const choice = modelIn(input.directory)
-    if (!choice) {
+    // Only a run that opens a session needs a model: one that continues a session uses the session's own.
+    const fresh = input.targets.find((target) => !target.sessionId)
+    if (fresh) {
+      await models.ready.promise
+      // The run happens in this project, whose own settings can close a provider the rest of the app offers.
+      await global.ensureServerCtx(here).sync.providersSettled(fresh.directory)
+    }
+    const choice = fresh && modelIn(fresh.directory)
+    if (fresh && !choice) {
       showToast({
         variant: "error",
         title: "Vector could not read this repository’s models",
@@ -111,8 +114,8 @@ export function useAutomations(input: {
       })
       return false
     }
-    const recent = choice.model
-    if (!recent) {
+    const recent = choice?.model
+    if (choice && !recent) {
       showToast({
         variant: "error",
         title: "Choose a model first",
@@ -122,11 +125,14 @@ export function useAutomations(input: {
       })
       return false
     }
-    const variant = models.variant.get(recent)
     return api
       .create({
         ...input,
-        model: { providerID: recent.providerID, id: recent.modelID, variant },
+        model: recent && {
+          providerID: recent.providerID,
+          id: recent.modelID,
+          variant: models.variant.get(recent),
+        },
       })
       .then(async () => {
         await refreshAutomations()
