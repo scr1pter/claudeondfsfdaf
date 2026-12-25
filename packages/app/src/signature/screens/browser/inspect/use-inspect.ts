@@ -19,7 +19,7 @@ import { pageLogsApi, pickerApi, type Picked, type Refusal } from "./desktop"
 import { deviceFrame, type DeviceId, type Frame, type Rect, type Zoom } from "./devices"
 import { onPickEscape } from "./escape"
 import { consoleRows, networkRows, rowLabel, type ConsoleRow, type LogRow, type NetworkRow } from "./logs"
-import { areaParts, attachmentsOf, elementParts, logPart, splitAttachments, withNote } from "./report"
+import { areaPart, attachmentsOf, elementPart, logPart, splitAttachments, withNote } from "./report"
 import { createServerLog } from "./server-log"
 import { inspectSettings, setCleared, setInspect, wasChipRemoved, type Tool } from "./store"
 
@@ -200,17 +200,17 @@ export function createInspect(browser: BrowserController) {
     byArea()
   }
   const picked = (found: Picked, more: boolean) => {
-    const parts = elementParts(found.text, found.shot)
-    if (!browser.give("pick", parts)) return
+    const part = elementPart(found.text, found.shot)
+    if (!browser.give("pick", [part])) return
     // In another copy's message there is nothing to note or number here.
     if (browser.otherChat()) {
       if (more) return
       leave()
       return browser.write()
     }
-    setPick("picked", (ids) => [...ids, parts[0]!.id])
+    setPick("picked", (ids) => [...ids, part.id])
     if (more) return
-    setPick("note", parts[0]!.id)
+    setPick("note", part.id)
     void freeze()
   }
   /** An area is on its way into the message: a second Enter does not send it twice. */
@@ -222,7 +222,7 @@ export function createInspect(browser: BrowserController) {
     cutting = true
     const page = frame().page
     const mine = turn
-    const parts = areaParts({
+    const part = areaPart({
       page: browser.front()?.url ?? "",
       rect: area,
       size: page,
@@ -231,8 +231,8 @@ export function createInspect(browser: BrowserController) {
     cutting = false
     if (mine !== turn) return
     batch(() => {
-      if (!browser.give("area", parts)) return
-      setPick({ area: undefined, picked: [...pick.picked, parts[0]!.id], note: parts[0]!.id })
+      if (!browser.give("area", [part])) return
+      setPick({ area: undefined, picked: [...pick.picked, part.id], note: part.id })
     })
   }
   const chips = createMemo(() => (pick.on ? splitAttachments(attachmentsOf(prompt.current())).chips : []))
@@ -266,6 +266,13 @@ export function createInspect(browser: BrowserController) {
     const stop = picker?.onPreviewInspect((event) => {
       if (event.contextId !== browser.contextId || !pick.aiming) return
       if (event.type === "picked") return picked(event.picked, event.more)
+      // Picking goes on: only this field is never read.
+      if (event.type === "refused")
+        return void showToast({
+          variant: "error",
+          title: browser.t("vxs.inspect.pick.never"),
+          description: browser.t("vxs.inspect.pick.never.hint"),
+        })
       if (event.type !== "stopped" || event.reason === "picked" || begun !== turn) return
       // They made the tab private themselves: picking is over, and nothing went wrong.
       if (event.reason !== "user" && event.reason !== "private") refused(event.reason)

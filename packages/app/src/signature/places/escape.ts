@@ -3,20 +3,7 @@
 // own last step (an open form, a question) and calls preventDefault. A place without the shared header's Close button is
 // left alone: the page of one agent is a chat, and Connected tools has a header and an Escape of its own.
 
-/** Anything open over the page takes Escape first. */
-const OVER = [
-  '[role="dialog"]',
-  '[role="alertdialog"]',
-  '[role="menu"]',
-  '[role="listbox"]',
-  '[aria-modal="true"]',
-  "[data-dialog-layer]",
-  '[data-vxs="menu"]',
-  '[data-vxs="popover"]',
-].join(", ")
-
-/** What fades out hears no key any more: counted, it would swallow this one. */
-export const isOpen = (element: Element) => element.checkVisibility() && !element.closest("[data-closed]")
+import { isCovered } from "../frame/covers"
 
 /** Longer words, which are lost for good: they count wherever the focus is. */
 const WRITING = "textarea, [contenteditable]:not([contenteditable='false'])"
@@ -76,7 +63,7 @@ export function onLeftoverEscape(place: () => HTMLElement | undefined) {
   const first = (event: KeyboardEvent) => {
     window.removeEventListener("keydown", last)
     if (event.key !== "Escape" || event.isComposing || event.repeat) return
-    if ([...document.querySelectorAll(OVER)].some(isOpen)) return
+    if (isCovered()) return
     if (holdsText(event.target) || holdsPlace(place())) return
     window.addEventListener("keydown", last, { once: true })
   }

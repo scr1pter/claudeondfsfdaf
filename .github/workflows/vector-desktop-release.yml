@@ -454,7 +454,7 @@ jobs:
             command: bun run test
           - name: core
             directory: packages/core
-            command: bun test --timeout 30000 --only-failures
+            command: bun run test --only-failures
           - name: desktop
             directory: packages/desktop
             command: bun run test

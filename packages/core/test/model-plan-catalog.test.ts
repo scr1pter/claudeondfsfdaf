@@ -1,8 +1,12 @@
 import { expect } from "bun:test"
 import { DateTime, Deferred, Effect, Exit, Stream } from "effect"
+import { LLM } from "@vectordevai/llm"
+import { LLMClient } from "@vectordevai/llm/route"
+import { AgentV2 } from "../src/agent"
 import { Catalog } from "../src/catalog"
 import { FreeModels } from "../src/free-models"
 import { FreeModelGuests } from "../src/free-model-guests"
+import { ModelV2 } from "../src/model"
 import { ModelPlans } from "../src/model-plans"
 import { PluginV2 } from "../src/plugin"
 import { PluginHost } from "../src/plugin/host"
@@ -10,6 +14,7 @@ import { PluginHost } from "../src/plugin/host"
 import { VectorPlanPlugin } from "../src/plugin/provider/vector-plan"
 import { VectorPlugin } from "../src/plugin/provider/vector"
 import { ProjectV2 } from "../src/project"
+import { ProviderV2 } from "../src/provider"
 import { AbsolutePath } from "../src/schema"
 import { SessionV2 } from "../src/session"
 import { SessionRunnerModel } from "../src/session/runner/model"
@@ -146,6 +151,63 @@ for (const shared of [true, false])
       expect(String(resolved.value.id)).toBe(FREE_MODEL_FALLBACKS[0].id)
     }),
   )
+
+it.effect("Vector's own models take the temperature and top_p of the agent that answers", () =>
+  Effect.gen(function* () {
+    const host = yield* PluginHost.make(yield* PluginV2.Service)
+    const freeModels = FreeModels.Service.of({
+      catalog: () => Effect.succeed({ enabled: true, updatedAt: 0, models: [FREE_MODEL_FALLBACKS[0]] }),
+      forKey: () => Effect.succeed([]),
+      trainingConsent: () => Effect.succeed(true),
+      setTrainingConsent: (accepted) => Effect.succeed(accepted),
+      changes: Stream.empty,
+    })
+    yield* VectorPlugin.effect(host).pipe(
+      Effect.provideService(FreeModels.Service, freeModels),
+      Effect.provideService(FreeModels.CredentialsService, credentials),
+    )
+    yield* VectorPlanPlugin.effect(host).pipe(
+      Effect.provideService(ModelPlans.Service, plans),
+      Effect.provideService(FreeModels.CredentialsService, credentials),
+    )
+    const sent = yield* Effect.gen(function* () {
+      const resolver = yield* SessionRunnerModel.Service
+      return yield* Effect.forEach(
+        [
+          { providerID: ModelPlans.PROVIDER_ID, id: codiumModel.id },
+          { providerID: "vector", id: FREE_MODEL_FALLBACKS[0].id },
+        ],
+        (model) =>
+          Effect.gen(function* () {
+            const agent = AgentV2.Info.empty(AgentV2.ID.make("tuned"))
+            const resolved = yield* resolver.resolve(
+              {
+                ...session,
+                model: { providerID: ProviderV2.ID.make(model.providerID), id: ModelV2.ID.make(model.id) },
+              },
+              { ...agent, request: { headers: {}, body: { temperature: 0.3, top_p: 0.8, extra: 1 } } },
+            )
+            const request = LLM.request({ model: resolved, prompt: "hello" })
+            const { body } = yield* LLMClient.prepare(request)
+            const prepared = yield* resolved.route.prepareTransport(body, request)
+            if (prepared.request.body._tag !== "Uint8Array") throw new Error("Expected request JSON")
+            return JSON.parse(new TextDecoder().decode(prepared.request.body.body))
+          }),
+      )
+    }).pipe(
+      Effect.provide(SessionRunnerModel.locationLayer),
+      Effect.provideService(FreeModelGuests.Service, noGuests),
+      Effect.provideService(ModelPlans.Service, plans),
+      Effect.provideService(FreeModels.Service, freeModels),
+      Effect.provideService(FreeModels.CredentialsService, credentials),
+    )
+    expect(sent).toMatchObject([
+      { model: codiumModel.id, temperature: 0.3, top_p: 0.8 },
+      { model: FREE_MODEL_FALLBACKS[0].id, temperature: 0.3, top_p: 0.8 },
+    ])
+    expect(sent.filter((body) => "extra" in body)).toEqual([])
+  }),
+)
 
 it.effect("a first catalog read slower than the listing deadline lists Codium as soon as vectordev.ai answers", () =>
   Effect.gen(function* () {
