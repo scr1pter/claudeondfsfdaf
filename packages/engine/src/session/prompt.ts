@@ -4549,8 +4549,9 @@ const layer = Layer.effect(
               if (msg.info.id !== lastUser.id) return msg.parts.some((part) => part.type === "compaction")
               return !msg.parts.some((part) => part.type === "file" && MessageV2.isMedia(part.mime))
             })
-          // A second summary can still help, since the first keeps recent turns word for word. A third would not.
-          if (alone || overflows > 2) {
+          // A second summary can still help, since the first keeps recent turns word for word. A third would not. A review
+          // goes on to its summary, which its own rules allow or refuse with their reason.
+          if ((alone && !session.internal?.startsWith(VECTORSCOPE)) || overflows > 2) {
             handle.message.error = new SessionV1.ContextOverflowError({
               message: "This is too long for the model. Shorten your message or choose a model with more room.",
             }).toObject()
