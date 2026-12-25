@@ -501,6 +501,7 @@ function DocumentRow(props: {
   change: (run: (client: VectorClient) => Promise<{ error?: unknown; data?: unknown }>, done: string) => Promise<void>
 }) {
   const [confirming, setConfirming] = createSignal(false)
+  let more: HTMLButtonElement | undefined
   const id = () => props.document.id
   const act = (action: "approve" | "reject" | "reindex" | "pause" | "resume", done: string) =>
     props.change((client) => client.memory.documents.update({ documentID: id(), action }), done)
@@ -608,13 +609,15 @@ function DocumentRow(props: {
           </Show>
           <MenuV2 gutter={4} modal={false} placement="bottom-end">
             <MenuV2.Trigger
+              ref={more}
               as={IconButtonV2}
               variant="ghost-muted"
               size="small"
               icon={<Icon name="outline-dots" />}
               aria-label={`More for ${props.document.title}`}
             />
-            <MenuV2.Portal>
+            {/* Settings is a dialog: on the body the menu lies under it, unseen and hidden from a screen reader. */}
+            <MenuV2.Portal mount={more?.closest<HTMLElement>('[data-slot="dialog-content"]') ?? undefined}>
               <MenuV2.Content>
                 <MenuV2.Item
                   disabled={!reindexable(props.document)}
