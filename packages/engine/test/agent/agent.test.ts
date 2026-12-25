@@ -424,6 +424,32 @@ it.instance(
 )
 
 it.instance(
+  "a specialist asks about a folder the person allows inside a refused one",
+  () =>
+    Effect.gen(function* () {
+      for (const name of ["explore", "review", "judge", "security"] as const) {
+        const agent = yield* load((svc) => svc.get(name))
+        const action = (folder: string) =>
+          Permission.evaluate("external_directory", `${folder}/*`, agent!.permission).action
+        expect({
+          name,
+          private: action("/work/private"),
+          below: action("/work/private/a"),
+          shared: action("/work/private/shared"),
+          notes: action("/work/notes"),
+          saved: Permission.evaluate("external_directory", Truncate.GLOB, agent!.permission).action,
+        }).toEqual({ name, private: "deny", below: "deny", shared: "ask", notes: "ask", saved: "allow" })
+      }
+    }),
+  {
+    trusted: true,
+    config: {
+      permission: { external_directory: { "*": "allow", "/work/private": "deny", "/work/private/shared/*": "allow" } },
+    },
+  },
+)
+
+it.instance(
   "a specialist asks about a command the person's question names by its end",
   () =>
     Effect.gen(function* () {

@@ -561,9 +561,11 @@ function covering(refused: PermissionV1.Ruleset) {
     )
 }
 
-// A folder outside that is refused by its name alone is refused with what is in it (PermissionV2.holdsFolder). A pattern
-// that ends in "*" names that already.
-const reach = (rule: PermissionV1.Rule) =>
+/**
+ * A folder outside that is refused by its name alone is refused with what is in it (PermissionV2.holdsFolder). A pattern
+ * that ends in "*" names that already.
+ */
+export const reach = (rule: PermissionV1.Rule) =>
   rule.action === "deny" && !rule.pattern.endsWith("*") && Wildcard.match("external_directory", rule.permission)
     ? [rule.pattern, `${rule.pattern.replace(/[\\/]+$/, "")}/*`]
     : [rule.pattern]

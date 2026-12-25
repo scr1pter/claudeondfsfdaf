@@ -409,7 +409,18 @@ const layer = Layer.effect(
               bash: readonlyVerificationBash,
               external_directory: readonlyExternalDirectory,
             }),
-            rules.flatMap((rule) => narrow(rule, tools, verificationCommands)),
+            rules.flatMap((rule, at) => [
+              ...narrow(rule, tools, verificationCommands),
+              // What a rule allows of a folder outside refused before is asked about, as every folder there is.
+              ...(rule.action === "allow" && Wildcard.match("external_directory", rule.permission)
+                ? rules
+                    .slice(0, at)
+                    .filter((item) => item.action === "deny" && Wildcard.match("external_directory", item.permission))
+                    .flatMap(Permission.reach)
+                    .flatMap((pattern) => Wildcard.overlap(pattern, rule.pattern) ?? [])
+                    .map((pattern) => ({ permission: "external_directory", pattern, action: "ask" as const }))
+                : []),
+            ]),
             Permission.fromConfig({ bash: READONLY_BASH_DENIES }),
           )
         }
