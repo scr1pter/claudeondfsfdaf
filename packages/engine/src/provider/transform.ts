@@ -2,6 +2,7 @@ import type { ModelMessage, ProviderMetadata, ToolResultPart } from "ai"
 import { mergeDeep, unique } from "remeda"
 import type { JSONSchema7 } from "@ai-sdk/provider"
 import type * as Provider from "./provider"
+import { ClaudeVersion } from "@vectordevai/core/claude-version"
 import type { ModelCatalog } from "@vectordevai/core/model-catalog"
 import { ModelSampling } from "@vectordevai/core/model-sampling"
 import type { TaskSize } from "@vectordevai/core/task-size"
@@ -852,38 +853,28 @@ function openaiCompatibleReasoningEfforts(id: string) {
   return gpt5CodexReasoningEfforts(apiId) ?? versionedGpt5ReasoningEfforts(apiId) ?? OPENAI_EFFORTS
 }
 
-function anthropicOpus47OrLater(apiId: string) {
-  // Matches "opus-4.7" (Anthropic/Bedrock/Vertex) and "claude-4.7-opus" (SAP AI Core inverted).
-  // Greedy \d+ correctly extends to multi-digit majors (e.g. "claude-10.0-opus") for forward compatibility.
-  const version = /opus-(\d+)[.-](\d+)(?:[.@-]|$)|claude-(\d+)[.-](\d+)-opus(?:[.@-]|$)/i.exec(apiId)
-  if (!version) return false
-  const major = Number(version[1] ?? version[3])
-  const minor = Number(version[2] ?? version[4])
-  return major > 4 || (major === 4 && minor >= 7)
+// The name in the settings tells what an address without one, such as a Bedrock inference profile, stands for.
+function claudeVersion(model: Pick<Traits, "id" | "api">) {
+  return ClaudeVersion.read(model.api.id) ?? ClaudeVersion.read(model.id)
 }
 
-function anthropicSonnet5OrLater(apiId: string) {
-  const version = /sonnet-(\d+)(?:[.@-]|$)|claude-(\d+)-sonnet(?:[.@-]|$)/i.exec(apiId)
-  if (!version) return false
-  return Number(version[1] ?? version[2]) >= 5
+// The effort levels of a Claude that decides itself how long to think. One before 4.6 takes a budget instead.
+function anthropicAdaptiveEfforts(model: Pick<Traits, "id" | "api">) {
+  const claude = claudeVersion(model)
+  if (!claude || claude.version < 406) return undefined
+  if (claude.version < 407 || claude.preview) return ["low", "medium", "high", "max"]
+  return ["low", "medium", "high", "xhigh", "max"]
 }
 
-function anthropicAdaptiveEfforts(apiId: string): string[] | null {
-  if (anthropicOpus47OrLater(apiId) || anthropicSonnet5OrLater(apiId) || apiId.includes("fable-5")) {
-    return ["low", "medium", "high", "xhigh", "max"]
-  }
-  if (
-    ["opus-4-6", "opus-4.6", "4-6-opus", "4.6-opus", "sonnet-4-6", "sonnet-4.6", "4-6-sonnet", "4.6-sonnet"].some((v) =>
-      apiId.includes(v),
-    )
-  ) {
-    return ["low", "medium", "high", "max"]
-  }
-  return null
+function anthropicOmitsThinking(model: Pick<Traits, "id" | "api">) {
+  return (claudeVersion(model)?.version ?? 0) >= 407
 }
 
-function anthropicOmitsThinking(apiId: string) {
-  return anthropicOpus47OrLater(apiId) || anthropicSonnet5OrLater(apiId) || apiId.includes("fable-5")
+// These think on every request and refuse one that turns it off.
+function anthropicAlwaysThinks(model: Pick<Traits, "id" | "api">) {
+  const claude = claudeVersion(model)
+  if (!claude || claude.family === "haiku") return false
+  return ["fable", "mythos"].includes(claude.family) || claude.version >= 505
 }
 
 function googleThinkingLevelEfforts(apiId: string) {
@@ -951,8 +942,8 @@ export function variants(model: Traits): Record<string, Record<string, any>> {
       thinking: { thinking: { type: "adaptive" } },
     }
   }
-  const adaptiveThinkingOmitted = anthropicOmitsThinking(model.api.id)
-  const adaptiveEfforts = anthropicAdaptiveEfforts(model.api.id)
+  const adaptiveThinkingOmitted = anthropicOmitsThinking(model)
+  const adaptiveEfforts = anthropicAdaptiveEfforts(model)
   if (glm52 && model.api.npm === "@openrouter/ai-sdk-provider") {
     // OpenRouter maps xhigh to GLM-5.2's native max effort.
     return {
@@ -1543,7 +1534,8 @@ export function smallOptions(model: Provider.Model) {
     if (
       model.providerID === "openrouter" &&
       small.reasoning?.effort === "low" &&
-      !requiresGpt6Reasoning(model.api.id)
+      !requiresGpt6Reasoning(model.api.id) &&
+      !anthropicAlwaysThinks(model)
     ) {
       return { reasoning: { effort: "none" } }
     }
