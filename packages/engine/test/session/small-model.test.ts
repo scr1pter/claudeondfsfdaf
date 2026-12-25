@@ -497,6 +497,25 @@ describe("a model whose reply may be as long as its window", () => {
   )
 })
 
+describe("a server someone hosts", () => {
+  it.instance(
+    "is not asked for a reply of a few words while the window has room for more",
+    () =>
+      Effect.gen(function* () {
+        const test = yield* setup()
+        test.state.fixed = 18_000
+        test.state.strict = true
+        test.state.calls = Array.from({ length: 3 }, (_, index) => command(`printf '%018000d' ${index}`))
+        const { sent } = yield* test.send(work(1), "square")
+        // The server is on this computer, and by our estimate, which leans high, less than this was left.
+        expect(sent.map((item) => item.summary || item.asked >= 4_096)).toEqual([true, true, true, true])
+        expect(sent.some((item) => item.refused)).toBe(false)
+      }),
+    { git: true },
+    60_000,
+  )
+})
+
 describe("a summary in the middle of the work", () => {
   it.instance(
     "is written by the model whose step filled the window, not by the smaller one of the message that waits",
