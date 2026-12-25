@@ -120,6 +120,27 @@ test("flag on: without room beside the chat the pane floats, and docks again whe
   await expect(pane.getByRole("button", { name: "Pop out background tasks" })).toBeVisible()
 })
 
+for (const width of [900, 1024, 1520])
+  test(`flag on: in a window ${width} px wide Expand takes what the chat can spare, and Collapse gives it back`, async ({
+    page,
+  }) => {
+    const pane = await open(page, { width, sidebar: 300 })
+    const chat = page.locator("[data-vector-session-conversation]")
+    await expect(pane).toHaveAttribute("data-docked", "")
+    await pane.getByRole("button", { name: "Expand panel" }).click()
+    const collapse = pane.getByRole("button", { name: "Collapse panel" })
+    await expect(collapse).toBeVisible()
+    await expect(pane).toHaveAttribute("data-docked", "")
+    const wide = Math.max(320, Math.min(width * 0.46, width - 300 - 280))
+    await expect.poll(async () => Math.abs((await pane.boundingBox())!.width - wide)).toBeLessThanOrEqual(1)
+    const box = (await pane.boundingBox())!
+    expect(box.x + box.width).toBeCloseTo(width, 0)
+    expect((await chat.boundingBox())!.width).toBeGreaterThanOrEqual(279.5)
+    await collapse.click()
+    await expect.poll(async () => (await pane.boundingBox())?.width).toBe(320)
+    await expect(pane).toHaveAttribute("data-docked", "")
+  })
+
 test("flag on: Escape closes the pane and gives focus back to its button", async ({ page }) => {
   const pane = await open(page)
   await pane.getByRole("button", { name: "Close background tasks" }).focus()
