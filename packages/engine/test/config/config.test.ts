@@ -705,6 +705,26 @@ for (const name of ["vector.json", "vector.jsonc"])
   )
 
 for (const name of ["vector.json", "vector.jsonc"])
+  it.effect(`saves a rule in ${name} that the file names twice`, () =>
+    withGlobalConfig({ config: {}, name }, ({ dir }) =>
+      Effect.gen(function* () {
+        const file = path.join(dir, name)
+        // The last one counts, in the place of the first.
+        yield* FSUtil.use.writeFileString(
+          file,
+          `{ // Mine.\n  "permission": { "bash": "ask", "*": "allow", "edit": "ask", "bash": "allow" }\n}\n`,
+        )
+        yield* Config.use.updateGlobal({ permission: { bash: "deny" } })
+        const saved = yield* FSUtil.use.readFileString(file)
+        expect(JSON.stringify(ConfigParse.jsonc(saved, file))).toContain(
+          JSON.stringify({ permission: { bash: "deny", "*": "allow", edit: "ask" } }).slice(1, -1),
+        )
+        expect(saved).toContain("// Mine.")
+      }),
+    ),
+  )
+
+for (const name of ["vector.json", "vector.jsonc"])
   it.effect(`saves settings in ${name} where a switch or nothing stood`, () =>
     withGlobalConfig({ config: { formatter: true }, name }, ({ dir }) =>
       Effect.gen(function* () {

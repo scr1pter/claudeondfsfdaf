@@ -13,7 +13,16 @@ import { Flag } from "@vectordevai/core/flag/flag"
 import { Auth } from "../auth"
 import { Teams } from "@vectordevai/core/teams"
 import { Env } from "../env"
-import { applyEdits, createScanner, findNodeAtLocation, format, modify, parse, parseTree } from "jsonc-parser"
+import {
+  applyEdits,
+  createScanner,
+  findNodeAtLocation,
+  format,
+  getNodeValue,
+  modify,
+  parse,
+  parseTree,
+} from "jsonc-parser"
 import { InstallationLocal } from "@vectordevai/core/installation/version"
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, watch, writeFileSync } from "fs"
 import { isMainThread } from "node:worker_threads"
@@ -940,6 +949,14 @@ function patchJsonc(input: string, patch: unknown, path: string[] = []): string 
   }
   if (!node && path.length > 0 && Object.keys(patch).length === 0)
     return applyEdits(input, modify(input, path, {}, { formattingOptions: FORMATTING }))
+  // Of a key written twice the last counts and an edit would change the first, so its block is written out again.
+  const keys = node?.children?.map((item) => item.children?.[0]?.value) ?? []
+  if (node && Object.keys(patch).some((key) => keys.indexOf(key) !== keys.lastIndexOf(key)))
+    return patchJsonc(
+      applyEdits(input, modify(input, path, getNodeValue(node), { formattingOptions: FORMATTING })),
+      patch,
+      path,
+    )
   if (Object.keys(patch).length > 1 && Object.values(patch).every((value) => typeof value === "string"))
     return patchWords(input, patch, path)
 
