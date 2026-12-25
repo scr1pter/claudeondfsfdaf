@@ -2756,12 +2756,12 @@ function onShare(text: string, root: string) {
 
 // What a word of cmd may be with its variables filled in, with UNKNOWN for one that only a run tells. Where the line sets
 // variables, each may have its own value or another one.
-function cmdFilled(text: string, line: string, cwd: string) {
+function cmdFilled(text: string, sets: boolean, cwd: string) {
   const filled = (known: boolean) =>
     text.replace(/%([^%\s]+)%|![^!\s]+!/g, (_, name?: string) =>
       name?.toLowerCase() === "cd" ? cwd : (known && name && envValue(name)) || UNKNOWN,
     )
-  return [...new Set([filled(true), ...(/(?:^|[\s&|("@])set\b/i.test(line) ? [filled(false)] : [])])]
+  return [...new Set([filled(true), ...(sets ? [filled(false)] : [])])]
 }
 
 /**
@@ -3296,6 +3296,8 @@ const scanner = Effect.gen(function* () {
     const settings = shellKind === "bash" ? settled(root) : new Map<string, string>()
     const variables = win ? undefined : { values: assigned(root), known: new Map(), cwd, worktree: instance.worktree }
     const drives = !win && process.platform === "win32"
+    // Read here, as the names outside are worked out once the tree is freed.
+    const sets = shellKind === "cmd" && /(?:^|[\s&|("@])set\b/i.test(root.text)
     const complete = (text: string, input: Values | undefined = variables) =>
       input
         ? completions(text, input).map((word) =>
@@ -3305,7 +3307,7 @@ const scanner = Effect.gen(function* () {
               .replaceAll(LISTED, ""),
           )
         : shellKind === "cmd"
-          ? cmdFilled(text, root.text, cwd)
+          ? cmdFilled(text, sets, cwd)
           : [text]
     // The same for what counts only for a rule: with each path that a command in the line prints for another one.
     const itself = (start: string, tests: readonly string[]) =>
