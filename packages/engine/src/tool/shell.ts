@@ -1123,7 +1123,13 @@ function outlets(root: Node, outlet: Outlet) {
   const recorded =
     redirects(root, false).length > 0 || lines.some((line) => path.basename(line.words[0] ?? "") === "script")
   const others = lines
-    .filter((line) => !TAKES_NO_NAMES.has(line.words[0]) && substituted(line.words) === undefined)
+    .filter(
+      ({ words }) =>
+        // `sort --files0-from=a` opens the files that a names.
+        (!TAKES_NO_NAMES.has(words[0]) ||
+          (/^(?:sort|wc)$/.test(words[0]) && words.some((word) => /^--f/.test(word)))) &&
+        substituted(words) === undefined,
+    )
     .map((line) => line.node)
   // What git and gh start may stand in a file.
   const starts = lines.some(
@@ -1458,7 +1464,7 @@ function leftOut(command: readonly Part[]) {
     if (tokens[0] === "git" && /^:(?:[!^]|\(exclude\))/.test(word)) return [index]
     if (listed.has(index)) return [index]
     // The shell makes several names of a wildcard, and the option takes the first.
-    if (launched && several(command[index])) return []
+    if (several(command[index]) && (launched || !(LEAVES_OUT.has(name) || name === "find"))) return []
     if (name === "rg" && (/^--i?glob=!/.test(word) || (/^(?:-g|--i?glob)$/.test(before) && word.startsWith("!"))))
       return last > index ? [] : [index]
     if (name === "aws" && tool === "s3" && before === "--exclude") return last > index ? [] : [index]
@@ -4529,12 +4535,13 @@ const scanner = Effect.gen(function* () {
         scan.patterns.add(["git", "diff", "--no-index", ...item.written.slice(2)].join(" "))
 
       // Neither the text a search looks for nor a line for a shell, which is read on its own, names a file.
-      // `timeout 60 grep` and `sudo grep` search as grep does.
+      // `timeout 60 grep` and `sudo grep` search as grep does, where only the screen gets what they print.
       const [behind] = started
       const timed =
         tokens[0] === "time"
           ? 1
           : shellKind === "bash" &&
+              prints.shows(item.node) &&
               started.length === 1 &&
               /^(?:nice|sudo|timeout)$/.test(tokens[0]) &&
               !tokens.slice(0, tokens.length - behind.length).some((word) => /xargs|parallel/.test(word))
