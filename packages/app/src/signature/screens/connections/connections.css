@@ -115,7 +115,9 @@ html[data-shell="signature"] [data-vxs-connections="header"] [data-part="filter"
 
 /* Larger click targets: in the middle of a 42 px field. */
 html[data-shell="signature"][data-vector-larger-targets="true"]
-  [data-vxs-connections="header"] [data-part="filter"] > span {
+  [data-vxs-connections="header"]
+  [data-part="filter"]
+  > span {
   top: 14px;
 }
 

@@ -404,7 +404,11 @@ beforeAll(async () => {
         remember: () => undefined,
         begin: () => undefined,
         readLastID: () => conversationRead ?? Promise.resolve(),
-        nextID: () => Identifier.next(lastMessage ? [{ id: lastMessage }] : undefined),
+        nextID: (sessionID: string) =>
+          Identifier.next([
+            ...((shownMessages[sessionID] ?? []) as { id: string }[]),
+            ...(lastMessage ? [{ id: lastMessage }] : []),
+          ]),
         set: (key: string, sessionID: string, value: { type: string }) => {
           if (key === "session_status") statusSets.push({ sessionID, type: value.type })
         },
