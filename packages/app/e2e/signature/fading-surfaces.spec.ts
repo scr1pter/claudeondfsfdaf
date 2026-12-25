@@ -183,7 +183,7 @@ test("right after a popover closes, keys and clicks are the page's", async ({ pa
   await close()
   // The same key again is not for the button that is on its way out: it opens the popover anew.
   await page.keyboard.press("Enter")
-  await expect(shown(page, "popover")).toHaveCount(1)
+  await expect(shown(page, "popover").locator(":focus")).toHaveCount(1)
   await page.keyboard.press("Escape")
   await finish(page, "popover")
   await close()
