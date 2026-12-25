@@ -1,6 +1,6 @@
-# Feature tests, part one: memory, permission questions, repository trust, invitations
+# Feature tests, part one: memory, permission questions, repository trust
 
-Ten features used as a person uses them, with the real engine, a scripted model on 127.0.0.1 and throwaway folders. What
+Nine features used as a person uses them, with the real engine, a scripted model on 127.0.0.1 and throwaway folders. What
 is on disk and what goes to the model's server was read each time. The specs are in
 `packages/app/e2e/acceptance/memory-trust/` and run in both designs:
 
@@ -21,7 +21,6 @@ VECTOR_E2E_DESIGN=old bun run test:acceptance memory-trust --trace off
 | The search model's download                    | `search-model.spec.ts`                                                                                                  |
 | The question above the message box             | `permission-question.spec.ts`, `permission-rules.spec.ts`, `permission-signs.spec.ts`, `permission-full-access.spec.ts` |
 | Trusting a repository                          | `repository-trust.spec.ts`                                                                                              |
-| Invitations                                    | `guests.spec.ts`                                                                                                        |
 
 ## For the release notes
 
@@ -53,9 +52,8 @@ Trusting a repository
 - After "Stop trusting", an open conversation no longer sends the instruction files the repository's settings name, nor
   memory the repository ships.
 
-Conversations and invitations
+Conversations
 
-- An invitation's link lists the repository it was made for.
 - A conversation written by `vector export` can be imported again, also from a file written by an earlier version.
 - The new design opens with Vector Local on.
 
@@ -65,6 +63,28 @@ Conversations and invitations
 - In a folder that takes no new file, a memory file is written over in place. A crash during that can leave part of the
   old text and part of the new.
 - The memory file is not erased where it is a link into a folder that cannot be written.
-- After a reload an invitation's page has no sign-in, and does not say that the link has to be opened again.
-- An invitation ends when its command is stopped. It has no end date and no number of uses.
 - The phone shows a command without the folder it runs in.
+
+## Vector takes no guests
+
+- `vector invite` prints one line and ends with exit code 1. No server is started.
+- A server reads `VECTOR_SERVER_USERNAME` and `VECTOR_SERVER_PASSWORD` only. With `VECTOR_SERVER_GUEST_PASSWORD` set and
+  no owner's password, `serve`, `web`, `acp` and the terminal app's `--port` refuse to listen; beside the owner's password
+  the variable is ignored and named once.
+- The header `x-vector-guest-request` and the marks in `FreeModelGuests` stay. Older conversations carry them and other
+  parts of Vector send them, and they only take away.
+
+What can go after the release, because nobody signs in as a guest:
+
+- `RequestPrincipal`'s `kind: "guest"` with its workspaces, directories and sessions, in `packages/protocol`,
+  `packages/server` and `packages/engine`; the guest fields of `ServerAuth.Info`, `identity`, `principal` and the guest
+  branch of `isOwnerOnlyRoute`, in both `auth.ts`.
+- The `kind === "guest"` branches in the workspace routing and in the handlers for sessions, locations, providers,
+  permissions, projects, config, teams and experimental routes. What a marked request gets (`RequestOwner.forwarded`,
+  `ServerAuth.refusedRequest`) is separate and stays.
+- The tests that hand a guest to `ServerAuth.Config.configLayer` or to a handler, once those branches are gone.
+- In the app, what the owner's routes answering 401 or 403 shows: `guest()` in `use-local.ts`, `use-egress-log.ts`,
+  `use-zdr.ts`, `use-research-run.ts` and `use-research-report.ts`, `Access` in `use-artifacts.ts`,
+  `computer.availability.guest`, `projectTrustHostDecides`, `guestSubagentLimits`, and the user name `guest` in
+  `hostLocallyRefusal`, which an older server may still use.
+- The words `guest` in memory holds and in Deep research's report stay as long as older conversations do.

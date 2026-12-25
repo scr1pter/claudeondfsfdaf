@@ -26,7 +26,6 @@ import { TuiThreadCommand } from "./cli/cmd/tui"
 import { AcpCommand } from "./cli/cmd/acp"
 import { EOL } from "os"
 import { WebCommand } from "./cli/cmd/web"
-import { InviteCommand } from "./cli/cmd/invite"
 import { PrCommand } from "./cli/cmd/pr"
 import { ReviewCommand } from "./cli/cmd/review"
 import { SessionCommand } from "./cli/cmd/session"
@@ -93,6 +92,7 @@ const openCommands = new Set([
   "local",
   "zdr",
   "ship",
+  "invite",
 ])
 
 const cli = yargs(args)
@@ -184,7 +184,16 @@ const cli = yargs(args)
   .command(UninstallCommand)
   .command(ServeCommand)
   .command(WebCommand)
-  .command(InviteCommand)
+  // A word Vector keeps: without it `vector invite` would open a folder named invite.
+  .command({
+    command: "invite",
+    describe: false,
+    builder: (yargs) => yargs.strict(false),
+    handler: () => {
+      UI.error("Invitations are no longer part of Vector. To show someone a conversation, share it.")
+      process.exitCode = 1
+    },
+  })
   .command(ModelsCommand)
   .command(CodiumCommand)
   .command(StatsCommand)

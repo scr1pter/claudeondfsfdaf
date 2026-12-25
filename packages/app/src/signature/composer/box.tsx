@@ -52,8 +52,11 @@ export function SignatureComposerBox(props: {
   dictation?: { transcribing: boolean; onStop: () => void }
   /** The turn is running with helpers live: the menu that chooses what Stop stops. */
   stop?: { helpers: number; onStop: (scope: StopScope) => void }
-  /** `tip` replaces the hover line while the message still needs something: "Choose a repository to send". */
-  send: { kind: SendKind; disabled: boolean; busy?: boolean; tabIndex?: number; tip?: string }
+  /**
+   * `tip` replaces the hover line while the message still needs something: "Choose a repository to send". `onStop`: Stop
+   * is for a message that waits, not for a turn, so the form has nothing to submit.
+   */
+  send: { kind: SendKind; disabled: boolean; busy?: boolean; tabIndex?: number; tip?: string; onStop?: () => void }
 }) {
   const language = useLanguage()
   const sendLabel = () => {
@@ -138,6 +141,11 @@ export function SignatureComposerBox(props: {
               // By keyboard. The button turns off or into Stop now, so the words have the focus next, and a second
               // Enter neither sends nor stops. A click that a key made counts no presses.
               if (event.detail === 0 && event.currentTarget === document.activeElement) passToBox(event.currentTarget)
+              if (props.send.kind !== "stop") return
+              // The second half of a double click on Send was not meant for the Stop that is there by now.
+              const second = event.detail > 1
+              if (second || props.send.onStop) event.preventDefault()
+              if (!second) props.send.onStop?.()
             }}
           >
             <Show when={props.send.kind === "stop"}>

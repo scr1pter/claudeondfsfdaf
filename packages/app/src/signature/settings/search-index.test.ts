@@ -146,7 +146,7 @@ describe("settings address", () => {
   })
 })
 
-test("the navigation is 383 px, gives way before the page in a narrower window, and is an icon rail below 744 px", () => {
+test("the navigation is 300 px, gives way before the page in a narrower window, and is an icon rail below 744 px", () => {
   expect([420, 743, 744, 1360].map(settingsRail)).toEqual([true, true, false, false])
-  expect([420, 743, 744, 800, 900, 943, 1360].map(settingsNavWidth)).toEqual([52, 52, 224, 240, 340, 383, 383])
+  expect([420, 743, 744, 800, 860, 1360].map(settingsNavWidth)).toEqual([52, 52, 224, 240, 300, 300])
 })

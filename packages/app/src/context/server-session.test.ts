@@ -776,6 +776,59 @@ describe("server session", () => {
     expect(store.data.part_text_accum_delta[part.id]).toBe("stale delta")
   })
 
+  // A window that opens while an answer is written: the engine names where in the text each piece stands.
+  const words = (message: { id: string }, delta: string, at: number) => ({
+    type: "message.part.delta",
+    properties: { sessionID: "child", messageID: message.id, partID: "part", field: "text", delta, at },
+  })
+
+  test("goes on from the words a page brought, without doubling or losing any that came while it loaded", async () => {
+    const pending = deferredResponse()
+    const message = userMessage("message")
+    const store = createServerSession(messageClient(pending.promise))
+    const loading = store.sync("child")
+    store.apply(words(message, " far", 13))
+    store.apply(words(message, ", and", 17))
+    // The engine read the page between those two.
+    pending.resolve(response([{ info: message, parts: [textPart(message.id, { text: "The answer so far" })] }]))
+    await loading
+    expect(store.data.part[message.id]).toMatchObject([{ text: "The answer so far, and" }])
+
+    store.apply(words(message, " far, and on", 13))
+    expect(store.data.part[message.id]).toMatchObject([{ text: "The answer so far, and on" }])
+    expect(store.data.part_text_accum_delta.part).toBe("The answer so far, and on")
+  })
+
+  test("reads the words it missed once, instead of writing on behind a gap", async () => {
+    const pending = deferredResponse()
+    const message = userMessage("message")
+    const part = textPart(message.id, { text: "The" })
+    const client = messageClient(response([{ info: message, parts: [part] }]), pending.promise)
+    const store = createServerSession(client)
+    await store.sync("child")
+    store.apply(words(message, " answer", 3))
+
+    store.apply(words(message, " far", 13))
+    expect(store.data.part[message.id]).toMatchObject([{ text: "The answer" }])
+    await client.requested(2)
+    store.apply(words(message, ", and", 17))
+    pending.resolve(response([{ info: message, parts: [{ ...part, text: "The answer so far" }] }]))
+    await Bun.sleep(5)
+    expect(store.data.part[message.id]).toMatchObject([{ text: "The answer so far, and" }])
+
+    // A page that does not help is not asked for again and again.
+    store.apply(words(message, "later", 90))
+    store.apply(words(message, "still", 95))
+    await Bun.sleep(5)
+    expect(client.requests).toHaveLength(2)
+    expect(store.data.part[message.id]).toMatchObject([{ text: "The answer so far, and" }])
+    store.apply({
+      type: "message.part.updated",
+      properties: { sessionID: "child", part: { ...part, text: "All of it" }, time: 2 },
+    })
+    expect(store.data.part[message.id]).toMatchObject([{ text: "All of it" }])
+  })
+
   test("accepts fetched text that intentionally replaces an accumulated prefix", async () => {
     const message = userMessage("message")
     const part = textPart(message.id, { text: "abc" })

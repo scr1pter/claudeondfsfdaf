@@ -4,6 +4,7 @@ import path from "node:path"
 import { parse } from "jsonc-parser"
 import { ChildEnvironment } from "@vectordevai/core/child-environment"
 import { Flag } from "@vectordevai/core/flag/flag"
+import { GUEST_REQUEST_HEADER } from "@vectordevai/core/free-model-guests"
 import { Global } from "@vectordevai/core/global"
 import { ZdrCopy } from "@vectordevai/core/zdr/copy"
 import { Config } from "../../src/config/config"
@@ -16,7 +17,7 @@ import { useManagedPolicyFixture } from "../fixture/managed-policy"
 import { NetworkGuard } from "../../../core/test/lib/network-guard"
 import { testProviderConfig } from "../lib/test-provider"
 
-// The zero data retention API over a real listener with an owner and an invited guest: every /zdr route is the owner's,
+// The zero data retention API over a real listener with the owner and a request marked as a guest's: every /zdr route is the owner's,
 // GET answers while it is off with what each model would do, a change that loosens it needs `confirm` and writes nothing
 // without it, a held change applies only as the owner saw it, a Vector the agent started cannot loosen it, and a company
 // lock refuses every change. No model is called: the routes only decide. Each test starts with it off and no `zdr` key.
@@ -26,10 +27,6 @@ NetworkGuard.use()
 const keys = [
   "VECTOR_SERVER_USERNAME",
   "VECTOR_SERVER_PASSWORD",
-  "VECTOR_SERVER_GUEST_USERNAME",
-  "VECTOR_SERVER_GUEST_PASSWORD",
-  "VECTOR_SERVER_GUEST_WORKSPACES",
-  "VECTOR_SERVER_GUEST_WORKSPACE_DIRECTORIES",
   "VECTOR_DISABLE_DEFAULT_PLUGINS",
   ChildEnvironment.AGENT_MARKER,
 ] as const
@@ -37,7 +34,8 @@ const previous = Object.fromEntries(keys.map((key) => [key, process.env[key]]))
 const previousWorkspaceID = Flag.VECTOR_WORKSPACE_ID
 const basic = (username: string, password: string) => ServerAuth.header({ username, password }) ?? ""
 const owner = { authorization: basic("vector", "owner-secret") }
-const guest = { authorization: basic("guest", "guest-secret") }
+// Owner credentials with the mark of a guest, which only ever narrows what they may do.
+const guest = { ...owner, [GUEST_REQUEST_HEADER]: "1" }
 const GLOBAL_FILES = ["config.json", "vector.json", "vector.jsonc"].map((file) => path.join(Global.Path.config, file))
 const originals = GLOBAL_FILES.map((file) => (existsSync(file) ? readFileSync(file, "utf8") : undefined))
 const confirmedBefore = ZdrState.confirmedFiles().map((file) =>
@@ -62,10 +60,6 @@ beforeAll(async () => {
   Object.assign(process.env, {
     VECTOR_SERVER_USERNAME: "vector",
     VECTOR_SERVER_PASSWORD: "owner-secret",
-    VECTOR_SERVER_GUEST_USERNAME: "guest",
-    VECTOR_SERVER_GUEST_PASSWORD: "guest-secret",
-    VECTOR_SERVER_GUEST_WORKSPACES: "wrk_allowed",
-    VECTOR_SERVER_GUEST_WORKSPACE_DIRECTORIES: JSON.stringify({ wrk_allowed: shared.path }),
     VECTOR_DISABLE_DEFAULT_PLUGINS: "1",
   })
   Flag.VECTOR_WORKSPACE_ID = "wrk_allowed"
@@ -175,7 +169,7 @@ const edit = (zdr: Record<string, unknown>) => {
 const ANTHROPIC = { id: "anthropic", operator: "Anthropic" }
 
 describe("the zero data retention API", () => {
-  test("every /zdr route is the owner's own: an invited guest gets 403 on each", async () => {
+  test("every /zdr route is the owner's own: a request with the mark of a guest gets 403 on each", async () => {
     // The guest may use this workspace (a session list answers), so each 403 below is the owner-only gate itself.
     expect((await send("GET", "/session", undefined, guest)).status).toBe(200)
     const routes: readonly (readonly [string, string, unknown?])[] = [

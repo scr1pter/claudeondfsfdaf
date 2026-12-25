@@ -8,6 +8,7 @@ export const tree = {
   "vxs.tree.host.view": "View",
   "vxs.tree.host.viewTitle": "View options",
   "vxs.tree.host.add": "New session on {{host}}",
+  "vxs.tree.host.addFirst": "Add a repository to {{host}}",
   "vxs.tree.host.addMenu": "New on {{host}}",
   "vxs.tree.host.empty": "No sessions yet",
   "vxs.tree.host.jobs": "Jobs running: {{count}}",

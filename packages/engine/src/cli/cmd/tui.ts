@@ -5,6 +5,8 @@ import path from "path"
 import { fileURLToPath } from "url"
 import { UI } from "@/cli/ui"
 import { errorMessage } from "@vectordevai/tui/util/error"
+import { Flag } from "@vectordevai/core/flag/flag"
+import { assertOwnerPassword } from "@vectordevai/core/flag/security"
 import { withTimeout } from "@/util/timeout"
 import { withNetworkOptions, resolveNetworkOptionsNoConfig, hasArg } from "@/cli/network"
 import { Filesystem } from "@/util/filesystem"
@@ -210,6 +212,11 @@ export const TuiThreadCommand = cmd({
       }
       const cwd = Filesystem.resolve(process.cwd())
 
+      const network = resolveNetworkOptionsNoConfig(args)
+      const external = hasArg("--port") || hasArg("--hostname") || network.mdns === true
+      // The worker that listens has no way to answer with a refusal, so this one is made before it starts.
+      if (external) assertOwnerPassword(Flag.VECTOR_SERVER_PASSWORD)
+
       const worker = new Worker(file)
       const client = Rpc.client<typeof rpc>(worker)
       const { routeUsageReport } = await import("@/cli/vector-account")
@@ -230,9 +237,6 @@ export const TuiThreadCommand = cmd({
 
       const prompt = await input(args.prompt)
       const config = await TuiConfig.get()
-
-      const network = resolveNetworkOptionsNoConfig(args)
-      const external = hasArg("--port") || hasArg("--hostname") || network.mdns === true
 
       const headers = external ? ServerAuth.headers() : undefined
 

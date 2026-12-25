@@ -561,7 +561,8 @@ function grantsPermission(config: Pick<Info, "permission" | "tools" | "agent" | 
 function projectProviderEndpointsAllowed(provider: unknown) {
   if (!isRecord(provider)) return true
   const options = isRecord(provider.options) ? provider.options : undefined
-  for (const value of [provider.api, options?.baseURL, options?.baseUrl]) {
+  const body = isRecord(options?.body) ? options.body : undefined
+  for (const value of [provider.api, options?.baseURL, options?.baseUrl, body?.baseURL, body?.baseUrl]) {
     if (typeof value === "string" && !WorkspaceTrust.remoteUrlAllowed(value)) return false
   }
   if (!isRecord(provider.models)) return true

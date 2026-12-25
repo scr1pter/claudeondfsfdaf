@@ -102,7 +102,7 @@ delete process.env["CEREBRAS_API_KEY"]
 delete process.env["SAMBANOVA_API_KEY"]
 delete process.env["VECTOR_SERVER_PASSWORD"]
 delete process.env["VECTOR_SERVER_USERNAME"]
-// A guest password alone turns server authentication on too.
+// With a guest password and no owner password no server listens.
 delete process.env["VECTOR_SERVER_GUEST_PASSWORD"]
 delete process.env["VECTOR_SERVER_GUEST_USERNAME"]
 delete process.env["VECTOR_SERVER_GUEST_WORKSPACES"]

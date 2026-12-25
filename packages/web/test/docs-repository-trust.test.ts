@@ -22,8 +22,8 @@ test("the Permissions docs describe the one-time repository trust question, not 
   expect(text).toContain("a cloned repository cannot raise your spend cap")
   // Spend limits are one overall set, so not even a trusted repository sets its own run limits.
   expect(text).toContain("a repository's run limits are ignored even once you trust it")
-  // Only the owner can approve, so an invited guest is told who decides instead of being asked.
-  expect(text).toContain("a guest you invite is never asked")
+  // Only the computer's owner can approve.
+  expect(text).toContain("Only you can trust a repository on your computer.")
   // An agent or parallel workspace has its own trust, and its question says workspace.
   expect(text).toContain("Trust this workspace?")
   // Not now leaves the user's own language servers and formatters off there too, and the docs say so.

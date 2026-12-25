@@ -2,6 +2,7 @@ import { NodeHttpServer } from "@effect/platform-node"
 import { Credential } from "@vectordevai/core/credential"
 import { AppNodeBuilder } from "@vectordevai/core/effect/app-node-builder"
 import { LayerNode } from "@vectordevai/core/effect/layer-node"
+import { assertOwnerPassword, nameIgnoredGuestPassword } from "@vectordevai/core/flag/security"
 import { PermissionSaved } from "@vectordevai/core/permission/saved"
 import { Context, Layer, Option } from "effect"
 import * as Effect from "effect/Effect"
@@ -29,7 +30,9 @@ export default Runtime.handler(
 )
 
 function listen(hostname: string, port: Option.Option<number>, password: string, trustedNetwork: boolean) {
+  assertOwnerPassword(password)
   ServerAuth.assertSecurePasswordListen(hostname, password, trustedNetwork)
+  nameIgnoredGuestPassword()
   if (Option.isSome(port)) return bind(hostname, port.value, password)
   const next = (port: number): ReturnType<typeof bind> =>
     bind(hostname, port, password).pipe(

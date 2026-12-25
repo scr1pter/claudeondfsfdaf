@@ -178,10 +178,10 @@ for (const on of [true, false]) {
   test(`${design}, coming back to the window while the next page loads does not lose what its server holds`, async ({
     page,
   }) => {
-    // The page of a draft is code of its own. It comes once the test lets it.
+    // The page of a draft is code of its own, under `assets` in the test build. It comes once the test lets it.
     const code = Promise.withResolvers<void>()
     const ready = () =>
-      page.route(/pages\/new-session/, async (route) => {
+      page.route(/\/(?:pages|assets)\/new-session/, async (route) => {
         await code.promise
         return route.fallback()
       })

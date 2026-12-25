@@ -78,12 +78,14 @@ function init() {
       // nothing took focus.
       const restore = current.restoreFocus
       if (!restore) return
-      setTimeout(() => {
-        if (!restore.isConnected) return
+      // It can also be away for a moment: while something in a dialog still loads, the page behind it is taken out.
+      const giveBack = (tries: number) => {
         const active = document.activeElement
         if (active && active !== document.body) return
-        restore.focus({ preventScroll: true })
-      }, 0)
+        if (restore.isConnected) return restore.focus({ preventScroll: true })
+        if (tries > 0) setTimeout(giveBack, 50, tries - 1)
+      }
+      setTimeout(giveBack, 0, 40)
     }, 100)
   }
 

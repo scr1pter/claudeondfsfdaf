@@ -1,12 +1,12 @@
 import type { Locator, Page } from "@playwright/test"
 import { signature } from "../../utils/app"
 import {
+  askTakesAnswer,
   expect,
   messagesOf,
   newProject,
   newSession,
   openProject,
-  questionTakesAnswer,
   restartEngine,
   test,
   textOf,
@@ -127,7 +127,7 @@ test("a Focused run: chips, the plan card's edit, the reads, the cited report, S
   await card.getByLabel("Sub-question 2", { exact: true }).fill(edited)
   // Nothing was searched or read before the plan was approved.
   expect(state.bridge!.searches()).toEqual([])
-  await questionTakesAnswer(page)
+  await askTakesAnswer(page)
   await card.getByRole("button", { name: /^Start( research)?$/ }).click()
 
   // Reading the web asks once for the run.
@@ -259,7 +259,7 @@ test("a Deep run asks the citation judge, which checks each cited note", async (
 
   const card = planCard(page)
   await expect(card).toBeVisible()
-  await questionTakesAnswer(page)
+  await askTakesAnswer(page)
   await card.getByRole("button", { name: /^Start( research)?$/ }).click()
   await answerAskOf(page, project, "research_read", "once")
   await waitForReply(page, "The report is saved: bills fell by 30 to 45 percent")
