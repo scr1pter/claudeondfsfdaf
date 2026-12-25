@@ -2647,6 +2647,10 @@ export default function Page() {
               // Stop pauses the session's queue until Resume or a message sent from it (I7).
               void followups.pause(followupServer(), id, "aborted", sync().data.session_working(id))
             }}
+            unread={(id) => {
+              const server = followupServer()
+              return (drafts) => followups.putBack(server, id, drafts)
+            }}
           />
         }
       />

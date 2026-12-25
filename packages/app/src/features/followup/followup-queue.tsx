@@ -47,6 +47,7 @@ import {
   markFailed,
   nextToSend,
   pause,
+  putBack,
   release,
   remove,
   resume,
@@ -500,6 +501,19 @@ function createFollowups() {
       if (!("refused" in result)) return
       refusalToast(result.refused, language.t)
       return result.refused
+    },
+    /** Holds what a stopped run had not read in front of the queue. False when it does not fit or cannot be stored. */
+    async putBack(server: string, session: string, drafts: readonly FollowupDraft[]) {
+      const items = drafts.map((draft) => queuedItem(draft))
+      return store
+        .update(server, session, (current, context) => {
+          const result = putBack(current, items, context.total, Date.now())
+          return "refused" in result ? KEEP : result.queue
+        })
+        .then(
+          (queue) => !!queue?.items.some((item) => item.id === items[0]?.id),
+          () => false,
+        )
     },
     remove: (server: string, session: string, id: string) =>
       store.update(server, session, (current) => remove(current, id)).catch(() => undefined),
