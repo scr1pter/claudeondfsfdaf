@@ -122,7 +122,15 @@ export async function execGit(args: readonly string[], options: GitOptions): Pro
   const command = await GitPrograms.aside(
     () => gitCommand(args, options.cwd, options.env, options.file),
     options.signal,
-  )
+  ).catch((error: unknown) => {
+    if (!options.signal?.aborted) throw error
+    return undefined
+  })
+  // As a git that is stopped while it runs.
+  if (!command) {
+    const error = Object.assign(new Error("The operation was aborted"), { name: "AbortError", code: "ABORT_ERR" })
+    return { stdout: "", stderr: "", failed: true, code: null, error }
+  }
   if (command.refused !== undefined) throw new GitGuard.Refused(command.refused)
   const file = command.file
   if (!file)
@@ -147,16 +155,17 @@ export async function execGit(args: readonly string[], options: GitOptions): Pro
         windowsHide: true,
       },
       (error, stdout, stderr) => {
-        const unused = error
-          ? GitGuard.unused(args, options.cwd, options.env ?? untrustedChildEnvironment())
-          : undefined
-        return resolve({
-          stdout: stdout.toString(options.bytes ? "latin1" : "utf8"),
-          stderr: [stderr.toString("utf8"), ...(unused ? [`${unused}\n`] : [])].join(""),
-          failed: error !== null,
-          code: error === null ? 0 : typeof error.code === "number" ? error.code : null,
-          error: error ?? undefined,
-        })
+        const done = (unused?: string) =>
+          resolve({
+            stdout: stdout.toString(options.bytes ? "latin1" : "utf8"),
+            stderr: [stderr.toString("utf8"), ...(unused ? [`${unused}\n`] : [])].join(""),
+            failed: error !== null,
+            code: error === null ? 0 : typeof error.code === "number" ? error.code : null,
+            error: error ?? undefined,
+          })
+        if (!error) return done()
+        const env = options.env ?? untrustedChildEnvironment()
+        void GitPrograms.aside(() => GitGuard.unused(args, options.cwd, env), options.signal).then(done, () => done())
       },
     )
     if (options.input === undefined) return
