@@ -5,6 +5,7 @@ import {
   assistantMessage,
   card,
   child,
+  confirm,
   directory,
   openFinished,
   openTasks,
@@ -109,8 +110,7 @@ test("Merge brings the files in and shows Merged", async ({ page }) => {
   )
   await app.open()
   const worktree = await worktreeRow(page)
-  await worktree.getByRole("button", { name: "Merge", exact: true }).click()
-  await worktree.getByRole("button", { name: "Confirm merge", exact: true }).click()
+  await confirm(worktree, "Merge")
 
   await expect.poll(() => posts(app.capture.tasks, /\/tasks\/ses_iso_tokenizer\/merge$/).length).toBe(1)
   await expect(worktree.getByRole("status")).toHaveText("Merged 2 files.")
@@ -132,8 +132,7 @@ test("a merge that conflicts lists the paths and never shows Merged", async ({ p
   )
   await app.open()
   const worktree = await worktreeRow(page)
-  await worktree.getByRole("button", { name: "Merge", exact: true }).click()
-  await worktree.getByRole("button", { name: "Confirm merge", exact: true }).click()
+  await confirm(worktree, "Merge")
 
   await expect(worktree.locator(".vector-bg-tasks-conflicts")).toContainText("Conflicts: src/tokenizer.ts")
   await page.waitForTimeout(300)
@@ -152,8 +151,7 @@ test("Discard removes the worktree's changes", async ({ page }) => {
   )
   await app.open()
   const worktree = await worktreeRow(page)
-  await worktree.getByRole("button", { name: "Discard", exact: true }).click()
-  await worktree.getByRole("button", { name: "Confirm discard", exact: true }).click()
+  await confirm(worktree, "Discard")
 
   await expect.poll(() => posts(app.capture.tasks, /\/tasks\/ses_iso_tokenizer\/discard$/).length).toBe(1)
   await expect(worktree.getByRole("status")).toHaveText("Discarded its changes.")
@@ -175,24 +173,24 @@ for (const design of ["old", "new"] as const)
         await app.open()
         const worktree = await worktreeRow(page)
         const button = worktree.getByRole("button", { name, exact: true })
-        const confirm = worktree.getByRole("button", { name: asks, exact: true })
+        const asked = worktree.getByRole("button", { name: asks, exact: true })
         const sent = () => posts(app.capture.tasks, new RegExp(`/tasks/${isolatedID}/${action}$`)).length
         // Two presses of their own, faster than anyone reads what the button asks now.
         await button.evaluate((element: HTMLElement) => {
           element.click()
           element.click()
         })
-        await expect(confirm).toBeVisible()
+        await expect(asked).toBeVisible()
         expect(sent()).toBe(0)
 
         // Unanswered it rests again, and a key held down on it asks and goes on asking.
         await button.focus()
         await page.keyboard.down("Enter")
-        await expect(confirm).toBeVisible()
+        await expect(asked).toBeVisible()
         await page.waitForTimeout(600)
         await page.keyboard.down("Enter")
         await page.keyboard.up("Enter")
-        await expect(confirm).toBeVisible()
+        await expect(asked).toBeVisible()
         expect(sent()).toBe(0)
         await page.keyboard.press("Enter")
         await expect.poll(sent).toBe(1)

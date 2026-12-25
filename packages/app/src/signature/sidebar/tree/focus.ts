@@ -1,5 +1,6 @@
 // Keyboard focus and the rows that move between the Live strip and the list, or go. Every row carries `data-vxs-key`:
 // a session row its session's id, a repository row its folder.
+import { menuButton } from "@vectordevai/ui/signature/recipes/menu-button"
 import { createComputed, createEffect, onCleanup } from "solid-js"
 import type { Tree } from "./use-tree"
 
@@ -41,14 +42,16 @@ export function followFocus(sidebar: () => HTMLElement | undefined, tree: Tree) 
   let trail: string[] = []
   let next: string[] = []
   let part: Element | null = null
-  // What had the focus in that row: a menu that closes gives it back to its button by itself, if that is still there.
-  let control: Element | undefined
   let pointer = false
   // A menu that closes leaves the focus on the page for a moment before its row gets it back. Until something takes
   // the focus, it still counts as the menu's.
   let inMenu = false
+  // It gives the focus to its button by itself, if that is still there.
+  let opener: HTMLElement | undefined
   const track = (event: FocusEvent) => {
-    inMenu = event.target instanceof Element && !!event.target.closest(MENU)
+    const menu = event.target instanceof Element ? event.target.closest(MENU) : null
+    inMenu = !!menu
+    opener = menuButton(menu)
   }
   const pressed = (event: Event) => {
     pointer = event.type === "pointerdown"
@@ -72,7 +75,7 @@ export function followFocus(sidebar: () => HTMLElement | undefined, tree: Tree) 
   createEffect(() => {
     drawn()
     const nav = sidebar()
-    if (inMenu && control?.isConnected) return
+    if (inMenu && opener?.isConnected) return
     if (nav && next.length && document.activeElement === document.body)
       focusRow(nav, next, part, { preventScroll: pointer })
   })
@@ -80,7 +83,6 @@ export function followFocus(sidebar: () => HTMLElement | undefined, tree: Tree) 
     const target = event.target as Element
     const key = target.closest<HTMLElement>(ROW)?.dataset.vxsKey
     if (!key && target.closest(MENU)) return
-    control = target
     trail = key ? tree.trail(key) : []
     part = target.closest(PART)
   }

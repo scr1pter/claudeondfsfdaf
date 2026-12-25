@@ -1013,6 +1013,22 @@ for (const { repository, speed } of [
       await page.locator('[data-action="prompt-execution-mode"]').click()
       await page.getByRole("menuitemradio", { name: new RegExp(`^${speed}`) }).click()
     }
+    // What a person sees of the change: the chips of each frame, right after it is drawn.
+    const over = await page.evaluateHandle(() => {
+      const seen = { frames: 0, over: [] as string[] }
+      const drawn = new MessageChannel()
+      const next = () => requestAnimationFrame(() => drawn.port2.postMessage(0))
+      drawn.port1.onmessage = () => {
+        const all = [...document.querySelectorAll('[data-component="vxs-chip-row"] [data-component="vxs-chip"]')]
+        const boxes = all.map((el) => el.getBoundingClientRect())
+        seen.frames += 1
+        if (boxes.some((box, index) => box.right > (boxes[index + 1]?.left ?? Infinity) + 0.5))
+          seen.over.push(boxes.map((box) => `${Math.round(box.left)}-${Math.round(box.right)}`).join(" "))
+        next()
+      }
+      next()
+      return seen
+    })
     // Beside Changes the chat keeps the board's width; any other pane leaves it its narrowest.
     await page.locator('[data-vxs-tool="panels"]').click()
     await page.locator("[data-vxs-panels-menu]").getByRole("menuitemradio", { name: "Context" }).click()
@@ -1027,6 +1043,9 @@ for (const { repository, speed } of [
       })
     }
     await apart()
+    const frames = await over.evaluate((seen) => seen.frames)
+    await expect.poll(() => over.evaluate((seen) => seen.frames)).toBeGreaterThan(frames + 1)
+    expect(await over.evaluate((seen) => seen.over)).toEqual([])
     // A chevron that shows on hover takes its room from the names.
     for (const chip of ["model", "mode", "effort", "speed"]) {
       await page.locator(`[data-chip="${chip}"]`).hover()
@@ -1228,6 +1247,8 @@ for (const height of [900, 560, 480])
     const picker = pickerOf(page)
     await expect(picker).toBeVisible()
     await settled(picker)
+    // A busy computer can be here before the first frame is noted.
+    await expect.poll(() => seen.evaluate((places) => places.size)).toBeGreaterThan(0)
     expect(await seen.evaluate((places) => [...places])).toHaveLength(1)
     const at = await picker.evaluate((el) => el.getBoundingClientRect().toJSON())
     const box = await page.locator('[data-vxs-composer="box"]').evaluate((el) => el.getBoundingClientRect().top)
