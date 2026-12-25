@@ -4184,6 +4184,8 @@ const layer = Layer.effect(
               .pipe(Effect.ignore, Effect.forkIn(background.scope))
           }
 
+          // Before the hook, which may put messages of its own among them that no reply has read.
+          msgs = MessageV2.asRead(msgs)
           yield* plugin.trigger("experimental.chat.messages.transform", {}, { messages: msgs })
 
           // Policies for a tool go only with a request that offers it, after this agent's permissions remove what it

@@ -190,7 +190,8 @@ export function withheld(info: Assistant, parts: readonly Part[]) {
  * The messages in the order the model read them. A reply names the latest message its step has read, so one that was
  * stored while the reply was being prepared or written stands behind it, and its own reply follows. By ID it would stand
  * before it: a request to answer it would end with a reply, which current models refuse, and would change what stood
- * before the thinking of that reply, which they check.
+ * before the thinking of that reply, which they check. Whoever sends a conversation orders it so before a plugin's hook
+ * may change it; toModelMessages takes the messages as they come.
  */
 export function asRead(messages: WithParts[]) {
   const positions = new Map(messages.map((message, index) => [message.info.id, index]))
@@ -277,7 +278,7 @@ export const toModelMessagesEffect = Effect.fnUntraced(function* (
 
   // Re-evaluate on every conversion: a later model choice cannot replay consented screenshots to a training endpoint.
   // Compaction and other text-only helpers opt out of media independently of the session's selected model.
-  for (const msg of ComputerScreens.replay(asRead(input), model, { helper: options?.stripMedia === true })) {
+  for (const msg of ComputerScreens.replay(input, model, { helper: options?.stripMedia === true })) {
     if (msg.parts.length === 0) continue
 
     if (msg.info.role === "user") {
