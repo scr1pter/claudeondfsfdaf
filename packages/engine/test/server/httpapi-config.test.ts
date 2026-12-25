@@ -515,11 +515,13 @@ describe("config HttpApi", () => {
       yield* edit(tmp.path)
       yield* Effect.promise(() => trustWorkspace(tmp.path))
 
+      // The files there are approved, so nobody is asked, and nothing was withdrawn: the folder takes them up.
+      const disposed = yield* waitDisposed(tmp.path).pipe(Effect.forkScoped({ startImmediately: true }))
       const status = (yield* request("/config/trust")).body
-      expect(status.trusted).toBe(false)
+      expect(status).toMatchObject({ trusted: true, ignored: true })
       expect(status.revoked).not.toBe(true)
-      // Reading the status reloads nothing: the folder keeps what it loaded.
-      expect((yield* request("/config")).body.model).toBe("test/project-model")
+      yield* Fiber.join(disposed)
+      expect((yield* request("/config")).body.model).toBe("test/edited-model")
     }),
   )
 
