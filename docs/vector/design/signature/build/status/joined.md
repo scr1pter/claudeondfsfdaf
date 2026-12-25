@@ -783,3 +783,6 @@ One section for each version of the joined redesign that all of GitHub's tests r
 - fix(engine): what a person or a repository refuses holds beside any allow
 - fix(engine): on Windows the colon of a drive parts no word, so bash is not asked where the rest of the path lies
 - test(engine): a cloud command behind PowerShell, and a rule in capitals, are expected as Windows reads them
+- fix(engine): every Claude gets the thinking levels of its version, by any provider's name for it
+- fix(app): a message queued in one window and sent by another counts from when it was queued
+- fix(app): one Escape closes the menu before the find bar, a right click stays in its menu, and the review leads back to its button (U20)
