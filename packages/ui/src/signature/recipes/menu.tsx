@@ -367,6 +367,8 @@ export function VxsMenuItem(props: VxsMenuItemProps) {
         row = el
         if (typeof x.ref === "function") x.ref(el)
       }}
+      // `select` has shut the menu. Kobalte would do it once more in a timer, and shut one opened again by then.
+      closeOnSelect={false}
       onSelect={select}
       data-vxs="menu-item"
       data-trailing={trailing(x)}
@@ -446,7 +448,8 @@ export function VxsMenuRadioItem(props: VxsMenuRadioItemProps) {
   return (
     <DropdownMenu.RadioItem
       {...rest}
-      closeOnSelect={x.closeOnSelect ?? !sub}
+      // As in VxsMenuItem: the menu is shut here, not in Kobalte's timer.
+      closeOnSelect={false}
       onSelect={() => {
         if (x.closeOnSelect ?? !sub) menu.shut()
         x.onSelect?.()
@@ -486,6 +489,10 @@ export function VxsMenuSub(props: VxsMenuSubProps) {
     setOwn(next)
     props.onOpenChange?.(next)
   }
+  const shut = () => {
+    outer.shut()
+    if (open()) change(false)
+  }
   // Closes this submenu only and gives its row the focus. After a pick with the pointer the row draws no fill: the
   // pointer is where the submenu was, not on the row.
   const close = (keys: boolean) => {
@@ -510,7 +517,7 @@ export function VxsMenuSub(props: VxsMenuSubProps) {
         },
       }}
     >
-      <OpenContext.Provider value={{ open: () => outer.open() && open(), blocks: outer.blocks, shut: outer.shut }}>
+      <OpenContext.Provider value={{ open: () => outer.open() && open(), blocks: outer.blocks, shut }}>
         <DropdownMenu.Sub {...merged} open={open()} onOpenChange={change} />
       </OpenContext.Provider>
     </SubContext.Provider>
