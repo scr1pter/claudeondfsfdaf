@@ -1,3 +1,4 @@
+import { MessageOrder } from "@vectordevai/core/session/message-order"
 import type { Message, UserMessage } from "@vectordevai/sdk/v2"
 import { createMemo, createResource, createSignal, onCleanup, untrack, type Accessor } from "solid-js"
 import { useServerSync } from "@/context/server-sync"
@@ -165,9 +166,19 @@ export function selectUserMessages(messages: Message[]) {
   return messages.filter((message): message is UserMessage => message.role === "user")
 }
 
+/** Where a message stands to the one with this ID as the engine's Undo has it: by when it was sent, not by the IDs. */
+export function messagePlace(messages: UserMessage[], id: string) {
+  const place = MessageOrder.to(
+    messages.map((info) => ({ info })),
+    id,
+  )
+  return (message: UserMessage) => place({ info: message })
+}
+
 export function selectVisibleUserMessages(messages: UserMessage[], revertMessageID?: string) {
   if (!revertMessageID) return messages
-  return messages.filter((message) => message.id < revertMessageID)
+  const place = messagePlace(messages, revertMessageID)
+  return messages.filter((message) => place(message) < 0)
 }
 
 export async function loadOlderTimeline(input: {

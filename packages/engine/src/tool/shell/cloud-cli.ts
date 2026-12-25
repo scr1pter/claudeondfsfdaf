@@ -64,6 +64,27 @@ export function nested(words: readonly string[]) {
   return found
 }
 
+// The command that a program which only starts another one runs on this machine (`timeout 60 git push`, `xargs rm`,
+// `find . -exec rm {} +`). The package runners start a package of that name instead.
+export function started(words: readonly string[]): readonly string[] | undefined {
+  const [first, ...rest] = words
+  const name = first === undefined ? "" : program(first)
+  const lookup = name === "command" && /^-[pvV]*[vV]/.test(rest[0] ?? "")
+  const wrapper = lookup || PACKAGE_RUNNERS.has(name) ? undefined : WRAPPERS[name]
+  const exec = name === "find" ? rest.findIndex((word) => FIND_EXEC.has(word)) : -1
+  const command = wrapper
+    ? skipOptions(rest, wrapper.values).slice(wrapper.positional ?? 0)
+    : rest.slice(exec + 1).slice(0, exec === -1 ? 0 : endOf(rest.slice(exec + 1)))
+  if (!/^[\w./:@+~-]+$/.test(command[0] ?? "")) return
+  return started(command) ?? command
+}
+
+// Where the command of `find -exec` ends.
+function endOf(words: readonly string[]) {
+  const end = words.findIndex((word) => [";", "\\;", "';'", '";"', "+"].includes(word))
+  return end === -1 ? words.length : end
+}
+
 // The words as a POSIX shell runs them, with quotes and backslash escapes removed (`ve''rcel`, `v\ercel`,
 // `"supa"base`), and as written apart from enclosing quotes, where a backslash separates Windows folders
 // (`C:\tools\vercel.cmd`), without and with the escapes of PowerShell and Command Prompt (`ver`cel`, `ver^cel`).
@@ -160,6 +181,7 @@ const RUNNERS: Record<string, { verbs: Set<string>; values: Set<string> }> = {
   },
 }
 // Node's options that take a value, before the script it runs: `node -r ./hook.js node_modules/vercel/dist/index.js`.
+const PACKAGE_RUNNERS = new Set(["npx", "bunx", "pnpx", "corepack"])
 const NODE_VALUE_FLAGS = new Set([
   "-r",
   "--require",

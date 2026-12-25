@@ -1,4 +1,4 @@
-import { describe, expect } from "bun:test"
+import { describe, expect, test } from "bun:test"
 import { Duration, Effect, Exit, Fiber, Scope, Stream } from "effect"
 import * as TestClock from "effect/testing/TestClock"
 import { Credential } from "@vectordevai/core/credential"
@@ -6,6 +6,7 @@ import { AppNodeBuilder } from "@vectordevai/core/effect/app-node-builder"
 import { LayerNode } from "@vectordevai/core/effect/layer-node"
 import { EventV2 } from "@vectordevai/core/event"
 import { Integration } from "@vectordevai/core/integration"
+import { ModelCatalog } from "@vectordevai/schema/model-catalog"
 import { testEffect } from "./lib/effect"
 
 const it = testEffect(AppNodeBuilder.build(LayerNode.group([Integration.node, Credential.node, EventV2.node])))
@@ -409,6 +410,22 @@ describe("Integration", () => {
           else process.env.INTEGRATION_TEST_ACME_KEY = previous
         }),
     )
+  })
+
+  // Every other name is a key. A name the catalog adds that is neither has to be added to Integration.PLACE.
+  test("tells the keys apart from the places a provider lists beside them", async () => {
+    const shipped = await Bun.file(new URL("../../web/public/models/api.json", import.meta.url)).json()
+    const unknown = Object.entries(ModelCatalog.normalizePackages(shipped)).flatMap(([id, provider]) =>
+      provider.env.length < 2
+        ? []
+        : provider.env
+            .filter((name) => !Integration.PLACE.test(name) && !/(KEY|KEY_ID|TOKEN|TOKEN_BEDROCK|PAT)$/.test(name))
+            .map((name) => `${id}: ${name}`),
+    )
+    expect(unknown).toEqual([])
+    expect(
+      ["GEMINI_API_KEY", "NEON_AI_GATEWAY_TOKEN", "AWS_ACCESS_KEY_ID"].filter((name) => Integration.PLACE.test(name)),
+    ).toEqual([])
   })
 
   it.effect("takes the key of the environment before what says where the provider is", () => {

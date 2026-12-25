@@ -44,3 +44,30 @@ describe("Identifier.timestamp", () => {
     expect(old).toBeLessThan(cutoff)
   })
 })
+
+describe("Identifier.after", () => {
+  const july = Identifier.create("msg", "ascending", Date.UTC(2026, 6, 20))
+
+  test("goes on from a newest ID that sorts after the clock's", () => {
+    const first = Identifier.after("message", july)
+    const second = Identifier.after("message", first)
+    expect([second, first, july].toSorted()).toEqual([july, first, second])
+    expect(second).toMatch(/^msg_[0-9a-f]{12}[0-9A-Za-z]{14}$/)
+  })
+
+  test("is the clock's own where that sorts last", () => {
+    const newest = Identifier.create("msg", "ascending", Date.now() - 60_000)
+    expect(Identifier.timestamp(Identifier.after("message", newest))).toBeGreaterThan(Date.now() - 1_000)
+  })
+
+  test("two writers in the same moment get different IDs", () => {
+    expect(new Set(Array.from({ length: 100 }, () => Identifier.after("message", july))).size).toBe(100)
+  })
+
+  test("after the last time an ID can hold, there is still one", () => {
+    const newest = "msg_ffffffffffffaaaaaaaaaaaaaa"
+    const id = Identifier.after("message", newest)
+    expect(id).toMatch(/^msg_ffffffffffff[0-9A-Za-z]{14}$/)
+    expect(id > newest).toBe(true)
+  })
+})
