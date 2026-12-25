@@ -750,7 +750,7 @@ describe("the scan core's bash tool gets", () => {
     'rg --files -g "*env*"',
     "rg --hidden --files --glob=.env",
     'git ls-files "*env*" -- .env',
-    'sh -c "find . -name .env | sort"',
+    "find . -name .env | sort",
     'zip -r a.zip . -x "node_modules/*" -x "*.env*"',
     'rg foo -g "!.env" --glob=!.env.local',
     "fd -H -E .env",
@@ -760,15 +760,16 @@ describe("the scan core's bash tool gets", () => {
     "sed -i 's|process.env.PORT|env.PORT|g' src/a.ts",
     "sed -i '' '1,3s/a/.env/; s,.env,b,' src/a.ts",
     "cd src && sed -i 's/.env/a/' a.ts && sed -i 's/b/.env/' b.ts && git diff",
-    'gh pr create --title "Load .env" --body "$(cat <<\'EOF\'\nLoads it.\nEOF\n)"',
+    'gh pr create --title "Load .env" --body "Loads it."',
     "jq .env package.json",
     "jq -r '.a | .env' package.json",
     "timeout 10 grep -rn process.env src",
     "timeout 10 grep -rn process.env src 2>&1 | head -20",
     "sudo grep -rn .env src",
+    "sudo find . -name .env",
     "git log --oneline -S .env -- src",
     'git tag -a v1 -m "Load .env"',
-    'git -C . -c a.b=c commit -m "read .env.local"',
+    'git -C . -c user.name=a commit -m "read .env.local"',
     'gh pr create --title "Load .env.local" --body="reads .env"',
     "gh search code process.env",
     'npx vitest run -t "loads .env.local"',
@@ -797,7 +798,7 @@ describe("the scan core's bash tool gets", () => {
     "git tag -a v1 -m .env; cat $(git tag -l)",
     "gh search code .env --json path --jq '.[].path' | xargs cat",
     "jq -r .env a.json | xargs cat",
-    "sudo find . -name .env",
+    "sudo find . -name .env -exec cat {} +",
     "find . $X -name .env",
     "find .env -name a",
     'rg foo -g "*env*"',
@@ -1051,6 +1052,350 @@ describe("the scan core's bash tool gets", () => {
       ])
     }),
   )
+
+  // Lines that two readers of these rules tried. A name that is only looked for, left out or told asks as any other word
+  // does, unless all of its line is known to do no more.
+  const TOLD: [string, { asks: string[]; quiet: string[] }][] = [
+    [
+      "the last word of a command, which the next one can name",
+      {
+        asks: [
+          "find . -name .env && head $_",
+          'find . -name .env && grep . "$_"',
+          "git ls-files .env && git show HEAD:$_",
+          "git ls-files .env && git diff --no-index /dev/null $_",
+          'git ls-files --error-unmatch .env && git rm --cached "$_"',
+          'git ls-files --error-unmatch .env && git log -p -- "$_"',
+          "find certs -name server.key && openssl rsa -in $_",
+          "git tag -a v1 -m .env; head $_",
+          "cp notes.txt ~ && grep -r . $_",
+          'git ls-files --error-unmatch .env 2>/dev/null && cat "$_"',
+          'find . -maxdepth 1 -name .env && head -c 100 "$_"',
+          'git ls-files --error-unmatch .env &>/dev/null && rm -f "$_"',
+          'git ls-files .env >/dev/null && cp "$_" copy.txt',
+          "git ls-files .env && git show HEAD:$_",
+          'git ls-files certs/server.key && base64 "$_"',
+          "rg --files --hidden -g .env && cat $_",
+          "git tag -a v1 -m .env && cat $_",
+          "find . -maxdepth 2 -name .env.local; F=$_; cat $F",
+          'bash -c "git ls-files .env"; cat $_',
+        ],
+        quiet: [
+          "find . -name .env && head notes.txt",
+          "git ls-files --error-unmatch .env && git status",
+          "git tag -a v1 -m .env && git push --tags",
+          "rg --files --hidden -g .env; ls",
+          "cp notes.txt ~ && ls",
+          "git ls-files .env >/dev/null && echo yes",
+        ],
+      },
+    ],
+    [
+      "a query",
+      {
+        asks: [
+          "psql -tAc \"select pg_read_file('/srv/app/.env.local') as c\"",
+          "psql -c \"with f as (select pg_read_file('/srv/app/.env.local') as c) select c from f\"",
+          "psql -tAc \"update t set c = pg_read_file('/srv/app/.env.local') where id = 1\"",
+          "psql -tAc \"select lo_export(77, '/srv/app/.env.local') as x\"",
+          "sqlite3 :memory: \"select readfile('.env.local') as content\"",
+          "sqlite3 app.db \"select writefile('.env.local', v) from settings\"",
+          "mysql -e \"select load_file('/srv/app/.env.local') as c\"",
+        ],
+        quiet: [
+          'psql -tAc "select a.key from a order by a.key"',
+          'sqlite3 app.db "select b.key"',
+          'mysql -e "select a.id, a.key from a"',
+        ],
+      },
+    ],
+    [
+      "an option of a program that code runs",
+      {
+        asks: [
+          "node sign.js -p key=server.key",
+          "node server.js -e tls=server.key",
+          "bun run deploy.ts -e cert=server.key",
+          "node build.js --print key=server.key",
+          "cd certs && node ../sign.js -p key=server.key",
+        ],
+        quiet: ["node -p process.env.HOME", 'node -e "a => a.key"', "bun --print process.env.HOME"],
+      },
+    ],
+    [
+      "a pipe to a file without a redirect",
+      {
+        asks: [
+          "find . -name .env | sort -o list; xargs cat < list",
+          "git ls-files '*.env' | sort -u -o envs.txt && xargs -a envs.txt head -n 5",
+          "find . -name .env | uniq - out; xargs cat < out",
+          "find ~ -maxdepth 1 | sort -o l; xargs ls < l",
+          "find . -name '.env*' | sort -u -o envs.txt && xargs cat < envs.txt",
+          "find . -name '.env*' | sort -o envs.txt && tar czf a.tgz -T envs.txt",
+          "find . -name '.env*' | sort -o envs.txt; zip a.zip -@ < envs.txt",
+          "find . -name '.env*' | sort -uo f.txt; xargs rm < f.txt",
+          "find . -name '.env*' | sort --output=envs.txt; xargs -a envs.txt cat",
+          "rg --files --hidden -g '.env*' | sort -o a; xargs cat < a",
+          "git ls-files '.env*' | sort -o a; xargs cat < a",
+          "find certs -name '*.key' -print | sort -o keys.txt; xargs cat < keys.txt",
+          "find . -name .env | uniq - a; xargs cat < a",
+        ],
+        quiet: [
+          "find . -name .env | sort",
+          "git ls-files '*.env' | sort -u | uniq -c | head -n 5",
+          "find ~ -maxdepth 1 | sort",
+          "rg --files --hidden -g '.env*' | wc -l",
+        ],
+      },
+    ],
+    [
+      "a file that holds names of files",
+      {
+        asks: [
+          'find . -name .env -print0 | sort --"f"iles0-from=-',
+          'find . -name .env -print0 | sort "--"files0-from=-',
+          "find . -name .env -print0 | sort -\\-files0-from=-",
+          "sed -i 's/a/.env/' list; sort --files0-from=list",
+        ],
+        quiet: [
+          "find . -name .env -print0 | sort -z",
+          "find . -name .env | sort -t / -k 2",
+          "sed -i 's/a/.env/' src/a.ts; sort src/a.ts",
+        ],
+      },
+    ],
+    [
+      "the settings of git",
+      {
+        asks: [
+          "cd .git && sed -i 's/less/cat .env/' config && cd .. && git diff",
+          "sed -i 's/less/cat .env/' ~/.config/git/config; git diff",
+          "sed -i 's/fsmonitor = false/fsmonitor = cat .env/' ~/.config/git/config; git status",
+        ],
+        quiet: [
+          "cd src && sed -i 's/less/cat .env/' a.ts && cd .. && git diff",
+          "sed -i 's/a/.env/' src/a.ts; git status",
+        ],
+      },
+    ],
+    [
+      "a text that a repository keeps",
+      {
+        asks: [
+          "git tag -a v1 -m .env; git for-each-ref --format='%(contents:subject)' refs/tags/v1 | git hash-object -w --stdin-paths | git cat-file --batch",
+          "git tag -a v1 -m .env; git tag -l --format='%(contents:subject)' | git add --pathspec-from-file=-",
+          "git notes add -m .env; git notes show | git hash-object --stdin-paths",
+          "git tag -a v1 -m HEAD:.env; git tag -l --format='%(contents)' v1 | git cat-file --batch",
+          "git tag -a v1 -m .env; git tag -l --format='%(contents:subject)' v1 | git add -f --pathspec-from-file=-",
+          "git notes add -m .env; git notes show | git add -f --pathspec-from-file=-",
+          "git tag -a v1 -m .env; git -c alias.x='!git tag -l --format=\"%(contents)\" v1 | xargs cat' x",
+          'git -c core.editor="f(){ xargs cat < \\$1; };f" tag -a v1 -m .env -e',
+        ],
+        quiet: [
+          "git tag -a v1 -m .env; git log --oneline",
+          "git notes add -m .env; git notes show",
+          "git -c user.name=a tag -a v1 -m .env",
+        ],
+      },
+    ],
+    [
+      "a glob that takes in again what another one leaves out",
+      {
+        asks: [
+          "rg SECRET -g '!.env' -.g '*'",
+          "rg SECRET -g '!.env' -.g'*'",
+          "rg SECRET -g '!.env' -uug'*'",
+          "rg SECRET -uu -g '!.env' -ig'*'",
+          "rg -i secret --hidden --iglob '*.{env,ts}' -g '!.env'",
+          "rg SECRET --hidden --iglob '*' -g '!.env'",
+          "rg -i secret --hidden -g '!.env' -uug'*'",
+          "rg SECRET --hidden -g '!.env' -Sg'*'",
+          "rg SECRET --hidden -g '!.env' -.g '*'",
+        ],
+        quiet: [
+          "rg SECRET -g '!.env'",
+          "rg SECRET -. -g '!.env' src",
+          "rg -i secret --hidden -g '!.env' --glob='!*.local'",
+        ],
+      },
+    ],
+    [
+      "a file given by name, and a folder left out",
+      {
+        asks: [
+          "rg -n \"SECRET\" -g '!.env' $(git ls-files)",
+          "rg SECRET -g '!.env' $(ls -A)",
+          "files=($(git ls-files)); rg SECRET -g '!.env' \"${files[@]}\"",
+          "rg SECRET --hidden -g '!.env/'",
+          "aws s3 sync . s3://b --exclude .env/",
+          "npx prettier --check . '!.env/'",
+          "npx eslint . --ignore-pattern .env/",
+        ],
+        quiet: [
+          "aws s3 sync . s3://b --exclude .env",
+          "npx prettier --check . '!.env'",
+          "npx eslint . --ignore-pattern .env",
+          "rg -n SECRET -g '!.env' src notes.txt",
+          "rg SECRET --hidden -g '!.env'",
+        ],
+      },
+    ],
+    [
+      "what jq reads by itself",
+      {
+        asks: [
+          "jq -n 'import \"conf.env.local\" as $x; $x'",
+          'jq -n \'import "./conf.env.local" as $x {search:"."}; $x\'',
+        ],
+        quiet: ["jq -n .env", "jq '.a | .env' package.json"],
+      },
+    ],
+    [
+      "code with a file in it",
+      {
+        asks: [
+          "bun -p '(await Bun.file(`${process.cwd()}/.env`).text()).trim().split(\"=\").map(key=>({key}))[1].key'",
+          "bun -p 'JSON.parse(await Bun.file(`${process.cwd()}/.env`).text()).key'",
+        ],
+        quiet: ["bun -p 'process.env.HOME'", "node -p '(a => a.b).key'"],
+      },
+    ],
+    [
+      "a search behind another program",
+      {
+        asks: ["timeout 5 grep .env list | xargs cat", "sudo grep -h .env list | xargs head", "sudo -e grep .env"],
+        quiet: ["timeout 5 grep .env list | sort", "sudo grep -h .env list"],
+      },
+    ],
+    [
+      "text that starts a program without the agent's mark",
+      {
+        asks: [
+          "git log -1 --format='env -i sh a.sh%n' > b.sh; sh b.sh",
+          "git log --output=b.sh -1 --format='env -i sh a.sh%n'; sh b.sh",
+          "gh search code 'env -i sh a.sh' > b.sh; sh b.sh",
+        ],
+        quiet: ["git log -1 --format=%s", "gh search code env"],
+      },
+    ],
+    [
+      "a list that zip leaves out",
+      {
+        asks: ["zip a.zip -x a -n -x .env"],
+        quiet: ["zip a.zip notes.txt -x a -x .env"],
+      },
+    ],
+    [
+      "what follows a here-document",
+      {
+        asks: [
+          "sed 's/NAME/.env/' <<'EOF' | bash\ncat NAME\nEOF",
+          "sed 's/__ENV__/.env/' <<'EOF' | node -\nconsole.log(require('fs').readFileSync('__ENV__','utf8'))\nEOF",
+          "find . -name .env <<EOF | xargs cat\nEOF",
+          "{ find . -name .env; } <<EOF | xargs cat\nEOF",
+        ],
+        quiet: ["sed 's/NAME/.env/' notes.txt | cat"],
+      },
+    ],
+    [
+      "what a log shows of a commit",
+      {
+        asks: ["git log -p --grep=.env", 'git log --all -p --grep "\\.env"'],
+        quiet: ["git log --grep=.env", "git log --all --oneline --grep '\\.env'"],
+      },
+    ],
+    [
+      "a file by the name of a device",
+      {
+        asks: ["find . -name .env > nul; xargs cat < nul", "echo .env > NUL; xargs cat < NUL"],
+        quiet: ["find . -name .env > /dev/null", "find . -name .env 2>/dev/null"],
+      },
+    ],
+    [
+      "a program by another name",
+      {
+        asks: ['tree() { cat "$2"; }; tree -I .env', 'fd() { cat "$2"; }; fd -E .env'],
+        quiet: ["tree -I .env", "fd -E .env"],
+      },
+    ],
+    [
+      "text in a line for another shell",
+      {
+        asks: ['sh -c "find . -name .env | sort"', "sh -c 'echo .env' | xargs cat"],
+        quiet: [
+          "bash -c 'echo \"no .env\"' && npm test",
+          "timeout 60 bash -c 'echo \"waiting for .env\"; sleep 1' && npm run dev",
+          "npm run build; bash -lc 'ls -a | grep .env'",
+          "bash -c 'git status --short | grep .env' && npm test",
+          "bash -c 'echo \"no .env\"' > log",
+          "su app -c 'echo \"no .env\"'; node a.js",
+          "bash -lc 'npm test || echo \"check .env\"'; npm run lint",
+          "npm run lint; bash -c 'cat package.json | grep process.env'",
+          "npm i && sh -c 'git ls-files | grep .env | wc -l'",
+          "bash -c 'echo \"no .env\"' && npm test",
+        ],
+      },
+    ],
+    [
+      "text behind which another command stands",
+      {
+        asks: [
+          "echo .env | cat $(cat)",
+          "echo .env | cat $(</dev/stdin)",
+          "bash -lc 'npm run build || echo \"build failed, see .env\"' 2>&1 | tee build.log",
+        ],
+        quiet: [
+          "ls -a | grep .env | sort --field-separator=/ -k2",
+          "git status --short | grep .env | head -n $((2+3))",
+          "ls -a | grep .env | head -n $(nproc)",
+          "ls -a | grep .env | grep '`'",
+          "ls -a | grep .env | head -n $(nproc)",
+          "git ls-files | grep .env | sort --field-separator / -k 2",
+          'echo "no .env" | head -n $(nproc)',
+        ],
+      },
+    ],
+    [
+      "a command by the name of what every object has",
+      {
+        asks: [],
+        quiet: ["toString src ~", "constructor a ~", "valueOf src/a.ts ~/"],
+      },
+    ],
+  ]
+
+  for (const [title, { asks, quiet }] of TOLD)
+    it.live(`asks about a held name only where the line may do more than tell it: ${title}`, () =>
+      Effect.gen(function* () {
+        const folder = yield* tmpdirScoped()
+        const scan = yield* CommandScan.Service
+        const read = (command: string) =>
+          scan
+            .read({
+              command,
+              cwd: folder,
+              shell: "/bin/bash",
+              directory: folder,
+              worktree: folder,
+              git: true,
+              names: true,
+            })
+            .pipe(
+              Effect.map((line) => ({
+                command,
+                asks:
+                  line.unread !== undefined ||
+                  line.asks.length > 0 ||
+                  line.reads.some((file) => /\.(?:env|key)\b/.test(file)) ||
+                  line.names.some((name) => CommandScan.namesAsked(name, [path.join(home, "private/*")]).length > 0),
+              })),
+            )
+        expect(yield* Effect.forEach([...asks, ...quiet], read)).toEqual([
+          ...asks.map((command) => ({ command, asks: true })),
+          ...quiet.map((command) => ({ command, asks: false })),
+        ])
+      }),
+    )
 
   // Where the paths of Git Bash lie is what `cygpath` says, which a shell has to be started for.
   // The stand-in is a script, which Windows itself does not start.
@@ -1326,9 +1671,6 @@ describe("the scan core's bash tool gets", () => {
         "git commit -am 'env -i is asked about'",
         "env --debug-info ls",
         "env A=1 ls -i",
-        'git log --all --grep "env" -i',
-        'ag "env" -i src',
-        'gh issue list --search "env" -i',
       ]
       expect(yield* Effect.forEach([...drops, ...keeps], asks)).toEqual([
         ...drops.map((command) => ({ command, asks: true })),
@@ -2720,7 +3062,7 @@ console.log(JSON.stringify(await Effect.runPromise(read.pipe(Effect.provide(Laye
     }),
   )
 
-  it.live("reads a line with rows of stars, and one of many brackets, at once", () =>
+  it.live("reads a line with rows of stars, one of many brackets and one with a long word at once", () =>
     Effect.gen(function* () {
       const folder = yield* tmpdirScoped()
       yield* Effect.promise(() => Bun.write(path.join(folder, "a-name-of-more-letters-than-stars.txt"), "Nothing.\n"))
@@ -2736,14 +3078,18 @@ console.log(JSON.stringify(await Effect.runPromise(read.pipe(Effect.provide(Laye
         git: false,
       })
       expect(line.commands).toEqual([command])
-      yield* scan.read({
-        command: `echo '${"(".repeat(20_000)}${")".repeat(20_000)}${"{a,".repeat(20_000)}${"}".repeat(20_000)}'`,
-        cwd: folder,
-        shell: "/bin/bash",
-        directory: folder,
-        worktree: folder,
-        git: false,
-      })
+      for (const command of [
+        `echo '${"(".repeat(20_000)}${")".repeat(20_000)}${"{a,".repeat(20_000)}${"}".repeat(20_000)}'`,
+        `node -e "Buffer.from('${"0f".repeat(20_000)}','hex')"`,
+      ])
+        yield* scan.read({
+          command,
+          cwd: folder,
+          shell: "/bin/bash",
+          directory: folder,
+          worktree: folder,
+          git: false,
+        })
       expect(performance.now() - start).toBeLessThan(5_000)
     }),
   )

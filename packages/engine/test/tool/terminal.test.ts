@@ -845,6 +845,23 @@ describe("tool.terminal permissions", () => {
     ),
   )
 
+  ptyTest("a file that a line only looks for counts, since the shell can hand its name to the next line", () =>
+    project(({ directory, worktree }) =>
+      Effect.gen(function* () {
+        const tool = yield* init()
+        const id = (yield* tool.execute({ action: "open", ...shellLike(directory, RAW) }, context())).metadata.id
+        yield* tool.execute({ action: "wait", id, pattern: "ready" }, context())
+        const asked: Ask[] = []
+        yield* tool.execute({ action: "type", id, text: "find . -name .env", enter: true }, context(asked))
+        expect(asked.map((ask) => [ask.permission, ask.patterns])).toEqual([
+          ["terminal_input", [`own:${id}`]],
+          ["bash", ["find . -name .env"]],
+          ["read", [path.relative(worktree, path.join(directory, ".env"))]],
+        ])
+      }),
+    ),
+  )
+
   ptyTest("a line continued with a backslash is asked together with the next, as the shell runs them", () =>
     project(({ directory }) =>
       Effect.gen(function* () {
