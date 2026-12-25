@@ -420,6 +420,21 @@ test("in the new design, an agent launched from a new session opens once its own
   await expect(row("ses_made")).toHaveCount(0)
 })
 
+test("in the new design, a launched agent does not take the next one's launcher away", async ({ page }) => {
+  await open(page, { selected: "here", at: "here", on: true, slowStart: true })
+  await launch(page, true)
+  await expect(page).toHaveURL(/ses_made/)
+  await page.keyboard.press("ControlOrMeta+Shift+W")
+  const launcher = page.getByRole("dialog", { name: "New isolated agent" })
+  await instructAgent(launcher, "Fix the header links")
+  const row = page.locator('[data-vxs-key="ses_swarm2"]').first()
+  // The first agent's own session comes 1.5 s after its start.
+  await page.waitForTimeout(3_500)
+  await expect(launcher.getByRole("textbox", { name: "Agent instructions" })).toHaveValue("Fix the header links")
+  await expect(page).toHaveURL(/ses_made/)
+  await expect(row).toBeAttached()
+})
+
 test("in the new design, an agent in a plain copy has a row, and its trust question names the repository", async ({
   page,
 }) => {

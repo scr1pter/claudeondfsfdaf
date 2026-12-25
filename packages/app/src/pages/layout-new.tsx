@@ -2069,6 +2069,8 @@ export default function NewLayout(props: ParentProps) {
     const record = pending && parallelRecords().find((item) => item.id === pending.id)
     if (!record?.agentSessionId) return
     setPendingAgentOpen(undefined)
+    // The person is already writing the next agent's task: leaving the page would close its launcher.
+    if (signature() && untrack(surfaces.launcher.open)) return
     void openParallelWorkspace(record)
   })
 

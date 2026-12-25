@@ -229,6 +229,11 @@ test("a deleted agent folder is asked for once, holds nothing up and says nothin
   expect(asks()).toBeGreaterThan(0)
   await reload()
   await sync.project.loadSessions("/agent", { refresh: true })
+  // The chat of a merged agent is opened: it has the folder's commands and MCP servers on.
+  solid.createRoot((dispose) => {
+    cleanups.unshift(dispose)
+    solid.createMemo(() => sync.child("/agent", { mcp: true }))
+  })
   // The query client would ask a failed one again after a second.
   await Bun.sleep(1_200)
   expect(asks()).toBe(0)
