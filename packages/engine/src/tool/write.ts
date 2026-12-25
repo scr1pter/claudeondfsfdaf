@@ -71,7 +71,7 @@ export const WriteTool = Tool.define(
           const diff = trimDiff(createTwoFilesPatch(filepath, filepath, contentOld, contentNew))
           yield* ctx.ask({
             permission: "edit",
-            patterns: yield* editPatterns(ctx, instance.worktree, filepath),
+            patterns: yield* editPatterns(ctx, instance, filepath),
             always: ["*"],
             metadata: {
               filepath,

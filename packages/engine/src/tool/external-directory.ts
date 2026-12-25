@@ -226,15 +226,18 @@ export function readsUnasked(rules: PermissionV1.Ruleset, ins: InstanceContext, 
 }
 
 /**
- * The edit permission patterns for a file. In Manual, where the person's own rule may let a change through unasked, a
- * link counts as the file it leads to as well.
+ * The edit permission patterns for a file. A link counts as the file it leads to as well, and another name of the
+ * project's folder as the project's own. Of two names that both lie outside only Manual, where the person's own rule may
+ * let a change through unasked, takes the second: a rule for a folder there, such as Plan's own, has one of them.
  */
 export const editPatterns = Effect.fn("Tool.editPatterns")(function* (
   ctx: Pick<Tool.Context, "manual">,
-  worktree: string,
+  ins: InstanceContext,
   target: string,
 ) {
-  return ctx.manual && (yield* ctx.manual()) ? readPatterns(worktree, target) : [path.relative(worktree, target)]
+  const patterns = readPatterns(ins.worktree, target)
+  if (patterns.length === 1 || containsPath(target, ins) || contained(FSUtil.realpath(target), ins)) return patterns
+  return ctx.manual && (yield* ctx.manual()) ? patterns : patterns.slice(0, 1)
 })
 
 /** Restricted review listings expose only resources without an explicit read denial. */

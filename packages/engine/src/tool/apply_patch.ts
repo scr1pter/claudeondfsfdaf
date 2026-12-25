@@ -264,7 +264,7 @@ export const ApplyPatchTool = Tool.define(
       const relativePaths = fileChanges.map((c) => path.relative(instance.worktree, c.filePath).replaceAll("\\", "/"))
       const patterns = yield* Effect.forEach(
         [...fileChanges.map((c) => c.filePath), ...fileChanges.flatMap((c) => (c.movePath ? [c.movePath] : []))],
-        (file) => editPatterns(ctx, instance.worktree, file),
+        (file) => editPatterns(ctx, instance, file),
       )
       yield* ctx.ask({
         permission: "edit",

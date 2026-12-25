@@ -169,3 +169,63 @@ describe("a rule that denies a folder outside", () => {
     }),
   )
 })
+
+describe("a rule that denies the edits in a folder of the project", () => {
+  it.instance(
+    "holds through a link in the project and under another name of the project's folder",
+    () =>
+      Effect.gen(function* () {
+        const { directory } = yield* TestInstance
+        const outside = yield* tmpdirScoped()
+        yield* Effect.promise(async () => {
+          await Bun.write(path.join(directory, "secrets/a.txt"), "Words.\n")
+          await fs.symlink(path.join(directory, "secrets"), path.join(directory, "pub"), "junction")
+          await fs.symlink(directory, path.join(outside, "project"), "junction")
+        })
+        const write = yield* (yield* WriteTool).init()
+        const patch = yield* (yield* ApplyPatchTool).init()
+        const ctx = context(Permission.fromConfig({ external_directory: "allow", edit: { "secrets/*": "deny" } }))
+        for (const folder of [
+          path.join(directory, "secrets"),
+          path.join(directory, "pub"),
+          path.join(outside, "project/secrets"),
+          path.join(outside, "project/pub"),
+        ]) {
+          const file = path.join(folder, "new.txt")
+          const added = `*** Begin Patch\n*** Add File: ${file}\n+New\n*** End Patch`
+          expect({
+            folder,
+            write: yield* refused(write.execute({ filePath: file, content: "New" }, ctx)),
+            apply_patch: yield* refused(patch.execute({ patchText: added }, ctx)),
+          }).toEqual({ folder, write: true, apply_patch: true })
+        }
+        expect(yield* Effect.promise(() => fs.readdir(path.join(directory, "secrets")))).toEqual(["a.txt"])
+      }),
+    { git: true },
+  )
+
+  it.instance(
+    "leaves a folder outside open under the name its rule has",
+    () =>
+      Effect.gen(function* () {
+        const { directory } = yield* TestInstance
+        const outside = yield* tmpdirScoped()
+        yield* Effect.promise(async () => {
+          await Bun.write(path.join(outside, "plans/a.md"), "Words.\n")
+          await fs.symlink(path.join(outside, "plans"), path.join(outside, "link"), "junction")
+        })
+        const write = yield* (yield* WriteTool).init()
+        const rule = path.relative(directory, path.join(outside, "link/*")).replaceAll("\\", "/")
+        const ctx = context(
+          Permission.fromConfig({ external_directory: "allow", edit: { "*": "deny", [rule]: "allow" } }),
+        )
+        expect(yield* refused(write.execute({ filePath: path.join(outside, "link/b.md"), content: "New" }, ctx))).toBe(
+          false,
+        )
+        expect(yield* refused(write.execute({ filePath: path.join(outside, "plans/c.md"), content: "New" }, ctx))).toBe(
+          true,
+        )
+      }),
+    { git: true },
+  )
+})
