@@ -46,6 +46,7 @@ export async function installDesktopBridge(page: Page, input: BridgeInput) {
     const state = {
       on: false,
       prs: [...(data.prs ?? [])],
+      merged: [] as FakePullRequest[],
       next: Math.max(0, ...(data.prs ?? []).map((item) => item.number)) + 1,
     }
     const record = (method: string, args: unknown[]) => calls.push({ method, args: JSON.parse(JSON.stringify(args)) })
@@ -60,7 +61,8 @@ export async function installDesktopBridge(page: Page, input: BridgeInput) {
       },
       view: async (cwd: string, number: number) => {
         record("view", [cwd, number])
-        const pr = state.prs.find((item) => item.number === number)
+        // The list holds the open ones; GitHub still shows a merged one to who asks for it.
+        const pr = [...state.prs, ...state.merged].find((item) => item.number === number)
         if (!pr) throw new Error(`No pull request #${number}`)
         return pr
       },
@@ -97,6 +99,9 @@ export async function installDesktopBridge(page: Page, input: BridgeInput) {
       },
       merge: async (body: { number: number }) => {
         record("merge", [body])
+        state.merged.push(
+          ...state.prs.filter((item) => item.number === body.number).map((item) => ({ ...item, state: "MERGED" })),
+        )
         state.prs = state.prs.filter((item) => item.number !== body.number)
         return { merged: true }
       },

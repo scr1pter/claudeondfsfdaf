@@ -159,3 +159,53 @@ One section for each version of the joined redesign that all of GitHub's tests r
 - merge: U33 an ask does not take the keyboard from a button that its own press turned off
 - docs: three more lines for the release notes
 - fix(app): the message that waits for its files has a place for why one did not come
+- merge: the frame reader's first repairs: a host's + acts on that host, Remove acts on one row, the workflow form keeps its words
+- merge: U20 a key pressed just as a menu closes is not lost, and Close of a place as it is now
+- merge: U22 the page in light, tried in the desktop's own browser
+- test(engine): the four checks of git's own programs use the person's settings, not the checkout's
+- merge: Manual chosen in another window wins over Full access that arrives late
+- merge: U17 Cancel stays under the pointer in a merge card of two lines
+- merge: U48 a shortcut right after the tour is not lost, and the last Walkthrough screens compared
+- merge: U49 a chat that began under zero data retention is offered only the models it may use
+- test(app): a terminal command keeps its box when a message is taken back
+- fix(core): the Git guard's own reads start through the isolation decision, and stand in the list of what starts programs
+- merge: feature tests 1, permission questions, memory, trust and invitation links
+- merge: U20 Escape while a menu, a popover or a dialog fades out is the page's
+- merge: U48 the Onboarding board's screens stand beside the app's
+- merge: U32 what a chat that began under zero data retention is offered, written down
+- feat(app): the consent to share future sessions automatically can be taken back
+- fix(app): files a helper made leave the artifacts with the undo of the message that started it
+- fix(app): an open plan edit and unfinished comments survive a reload
+- fix(app): a queue held between two runs says only that it is paused
+- docs(design): the release notes name the shared consent, the plan's draft and a helper's files
+- fix(core): Vector never waits on a repository's settings that are no file
+- merge: U48 the two wide style rules of Brain are gone
+- merge: U33 Vector asks before work goes into another branch than it started from
+- merge: U27 a finding handed to a message box is never a terminal command, and waits behind a question
+- merge: U49 words typed right after /hands stand behind the pill, and a settings menu is walked by its own rows
+- fix(app): the safe first task goes to the agent, also in a box that waits for a terminal command
+- docs(design): the release notes name the merge question and settings that never answer
+- test(core): a copied index keeps the time by which git knows a file was changed
+- merge: U28 an old message with the same words, and a renamed task, on Vectorscope's review
+- merge: U53 a plan keeps its comments when a message arrives before its conversation is read
+- merge: U34C the acceptance specs run in the new design, and the network log says who decided
+- merge: U53 what changed while a page was on its way is told once the page is there
+- chore(sdk): regenerate the API description
+- fix(app): a control keeps the focus while its save turns it off, in every browser
+- merge: U17 Live lists the cloud computer's runs, and Tab reaches Back where a provider is connected
+- merge: U48 dictation keeps the keyboard, a finished terminal names its exit code, the last Chat screens compared
+- merge: U53 the tour's shortcuts are pressed once they work again
+- docs(design): the release notes name the cloud computer's runs in Live
+- merge: a stopped call starts nothing, Command Prompt is read by its own rules, research sends no client certificate
+- merge: two messages about a plan sent at once after an undo are both kept
+- merge: Edit repository keeps what was typed, and the side panel opens over the chat in a narrow window
+- merge: U17 the setup of Vector Local keeps the focus on every step
+- merge: every stop, undo and discard also holds what still waits to be sent
+- merge: a page of Vector's browser gets no certificate and takes no window full screen
+- merge: stopping automatic sharing also ends the automatic copies' updates
+- merge: U33 what is typed into a dialog that opens with another page stays there
+- docs(design): the release notes name the browser's, sharing's and dictation's repairs
+- fix(app): the session page imports its focus helper once, and the permission check stands on its own
+- merge: Stop holds for a message that is still being taken in
+- merge: the agent leaves the person's own tabs, and Vector Hands says which steps ran
+- merge: the phone's question names the folder, a failed memory save is not made later

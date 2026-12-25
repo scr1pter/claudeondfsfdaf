@@ -61,6 +61,8 @@ type Flight = {
   started: boolean
   allowPaused?: boolean
   durable?: boolean
+  /** The steps of an act that ran so far, which its refusal says too. */
+  done: number
   cleanups: Set<() => void>
 }
 type Task = {
@@ -680,7 +682,6 @@ export function createComputerExecutor(input: {
   }
 
   async function act(flight: Flight, request: Act) {
-    let done = 0
     for (let index = 0; index < request.steps.length; index++) {
       live(flight)
       const step = request.steps[index]!
@@ -892,7 +893,7 @@ export function createComputerExecutor(input: {
             )
           }
           const waiting = await pointerWait(flight, app)
-          return { done, state: input.controller.state(), waiting }
+          return { done: flight.done, state: input.controller.state(), waiting }
         }
         throw error
       }
@@ -901,7 +902,7 @@ export function createComputerExecutor(input: {
         throw new ComputerError(checked.code, "This computer step could not be performed.")
       if (checked.verdict === "pending")
         return {
-          done,
+          done: flight.done,
           state: input.controller.state(),
           pending: {
             index,
@@ -910,11 +911,11 @@ export function createComputerExecutor(input: {
             inspect: checked.inspect,
           },
         }
-      done++
+      flight.done++
       input.controller.didStep(flight.scope!)
     }
     if (request.settleMs) await wait(flight, request.settleMs)
-    return { done, state: input.controller.state() }
+    return { done: flight.done, state: input.controller.state() }
   }
 
   function cancelFlight(flight: Flight, code: "stopped" | "timeout" | "paused" = "stopped") {
@@ -923,6 +924,7 @@ export function createComputerExecutor(input: {
       new ComputerError(
         code,
         code === "timeout" ? "The computer request timed out." : "This computer request was cancelled.",
+        flight.done || undefined,
       ),
     )
     for (const cleanup of [...flight.cleanups]) cleanup()
@@ -1333,6 +1335,7 @@ export function createComputerExecutor(input: {
         command: request.command,
         abort: new AbortController(),
         started: false,
+        done: 0,
         cleanups: new Set(),
       }
       flights.set(key, flight)
@@ -1348,6 +1351,8 @@ export function createComputerExecutor(input: {
       flight.promise = Promise.race([dispatch(request, flight), aborted])
         .catch((error) => {
           if (flight.abort.signal.aborted) throw flight.abort.signal.reason
+          if (flight.done && error instanceof ComputerError)
+            throw new ComputerError(error.code, error.message, flight.done)
           throw error
         })
         .finally(() => {

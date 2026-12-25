@@ -128,6 +128,7 @@ import { decode64 } from "@/utils/base64"
 import { useTabs, type DraftTab } from "@/context/tabs"
 import { Worktree } from "@/utils/worktree"
 import { sessionHref } from "@/utils/session-route"
+import { stopWaits } from "@/utils/stop-signal"
 import { OnboardingProgress } from "@/features/onboarding/onboarding"
 import { SpotlightTour } from "@/features/onboarding/spotlight-tour"
 import { createSpotlightSteps } from "@/features/onboarding/spotlight-steps"
@@ -3632,6 +3633,12 @@ export default function NewLayout(props: ParentProps) {
     }),
   )
 
+  // A message still on its way from an agent's own chat would set it to work again.
+  const endAgentWaits = (which: (record: ParallelWorkspaceRecord) => boolean) =>
+    parallelRecords()
+      .filter(which)
+      .forEach((record) => record.agentSessionId && stopWaits(record.agentSessionId))
+
   const stopParallelWorkspace = async (id: string, fail: (text: string) => void = setParallelError) => {
     const api = parallelApi()
     if (!api) {
@@ -3639,6 +3646,7 @@ export default function NewLayout(props: ParentProps) {
       return
     }
     startAgentAction()
+    endAgentWaits((record) => record.id === id)
     const record = await api.stop(id).catch((error: unknown) => {
       fail(error instanceof Error ? error.message : String(error))
       return undefined
@@ -3863,6 +3871,7 @@ export default function NewLayout(props: ParentProps) {
     }
     if (stoppingSwarms().has(id)) return
     setStoppingSwarms((ids) => new Set([...ids, id]))
+    endAgentWaits((record) => record.swarmRunId === id)
     const run = await api
       .stop(id)
       .catch((error: unknown) => {
@@ -4284,8 +4293,11 @@ export default function NewLayout(props: ParentProps) {
     })
   })
 
+  // The new design has its side panel in a narrower window too, over the conversation (session.tsx).
   const sidePanelAvailable = () =>
-    typeof globalThis.window === "undefined" || globalThis.window.matchMedia("(min-width: 768px)").matches
+    signature() ||
+    typeof globalThis.window === "undefined" ||
+    globalThis.window.matchMedia("(min-width: 768px)").matches
 
   const requireTaskRoute = (feature: string) => {
     if (taskConversationRoute() && activeProjectPath()) return true
@@ -5418,6 +5430,11 @@ export default function NewLayout(props: ParentProps) {
       mergeSelection: mergeSwarmSelection,
       discard: (id) => unlessWorkerBusy(id, discardSwarm),
       branch: (id) => checkedOutBranch(swarmRuns().find((run) => run.id === id)?.sourcePath),
+      // The folder a run is put together in knows it. The lists above leave that folder out.
+      startBranch: async (id) => {
+        const own = await parallelApi()?.list({ parentSessionId: `swarm:${id}` })
+        return own?.find((record) => record.swarmRole === "coordinator")?.sourceBranch
+      },
     },
     launcher: {
       server: () => agentEngine().connection,

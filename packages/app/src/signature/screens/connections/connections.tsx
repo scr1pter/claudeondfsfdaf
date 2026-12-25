@@ -17,7 +17,6 @@ import { DialogHostedJobs } from "@/features/cloud/hosted/hosted-composer"
 import { hostedErrorText } from "@/features/cloud/hosted/hosted-model"
 import { DialogAllowSource } from "@/features/local/allow-dialog"
 import { offInLocal } from "@/features/local/local-model"
-import { sessionPermissionRequest, sessionQuestionRequest } from "@/pages/session/composer/session-request-tree"
 import { sessionHref } from "@/utils/session-route"
 import { showToast } from "@/utils/toast"
 import { openDoor } from "../../frame/doors"
@@ -299,15 +298,6 @@ function Screen(props: { rest: string; repository?: RepositoryTools }) {
       client,
       signal: left.signal,
       current,
-      waits: () => {
-        const data = serverSync().session.data
-        const sessions = Object.values(data.info).flatMap((session) => session ?? [])
-        const id = run.request.requester.sessionID
-        return (
-          !!sessionPermissionRequest(sessions, data.permission, id) ||
-          !!sessionQuestionRequest(sessions, data.question, id)
-        )
-      },
     })
       .catch(fail)
       .finally(() => current() && reader.setState("acting", ""))

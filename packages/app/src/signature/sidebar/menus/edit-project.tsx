@@ -25,14 +25,16 @@ export function EditRepositoryDialog(props: {
   const folder = () => getFilename(props.project.worktree)
   const [name, setName] = createSignal("")
   const [startup, setStartup] = createSignal("")
+  const kept = () => ({ name: props.project.name || folder(), startup: props.project.commands?.start ?? "" })
+  const changed = () => name() !== kept().name || startup() !== kept().startup
   // Each opening starts from what the repository has now.
   createEffect(
     on(
       () => props.open,
       (open) => {
         if (!open) return
-        setName(props.project.name || folder())
-        setStartup(props.project.commands?.start ?? "")
+        setName(kept().name)
+        setStartup(kept().startup)
       },
     ),
   )
@@ -70,7 +72,13 @@ export function EditRepositoryDialog(props: {
   }))
 
   return (
-    <VxsDialog width={480} class="vxs-sidebar-dialog" open={props.open} onOpenChange={props.onOpenChange}>
+    <VxsDialog
+      width={480}
+      class="vxs-sidebar-dialog"
+      open={props.open}
+      onOpenChange={props.onOpenChange}
+      held={changed()}
+    >
       <form
         onSubmit={(event) => {
           event.preventDefault()
@@ -97,9 +105,10 @@ export function EditRepositoryDialog(props: {
           </div>
           <div>
             <label for="vxs-edit-repository-startup">{language.t("vxs.tree.edit.startup")}</label>
-            <input
+            {/* A script can have more than one line, which an input would run together. */}
+            <textarea
               id="vxs-edit-repository-startup"
-              type="text"
+              rows={Math.min(startup().split("\n").length, 8)}
               data-mono
               spellcheck={false}
               placeholder={language.t("vxs.tree.edit.startupPlaceholder")}

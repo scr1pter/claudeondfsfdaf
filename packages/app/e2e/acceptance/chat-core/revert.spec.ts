@@ -1,6 +1,7 @@
 import { readFile, writeFile } from "node:fs/promises"
 import path from "node:path"
 import type { Page } from "@playwright/test"
+import { signature } from "../../utils/app"
 import {
   composer,
   expect,
@@ -112,7 +113,9 @@ test("Revert message on the first prompt rolls back both requests, and Restore m
   await expect.poll(async () => (await sessionInfo(run.id)).revert?.messageID).toBe(run.first)
 
   // The dock lists both; restoring the first brings back its file only, the second stays rolled back.
-  await revertDock(page).getByRole("button", { name: "Expand rolled back messages", exact: true }).click()
+  // Today's dock starts folded, the new design's open.
+  if (!(await signature(page)))
+    await revertDock(page).getByRole("button", { name: "Expand rolled back messages", exact: true }).click()
   const rows = revertDock(page).getByRole("button", { name: "Restore message" })
   await expect(rows).toHaveCount(2)
   await rows.first().click()

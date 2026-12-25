@@ -1,7 +1,7 @@
 import { afterEach, beforeAll, expect, mock, test } from "bun:test"
 
 // The browser's own controller over a desktop that answers as the main process does, with Solid's browser build, whose
-// effects run. The session's contexts say nothing here: no message was sent.
+// effects run. The session's contexts say nothing here but for one message that was sent, in the last test.
 const browserSolid = "solid-js/dist/solid.js"
 const solid: typeof import("solid-js") = await import(browserSolid)
 mock.module("solid-js", () => solid)
@@ -13,20 +13,32 @@ const nothing = () => undefined
 mock.module("@solidjs/router", () => ({ useLocation: () => ({ pathname: "/server/c2VydmVy/session/ses_a" }) }))
 mock.module("@vectordevai/ui/context/dialog", () => ({ useDialog: () => ({}) }))
 mock.module("@/context/command", () => ({ useCommand: () => ({ trigger: nothing }) }))
-mock.module("@/context/permission", () => ({ usePermission: () => ({ autoResponds: () => false }) }))
+mock.module("@/context/permission", () => ({
+  usePermission: () => ({ autoResponds: () => false, settle: async () => true }),
+}))
 const stops: unknown[] = []
 const computer = { supported: true, command: async (...command: unknown[]) => void stops.push(command) }
 mock.module("@/context/platform", () => ({ usePlatform: () => ({ openLink: nothing, computer }) }))
 mock.module("@/context/prompt", () => ({ usePrompt: () => ({}) }))
+const given: unknown[] = []
+const off = { response: { ok: true }, data: { enabled: false, models: [], held: [] } }
 mock.module("@/context/sdk", () => ({
   useSDK: () => () => ({
     directory: "/work",
-    client: { session: { abort: async (input: unknown) => (stops.push(input), {}) } },
+    client: {
+      session: {
+        abort: async (input: unknown) => (stops.push(input), {}),
+        promptAsync: async (input: unknown) => (given.push(input), {}),
+      },
+      zdr: { get: async () => off },
+    },
   }),
 }))
+const messages: Record<string, object[]> = {}
 mock.module("@/context/sync", () => ({
   useSync: () => () => ({
-    data: { message: {}, part: {}, permission: {}, question: {}, session_working: () => false },
+    data: { message: messages, part: {}, permission: {}, question: {}, session_working: () => false },
+    session: { get: () => undefined },
   }),
 }))
 mock.module("@/features/onboarding/onboarding-progress", () => ({ setOnboardingFlag: nothing }))
@@ -142,4 +154,18 @@ test("the pane's Stop stops this computer's mouse and keyboard before the engine
   stops.length = 0
   browser.stop()
   expect(stops).toEqual([["stop", { sessionID: "ses_a" }], { sessionID: "ses_a" }])
+})
+
+test("Stop right after Give back keeps the page with the user, and Vector does not start again", async () => {
+  messages.ses_a = [{ id: "msg_1", role: "user", time: { created: 1 }, agent: "build", model: {} }]
+  const browser = await shows()
+  browser.takeOver()
+  await Bun.sleep(20)
+  browser.giveBack()
+  browser.stop()
+  await Bun.sleep(20)
+  expect(given).toEqual([])
+  browser.giveBack()
+  await Bun.sleep(20)
+  expect(given).toHaveLength(1)
 })

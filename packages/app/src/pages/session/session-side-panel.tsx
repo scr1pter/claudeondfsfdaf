@@ -4134,26 +4134,28 @@ export function SessionSidePanel(props: {
   })
 
   const isDesktop = createMediaQuery("(min-width: 768px)")
+  // Below that width Signature lays the panel over the conversation (panel-host.css); today's design has none there.
+  const roomy = createMemo(() => isDesktop() || signature())
   const platform = usePlatform()
   const location = useLocation()
   const shown = settings.visibility.fileTree
 
-  const reviewOpen = createMemo(() => isDesktop() && view().reviewPanel.opened())
+  const reviewOpen = createMemo(() => roomy() && view().reviewPanel.opened())
   const fileOpen = createMemo(
     () =>
-      isDesktop() &&
+      roomy() &&
       shouldShowFileTree({
         visible: shown(),
         opened: layout.fileTree.opened(),
       }),
   )
   const open = createMemo(() => reviewOpen() || fileOpen())
-  const reviewTab = createMemo(() => isDesktop())
+  const reviewTab = roomy
   const codespaceOpen = createMemo(() => reviewOpen() && tabs().active() === "codespace")
   const panelWidth = createMemo(() => {
     if (!open()) return "0px"
     if (codespaceOpen()) return "100%"
-    if (reviewOpen()) return "auto"
+    if (reviewOpen() || !isDesktop()) return "auto"
     return `${layout.fileTree.width()}px`
   })
   const treeWidth = createMemo(() => (fileOpen() ? `${layout.fileTree.width()}px` : "0px"))
@@ -5000,7 +5002,7 @@ export function SessionSidePanel(props: {
   })
 
   return (
-    <Show when={isDesktop() && !(settings.general.newLayoutDesigns() && !params.id)}>
+    <Show when={roomy() && !(settings.general.newLayoutDesigns() && !params.id)}>
       <aside
         id="review-panel"
         data-vector-review-panel
@@ -5022,7 +5024,7 @@ export function SessionSidePanel(props: {
         style={{ width: panelWidth() }}
       >
         <Show when={signature()}>
-          <SignaturePanelShortcuts session={session} open={openPane} />
+          <SignaturePanelShortcuts session={session} open={openPane} covers={!isDesktop()} />
         </Show>
         <Show when={open()}>
           <div

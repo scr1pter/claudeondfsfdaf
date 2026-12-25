@@ -555,6 +555,70 @@ describe("the plan in the session's metadata", () => {
       }),
     { git: true },
   )
+
+  /** A conversation with a plan, whose last message is undone until the next one is sent. */
+  const undone = Effect.gen(function* () {
+    const { directory, llm } = yield* project()
+    // A plugin that takes a moment with a message, so the second arrives before the first is saved.
+    yield* Effect.promise(async () => {
+      await Bun.write(
+        path.join(directory, ".vector", "plugin", "slow.ts"),
+        `export const Slow = async () => ({ "chat.message": () => new Promise((done) => setTimeout(done, 100)) })`,
+      )
+      await trustWorkspace(directory)
+    })
+    const sessions = yield* Session.Service
+    const revert = yield* SessionRevert.Service
+    const { id } = yield* sessions.create({ title: "Undone" })
+    const plan = yield* planned(id)
+    const taken = yield* say(id, "Taken back", { agent: "plan", noReply: true })
+    yield* revert.revert({ sessionID: id, messageID: taken.info.id })
+    expect((yield* sessions.get(id)).revert?.messageID).toBe(taken.info.id)
+    yield* llm.reset
+    const words = Effect.map(sessions.messages({ sessionID: id }), (messages) =>
+      messages.flatMap((message) =>
+        message.info.role === "user"
+          ? message.parts.flatMap((part) => (part.type === "text" && !part.synthetic ? [part.text] : []))
+          : [],
+      ),
+    )
+    return { id, plan, llm, words }
+  })
+
+  it.instance(
+    "after an undo, two messages for a plan sent at once are both kept",
+    () =>
+      Effect.gen(function* () {
+        const chat = yield* undone
+        yield* Effect.all(
+          ["First", "Second"].map((value) => say(chat.id, value, { ...request, noReply: true })),
+          { concurrency: "unbounded" },
+        )
+        expect((yield* chat.words).toSorted()).toEqual(["First", "Plan the change", "Second"])
+      }),
+    { git: true },
+  )
+
+  it.instance(
+    "after an undo, a plan approved in two windows at once is approved by one of them",
+    () =>
+      Effect.gen(function* () {
+        const chat = yield* undone
+        yield* chat.llm.text("done")
+        yield* chat.llm.text("done")
+        const exits = yield* Effect.all(
+          [
+            approve(chat.id, chat.plan.version).pipe(Effect.exit),
+            approve(chat.id, chat.plan.version).pipe(Effect.exit),
+          ],
+          { concurrency: "unbounded" },
+        )
+        expect(exits.map((exit) => exit._tag).toSorted()).toEqual(["Failure", "Success"])
+        expect(JSON.stringify(exits)).toContain("already approved")
+        expect(yield* chat.words).toEqual(["Plan the change", "Approve and run"])
+      }),
+    { git: true },
+  )
 })
 
 describe("a plan under zero data retention", () => {
