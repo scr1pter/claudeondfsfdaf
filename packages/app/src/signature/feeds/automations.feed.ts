@@ -10,7 +10,7 @@ import { allPaused, nextRunMeta } from "../screens/automations/model"
 export default defineFeed({
   id: "automations",
   run() {
-    const list = useAutomations({ open: () => doorOpen("automations") })
+    const list = useAutomations({ open: () => doorOpen("automations"), here: true })
     const [now, setNow] = createSignal(new Date())
     const timer = setInterval(() => setNow(new Date()), 30_000)
     onCleanup(() => clearInterval(timer))
