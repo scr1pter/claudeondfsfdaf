@@ -1372,12 +1372,15 @@ async function attachView(event: IpcMainInvokeEvent, bounds?: { x: number; y: nu
   }
 }
 
+// Behind a tab that has no page yet.
+const EMPTY_TAB = "#18181a"
+
 // Every new view starts in the park window at PARK_BOUNDS, and moves into a Preview when one shows it.
 function createTab(context: BrowserContext) {
   const partition = session.fromPartition(PARTITION)
   hardenSession(partition)
   const view = new WebContentsView({ webPreferences: { session: partition, ...AGENT_BROWSER_PREFERENCES } })
-  view.setBackgroundColor("#18181a")
+  view.setBackgroundColor(EMPTY_TAB)
   const contents = view.webContents
   const tab: BrowserTab = {
     id: `tab_${context.nextTab}`,
@@ -1413,6 +1416,9 @@ function createTab(context: BrowserContext) {
     lightenTab(tab, !!device?.light)
   }
   contents.on("did-navigate", rescale)
+  // Every browser draws a page that sets no colour on white, and its text is black: on Vector's own dark it cannot be
+  // read, by the person or in a picture the agent takes.
+  contents.on("did-navigate", (_event, url) => view.setBackgroundColor(url === "about:blank" ? EMPTY_TAB : "#ffffff"))
   contents.on("did-fail-provisional-load", rescale)
   interceptFileChoosers(context, tab)
   place(context)
