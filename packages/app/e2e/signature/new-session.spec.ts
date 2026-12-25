@@ -916,6 +916,28 @@ test("two new sessions each keep their own picks, by Back and Forward, and a rel
   await shows("Second", "Claude Haiku 5.5", "Normal", "Manual")
 })
 
+test("Plan picked in a new session is not on in a chat opened from the sidebar, and is there again after it", async ({
+  page,
+}) => {
+  await open(page)
+  const mode = page.locator('[data-component="vxs-chip"][data-chip="mode"]')
+  await mode.click()
+  await page.getByRole("menuitemradio", { name: /^Plan/ }).click()
+  await expect(mode).toHaveText("Plan")
+  await editor(page).click()
+  await page.keyboard.type("Plan the next release")
+  await page
+    .locator("[data-vxs-sidebar]")
+    .getByRole("button", { name: /^Recheck keyboard focus/ })
+    .click()
+  await expect(page).toHaveURL(/\/session\//)
+  await expect(page.locator('[data-vxs-part="new-dock"]')).toHaveCount(0)
+  await expect(mode).toHaveText("Manual")
+  await page.goBack()
+  await expect(page).toHaveURL(/\/new-session/)
+  await expect(mode).toHaveText("Plan")
+})
+
 // Every full page. Those without a button in the sidebar are opened by a command or another page.
 for (const [place, verb] of [
   ["artifacts", "Artifacts"],

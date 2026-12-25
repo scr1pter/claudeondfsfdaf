@@ -1,3 +1,10 @@
+/** The session that each draft's first message made (tabs.promoteDraft). */
+export const sentDrafts = new Map<string, string>()
+
+/** Whether the page after a draft is another than its own session: Plan goes along to that one alone. */
+export const besideDraft = (draftID: string | undefined, task: string | undefined) =>
+  !!draftID && (!task || sentDrafts.get(draftID) !== task)
+
 export type PlanModeRouteScope = {
   project: string
   task?: string

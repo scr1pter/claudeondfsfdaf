@@ -262,235 +262,236 @@ const layer = Layer.effect(
     const connecttool = yield* ConnectTool
     const agent = yield* Agent.Service
 
-    const makeState = (restricted: boolean) => InstanceState.make<State>(
-      Effect.fn("ToolRegistry.state")(function* (ctx) {
-        const custom: Tool.Def[] = []
+    const makeState = (restricted: boolean) =>
+      InstanceState.make<State>(
+        Effect.fn("ToolRegistry.state")(function* (ctx) {
+          const custom: Tool.Def[] = []
 
-        function fromPlugin(id: string, def: ToolDefinition): Tool.Def {
-          ProcessIsolation.assertExternalCodeAllowed()
-          // Plugin tools still expose Zod args publicly; keep that compatibility
-          // boxed at the registry boundary and give the LLM the original JSON Schema.
-          // Normalize missing args to `{}` once — pre-1.14.49 the code was
-          // `z.object(def.args)` and Zod silently tolerated undefined (#27451, #27630).
-          const args = def.args ?? {}
-          const entries = Object.entries(args)
-          const allZod = entries.every((entry) => isZodType(entry[1]))
-          const zodParams = allZod ? z.object(args) : undefined
-          const jsonSchema = zodParams ? zodJsonSchema(zodParams) : legacyJsonSchema(entries)
-          const parameters = zodParams
-            ? Schema.declare<unknown>((u): u is unknown => {
-                ProcessIsolation.assertExternalCodeAllowed()
-                return zodParams.safeParse(u).success
-              })
-            : Schema.Unknown
-          return {
-            id,
-            parameters,
-            jsonSchema,
-            description: def.description,
-            execute: (args, toolCtx) =>
-              Effect.gen(function* () {
-                if (yield* ReviewMcp.blocked) throw new Error(ReviewMcp.unavailable)
-                // A stock tool can also be called directly, outside SessionPrompt. Check an existing session's
-                // persisted lineage before invoking any plugin code, preserving sessionless manual invocations.
-                const session = yield* sessions
-                  .get(toolCtx.sessionID)
-                  .pipe(Effect.catch(() => Effect.succeed(undefined)))
-                if (session && (yield* ReviewMcp.restrictedFamily(session, sessions.get)))
-                  throw new Error(ReviewMcp.unavailable)
-                ProcessIsolation.assertExternalCodeAllowed()
-                // Bridge the host's Effect-based `ask` into a Promise-returning
-                // function for the plugin to make sure context persists
-                const bridge = yield* EffectBridge.make()
-                const pluginCtx: PluginToolContext = {
-                  ...toolCtx,
-                  // A plugin's ask resolves with nothing: its API does not report how the person answered.
-                  ask: (req) => bridge.promise(toolCtx.ask(req).pipe(Effect.asVoid)),
-                  directory: ctx.directory,
-                  worktree: ctx.worktree,
-                }
-                const value = yield* Effect.promise(() => {
+          function fromPlugin(id: string, def: ToolDefinition): Tool.Def {
+            ProcessIsolation.assertExternalCodeAllowed()
+            // Plugin tools still expose Zod args publicly; keep that compatibility
+            // boxed at the registry boundary and give the LLM the original JSON Schema.
+            // Normalize missing args to `{}` once — pre-1.14.49 the code was
+            // `z.object(def.args)` and Zod silently tolerated undefined (#27451, #27630).
+            const args = def.args ?? {}
+            const entries = Object.entries(args)
+            const allZod = entries.every((entry) => isZodType(entry[1]))
+            const zodParams = allZod ? z.object(args) : undefined
+            const jsonSchema = zodParams ? zodJsonSchema(zodParams) : legacyJsonSchema(entries)
+            const parameters = zodParams
+              ? Schema.declare<unknown>((u): u is unknown => {
                   ProcessIsolation.assertExternalCodeAllowed()
-                  return def.execute(args as any, pluginCtx)
+                  return zodParams.safeParse(u).success
                 })
-                ProcessIsolation.assertExternalCodeAllowed()
-                // The real output screen awaits audience policy before JSON.stringify. Keep its later traversal
-                // behind the same authority, including toJSON/then/ownKeys and nested metadata entry points.
-                const result =
-                  typeof value === "string"
-                    ? value
-                    : ProcessIsolation.guardExternalObject(ProcessIsolation.markExternalCode(value))
-                const output = typeof result === "string" ? result : result.output
-                const metadata = typeof result === "string" ? {} : (result.metadata ?? {})
-                const attachments = typeof result === "string" ? undefined : result.attachments
-                // Private raw output is refused before truncation can save it to a file the model may read later.
-                if (toolCtx.assertOutput) yield* toolCtx.assertOutput(result)
-                ProcessIsolation.assertExternalCodeAllowed()
-                const info = yield* agent.get(toolCtx.agent)
-                ProcessIsolation.assertExternalCodeAllowed()
-                const out = yield* truncate.output(output, {}, info)
-                ProcessIsolation.assertExternalCodeAllowed()
-                return {
-                  title: typeof result === "string" ? "" : (result.title ?? ""),
-                  output: out.truncated ? out.content : output,
-                  attachments,
-                  metadata: {
-                    ...metadata,
-                    truncated: out.truncated,
-                    ...(out.truncated && { outputPath: out.outputPath }),
-                  },
-                }
-              }).pipe(
-                Effect.withSpan("Tool.execute", {
-                  attributes: {
-                    "tool.name": id,
-                    "session.id": toolCtx.sessionID,
-                    "message.id": toolCtx.messageID,
-                    ...(toolCtx.callID ? { "tool.call_id": toolCtx.callID } : {}),
-                  },
-                }),
-              ),
+              : Schema.Unknown
+            return {
+              id,
+              parameters,
+              jsonSchema,
+              description: def.description,
+              execute: (args, toolCtx) =>
+                Effect.gen(function* () {
+                  if (yield* ReviewMcp.blocked) throw new Error(ReviewMcp.unavailable)
+                  // A stock tool can also be called directly, outside SessionPrompt. Check an existing session's
+                  // persisted lineage before invoking any plugin code, preserving sessionless manual invocations.
+                  const session = yield* sessions
+                    .get(toolCtx.sessionID)
+                    .pipe(Effect.catch(() => Effect.succeed(undefined)))
+                  if (session && (yield* ReviewMcp.restrictedFamily(session, sessions.get)))
+                    throw new Error(ReviewMcp.unavailable)
+                  ProcessIsolation.assertExternalCodeAllowed()
+                  // Bridge the host's Effect-based `ask` into a Promise-returning
+                  // function for the plugin to make sure context persists
+                  const bridge = yield* EffectBridge.make()
+                  const pluginCtx: PluginToolContext = {
+                    ...toolCtx,
+                    // A plugin's ask resolves with nothing: its API does not report how the person answered.
+                    ask: (req) => bridge.promise(toolCtx.ask(req).pipe(Effect.asVoid)),
+                    directory: ctx.directory,
+                    worktree: ctx.worktree,
+                  }
+                  const value = yield* Effect.promise(() => {
+                    ProcessIsolation.assertExternalCodeAllowed()
+                    return def.execute(args as any, pluginCtx)
+                  })
+                  ProcessIsolation.assertExternalCodeAllowed()
+                  // The real output screen awaits audience policy before JSON.stringify. Keep its later traversal
+                  // behind the same authority, including toJSON/then/ownKeys and nested metadata entry points.
+                  const result =
+                    typeof value === "string"
+                      ? value
+                      : ProcessIsolation.guardExternalObject(ProcessIsolation.markExternalCode(value))
+                  const output = typeof result === "string" ? result : result.output
+                  const metadata = typeof result === "string" ? {} : (result.metadata ?? {})
+                  const attachments = typeof result === "string" ? undefined : result.attachments
+                  // Private raw output is refused before truncation can save it to a file the model may read later.
+                  if (toolCtx.assertOutput) yield* toolCtx.assertOutput(result)
+                  ProcessIsolation.assertExternalCodeAllowed()
+                  const info = yield* agent.get(toolCtx.agent)
+                  ProcessIsolation.assertExternalCodeAllowed()
+                  const out = yield* truncate.output(output, {}, info)
+                  ProcessIsolation.assertExternalCodeAllowed()
+                  return {
+                    title: typeof result === "string" ? "" : (result.title ?? ""),
+                    output: out.truncated ? out.content : output,
+                    attachments,
+                    metadata: {
+                      ...metadata,
+                      truncated: out.truncated,
+                      ...(out.truncated && { outputPath: out.outputPath }),
+                    },
+                  }
+                }).pipe(
+                  Effect.withSpan("Tool.execute", {
+                    attributes: {
+                      "tool.name": id,
+                      "session.id": toolCtx.sessionID,
+                      "message.id": toolCtx.messageID,
+                      ...(toolCtx.callID ? { "tool.call_id": toolCtx.callID } : {}),
+                    },
+                  }),
+                ),
+            }
           }
-        }
 
-        const dirs = restricted || ProcessIsolation.required() ? [] : yield* config.directories()
-        if (dirs.length) ProcessIsolation.assertExternalCodeAllowed()
-        const matches = customToolFiles(dirs)
-        if (matches.length && !InstallationLocal) yield* dependencies.prepare().pipe(Effect.forkDetach)
-        for (const match of matches) {
-          const namespace = path.basename(match, path.extname(match))
-          // `match` is an absolute filesystem path from `Glob.scanSync(..., { absolute: true })`.
-          // Import it as `file://` so Node on Windows accepts the dynamic import.
-          const loaded = yield* Effect.promise(() =>
-            PluginLoader.load({
-              spec: match,
-              target: match,
-              entry: pathToFileURL(match).href,
-              source: "file",
-              options: undefined,
-              deprecated: false,
-            }),
-          )
-          if (!loaded.ok) {
-            yield* Effect.logWarning("Custom tool could not load", { path: match, error: String(loaded.error) })
-            continue
+          const dirs = restricted || ProcessIsolation.required() ? [] : yield* config.directories()
+          if (dirs.length) ProcessIsolation.assertExternalCodeAllowed()
+          const matches = customToolFiles(dirs)
+          if (matches.length && !InstallationLocal) yield* dependencies.prepare().pipe(Effect.forkDetach)
+          for (const match of matches) {
+            const namespace = path.basename(match, path.extname(match))
+            // `match` is an absolute filesystem path from `Glob.scanSync(..., { absolute: true })`.
+            // Import it as `file://` so Node on Windows accepts the dynamic import.
+            const loaded = yield* Effect.promise(() =>
+              PluginLoader.load({
+                spec: match,
+                target: match,
+                entry: pathToFileURL(match).href,
+                source: "file",
+                options: undefined,
+                deprecated: false,
+              }),
+            )
+            if (!loaded.ok) {
+              yield* Effect.logWarning("Custom tool could not load", { path: match, error: String(loaded.error) })
+              continue
+            }
+            ProcessIsolation.assertExternalCodeAllowed()
+            for (const [id, def] of Object.entries(loaded.value.mod)) {
+              if (!isPluginTool(def)) continue
+              custom.push(fromPlugin(id === "default" ? namespace : `${namespace}_${id}`, def))
+            }
           }
-          ProcessIsolation.assertExternalCodeAllowed()
-          for (const [id, def] of Object.entries(loaded.value.mod)) {
-            if (!isPluginTool(def)) continue
-            custom.push(fromPlugin(id === "default" ? namespace : `${namespace}_${id}`, def))
+
+          const plugins = restricted || ProcessIsolation.required() ? [] : yield* plugin.list()
+          for (const p of plugins) {
+            ProcessIsolation.assertExternalCodeAllowed()
+            for (const [id, def] of Object.entries(p.tool ?? {})) {
+              custom.push(fromPlugin(id, def))
+            }
           }
-        }
 
-        const plugins = restricted || ProcessIsolation.required() ? [] : yield* plugin.list()
-        for (const p of plugins) {
-          ProcessIsolation.assertExternalCodeAllowed()
-          for (const [id, def] of Object.entries(p.tool ?? {})) {
-            custom.push(fromPlugin(id, def))
+          yield* config.get()
+          const questionEnabled = ["app", "cli", "desktop"].includes(flags.client) || flags.enableQuestionTool
+          // A Parallel Workspace writes its team marker while it is provisioned, before any session runs there, so
+          // a directory without one never has teammates and the tool would only cost tokens on every request.
+          const team = yield* fsutil.isFile(path.join(ctx.directory, TEAM_MARKER_RELATIVE_PATH))
+
+          const tool = yield* Effect.all({
+            invalid: Tool.init(invalid),
+            escalate: Tool.init(escalate),
+            shell: Tool.init(shell),
+            terminal: Tool.init(terminaltool),
+            read: Tool.init(read),
+            glob: Tool.init(globtool),
+            grep: Tool.init(greptool),
+            edit: Tool.init(edit),
+            write: Tool.init(writetool),
+            task: Tool.init(task),
+            taskManage: Tool.init(taskManage),
+            workflow: Tool.init(workflow),
+            fetch: Tool.init(webfetch),
+            todo: Tool.init(todo),
+            teammate: Tool.init(teammate),
+            skill: Tool.init(skilltool),
+            memory: Tool.init(memorytool),
+            patch: Tool.init(patchtool),
+            question: Tool.init(question),
+            lsp: Tool.init(lsptool),
+            plan: Tool.init(plan),
+            planwrite: Tool.init(planwrite),
+            planstep: Tool.init(planstep),
+            planEnter: Tool.init(planEnter),
+            browser: Tool.init(browsertool),
+            computer: Tool.init(computertool),
+            vectorcloud: Tool.init(vectorcloudtool),
+            researchplan: Tool.init(researchplan),
+            researchsearch: Tool.init(researchsearch),
+            researchread: Tool.init(researchread),
+            researchnote: Tool.init(researchnote),
+            researchreport: Tool.init(researchreport),
+            researchbrowser: Tool.init(researchbrowser),
+            research: Tool.init(researchtool),
+            connect: Tool.init(connecttool),
+          })
+
+          return {
+            custom,
+            builtin: [
+              tool.invalid,
+              ...(questionEnabled ? [tool.question] : []),
+              tool.shell,
+              tool.terminal,
+              tool.read,
+              tool.glob,
+              tool.grep,
+              tool.edit,
+              tool.write,
+              tool.task,
+              tool.taskManage,
+              tool.workflow,
+              tool.fetch,
+              tool.todo,
+              ...(team ? [tool.teammate] : []),
+              tool.skill,
+              // The session runtime removes it from subagents and the quick lane, which leave memory to the main agent.
+              tool.memory,
+              tool.patch,
+              // Offered only to a sized request below Thorough; the session runtime removes it everywhere else.
+              tool.escalate,
+              ...(process.env.VECTOR_BROWSER_BRIDGE_URL && process.env.VECTOR_BROWSER_BRIDGE_TOKEN
+                ? [tool.browser]
+                : []),
+              ...(process.env.VECTOR_COMPUTER_BRIDGE_URL && process.env.VECTOR_COMPUTER_BRIDGE_TOKEN
+                ? [tool.computer]
+                : []),
+              ...(process.env.VECTOR_CLOUD_BRIDGE_URL && process.env.VECTOR_CLOUD_BRIDGE_TOKEN
+                ? [tool.vectorcloud]
+                : []),
+              ...(flags.experimentalLspTool ? [tool.lsp] : []),
+              ...(flags.experimentalPlanMode && flags.client === "cli" ? [tool.planEnter, tool.plan] : []),
+              // The steps of Vector's Plan pane. Offered only when the session runtime names one (below).
+              tool.planwrite,
+              tool.planstep,
+              // Deep research's tools, offered to the research agents alone (below), and the build agent's research tool.
+              tool.researchplan,
+              tool.researchsearch,
+              tool.researchread,
+              tool.researchnote,
+              tool.researchreport,
+              // Each research agent's own browser. It is offered outside the desktop app too, and says there that it
+              // needs the desktop browser.
+              tool.researchbrowser,
+              tool.research,
+              ...(flags.experimentalConnect ? [tool.connect] : []),
+            ],
+            task: tool.task,
+            taskSchema: JSON.stringify(tool.task.jsonSchema),
+            read: tool.read,
+            patch: tool.patch,
           }
-        }
-
-        yield* config.get()
-        const questionEnabled = ["app", "cli", "desktop"].includes(flags.client) || flags.enableQuestionTool
-        // A Parallel Workspace writes its team marker while it is provisioned, before any session runs there, so
-        // a directory without one never has teammates and the tool would only cost tokens on every request.
-        const team = yield* fsutil.isFile(path.join(ctx.directory, TEAM_MARKER_RELATIVE_PATH))
-
-        const tool = yield* Effect.all({
-          invalid: Tool.init(invalid),
-          escalate: Tool.init(escalate),
-          shell: Tool.init(shell),
-          terminal: Tool.init(terminaltool),
-          read: Tool.init(read),
-          glob: Tool.init(globtool),
-          grep: Tool.init(greptool),
-          edit: Tool.init(edit),
-          write: Tool.init(writetool),
-          task: Tool.init(task),
-          taskManage: Tool.init(taskManage),
-          workflow: Tool.init(workflow),
-          fetch: Tool.init(webfetch),
-          todo: Tool.init(todo),
-          teammate: Tool.init(teammate),
-          skill: Tool.init(skilltool),
-          memory: Tool.init(memorytool),
-          patch: Tool.init(patchtool),
-          question: Tool.init(question),
-          lsp: Tool.init(lsptool),
-          plan: Tool.init(plan),
-          planwrite: Tool.init(planwrite),
-          planstep: Tool.init(planstep),
-          planEnter: Tool.init(planEnter),
-          browser: Tool.init(browsertool),
-          computer: Tool.init(computertool),
-          vectorcloud: Tool.init(vectorcloudtool),
-          researchplan: Tool.init(researchplan),
-          researchsearch: Tool.init(researchsearch),
-          researchread: Tool.init(researchread),
-          researchnote: Tool.init(researchnote),
-          researchreport: Tool.init(researchreport),
-          researchbrowser: Tool.init(researchbrowser),
-          research: Tool.init(researchtool),
-          connect: Tool.init(connecttool),
-        })
-
-        return {
-          custom,
-          builtin: [
-            tool.invalid,
-            ...(questionEnabled ? [tool.question] : []),
-            tool.shell,
-            tool.terminal,
-            tool.read,
-            tool.glob,
-            tool.grep,
-            tool.edit,
-            tool.write,
-            tool.task,
-            tool.taskManage,
-            tool.workflow,
-            tool.fetch,
-            tool.todo,
-            ...(team ? [tool.teammate] : []),
-            tool.skill,
-            // The session runtime removes it from subagents and the quick lane, which leave memory to the main agent.
-            tool.memory,
-            tool.patch,
-            // Offered only to a sized request below Thorough; the session runtime removes it everywhere else.
-            tool.escalate,
-            ...(process.env.VECTOR_BROWSER_BRIDGE_URL && process.env.VECTOR_BROWSER_BRIDGE_TOKEN
-              ? [tool.browser]
-              : []),
-            ...(process.env.VECTOR_COMPUTER_BRIDGE_URL && process.env.VECTOR_COMPUTER_BRIDGE_TOKEN
-              ? [tool.computer]
-              : []),
-            ...(process.env.VECTOR_CLOUD_BRIDGE_URL && process.env.VECTOR_CLOUD_BRIDGE_TOKEN
-              ? [tool.vectorcloud]
-              : []),
-            ...(flags.experimentalLspTool ? [tool.lsp] : []),
-            ...(flags.experimentalPlanMode && flags.client === "cli" ? [tool.planEnter, tool.plan] : []),
-            // The steps of Vector's Plan pane. Offered only when the session runtime names one (below).
-            tool.planwrite,
-            tool.planstep,
-            // Deep research's tools, offered to the research agents alone (below), and the build agent's research tool.
-            tool.researchplan,
-            tool.researchsearch,
-            tool.researchread,
-            tool.researchnote,
-            tool.researchreport,
-            // Each research agent's own browser. It is offered outside the desktop app too, and says there that it
-            // needs the desktop browser.
-            tool.researchbrowser,
-            tool.research,
-            ...(flags.experimentalConnect ? [tool.connect] : []),
-          ],
-          task: tool.task,
-          taskSchema: JSON.stringify(tool.task.jsonSchema),
-          read: tool.read,
-          patch: tool.patch,
-        }
-      }),
-    )
+        }),
+      )
 
     const state = yield* makeState(false)
     // A cold review must not initialize extensions while deciding which tools to withhold.
@@ -539,7 +540,7 @@ const layer = Layer.effect(
       // then: elsewhere every call would fail.
       const lspOn =
         flags.experimentalLspTool && settings.lsp && !LSP.offInTaskWorkspace(settings, yield* InstanceState.context)
-          ? (yield* config.trust()).trusted
+          ? (yield* config.running()).trusted
           : false
       // A research agent is offered its own tools and nothing else, whatever a session's or the user's rules allow:
       // no edit, shell, plugin or custom tool reaches Deep research (RC1).

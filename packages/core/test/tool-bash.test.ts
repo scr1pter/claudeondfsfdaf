@@ -713,7 +713,11 @@ describe("BashTool", () => {
             run(rules.map(([action, resource, effect]) => ({ action, resource, effect }))).pipe(
               Effect.map(() => asked().filter((item) => ["external_directory", "read"].includes(item[0]))),
             )
-          expect(yield* named(["external_directory", "/private", "deny"])).toEqual([["external_directory", "/private"]])
+          // Where a rule denies one, the folder a command opens is asked about, so a later rule can allow one below.
+          expect(yield* named(["external_directory", "/private", "ask"])).toEqual([["external_directory", "/private"]])
+          expect(yield* named(["external_directory", "/private", "deny"])).toEqual([
+            ["external_directory", "/private/*"],
+          ])
           expect(yield* named(["external_directory", "/private/keys/*", "ask"])).toEqual([
             ["external_directory", "/private/*"],
           ])
@@ -723,7 +727,8 @@ describe("BashTool", () => {
           expect(yield* named(["external_directory", "/private/keys/*", "allow"])).toEqual([])
           // What any other word of the line names counts the same, but text only for a rule that names its folder.
           expect(yield* named(["external_directory", "/keys/*", "deny"])).toEqual([["external_directory", "/keys/*"]])
-          expect(yield* named(["external_directory", "/keys", "deny"])).toEqual([["external_directory", "/keys"]])
+          expect(yield* named(["external_directory", "/keys", "ask"])).toEqual([["external_directory", "/keys"]])
+          expect(yield* named(["external_directory", "/keys", "deny"])).toEqual([["external_directory", "/keys/*"]])
           expect(yield* named(["external_directory", "/text/*", "deny"])).toEqual([["external_directory", "/text/*"]])
           expect(
             yield* named(["external_directory", "*", "allow"], ["external_directory", "/whole/deep/*", "deny"]),
@@ -821,11 +826,19 @@ describe("BashTool", () => {
             ["bash", ["cat $PWD/API/.ENV .e*"], []],
             ["read", ["api/.env", "$PWD/API/.ENV", ".e*"], ["api/.env", "$PWD/API/.ENV"]],
           ])
-          // A rule's own folder is asked about by the rule's name for it.
-          expect(yield* run("ls", { directories: ["/x/private"] }, deny("external_directory", "/x/p?ivate"))).toEqual([
-            ["external_directory", ["/x/p?ivate"], []],
-            ["bash", ["ls"], ["ls"]],
-          ])
+          // A rule's own folder is asked about by the rule's name for it, and by its own where the rule denies it.
+          for (const [effect, folder, save] of [
+            ["ask", "/x/p?ivate", []],
+            ["deny", "/x/private/*", ["/x/private/*"]],
+          ] as const)
+            expect(
+              yield* run("ls", { directories: ["/x/private"] }, [
+                { action: "external_directory", resource: "/x/p?ivate", effect },
+              ]),
+            ).toEqual([
+              ["external_directory", [folder], save],
+              ["bash", ["ls"], ["ls"]],
+            ])
           // A folder of the checkout is not outside, whatever leads to it.
           expect(yield* run("ls", { directories: [link] }, deny("external_directory", "*"))).toEqual([
             ["bash", ["ls"], ["ls"]],

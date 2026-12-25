@@ -62,6 +62,8 @@ export function archiveServer() {
     failList: false,
     quiet: false,
     missing: "",
+    /** The engine says this folder is not there, as of a worktree deleted outside the app. */
+    away: "",
     /** How often reading a helper is refused. */
     refuse: 0,
   }
@@ -168,6 +170,14 @@ export function archiveServer() {
         const url = new URL(route.request().url())
         if (!request(route) || route.request().method() !== "GET") return route.fallback()
         const directory = url.searchParams.get("directory")
+        const archived = url.pathname.endsWith("/experimental/session") && url.searchParams.get("archived") === "true"
+        if (directory && archived) reads.push(directory)
+        if (directory && directory === state.away)
+          return json(
+            route,
+            { name: "DirectoryUnavailableError", data: { message: "The requested directory is unavailable." } },
+            500,
+          )
         // The session list sends archived sessions too; the app leaves them out.
         const rows = [...sessions.values()].filter((row) => !directory || folder(row.directory) === folder(directory))
         if (!url.pathname.endsWith("/experimental/session")) {
@@ -176,7 +186,6 @@ export function archiveServer() {
             .slice(0, Number(url.searchParams.get("limit") ?? rows.length))
           return state.holdRecent ? wait().then(() => json(route, recent)) : json(route, recent)
         }
-        if (directory && url.searchParams.get("archived") === "true") reads.push(directory)
         if (state.failList || (directory && directory === state.missing)) return json(route, { message: "No" }, 500)
         const cursor = Number(url.searchParams.get("cursor") ?? Infinity)
         const body = rows
