@@ -444,7 +444,7 @@ const layer: Layer.Layer<
         sources,
         // Memory a repository ships waits for review while its own settings are untrusted, those there now: the first ones
         // can come together with it.
-        held: !running.trusted && (yield* cfg.trust()).settings,
+        held: !running.trusted && (yield* cfg.settingsNow()),
       } satisfies Brain.Place
     })
 
