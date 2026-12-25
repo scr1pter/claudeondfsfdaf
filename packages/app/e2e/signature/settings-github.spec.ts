@@ -19,6 +19,7 @@ async function open(
     settings?: "github" | "playbooks"
     step?: GithubStep
     runsOn?: GithubOptions["runsOn"]
+    workflow?: GithubOptions["workflow"]
     working?: boolean
     old?: boolean
     /** What the desktop answers a binding. */
@@ -38,6 +39,7 @@ async function open(
     settings: input.settings ?? "github",
     github: input.step,
     runsOn: input.runsOn,
+    workflow: input.workflow,
     working: input.working,
     old: input.old,
     bind: input.bind,
@@ -563,6 +565,50 @@ for (const [runsOn, shown] of [
     await button(page, "Check again").click()
     await expect(mode).toContainText(shown)
   })
+
+test("the setup of a repository on the person's own key opens with its settings, and keeps what is changed", async ({
+  page,
+}) => {
+  await open(page, {
+    step: "stale",
+    runsOn: "own-key",
+    workflow: {
+      provider: "company",
+      model: "team/coder-large",
+      keys: ["COMPANY_API_KEY", "SEARCH_KEY"],
+      autoReview: true,
+      share: true,
+    },
+  })
+  const model = root(page).getByRole("textbox", { name: "Provider/model" })
+  const secrets = root(page).getByRole("textbox", { name: "Provider secret names, separated by commas" })
+  const reviews = root(page).getByRole("checkbox", { name: "Review pull requests automatically" })
+  const share = root(page).getByRole("checkbox", { name: /share link/ })
+  const shown = async (name: string) => {
+    await expect(model).toHaveValue(name)
+    await expect(secrets).toHaveValue("COMPANY_API_KEY, SEARCH_KEY")
+    await expect(reviews).toBeChecked()
+    await expect(share).toBeChecked()
+  }
+  await shown("company/team/coder-large")
+  await button(page, "Check again").click()
+  await shown("company/team/coder-large")
+  // What the person typed stays, and the rest of the workflow with it.
+  await model.fill("company/other")
+  await button(page, "Check again").click()
+  await expect(button(page, "Preview workflow")).toBeEnabled()
+  await shown("company/other")
+  await button(page, "Preview workflow").click()
+  await expect
+    .poll(async () => (await calls(page, "preview")).at(-1))
+    .toMatchObject({
+      mode: "own-key",
+      model: "company/other",
+      keys: ["COMPANY_API_KEY", "SEARCH_KEY"],
+      autoReview: true,
+      share: true,
+    })
+})
 
 test("signed out, the page offers the sign-in", async ({ page }) => {
   await open(page, { step: "signin" })
