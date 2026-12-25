@@ -1,7 +1,7 @@
 import type { Project, UserMessage } from "@vectordevai/sdk/v2"
 import { useDialogContext } from "@kobalte/core/dialog"
 import { useDialog } from "@vectordevai/ui/context/dialog"
-import { createQuery, skipToken, useMutation, useQueryClient } from "@tanstack/solid-query"
+import { skipToken, useMutation, useQueryClient } from "@tanstack/solid-query"
 import {
   batch,
   ErrorBoundary,
@@ -37,6 +37,7 @@ import { Button } from "@vectordevai/ui/button"
 import { Dialog } from "@vectordevai/ui/dialog"
 import { TextField } from "@vectordevai/ui/text-field"
 import { showToast } from "@/utils/toast"
+import { createObservedQuery } from "@/utils/observed-query"
 import { base64Encode, checksum } from "@vectordevai/core/util/encode"
 import { Navigate, useLocation, useNavigate, useParams, useSearchParams } from "@solidjs/router"
 import { NewSessionView, SessionHeader } from "@/components/session"
@@ -970,7 +971,8 @@ export default function Page() {
     () =>
       ["session-vcs", sdk().directory, sync().data.vcs?.branch ?? "", sync().data.vcs?.default_branch ?? ""] as const,
   )
-  const vcsQuery = createQuery(() => {
+  // Observed: read through a resource, the answer would take the whole page out for an instant, and the chat lose its place.
+  const vcsQuery = createObservedQuery(() => {
     const mode = vcsMode()
     const enabled = wantsReview() && sync().project?.vcs === "git"
 
@@ -984,16 +986,14 @@ export default function Page() {
   })
   const refreshVcs = debounce(() => void queryClient.invalidateQueries({ queryKey: vcsKey() }), 100)
   const reviewDiffs = () => {
-    if (store.changes === "git" || store.changes === "branch")
-      // avoids suspense
-      return vcsQuery.isFetched ? (vcsQuery.data?.files ?? []) : []
+    if (store.changes === "git" || store.changes === "branch") return vcsQuery().data?.files ?? []
     return turnDiffs()
   }
-  const reviewProblem = () => (vcsMode() && vcsQuery.isFetched ? vcsQuery.data?.problem : undefined)
+  const reviewProblem = () => (vcsMode() ? vcsQuery().data?.problem : undefined)
   const reviewCount = () => reviewDiffs().length
   const hasReview = () => reviewCount() > 0
   const reviewReady = () => {
-    if (store.changes === "git" || store.changes === "branch") return !vcsQuery.isPending
+    if (store.changes === "git" || store.changes === "branch") return !vcsQuery().isPending
     return true
   }
 
@@ -1587,9 +1587,11 @@ export default function Page() {
 
   // Changes that are read now take the button's place, and the keyboard goes on in them.
   const retryChanges = () =>
-    void vcsQuery.refetch().then((read) => {
-      if (read.data && !read.data.problem) setTree("asked", {})
-    })
+    void vcsQuery()
+      .refetch()
+      .then((read) => {
+        if (read.data && !read.data.problem) setTree("asked", {})
+      })
 
   const reviewEmptyV2 = () => {
     // The list styles its empty slot; the loading text needs no classes of its own.
@@ -1608,7 +1610,7 @@ export default function Page() {
           problem={problem}
           action={
             <Show when={signature()}>
-              <VxsButton kind="secondary" size={24} aria-busy={vcsQuery.isFetching} onClick={retryChanges}>
+              <VxsButton kind="secondary" size={24} aria-busy={vcsQuery().isFetching} onClick={retryChanges}>
                 {language.t("vxs.review.tryAgain")}
               </VxsButton>
             </Show>
@@ -1696,7 +1698,7 @@ export default function Page() {
     },
     diffs: reviewDiffs,
     // A list still being read again may not have the file that "Open diff" was pressed on.
-    diffsReady: () => reviewReady() && !(signature() && vcsQuery.isFetching),
+    diffsReady: () => reviewReady() && !(signature() && vcsQuery().isFetching),
     get activeFile() {
       return tree.activeDiff
     },
@@ -1865,7 +1867,7 @@ export default function Page() {
     // The pane was closed or left before its changes were read.
     if (!desktopReviewOpen() || activeTab() !== "review") return setTree("asked", undefined)
     // A list read before is out of date until it has been read again.
-    if (!reviewReady() || (vcsMode() && vcsQuery.isFetching)) return
+    if (!reviewReady() || (vcsMode() && vcsQuery().isFetching)) return
     const file = asked.file
     const listed = (diffs: { file?: string }[]) => diffs.some((diff) => diff.file === file)
     if (file && !listed(reviewDiffs())) {
