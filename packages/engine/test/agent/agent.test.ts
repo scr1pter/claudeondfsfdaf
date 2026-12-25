@@ -423,6 +423,20 @@ it.instance(
   },
 )
 
+it.instance(
+  "a specialist asks about a command the person's question names by its end",
+  () =>
+    Effect.gen(function* () {
+      for (const name of ["build", "explore", "review", "judge", "security"] as const) {
+        const agent = yield* load((svc) => svc.get(name))
+        const action = (command: string) => Permission.evaluate("bash", command, agent!.permission).action
+        expect({ name, kept: action("git log -- kept.txt") }).toEqual({ name, kept: "ask" })
+        expect({ name, status: action("git status") }).toEqual({ name, status: "allow" })
+      }
+    }),
+  { trusted: true, config: { permission: { bash: { "* kept.txt": "ask" } } } },
+)
+
 it.instance("read-only specialists require approval before repository-controlled test and build scripts", () =>
   Effect.gen(function* () {
     for (const name of ["explore", "review", "judge", "security"] as const) {
