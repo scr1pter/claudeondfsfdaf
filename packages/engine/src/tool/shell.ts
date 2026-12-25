@@ -2415,6 +2415,30 @@ const psParser = grammar(
     }),
 )
 
+// Where a path of Git Bash lies on another computer, by its text alone. It may start with either slash, `..` leads out of
+// a share too (`//host/a/../b`), and `//host` is all that computer shares, which stands as `\\host\*\`.
+function onShare(text: string, root: string) {
+  const starts = /^[\\/]{2}[^\\/]/
+  const whole = starts.test(root) && !path.isAbsolute(FSUtil.windowsPath(text)) ? `${root}/${text}` : text
+  if (!starts.test(whole) || !NetworkPath.elsewhere(whole, [])) return
+  const file = NetworkPath.short(whole)
+    .replaceAll("\\", "/")
+    .replace(/^(\/\/[^/]+)\/\*(?=\/|$)/, "$1")
+  const [host, ...rest] = path.posix.normalize(file.slice(1)).split("/").filter(Boolean)
+  if (!host) return
+  return rest.length > 0 ? path.resolve(`//${host}/${rest.join("/")}`) : `\\\\${host}\\*\\`
+}
+
+// What a word of cmd may be with its variables filled in, with UNKNOWN for one that only a run tells. Where the line sets
+// variables, each may have its own value or another one.
+function cmdFilled(text: string, line: string, cwd: string) {
+  const filled = (known: boolean) =>
+    text.replace(/%([^%\s]+)%|![^!\s]+!/g, (_, name?: string) =>
+      name?.toLowerCase() === "cd" ? cwd : (known && name && envValue(name)) || UNKNOWN,
+    )
+  return [...new Set([filled(true), ...(/(?:^|[\s&|("@])set\b/i.test(line) ? [filled(false)] : [])])]
+}
+
 /**
  * The permission scan of a command line. It reads with the child process spawner (git check-ignore, cygpath) and FSUtil,
  * as the shell does, and asks nothing.
@@ -2446,12 +2470,15 @@ const scanner = Effect.gen(function* () {
   // A path as it is named: a link on its way is not followed.
   const namedPath = Effect.fnUntraced(function* (text: string, root: string, shell: string) {
     if (process.platform !== "win32") return path.resolve(root, text)
-    // To bash `//host` is all that another computer shares, and `//host/share/x` needs no look at where it lies.
-    const [, host, share] = (Shell.posix(shell) && /^\/\/([^/]+)\/*(.?)/.exec(text)) || []
-    if (host) return share || /^[?.]$/.test(host) ? path.resolve(text) : `\\\\${host}\\*\\`
-    if (Shell.posix(shell) && text.startsWith("/") && FSUtil.windowsPath(text) === text) {
-      const file = yield* cygpath(shell, text)
-      if (file) return file
+    if (Shell.posix(shell)) {
+      const shared = onShare(text, root)
+      if (shared) return shared
+      // Two slashes are never handed to a program, which would look for a computer. More of them are one.
+      const own = text.replace(/^[\\/]{3,}|^[\\/]{2}$/, "/")
+      if (own.startsWith("/") && !/^[\\/]{2}/.test(own) && FSUtil.windowsPath(own) === own) {
+        const file = yield* cygpath(shell, own)
+        if (file) return file
+      }
     }
     return path.resolve(root, FSUtil.windowsPath(text))
   })
@@ -2516,7 +2543,8 @@ const scanner = Effect.gen(function* () {
     line: string
     /** `from`: the folder the word is surely read in. Without one it may be any of the places. */
     // `script`: text for the command itself, such as what sed and awk do, which names a file only where it is spelled out.
-    // `lists`: the program goes by folders, so a word is one rather than an option of Windows (`//c`).
+    // `lists`: the program goes by folders, so a word is one rather than an option of Windows (`//c`), which one of
+    // `windows` takes all the same.
     // `beside`: a word that find reads where it found something, which counts only for what is there.
     words: {
       text: string
@@ -2525,6 +2553,7 @@ const scanner = Effect.gen(function* () {
       opens: boolean
       links: boolean
       lists: boolean
+      windows: boolean
       script: boolean
       beside?: boolean
     }[]
@@ -2570,6 +2599,7 @@ const scanner = Effect.gen(function* () {
         lists?: boolean
         script?: boolean
         opens?: boolean
+        windows?: boolean
         beside?: boolean
       },
       start?: number,
@@ -2623,9 +2653,13 @@ const scanner = Effect.gen(function* () {
         const state = read(file)
         const isFolder = open !== -1 || state.folder
         const parent = path.dirname(file)
-        // `cmd //c dir`: to a program that opens no file, `//c` alone is an option.
-        const option = /^\\\\\w+\\\*\\$/.test(file) && !word.opens && !word.through && !word.lists
-        const text = input.lookup.away(file) && (word.script || option)
+        // `cmd //c dir`, `findstr //S x`: Git Bash gives a program of Windows `//c` alone as its option `/c`.
+        const option =
+          /^\\\\[^\\]+\\\*\\$/.test(file) && (word.windows || (!word.opens && !word.through && !word.lists))
+        // No computer has such a name (`//%h`, `// a comment`), and no path such a colon (`//c/a:/b`).
+        const text =
+          input.lookup.away(file) &&
+          (word.script || option || !/^\\\\(?:\?|[\p{L}\p{N}._@-]+)\\/u.test(file) || /:[\\/]/.test(file))
         const all =
           word.whole &&
           file === named &&
@@ -2914,7 +2948,9 @@ const scanner = Effect.gen(function* () {
               .replace(/(?<=\/)\x01|\x01(?=\/)/g, "*")
               .replaceAll(LISTED, ""),
           )
-        : [text]
+        : shellKind === "cmd"
+          ? cmdFilled(text, root.text, cwd)
+          : [text]
     const real = (item: string | undefined) => item && (lands(item) ?? item)
     const folder = {
       ...instance,
@@ -3309,7 +3345,8 @@ const scanner = Effect.gen(function* () {
           item.tokens.some((word) => /^["']?(?:-\w*[ef].|--(?:expression|file|source)=)/.test(word))
         const first = attached ? -1 : item.tokens.findIndex((word, index) => index > 0 && !/^["']?-/.test(word))
         const lists = programs.some((program) => HERE.has(program.name) || HERE_DEEP.has(program.name))
-        const at = { from: starts[position], through: whole || says, opens, links, lists }
+        const windows = programs.some((program) => ["findstr", "robocopy", "tree", "xcopy"].includes(program.name))
+        const at = { from: starts[position], through: whole || says, opens, links, lists, windows }
         const words = CloudCli.filled(item.tokens).flatMap((word, index) => {
           if (index === 0 || index === text) return []
           const script =
