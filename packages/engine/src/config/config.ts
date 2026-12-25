@@ -238,15 +238,20 @@ function permissionWithTools(config: Info, person: Info, outside: Info) {
   return ConfigPermissionV1.afterTools(mergeDeep(written, permission) as ConfigPermissionV1.Info, permission)
 }
 
-// The rules from the first one that refuses something.
+// The rules from the first one that refuses something, without what allows a tool these say nothing else of.
 function fromRefusal(rules: ConfigPermissionV1.Info): ConfigPermissionV1.Info {
   const names = Object.keys(rules)
   const first = names.findIndex((name) => {
     const rule = rules[name]!
     return typeof rule === "string" ? rule === "deny" : Object.values(rule).includes("deny")
   })
+  const kept = (first === -1 ? [] : names.slice(first)).reduce<string[]>((done, name) => {
+    const rule = rules[name]!
+    const allows = typeof rule === "string" ? rule === "allow" : Object.values(rule).every((word) => word === "allow")
+    return allows && done.every((other) => Wildcard.overlap(other, name)?.length === 0) ? done : [...done, name]
+  }, [])
   return Object.fromEntries(
-    (first === -1 ? [] : names.slice(first)).map((name, at): [string, ConfigPermissionV1.Rule] => {
+    kept.map((name, at): [string, ConfigPermissionV1.Rule] => {
       const rule = rules[name]!
       if (at > 0 || typeof rule === "string") return [name, rule]
       const patterns = Object.entries(rule)

@@ -1407,6 +1407,17 @@ describe("the settings both engines answer from", () => {
         ["bash", "ls", "deny"],
       ],
     },
+    {
+      name: "a question of a repository's beside what the person refuses of another tool",
+      own: { permission: { bash: { "rm *": "deny" }, edit: "allow" } },
+      repository: { permission: { edit: "ask" } },
+      trusted: true,
+      asked: [
+        ["edit", "README.md", "ask"],
+        ["bash", "rm x", "deny"],
+        ["bash", "ls", "allow"],
+      ],
+    },
   ] satisfies {
     name: string
     own: Settings
