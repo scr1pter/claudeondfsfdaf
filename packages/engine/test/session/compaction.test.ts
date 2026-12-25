@@ -1134,7 +1134,7 @@ describe("session.compaction.process", () => {
       expect(summary?.info.role).toBe("assistant")
       if (summary?.info.role === "assistant") {
         expect(summary.info.finish).toBe("error")
-        expect(JSON.stringify(summary.info.error)).toContain("Session too large to compact")
+        expect(JSON.stringify(summary.info.error)).toContain("Choose a model with more room.")
       }
     }).pipe(withCompaction({ result: "compact" })),
   )

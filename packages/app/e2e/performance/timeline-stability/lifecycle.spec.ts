@@ -23,7 +23,7 @@ import {
 } from "./fixture"
 
 test.describe("timeline visual lifecycle stability", () => {
-  test("streams empty, short, and long parallel shells to staggered completion", async ({ page }, testInfo) => {
+  test("streams empty, short, and long parallel shells to staggered completion", async ({ page, design }, testInfo) => {
     test.setTimeout(180_000)
     const ids = ["prt_parallel_01_empty", "prt_parallel_02_short", "prt_parallel_03_long"] as const
     const initial = ids.map((id) => shell(id, "running"))
@@ -76,12 +76,21 @@ test.describe("timeline visual lifecycle stability", () => {
           { type: "stable", regions: ["prt_shell_empty", "prt_shell_short", "prt_shell_long", "following"] },
           { type: "opacity", regions: "all" },
           { type: "continuity", regions: "all" },
-          { type: "motion", regions: "all", maxPositionReversals: 0, maxReversals: 4 },
+          // In the new design a running call is a row of 36 px and a finished one of 28 px, as the boards draw them.
+          {
+            type: "motion",
+            regions: "all",
+            maxPositionReversals: 0,
+            maxReversals: 4,
+            tolerance: design === "new" ? 8 : undefined,
+          },
           { type: "label-stability", regions: "all" },
           { type: "preserve-bottom-anchor" },
           { type: "flow", regions: ["prt_shell_empty", "prt_shell_short", "prt_shell_long", "following"] },
         ],
-        { perMarker: true },
+        // The new design's rows are judged event by event: when the turn ends, the work line over the message box goes
+        // and the whole conversation comes down by its height.
+        { perMarker: true, aggregateMotion: design === "new" ? false : undefined },
       ),
     )
     await expect(page.locator(`[data-timeline-part-id="${ids[2]}"] [data-slot="bash-pre"]`)).toContainText("line 50")

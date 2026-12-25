@@ -33,10 +33,16 @@ for (const name of ["lstat", "mkdir", "readFile", "rm", "stat", "symlink", "utim
   })
 }
 
+// On Linux a process that was killed keeps its id, as a zombie, until its parent has asked about it. With threads left it
+// is still ending.
 function alive(pid: number) {
   try {
     process.kill(pid, 0)
-    return true
+    if (process.platform !== "linux") return true
+    const fields = readFileSync(`/proc/${pid}/stat`, "utf8")
+      .replace(/^.*\) /s, "")
+      .split(" ")
+    return !(fields[0] === "Z" && fields[17] === "1")
   } catch {
     return false
   }

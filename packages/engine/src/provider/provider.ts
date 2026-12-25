@@ -1405,6 +1405,9 @@ export const Model = Schema.Struct({
   options: Schema.Record(Schema.String, Schema.Any),
   headers: Schema.Record(Schema.String, Schema.String),
   release_date: Schema.String,
+  // The reasoning efforts the catalog lists for the model, weakest first, "none" when its reasoning can be switched off.
+  // Absent when the catalog does not say.
+  efforts: optional(Schema.Array(Schema.String)),
   variants: optional(Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.Any))),
   // Vector Codium's listing facts: lab, Auto role, locks and Codium Auto's models.
   codium: optional(ModelV2.Codium),
@@ -1801,6 +1804,7 @@ function fromModelCatalogModel(provider: ModelCatalog.Provider, model: ModelCata
       interleaved: model.interleaved ?? false,
     },
     release_date: model.release_date ?? "",
+    efforts: ModelCatalog.efforts(model),
     variants: {},
   }
 
@@ -2299,6 +2303,7 @@ const layer = Layer.effect(
               headers: mergeDeep(existingModel?.headers ?? {}, model.headers ?? {}),
               family: model.family ?? existingModel?.family ?? "",
               release_date: model.release_date ?? existingModel?.release_date ?? "",
+              efforts: existingModel?.api.id === apiID ? existingModel.efforts : undefined,
               variants: {},
             }
             parsedModel.variants = configuredVariants(ProviderTransform.variants(parsedModel), model.variants)
