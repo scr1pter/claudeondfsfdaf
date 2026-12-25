@@ -1904,6 +1904,138 @@ describe("tool.terminal input safety", () => {
     ),
   )
 
+  // A shell that takes each line, and one that never comes to it: its folder is where the lines typed so far may lead.
+  for (const busy of [false, true])
+    ptyTest(
+      `a line is held to the rules for the folder an earlier one led to${busy ? ", also before it ran" : ""}`,
+      () =>
+        project(({ directory }) =>
+          Effect.gen(function* () {
+            const outside = FSUtil.realpath(yield* tmpdirScoped())
+            for (const file of ["private/a.txt", "public/b.txt"]) {
+              mkdirSync(path.join(outside, path.dirname(file)))
+              writeFileSync(path.join(outside, file), `text of ${file}\n`)
+            }
+            mkdirSync(path.join(directory, "sub"))
+            const held = path.join(outside, "private")
+            const tool = yield* init()
+            const ruled = (pattern?: string): Tool.Context => ({
+              ...context([], {
+                // A rule that denies a folder without a star holds for what is in it, and that is what is asked about.
+                reject: (ask) =>
+                  ask.permission === "external_directory" &&
+                  ask.patterns.some((item) => item === pattern || item === `${pattern}/*`),
+              }),
+              heldRules: () =>
+                Effect.succeed(pattern ? [{ permission: "external_directory", pattern, action: "deny" }] : []),
+            })
+            const shell = busy ? shellLike(directory, IDLE) : { command: "/bin/bash", args: [] }
+            const typed = Effect.fnUntraced(function* (lines: string[], ctx: Tool.Context) {
+              const id = (yield* tool.execute({ action: "open", ...shell }, context())).metadata.id
+              const [last, ...before] = lines.toReversed()
+              for (const text of before.toReversed())
+                yield* tool.execute({ action: "type", id, text, enter: true }, ctx)
+              const exit = yield* tool.execute({ action: "type", id, text: last, enter: true }, ctx).pipe(Effect.exit)
+              yield* tool.execute({ action: "close", id }, context())
+              return Exit.isSuccess(exit) ? "typed" : failure(exit)
+            })
+            const rejected = "Error: rejected external_directory"
+            for (const pattern of [`${held}/*`, held]) {
+              expect(yield* typed([`cd ${outside}`, "cat private/a.txt"], ruled(pattern))).toBe(rejected)
+              expect(yield* typed([`cd ${outside}`, "ls sub", "head -1 private/a.txt"], ruled(pattern))).toBe(rejected)
+              // Both in one call, and up from a folder below.
+              expect(yield* typed([`cd ${outside}\ncat private/a.txt`], ruled(pattern))).toBe(rejected)
+              expect(yield* typed([`cd ${outside}/public`, "cat ../private/a.txt"], ruled(pattern))).toBe(rejected)
+              expect(yield* typed([`cd ${outside}`, "grep -r text"], ruled(pattern))).toBe(rejected)
+              expect(yield* typed([`cd ${outside}`, "cat public/b.txt"], ruled(pattern))).toBe("typed")
+              expect(yield* typed(["cd sub", "ls ..", "cd ..", "cat private/a.txt"], ruled(pattern))).toBe("typed")
+            }
+            expect(yield* typed([`cd ${outside}`, "cat private/a.txt"], ruled())).toBe("typed")
+          }),
+        ),
+    )
+
+  // The shell never comes to the lines, so where it will be is known only from what they say.
+  ptyTest("a line is held to the rules for the folder many changes of folder lead to", () =>
+    project(({ directory }) =>
+      Effect.gen(function* () {
+        const outside = FSUtil.realpath(yield* tmpdirScoped())
+        const deep = Array.from({ length: 20 }, (_, index) => `d${index}`)
+        mkdirSync(path.join(outside, ...deep, "private"), { recursive: true })
+        writeFileSync(path.join(outside, ...deep, "private/a.txt"), "Nothing.\n")
+        const tool = yield* init()
+        const typed = Effect.fnUntraced(function* (held: string, calls: string[]) {
+          const rules = [{ permission: "external_directory", pattern: `${held}/*`, action: "deny" as const }]
+          const ctx: Tool.Context = {
+            ...context([], {
+              reject: (ask) =>
+                ask.permission === "external_directory" &&
+                ask.patterns.some((item) => Permission.evaluate(ask.permission, item, rules).action === "deny"),
+            }),
+            heldRules: () => Effect.succeed(rules),
+          }
+          const id = (yield* tool.execute({ action: "open", ...shellLike(directory, IDLE) }, context())).metadata.id
+          const [last, ...before] = calls.toReversed()
+          for (const text of before.toReversed()) yield* tool.execute({ action: "type", id, text, enter: true }, ctx)
+          const exit = yield* tool.execute({ action: "type", id, text: last, enter: true }, ctx).pipe(Effect.exit)
+          yield* tool.execute({ action: "close", id }, context())
+          return Exit.isSuccess(exit) ? "typed" : failure(exit)
+        })
+        const rejected = "Error: rejected external_directory"
+        const changes = [`cd ${outside}`, ...deep.map((name) => `cd ${name}`)]
+        const held = path.join(outside, ...deep, "private")
+        const five = path.join(outside, ...deep.slice(0, 5), "private")
+        for (const calls of [
+          [...changes.slice(0, 6), "cat private/a.txt"],
+          [[...changes.slice(0, 6), "cat private/a.txt"].join("\n")],
+          // One of them fails, so the shell stays where it was.
+          [...changes.slice(0, 6), "cd nowhere", "cat private/a.txt"],
+        ])
+          expect({ calls, outcome: yield* typed(five, calls) }).toEqual({ calls, outcome: rejected })
+        for (const calls of [
+          [...changes, "cat private/a.txt"],
+          [[...changes, "cat private/a.txt"].join("\n")],
+          [[...changes, "ls", "cd ..", `cd ${deep.at(-1)}`, "cat private/a.txt"].join("\n")],
+        ])
+          expect({ calls, outcome: yield* typed(held, calls) }).toEqual({ calls, outcome: rejected })
+        expect(yield* typed(held, [[...changes, "cat a.txt"].join("\n")])).toBe("typed")
+        // A folder that a line makes first is not there yet when the next one is typed.
+        for (const calls of [
+          [`cd ${outside}`, "mkdir new && cd new", "cat private/a.txt"],
+          [`cd ${outside}`, "cd nowhere", "mkdir new && cd new", "ls", "cat private/a.txt"],
+          [`cd ${outside}\nmkdir new\ncd new\ncat private/a.txt`],
+        ])
+          expect({ calls, outcome: yield* typed(path.join(outside, "new/private"), calls) }).toEqual({
+            calls,
+            outcome: rejected,
+          })
+      }),
+    ),
+  )
+
+  ptyTest("many lines in one call take their time each, and not that of all before them", () =>
+    project(({ directory }) =>
+      Effect.gen(function* () {
+        const outside = FSUtil.realpath(yield* tmpdirScoped())
+        for (const index of Array(12).keys()) mkdirSync(path.join(directory, `sub${index}`))
+        const tool = yield* init()
+        const ctx: Tool.Context = {
+          ...context([]),
+          heldRules: () =>
+            Effect.succeed([{ permission: "external_directory", pattern: `${outside}/*`, action: "deny" as const }]),
+        }
+        const id = (yield* tool.execute({ action: "open", ...shellLike(directory, IDLE) }, context())).metadata.id
+        // The time of this process alone, whatever else the computer does.
+        const start = process.cpuUsage()
+        const text = Array.from({ length: 12 }, (_, index) => `cd sub${index} && ls\ncd ..`).join("\n")
+        yield* tool.execute({ action: "type", id, text, enter: true }, ctx)
+        const spent = process.cpuUsage(start)
+        expect(spent.user + spent.system).toBeLessThan(5_000_000)
+        yield* tool.execute({ action: "close", id }, context())
+      }),
+    ),
+  )
+
   ptyTest("two inputs to one terminal in one message take turns: each scans the line the other left", () =>
     project(({ directory }) =>
       Effect.gen(function* () {

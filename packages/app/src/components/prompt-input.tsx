@@ -961,9 +961,14 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     directory: () => sdk().directory,
     hosted: () => hosted() !== undefined,
     research: () => hasResearch(sync().data.agent),
-    messages: (id) => sync().data.message?.[id] ?? [],
+    messages: (id) => sync().data.message?.[id],
     shell: () => store.mode === "shell",
-    left: { get: () => picksLeft().speed, set: (speed) => leave({ speed }) },
+    left: {
+      on: signature,
+      get: () => picksLeft().speed,
+      set: (speed) => leave({ speed }),
+      parts: (id) => sync().data.part?.[id],
+    },
   })
   // Quick answers with a hidden agent, which runs without a context size.
   const unsized = createMemo(() => (store.mode !== "shell" && speed.value() !== "quick" ? lacking() : undefined))

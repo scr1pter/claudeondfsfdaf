@@ -25,7 +25,7 @@ import { Plugin } from "@/plugin"
 import { TaskNotify } from "@/task/notify"
 import { TaskPlace } from "@/task/place"
 import type { TaskPromptOps } from "./task"
-import { ShellPermission } from "./shell"
+import { MOST_STANDING, ShellPermission, type Standing } from "./shell"
 import { Sandbox } from "./shell/sandbox"
 import { Tool } from "./tool"
 import DESCRIPTION from "./terminal.txt"
@@ -258,6 +258,8 @@ const tainted = new Set<PtyID>()
 // options (Scan.lasting): no saved "always" answers a line typed there after. Nor does one in a terminal the agent did
 // not open, or in which someone else typed (Pty.typed): nobody read those lines.
 const changed = new Set<PtyID>()
+// Where the lines the agent typed may have left each terminal's shell, for the rules that hold a folder.
+const standing = new Map<PtyID, Standing>()
 // Terminals the agent opened that the user let run outside the sandbox: asked as they opened while one was
 // required, or since (askOutside).
 const outside = new Set<PtyID>()
@@ -269,8 +271,21 @@ const forget = (id: PtyID) => {
   pending.delete(id)
   tainted.delete(id)
   changed.delete(id)
+  standing.delete(id)
   outside.delete(id)
   locks.delete(id)
+}
+// Where a terminal's shell may be now: where the system says it is, and as long as a line typed there may not have run
+// yet, wherever that leads.
+const standingOf = (info: Pty.Info): Standing => {
+  const now = PtyProcess.folders(info.pid)
+  const typed = standing.get(info.id)
+  const ran =
+    !typed ||
+    (typed.lost ? PtyProcess.prompting(info.pid, Shell.name(info.command)) : now.includes(FSUtil.realpath(typed.last)))
+  if (now.length > 0 && ran) return { folders: now, last: now[0], lost: false }
+  if (!typed) return { folders: [info.cwd], last: info.cwd, lost: changed.has(info.id) }
+  return { ...typed, folders: [...new Set([typed.last, ...now, ...typed.folders])].slice(0, MOST_STANDING) }
 }
 // The watch with that forgetting added: an ended terminal takes no more input, however it ended.
 const remembered = (id: PtyID, watch: PtyHold.Watch): PtyHold.Watch => ({
@@ -544,6 +559,8 @@ export const TerminalTool = Tool.define<
             (manual && process.platform !== "win32" && !PtyProcess.prompting(info.pid, Shell.name(info.command)))
           const continuation = program ? undefined : Shell.ps(shell) ? "`" : Shell.name(shell) === "cmd" ? "^" : "\\"
           let line = pending.get(info.id) ?? EMPTY
+          const held = !program && ctx.heldRules ? (yield* ctx.heldRules("external_directory")).length > 0 : false
+          let stands = held ? standingOf(info) : undefined
           const typed = submit(line, strokes, continuation)
           const lines = manual ? inManual(line, strokes, continuation) : typed.lines
           const scans = yield* Effect.forEach(lines, (line) =>
@@ -559,6 +576,7 @@ export const TerminalTool = Tool.define<
                 shell,
                 changed: changed.has(info.id) || !own(info, ctx) || (yield* pty.typed(info.id)),
                 unread: !line.exact || recalled || reader === "foreign" || (manual && line.quoted === true),
+                standing: stands,
                 // A word of an unknown line that tab completion may have finished as a cloud CLI's name (`verc` and
                 // tab).
                 recalled:
@@ -569,12 +587,14 @@ export const TerminalTool = Tool.define<
                       .some((word) => word !== "" && CLOUD_CLIS.some((cli) => cli.startsWith(word.toLowerCase())))),
               })
               if (scan.lasting || !line.exact || recalled) changed.add(info.id)
+              if (stands) stands = scan.leaves
               return scan
             }),
           )
           // One admission for every line the strokes submit, before the first keystroke: a line refused above or here
           // types nothing, and leaves no claim on a file an earlier line of the same call names.
           yield* permission.admit(ctx, scans)
+          if (stands) standing.set(info.id, stands)
           const from = (yield* pty.read(info.id, { limit: 0 })).end
           for (const [index, data] of writes.entries()) {
             // A program reads escape and the key right after it as one Alt combination, unless they come apart.

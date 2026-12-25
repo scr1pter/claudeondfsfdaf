@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process"
+import { readlinkSync } from "node:fs"
 import path from "node:path"
 import { Effect } from "effect"
 import { untrustedChildEnvironment } from "../child-environment"
@@ -83,6 +84,35 @@ export function prompting(pid: number, shell: string) {
   const [group, ...command] = (ps(pid, "tpgid", "comm") ?? "").split(/\s+/)
   // A login shell's name starts with a dash, and macOS gives the whole path.
   return Number(group) === pid && path.basename(command.join(" ")).replace(/^-/, "").toLowerCase() === shell
+}
+
+/**
+ * The folders a terminal's shell and the job it runs now are in, or none where that cannot be read, as on Windows.
+ */
+export function folders(pid: number) {
+  if (process.platform === "win32" || !usable(pid)) return []
+  const pids = [...new Set([pid, foreground(pid)])]
+  if (process.platform === "linux")
+    return pids.flatMap((pid) => {
+      try {
+        return [readlinkSync(`/proc/${pid}/cwd`)]
+      } catch {
+        return []
+      }
+    })
+  try {
+    return execFileSync("/usr/sbin/lsof", ["-a", "-d", "cwd", "-Fn", "-p", pids.join(",")], {
+      encoding: "utf8",
+      timeout: 2000,
+      env: untrustedChildEnvironment(),
+      killSignal: "SIGKILL",
+      stdio: ["ignore", "pipe", "ignore"],
+    })
+      .split("\n")
+      .flatMap((line) => (line.startsWith("n/") ? [line.slice(1)] : []))
+  } catch {
+    return []
+  }
 }
 
 /** Waits up to `polls` × 20 ms for the program to end. */

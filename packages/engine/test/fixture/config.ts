@@ -2,6 +2,9 @@ import { Config } from "@/config/config"
 import { Effect, Layer } from "effect"
 
 export function make(overrides: Partial<Config.Interface> = {}) {
+  const trust: Config.Interface["trust"] =
+    overrides.trust ??
+    (() => Effect.succeed({ workspace: "", fingerprint: "", trusted: false, ignored: false, settings: false }))
   return Config.Service.of({
     get: () => Effect.succeed({}),
     getGlobal: () => Effect.succeed({}),
@@ -22,7 +25,9 @@ export function make(overrides: Partial<Config.Interface> = {}) {
     researchDomains: () => Effect.succeed({ prefer: [], avoid: [] }),
     repositoryCommands: () => Effect.succeed(new Set<string>()),
     localPolicy: () => Effect.succeed(Config.local()),
-    trust: () => Effect.succeed({ workspace: "", fingerprint: "", trusted: false, ignored: false, settings: false }),
+    trust,
+    // As the folder of a test's own answer runs.
+    running: () => trust().pipe(Effect.map((status) => ({ trusted: status.trusted, settings: status.settings }))),
     approve: () => Effect.succeed(true),
     revoke: () => Effect.succeed(false),
     inheritTrust: () => Effect.succeed(false),
