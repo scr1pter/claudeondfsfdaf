@@ -946,7 +946,10 @@ type Sending = {
   back: () => boolean
   /** Aborted once its session is stopped. */
   stop?: AbortSignal
-  /** Takes the message out of the chat of the session it has just made, where it stands before it was sent. */
+  /**
+   * Takes the message back out of the chat of the session it has just made, where it stands before it was sent, and puts
+   * its words back in their box.
+   */
   unshow?: () => void
 }
 
@@ -2336,8 +2339,8 @@ export function createPromptSubmit(input: PromptSubmitInput) {
         const there = new Set(box.current().flatMap((part) => (part.type === "image" ? [part.id] : [])))
         box.set([...box.current(), ...waiting.filter((part) => !there.has(part.id))], box.cursor())
       }
-      // The box is free again: the same words in it from now on are another message.
-      release(own)
+      // The box is free again: the same words in it from now on are another message. One in the chat still asks.
+      if (!own.unshow) release(own)
       if (cleared.left && !command) restorePastes(box, "", marks)
       if (cleared.left && !command && caret !== undefined) goOnAt(box, box.cursor() ?? 0)
       if (cleared.left && command) input.addToHistory(cleared.left, "shell")
@@ -2383,8 +2386,30 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       return true
     }
 
+    const commentItems = context.filter((item) => item.type === "file" && !!item.comment?.trim())
+
+    /** The words are back in the box, with their comments: nothing went out. False: the box had no place for them. */
+    const restoreMessage = () => {
+      const boxed = restoreInput()
+      restoreCommentItems(submission.target(), commentItems)
+      return boxed
+    }
+
+    /** The words leave their box. Until the message is with the engine or back in the box, a copy is kept (`settled`). */
+    const takeOut = (messageID: string) => {
+      // It can wait for its worktree or its file map, which are for a conversation's start.
+      const replied =
+        draft.replied || (sync().data.message?.[session.id] ?? []).some((message) => message.role === "assistant")
+      const settled = replied
+        ? undefined
+        : copies(destination.scope, session.id)?.keep({ messageID, prompt: currentPrompt, context: commentItems })
+      for (const item of commentItems) submission.target().context.remove(item.key)
+      clearInput()
+      return settled
+    }
+
     // Its page opens now, while the engine is still asked whether the message may leave: the words stand in the chat
-    // meanwhile, not nowhere. A computer mention and a command are looked at first.
+    // meanwhile, and only there. A computer mention and a command are looked at first.
     const synced = sync()
     const shownFirst =
       isNewSession && input.signature?.() && mode === "normal" && !marked && !text.startsWith("/")
@@ -2397,14 +2422,40 @@ export function createPromptSubmit(input: PromptSubmitInput) {
             messageID: Identifier.ascending("message"),
           })
         : undefined
+    const chat = { out: false, boxed: true, settled: undefined as (() => void) | undefined }
+    /** The chat is on screen with the message in it: the words leave the box. */
+    const toChat = (messageID: string) => {
+      if (chat.out) return
+      chat.out = true
+      // What is written in the box from now on is another message, also with the same words.
+      own.same = () => false
+      chat.settled = takeOut(messageID)
+    }
     if (shownFirst) {
       addEcho(synced, shownFirst)
-      own.unshow = () => removeEcho(synced, shownFirst)
+      own.unshow = () => {
+        own.unshow = undefined
+        removeEcho(synced, shownFirst)
+        if (!chat.out) return
+        chat.boxed = restoreMessage()
+        chat.settled?.()
+      }
+      // The box it was written in stays on screen until the session's page is drawn.
+      const pass = started.get(target)
+      if (!pass) toChat(shownFirst.message.id)
+      if (pass)
+        started.set(target, (shell, caret) => {
+          const more = pass(shell, caret)
+          if (own.unshow) toChat(shownFirst.message.id)
+          return more
+        })
     }
 
     const stop = stopSignal(session.id)
-    // The words never left their box. Those of a first message go on to the session that was made for it.
+    // Unless they stand in the chat, the words never left their box. Those of a first message go on to its session.
     own.back = () => {
+      own.unshow?.()
+      if (chat.out) return chat.boxed
       restorePastes(submission.box(), "", marks)
       follow(mode === "shell")
       return !first || mode !== "shell"
@@ -2552,24 +2603,12 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       }
     }
 
-    const commentItems = context.filter((item) => item.type === "file" && !!item.comment?.trim())
     const messageID = shownFirst?.message.id ?? Identifier.next(synced.data.message?.[session.id])
-
-    /** The words are back in the box, with their comments: nothing went out. False: the box had no place for them. */
-    const restoreMessage = () => {
-      const boxed = restoreInput()
-      restoreCommentItems(submission.target(), commentItems)
-      return boxed
-    }
-
-    // It can wait for its worktree or its file map, which are for a conversation's start.
-    const replied =
-      draft.replied || (sync().data.message?.[session.id] ?? []).some((message) => message.role === "assistant")
-    const settled = replied
-      ? undefined
-      : copies(destination.scope, session.id)?.keep({ messageID, prompt: currentPrompt, context: commentItems })
-    for (const item of commentItems) submission.target().context.remove(item.key)
-    clearInput()
+    if (shownFirst) toChat(messageID)
+    // From here on the send itself takes it back.
+    own.unshow = undefined
+    if (shownFirst) release(own)
+    const settled = shownFirst ? chat.settled : takeOut(messageID)
 
     const waitForWorktree = async () => {
       const worktree = WorktreeState.get(sdk().scope, sessionDirectory)
@@ -2603,7 +2642,6 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       return leave()
     }
 
-    own.unshow = undefined
     const sending = sendFollowupDraft({
       client,
       scope: destination.scope,
