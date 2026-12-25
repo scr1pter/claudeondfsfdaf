@@ -108,6 +108,13 @@ function Launcher(props: OverlayProps) {
     ),
   )
 
+  const unused = () => {
+    const found = form().unused()
+    return [
+      ...(found.servers.length ? [ctx.t("vxs.launcher.unused.servers", { names: found.servers.join(", ") })] : []),
+      ...(found.plugins ? [ctx.t("vxs.launcher.unused.plugins")] : []),
+    ].join(" ")
+  }
   const blocked = () => {
     if (ctx.bridge.workspaces.busy() || form().off()) return true
     if (run()) return !form().providerReady()
@@ -190,8 +197,13 @@ function Launcher(props: OverlayProps) {
               <Mission />
             </Match>
           </Switch>
-          <Show when={!comparing() && (run() || form().runtime.get() === "vector") && !form().providerReady()}>
-            <LauncherConnect />
+          <Show when={!comparing() && (run() || form().runtime.get() === "vector")}>
+            <Show when={!form().providerReady()}>
+              <LauncherConnect />
+            </Show>
+            <Show when={unused()}>
+              <p data-part="note">{unused()}</p>
+            </Show>
           </Show>
           <Show when={form().cores() > 0 && form().total() > form().cores()}>
             <p data-part="warning">{ctx.t("vxs.launcher.cores", { count: form().total(), cores: form().cores() })}</p>

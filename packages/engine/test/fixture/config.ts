@@ -25,6 +25,7 @@ export function make(overrides: Partial<Config.Interface> = {}) {
     approve: () => Effect.succeed(true),
     revoke: () => Effect.succeed(false),
     inheritTrust: () => Effect.succeed(false),
+    settled: () => Effect.die(new Error("This test's config settles no folder")),
     ...overrides,
   })
 }

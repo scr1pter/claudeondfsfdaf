@@ -2,11 +2,26 @@ import { describe, expect, test } from "bun:test"
 import { ConfigProviderOptionsV1 } from "@vectordevai/core/v1/config/provider-options"
 
 describe("ConfigProviderOptionsV1", () => {
-  test("keeps raw provider and request options unchanged", () => {
+  test("keeps a package it does not know apart from how its requests are sent", () => {
     const lowerer = ConfigProviderOptionsV1.get("custom-provider")
 
-    expect(lowerer.provider({ apiKey: "secret", headers: { "x-test": "1" }, nested: { camelCase: true } })).toEqual({
-      body: { apiKey: "secret", headers: { "x-test": "1" }, nested: { camelCase: true } },
+    expect(
+      lowerer.provider({
+        apiKey: "secret",
+        baseURL: "https://custom.example/v1",
+        headers: { "x-test": "1" },
+        timeout: 1000,
+        headerTimeout: 1000,
+        chunkTimeout: 1000,
+        setCacheKey: true,
+        concurrency: 2,
+        nested: { camelCase: true },
+      }),
+    ).toEqual({
+      url: "https://custom.example/v1",
+      headers: { "x-test": "1" },
+      body: { apiKey: "secret", nested: { camelCase: true } },
+      settings: { concurrency: 2 },
     })
     expect(lowerer.request({ nested: { camelCase: true } })).toEqual({ nested: { camelCase: true } })
   })

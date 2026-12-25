@@ -222,6 +222,9 @@ export function ModelPickerBody(props: ModelPickerBodyProps) {
       signIn: account().signedOut && !local && !props.provider && !groups().some((group) => group.id === "free"),
       limited: limited(),
       off: offRows(off()),
+      withheld: props.model
+        .withheld?.()
+        .map((item) => ({ id: item.id, kind: "other", name: item.name, reasons: [item] })),
       zdr: props.zdr.rows(),
     })
   })
@@ -407,6 +410,11 @@ export function ModelPickerBody(props: ModelPickerBodyProps) {
       return {
         label: language.t("vxs.models.off", { count: entry.count }),
         aria: language.t("vxs.models.off.aria", { count: entry.count }),
+      }
+    if (entry.id === "withheld")
+      return {
+        label: language.t("vxs.models.withheld", { count: entry.count }),
+        aria: language.t("vxs.models.withheld.aria", { count: entry.count }),
       }
     if (entry.id === "zdr" || !entry.group)
       return { label: pickerGroupLabel(entry.count), aria: pickerGroupLabel(entry.count) }

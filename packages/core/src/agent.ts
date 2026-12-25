@@ -58,6 +58,21 @@ export const researchTools = [
   "glob",
 ] as const
 
+/** What an agent may do before any configured rule: the built-in ones, and one that exists only in the settings. */
+export const defaults: Permission.Ruleset = [
+  { action: "*", resource: "*", effect: "allow" },
+  { action: "private_network", resource: "*", effect: "ask" },
+  ...externalReads,
+  { action: "question", resource: "*", effect: "deny" },
+  { action: "plan_enter", resource: "*", effect: "deny" },
+  { action: "plan_exit", resource: "*", effect: "deny" },
+  ...readDefaults,
+]
+
+// The read-only search agent and the tools it may be offered at all, whatever any rule allows, as on the V1 runner.
+const exploreID = ID.make("explore")
+const exploreTools = ["read", "grep", "glob", "list", "webfetch", "websearch"] as const
+
 // Coding and outside tools no user or repository rule may hand the research agent. They are denied last.
 const researchDenied = [
   "edit",
@@ -84,6 +99,11 @@ const researchDenied = [
  * teammate, application or plugin tool. A research agent this location does not have (config disabled it) gets none.
  */
 export function reserved(agent: Selection): Permission.Ruleset {
+  if (agent.id === exploreID && agent.info)
+    return [
+      { action: "*", resource: "*", effect: "deny" },
+      ...exploreTools.map((action): Permission.Rule => ({ action, resource: "*", effect: "allow" })),
+    ]
   if (agent.id !== researchID || !agent.info) return [{ action: "research_*", resource: "*", effect: "deny" }]
   return [
     { action: "*", resource: "*", effect: "deny" },
@@ -151,6 +171,7 @@ type Data = {
   agents: Map<ID, Types.DeepMutable<Info>>
   // Agents a transform removed, such as one configuration turned off. Only a helper lookup still finds them.
   removed: Map<ID, Types.DeepMutable<Info>>
+  held: Map<ID, readonly Permission.Ruleset[]>
   default?: ID
 }
 
@@ -160,6 +181,8 @@ export type Draft = {
   default: (id: ID | undefined) => void
   update: (id: ID, fn: (agent: Types.DeepMutable<Info>) => void) => void
   remove: (id: ID) => void
+  /** Rulesets that each decide on their own beside the agent's permissions, so none loosens a deny of another. */
+  hold: (id: ID, rulesets: readonly Permission.Ruleset[]) => void
 }
 
 export interface Interface extends State.Transformable<Draft> {
@@ -172,6 +195,8 @@ export interface Interface extends State.Transformable<Draft> {
   readonly resolve: (id?: ID | string, helper?: boolean) => Effect.Effect<Info | undefined>
   readonly select: (id?: ID | string, helper?: boolean) => Effect.Effect<Selection>
   readonly all: () => Effect.Effect<Info[]>
+  /** What `Draft.hold` set for the agent. Only a deny in one of them counts. */
+  readonly held: (id: ID) => Effect.Effect<readonly Permission.Ruleset[]>
 }
 
 export class Service extends Context.Service<Service, Interface>()("@vector/v2/Agent") {}
@@ -180,7 +205,7 @@ const layer = Layer.effect(
   Service,
   Effect.gen(function* () {
     const state = State.create<Data, Draft>({
-      initial: () => ({ agents: new Map(), removed: new Map() }),
+      initial: () => ({ agents: new Map(), removed: new Map(), held: new Map() }),
       draft: (draft) => ({
         list: () => Array.fromIterable(draft.agents.values()) as Info[],
         get: (id) => draft.agents.get(id),
@@ -197,6 +222,9 @@ const layer = Layer.effect(
           const current = draft.agents.get(id)
           if (current) draft.removed.set(id, current)
           draft.agents.delete(id)
+        },
+        hold: (id, rulesets) => {
+          draft.held.set(id, rulesets)
         },
       }),
       // After every transform, the user's and repository's included, so their rules only narrow the research agent.
@@ -246,6 +274,9 @@ const layer = Layer.effect(
         }
         const info = selectedDefault()
         return { id: info?.id ?? defaultID, info }
+      }),
+      held: Effect.fn("AgentV2.held")(function* (id) {
+        return state.get().held.get(id) ?? []
       }),
       all: Effect.fn("AgentV2.all")(function* () {
         return Array.fromIterable(state.get().agents.values())
