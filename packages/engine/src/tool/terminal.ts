@@ -275,7 +275,6 @@ const visited = new Map<PtyID, Set<string>>()
 const functions = new Map<PtyID, Set<string>>()
 // What the lines typed there leave for the ones after them.
 const leaves = new Map<PtyID, Earlier>()
-const DEFINES = /(?:\b(?:function|filter)\s+(?:global:)?([\w:.+-]+))|([\w:.+-]+)\s*\(\s*\)/gi
 // `cd -`, `popd`, `pushd` alone, `cd +1` and the like, a shell that waits in the background and goes on (`fg`, `%1`),
 // and a word that starts at such a folder (`~-/a.txt`, `~2`).
 const BACK = new RegExp(
@@ -714,9 +713,6 @@ export const TerminalTool = Tool.define<
               const recalled = line.recalled === true || HISTORY.test(line.text) || hooked
               const from = stands && returning(info.id, stands, line.text, instance)
               const back = from !== stands
-              const names = functions.get(info.id) ?? new Set<string>()
-              functions.set(info.id, names)
-              for (const [, word, name = word] of line.text.matchAll(DEFINES)) names.add(name)
               const shared = !own(info, ctx) || (yield* pty.typed(info.id))
               const earlier = leaves.get(info.id)
               const scan = yield* permission.ask(ctx, {
@@ -737,6 +733,7 @@ export const TerminalTool = Tool.define<
                       .some((word) => word !== "" && CLOUD_CLIS.some((cli) => cli.startsWith(word.toLowerCase())))),
               })
               if (scan.lasting || !line.exact || recalled) changed.add(info.id)
+              functions.set(info.id, new Set([...(functions.get(info.id) ?? []), ...(scan.defines ?? [])]))
               leaves.set(info.id, { ...scan.earlier, renamed: scan.earlier.renamed || !line.exact || recalled })
               if (stands && scan.leaves) {
                 const { folders, lost } = stands.behind ?? { folders: [], lost: false }
@@ -916,13 +913,21 @@ export const TerminalTool = Tool.define<
           output: `${describe(info, ctx)}. Nothing was signalled.`,
         }
       yield* askOutside(ctx, info)
+      const interrupt = Effect.gen(function* () {
+        // It leaves nothing of a line whose rest a shell waits for.
+        const typed =
+          PtyProcess.reader(info.pid, Shell.name(info.command)).waits === "surely" ? standing.get(info.id) : undefined
+        if (typed) standing.set(info.id, { ...typed, open: undefined, held: undefined })
+        yield* pty.write(info.id, "\x03")
+        pending.set(info.id, EMPTY)
+        return true
+      })
       const sent =
         params.signal === "interrupt"
-          ? yield* pty.write(info.id, "\x03").pipe(Effect.as(true))
+          ? yield* locked(info.id)(interrupt)
           : process.platform === "win32"
             ? false
             : PtyProcess.signal(PtyProcess.foreground(info.pid), params.signal === "kill" ? "SIGKILL" : "SIGTERM")
-      if (params.signal === "interrupt") pending.set(info.id, EMPTY)
       yield* Effect.sleep("300 millis")
       const after = yield* pty.get(info.id)
       return {

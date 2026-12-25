@@ -1371,6 +1371,89 @@ describe("tool.terminal permissions", () => {
   )
 })
 
+describe("where a terminal's shell is, on a system that does not say", () => {
+  it.live("a change to a folder that is there tells it again, unless a line may still wait for input", () => {
+    const pty = syntheticPty([])
+    return withSyntheticPty(
+      pty.layer,
+      Effect.gen(function* () {
+        const outside = FSUtil.realpath(yield* tmpdirScoped())
+        const { directory } = yield* InstanceState.context
+        const tool = yield* init()
+        const rules = [{ permission: "external_directory", pattern: `${outside}/private/*`, action: "deny" as const }]
+        const home = `cd ${directory}`
+        const cases: [string, string[], boolean][] = [
+          ["/bin/bash", ["cd op^I"], true],
+          ["/bin/bash", ["cd op^I", "cd open"], true],
+          ["/bin/bash", ["cd op^I", home], false],
+          ["/bin/bash", ["cd open", "cd -", home], false],
+          ["/bin/bash", ["cd open", "popd", home], false],
+          // One that reads a line of its own may have read that change.
+          ["/bin/bash", ["cd open; read x; cd op^I", home], true],
+          ["/bin/bash", ["cd open; time IFS= command -p read -r x; cd op^I", home], true],
+          ["/bin/bash", ["cd open; \\read x; cd op^I", home], true],
+          ["/bin/bash", ["cd open; mapfile x; cd op^I", home], true],
+          ["/bin/bash", ["cd open; select x in a; do cd op^I; done", home], true],
+          ["/bin/bash", ["cd open; eval 'read x'; cd op^I", home], true],
+          ["/bin/bash", ["cd open; bash -c 'read x'; cd op^I", home], true],
+          // One that only names such a word, or gets its input from a pipe, reads none.
+          ["/bin/bash", ["cd open; echo read 'select 1'; cd op^I", home], false],
+          ["/bin/bash", ["cd open; psql -c 'select 1'; cd op^I", home], false],
+          ["/bin/bash", ["cd open; ls | while read x; do ls; done; cd op^I", home], false],
+          ["pwsh", ["cd op^I"], true],
+          ["pwsh", ["cd op^I", `Set-Location ${directory}`], false],
+          ["pwsh", ["Pop-Location", `sl "${directory}"`], false],
+        ]
+        const outcome = Effect.fnUntraced(function* (command: string, lines: string[]) {
+          const asked: Ask[] = []
+          const ctx: Tool.Context = { ...context(asked), heldRules: () => Effect.succeed(rules) }
+          const id = (yield* tool.execute({ action: "open", command, args: [] }, context())).metadata.id
+          for (const line of lines) {
+            const [before, after] = line.split("^I")
+            yield* tool.execute({ action: "type", id, text: before }, ctx)
+            if (after !== undefined) yield* tool.execute({ action: "keys", id, keys: ["tab"] }, ctx)
+            yield* tool.execute({ action: "type", id, text: after ?? "", enter: true }, ctx)
+          }
+          asked.length = 0
+          yield* tool.execute({ action: "type", id, text: "cat private/a.txt", enter: true }, ctx)
+          pty.created.splice(
+            pty.created.findIndex((info) => info.id === id),
+            1,
+          )
+          return asked.some((ask) => ask.patterns.some((item) => item.startsWith(UNREAD)))
+        })
+        expect(
+          yield* Effect.forEach(
+            cases,
+            ([command, lines]) => Effect.map(outcome(command, lines), (asks) => [command, lines, asks] as const),
+            { concurrency: 6 },
+          ),
+        ).toEqual(cases)
+      }),
+    )
+  })
+
+  it.live("a long word is looked through once", () => {
+    const pty = syntheticPty([])
+    return withSyntheticPty(
+      pty.layer,
+      Effect.gen(function* () {
+        const tool = yield* init()
+        const id = (yield* tool.execute({ action: "open", command: "/bin/bash", args: [] }, context())).metadata.id
+        const ctx: Tool.Context = {
+          ...context(),
+          heldRules: () =>
+            Effect.succeed([{ permission: "external_directory", pattern: "/o/*", action: "deny" as const }]),
+        }
+        const start = process.cpuUsage()
+        yield* tool.execute({ action: "type", id, text: `echo ${"a".repeat(50_000)}; eval ls`, enter: true }, ctx)
+        const spent = process.cpuUsage(start)
+        expect(spent.user + spent.system).toBeLessThan(2_000_000)
+      }),
+    )
+  })
+})
+
 describe("terminal computer-use boundaries", () => {
   it.live("a held computer lease refuses desktop commands before opening a terminal", () => {
     const pty = syntheticPty([{ text: "ready" }])
@@ -2203,7 +2286,7 @@ describe("tool.terminal input safety", () => {
         // The next line is surely that shell's.
         ...(linux ? [[[`${nested}; cd ${outside}`, cat], "typed"] satisfies [string[], string]] : []),
         [[`${nested}; cd ${outside}`, `exit\n${cat}`], "refused"],
-        [[nested, `cd ${outside}`, "exit", cat], "typed"],
+        ...(linux ? [[[nested, `cd ${outside}`, "exit", cat], "typed"] satisfies [string[], string]] : []),
         [[`exec sh -i`, `cd ${outside}`, `cd ${directory}`, cat], "typed"],
       ],
     ],
@@ -2310,6 +2393,12 @@ describe("tool.terminal input safety", () => {
         [["build() { ls; }", `ls build; ${cat}`], "typed"],
         [["build() { ls; }", `npm run build && ${cat}`], "typed"],
         [["build() { ls; }", `echo "build" build; ${cat}`], "typed"],
+        // What a line only says defines nothing. A text that it runs does, and so do lines typed one by one.
+        [["echo 'fix: cat() fails'", cat], "typed"],
+        [["echo function cat", cat], "typed"],
+        [[`eval "go() { cd ${outside}; }"`, `go\n${cat}`], "refused"],
+        [["go() {", `cd ${outside}`, "}", `go\n${cat}`], "refused"],
+        [["function go", "{", `cd ${outside}`, "}", `go\n${cat}`], "refused"],
         ...[
           "go",
           '"go"',
@@ -2407,6 +2496,32 @@ describe("tool.terminal input safety", () => {
         }),
       ),
     )
+
+  ptyTest("a line that a signal ends leaves nothing open for the next one", () =>
+    project(({ directory }) =>
+      Effect.gen(function* () {
+        const outside = FSUtil.realpath(yield* tmpdirScoped())
+        const rules = [{ permission: "external_directory", pattern: `${outside}/private/*`, action: "deny" as const }]
+        const tool = yield* init()
+        const asked: Ask[] = []
+        const ctx: Tool.Context = { ...context(asked), heldRules: () => Effect.succeed(rules) }
+        const { id } = (yield* tool.execute({ action: "open", command: "/bin/bash", args: [] }, context())).metadata
+        const type = Effect.fnUntraced(function* (text: string) {
+          yield* tool.execute({ action: "wait", id, quiet: 600, timeout: 3_000 }, context())
+          yield* tool.execute({ action: "type", id, text, enter: true }, ctx)
+        })
+        yield* type(`PS1='> '; cd ${directory}`)
+        yield* type("if true; then")
+        yield* type(`cd ${outside}`)
+        yield* tool.execute({ action: "wait", id, quiet: 600, timeout: 3_000 }, context())
+        yield* tool.execute({ action: "signal", id, signal: "interrupt" }, ctx)
+        asked.length = 0
+        yield* type("cat private/a.txt")
+        expect(asked.filter((ask) => ask.permission === "external_directory")).toEqual([])
+        yield* tool.execute({ action: "close", id }, context())
+      }),
+    ),
+  )
 
   ptyTest("many lines in one call take their time each, and not that of all before them", () =>
     project(({ directory }) =>

@@ -245,6 +245,8 @@ type Scan = {
   enters?: boolean
   /** The shell that read the line may not be as it was before it, for the lines typed into it next. */
   lasting?: boolean
+  /** The names of the functions it may define there. */
+  defines?: readonly string[]
   /**
    * A command that is saved with any arguments may read past the folder, or be a file in it, or the line hands text to
    * a shell.
@@ -1027,10 +1029,47 @@ const QUIET = new Set([
 ])
 // Words before a group or a loop, behind which the grammar reads neither.
 const BEFORE_GROUPS = /(?<=^|[\s;&|(){}])(?:!|time(?:\s+-p)?|coproc(?:\s+\w+(?=\s*[{(]))?)(?=\s)/g
-// Words of a line that wait for one typed next, while the rest of the line has yet to run.
-const PAUSES = /(?:^|[\s;&|({"'`])(?:read|select|vared|mapfile|readarray)(?=$|[\s;&|)}"'`])/
-// Those of them that wait with the line editor.
-const EDITS = /\b(?:read\s[^;&|\n]*?-\w*e|select\s|vared\s)/
+// Whether a command of a line waits for one typed next, while the rest of the line has yet to run, and whether it does so
+// with the line editor. Where the grammar does not read the line, or a command of it runs a text, its words tell.
+function pauses(root: Node, line: string, kind: ShellID.Kind): "reads" | "edits" | undefined {
+  if (kind !== "bash" || root.hasError || runsText(line)) {
+    if (!/(?:^|[\s;&|({"'`])(?:read|select|vared|mapfile|readarray)(?=$|[\s;&|)}"'`])/.test(line)) return
+    return /(?:^|\s)-\w*e|\b(?:select|vared)\s/.test(line) ? "edits" : "reads"
+  }
+  if (root.descendantsOfType("for_statement").some((node) => node?.text.startsWith("select"))) return "edits"
+  const { behind } = inputs(root, false)
+  const waits = commands(root)
+    .filter((node) => !behind(node))
+    .map((node) => parts(node).map((part) => part.text.replace(/["'\\]/g, "")))
+    .map((words) =>
+      words.slice(
+        words.findIndex((word) => !/^(?:-.*|\w+=.*|!|time|coproc|builtin|command|noglob|nocorrect)$/.test(word)),
+      ),
+    )
+    .filter((words) => /^(?:read|vared|mapfile|readarray)$/.test(words[0]))
+  if (waits.length === 0) return
+  return waits.some((words) => words[0] === "vared" || words.some((word) => /^-\w*e/.test(word))) ? "edits" : "reads"
+}
+
+// Whether a line may give a text to its own shell or to another one, to run as a line.
+function runsText(line: string) {
+  return /\b(?:eval|iex|invoke-expression)\b/i.test(line) || (/\b\w*sh\b/.test(line) && /\s-\w*c\s/.test(line))
+}
+
+// The names of the functions a line may define. Where the grammar does not read the line, or a command of it runs a text,
+// each name before `()` or behind `function` counts.
+function defines(root: Node, line: string, kind: ShellID.Kind, unread = false) {
+  if (unread || kind === "cmd" || root.hasError || runsText(line))
+    return [
+      ...line.matchAll(/\b(?:function|filter)\s+(?:global:)?([\w:.+-]+)|(?<![\w:.+-])([\w:.+-]+)\s*\(\s*\)/gi),
+    ].map(([, word, name = word]) => name)
+  return root
+    .descendantsOfType(["function_definition", "function_statement"])
+    .flatMap(
+      (node) => node?.namedChildren.find((child) => /^(?:word|function_name)$/.test(child?.type ?? ""))?.text ?? [],
+    )
+    .map((name) => name.replace(/^global:/i, ""))
+}
 
 // What a search's pattern says as names, each side of a choice on its own (`\.(env|pem)$`), at most so many.
 function choices(pattern: string) {
@@ -4518,17 +4557,25 @@ export const ShellPermission = Effect.gen(function* () {
             const to = /^\s*(?:cd|chdir|set-location|sl)\s+(?:\/d\s+)?(["']?)([^"'`$*?;&|<>(){}]+?)\1\s*$/i.exec(
               input.command,
             )
-            const goes = whole && to !== null && path.isAbsolute(to[2]) && kindOf(to[2]) === "folder"
-            const pauses = PAUSES.test(input.command) && (lost || left.some((item) => item.folders.length > 1))
+            const goes =
+              whole &&
+              to !== null &&
+              (kind !== "cmd" || /\s\/d\s/i.test(to[0])) &&
+              path.isAbsolute(to[2]) &&
+              kindOf(to[2]) === "folder"
+            const waits =
+              lost || left.some((item) => item.folders.length > 1)
+                ? pauses(tree.rootNode, input.command, kind)
+                : undefined
             scan.leaves = {
               folders: folders.slice(0, MOST_STANDING),
               last,
-              lost,
+              // It may have been read by a line that still waits for one.
+              lost: lost && !(goes && standing.held === undefined),
               cut: !goes && (standing.cut || folders.length > MOST_STANDING),
               inside: folders.slice(0, MOST_STANDING).filter((folder) => !own.has(folder)),
               open: whole ? undefined : text.slice(0, MOST_OPEN),
-              held:
-                standing.held === "edits" || !pauses ? standing.held : EDITS.test(input.command) ? "edits" : "reads",
+              held: standing.held === "edits" ? standing.held : (waits ?? standing.held),
             }
           }
           const line = PermissionPolicy.trimmed(input.command)
@@ -4576,6 +4623,7 @@ export const ShellPermission = Effect.gen(function* () {
             scan.always.clear()
           }
           scan.lasting = scan.enters === true || lasting(tree.rootNode, line, kind, input.unread)
+          scan.defines = defines(tree.rootNode, input.command, kind, input.unread || input.standing?.open !== undefined)
           // A guest family may not start a command in, or name, a private task folder, nor run git against a
           // repository whose history a private task shares. The outside folders the scan resolved count too: a
           // private folder reached through `~`, a wildcard or `..` appears only there, and must be refused before the
