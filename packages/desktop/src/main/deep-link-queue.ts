@@ -62,9 +62,11 @@ export function createDeepLinkQueue() {
   }
 }
 
-/** The vector:// links a launch was given. Windows and Linux pass the link that starts Vector this way; macOS sends open-url. */
-export function launchDeepLinks(argv: readonly string[], platform: NodeJS.Platform) {
-  if (platform === "darwin") return []
+/**
+ * The vector:// links a launch was given: on Windows and Linux the one that starts Vector, and on every system those a
+ * Vector that quit passed on (open-again.ts). The link that starts Vector on macOS comes as open-url.
+ */
+export function launchDeepLinks(argv: readonly string[]) {
   return argv.filter((arg) => arg.startsWith("vector://"))
 }
 

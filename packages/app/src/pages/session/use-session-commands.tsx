@@ -37,6 +37,7 @@ import { usePlatform } from "@/context/platform"
 import { useServerSDK } from "@/context/server-sdk"
 import { ServerConnection } from "@/context/server"
 import { useFollowups } from "@/features/followup/followup-queue"
+import { beforeStop } from "@/features/followup/unread"
 import { useBackgroundTasks } from "@/features/background-tasks/use-background-tasks"
 import { stopComputer } from "@/features/computer/stop-computer"
 import { helperTargets, stopSession } from "@/features/background-tasks/stop-helpers"
@@ -49,7 +50,7 @@ import {
 import { WORKFLOW_COMMAND } from "@/components/prompt-input/slash-popover"
 import { contextPopup } from "@/components/session/session-context-popup-state"
 import { useUndoFiles } from "@/components/session/undo-files-dialog"
-import { giveToBox } from "@/signature/composer/keep-keyboard"
+import { giveToBox, guardBox } from "@/signature/composer/keep-keyboard"
 import { ZDR_CONFIRM_MS, ZDR_UNKNOWN } from "@/features/zdr/ask"
 
 export type SessionCommandContext = {
@@ -815,14 +816,12 @@ export const useSessionTaskCommands = () => {
     stopWaits(sessionID)
     stopComputer(platform, sessionID)
     // Stop pauses the conversation's queue until Resume, as the composer's Stop does (I7).
-    void followups.pause(
-      ServerConnection.key(serverSDK().server),
-      sessionID,
-      "aborted",
-      sync().data.session_working(sessionID),
-    )
+    const server = ServerConnection.key(serverSDK().server)
+    void followups.pause(server, sessionID, "aborted", sync().data.session_working(sessionID))
+    const client = sdk().client
+    const unread = beforeStop({ client, sessionID, queue: followups.unread(server, sessionID) })
     const result = await stopSession({
-      client: sdk().client,
+      client,
       sessionID,
       capabilities: tasks.capabilities(),
       targets: helperTargets(agents()),
@@ -834,7 +833,9 @@ export const useSessionTaskCommands = () => {
       })
       return undefined
     })
+    if (!result || result.goesOn) unread.failed()
     if (!result) return
+    if (!result.goesOn) void unread.stopped()
     if (result.failed > 0)
       showToast({
         variant: "error",
@@ -874,8 +875,14 @@ export const useSessionTaskCommands = () => {
           next,
           next.reduce((end, part) => (part.type === "image" ? end : Math.max(end, part.end)), 0),
         )
-        // A second Enter was meant for the button: here it would send the message.
-        requestAnimationFrame(() => giveToBox(document.querySelector<HTMLElement>('[data-component="prompt-input"]')))
+        // A second Enter was meant for the button: here it would send the message. The box is guarded at once, because the
+        // closing form can give it the focus before the next frame; ours waits until the form is gone.
+        const box = document.querySelector<HTMLElement>('[data-component="prompt-input"]')
+        if (!box) return
+        guardBox(box)
+        requestAnimationFrame(() => {
+          if (document.activeElement !== box) giveToBox(box)
+        })
       },
     }
     openDoor("workflow", props, () => {

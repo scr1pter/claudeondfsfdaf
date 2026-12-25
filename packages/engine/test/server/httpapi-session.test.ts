@@ -454,6 +454,56 @@ describe("session HttpApi", () => {
     { trusted: true, git: true, config: { formatter: false, lsp: false } },
   )
 
+  it.instance(
+    "a turn that an earlier engine left open reads as stopped, and keeps what was stored",
+    () =>
+      Effect.gen(function* () {
+        const test = yield* TestInstance
+        const headers = { "x-vector-directory": test.directory }
+        const session = yield* createSession({ title: "killed" })
+        const created = Math.floor(performance.timeOrigin) - 1_000
+        const sessions = yield* Session.Service
+        const id = MessageID.ascending()
+        yield* sessions.updateMessage({
+          id,
+          sessionID: session.id,
+          parentID: MessageID.ascending(),
+          role: "assistant",
+          mode: "build",
+          agent: "build",
+          path: { cwd: test.directory, root: test.directory },
+          cost: 0,
+          tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+          modelID: ModelV2.ID.make("test"),
+          providerID: ProviderV2.ID.make("test"),
+          time: { created },
+        })
+        yield* sessions.updatePart({
+          id: PartID.ascending(),
+          sessionID: session.id,
+          messageID: id,
+          type: "text",
+          text: "What was stored",
+          time: { start: created, end: created + 5 },
+        })
+        const stopped = {
+          info: { id, error: { name: "MessageAbortedError" }, time: { created, completed: created + 5 } },
+          parts: [{ type: "text", text: "What was stored" }],
+        }
+        const path = pathFor(SessionPaths.messages, { sessionID: session.id })
+        for (const url of [path, `${path}?limit=1`, `${path}?limit=20`]) {
+          expect((yield* requestJson<SessionV1.WithParts[]>(url, { headers })).at(-1)).toMatchObject(stopped)
+        }
+        expect(
+          yield* requestJson<SessionV1.WithParts>(
+            pathFor(SessionPaths.message, { sessionID: session.id, messageID: id }),
+            { headers },
+          ),
+        ).toMatchObject(stopped)
+      }),
+    { trusted: true, git: true, config: { formatter: false, lsp: false } },
+  )
+
   it.live("uses the persisted session directory for prompt requests", () =>
     Effect.gen(function* () {
       const llm = yield* TestLLMServer

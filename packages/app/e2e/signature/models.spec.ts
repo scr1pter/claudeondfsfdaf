@@ -369,6 +369,29 @@ for (const frames of [0, 1, 2])
     await expect(searchOf(pickerOf(page))).toBeFocused()
   })
 
+test("flag on: a second Enter on a model, while the picker fades out, still chooses it and opens nothing", async ({
+  page,
+}) => {
+  await open(page)
+  await page.emulateMedia({ reducedMotion: "no-preference", colorScheme: "dark" })
+  await openPicker(page)
+  // The picker stays drawn on its way out until it is let go, as on a slow computer.
+  await page.addStyleTag({ content: "[data-vxs-picker][data-closed] { animation-play-state: paused !important }" })
+  await page.keyboard.type("haiku")
+  await page.keyboard.press("Enter")
+  const leaving = page.locator("[data-vxs-picker][data-closed]")
+  await expect(leaving).toBeAttached()
+  await page.keyboard.press("Enter")
+  await page.waitForTimeout(300)
+  await expect(page.locator("[data-vxs-picker]:not([data-closed])")).toHaveCount(0)
+  await leaving.evaluate((element) => element.getAnimations().forEach((animation) => animation.finish()))
+  await expect(chipOf(page)).toContainText("Haiku")
+  await expect(pickerOf(page)).toHaveCount(0)
+  await expect(editorOf(page)).toBeFocused()
+  // Once it has gone, the chip opens it again.
+  await openPicker(page)
+})
+
 test("flag on: a double click on a section never chooses the model that comes under the pointer", async ({ page }) => {
   await open(page)
   const picker = await openPicker(page)
@@ -1001,7 +1024,7 @@ for (const { repository, speed } of [
   test(`flag on: beside a pane in a small window no chip lies over another (${repository ?? "vector"}, ${speed})`, async ({
     page,
   }) => {
-    await open(page, {}, { width: 1100 })
+    await open(page, {}, { width: 1100, sidebar: 383 })
     if (repository) {
       const directory = models().mock.directory
       await page.route(/\/project(?:\/current)?(?:\?|$)/, (route) => {
@@ -1081,7 +1104,7 @@ for (const { repository, speed } of [
   })
 
 test("flag on: a short model name is 72 px wide, and the chips fit their row at every width", async ({ page }) => {
-  await open(page, { account: "free" })
+  await open(page, { account: "free" }, { sidebar: 383 })
   const row = page.locator('[data-component="vxs-chip-row"]')
   const label = chipOf(page).locator('[data-slot="label"]')
   await expect.poll(() => label.evaluate((el) => el.getBoundingClientRect().width)).toBe(72)

@@ -559,8 +559,9 @@ const layer = Layer.effect(
     // How often each conversation was stopped. A message still being taken in has no run yet that a Stop could end, so it
     // notes the count as it arrives and compares it once its run would begin.
     const stops = new Map<SessionID, number>()
-    // The person's messages whose prompt has not returned yet, by conversation: a Stop ends those no run has read.
-    const waiting = new Map<SessionID, Map<MessageID, SessionV1.User>>()
+    // The person's messages whose prompt has not returned yet, by conversation, with the count of stops they came at: a
+    // Stop ends those no run has read.
+    const waiting = new Map<SessionID, Map<MessageID, { info: SessionV1.User; stopsBefore: number | undefined }>>()
     const ending = KeyedMutex.makeUnsafe<SessionID>()
     const screenedJobs = new Map<
       SessionID,
@@ -2952,6 +2953,7 @@ const layer = Layer.effect(
       if (input.noReply === true) return message
       const stopped = () => human && stops.get(input.sessionID) !== stopsBefore
       let quieted = false
+      let began = false
       const answer = () =>
         executing(
           input.sessionID,
@@ -2959,6 +2961,7 @@ const layer = Layer.effect(
             input.sessionID,
             lastAssistant(input.sessionID),
             Effect.gen(function* () {
+              began = true
               // Stop while the message was still being taken in: it stays, stopped as any other, and nothing is sent.
               if (stopped()) {
                 quieted = true
@@ -2991,9 +2994,13 @@ const layer = Layer.effect(
             }),
           ),
         )
-      const replyLoop = () =>
+      const replyLoop = (): ReturnType<typeof answer> =>
         Effect.suspend(() => {
-          if (human) waiting.set(session.id, (waiting.get(session.id) ?? new Map()).set(message.info.id, message.info))
+          if (human)
+            waiting.set(
+              session.id,
+              (waiting.get(session.id) ?? new Map()).set(message.info.id, { info: message.info, stopsBefore }),
+            )
           return answer()
         }).pipe(
           // One that joined the run while the Stop was already under way came too late for the Stop to end it.
@@ -3003,6 +3010,18 @@ const layer = Layer.effect(
               const held = waiting.get(input.sessionID)
               if (held?.delete(message.info.id) && held.size === 0) waiting.delete(input.sessionID)
             }),
+          ),
+          // One sent after the Stop can meet a run that still ends what was stopped, and that run answers nothing. It
+          // then starts its own.
+          Effect.flatMap((result) =>
+            began ||
+            !human ||
+            stopped() ||
+            result.info.role !== "assistant" ||
+            !SessionV1.AbortedError.isInstance(result.info.error) ||
+            result.info.id > message.info.id
+              ? Effect.succeed(result)
+              : (input.budget ? arm(input.budget) : Effect.void).pipe(Effect.andThen(replyLoop())),
           ),
         )
       const result = yield* replyLoop().pipe(
@@ -3208,16 +3227,22 @@ const layer = Layer.effect(
 
     /**
      * After a Stop, ends each message that no run has read. It stays in the conversation, and without this nothing would
-     * say that it gets no answer. Every step writes its reply after what it has read, so a later reply means it was read.
+     * say that it gets no answer. Every step writes its reply after what it has read, so a later reply means it was read;
+     * a compaction's summary is no reply. One that came after the Stop is left alone: it starts a run of its own, which
+     * can begin while the stopped one still closes.
      */
     const endUnread = (sessionID: SessionID) =>
       ending.withLock(sessionID)(
         Effect.gen(function* () {
-          const users = [...(waiting.get(sessionID)?.values() ?? [])]
-          waiting.delete(sessionID)
+          const held = waiting.get(sessionID)
+          const users = [...(held?.values() ?? [])].flatMap((item) =>
+            item.stopsBefore === stops.get(sessionID) ? [] : [item.info],
+          )
+          users.forEach((user) => held?.delete(user.id))
+          if (held?.size === 0) waiting.delete(sessionID)
           if (users.length === 0 || Option.isNone(yield* sessions.get(sessionID).pipe(Effect.option))) return
           const reply = yield* sessions
-            .findMessage(sessionID, (message) => message.info.role === "assistant")
+            .findMessage(sessionID, (message) => message.info.role === "assistant" && !message.info.summary)
             .pipe(Effect.orDie)
           yield* Effect.forEach(
             users.filter((user) => Option.isNone(reply) || user.id > reply.value.info.id),

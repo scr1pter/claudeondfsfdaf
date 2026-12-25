@@ -60,7 +60,7 @@ import { toaster } from "@kobalte/core/toast"
 import { setV2Toast, showToast, ToastRegion } from "@/utils/toast"
 import { connectedProviders, useProviders } from "@/hooks/use-providers"
 import { agentProviders, withheldProviders } from "@/features/agents/agent-models"
-import { unusedByAgents } from "@/features/agents/agent-settings"
+import { NAMED, unusedByAgents } from "@/features/agents/agent-settings"
 import { hostedServer, lacksSize, modelReady } from "@/features/local/local-model"
 import { listedModels, useModels } from "@/context/models"
 import { ModelSelectorPopoverV2, type ModelSelectorModelState } from "@/components/dialog-select-model"
@@ -292,6 +292,8 @@ export type ParallelWorkspaceRecord = {
   sourcePath: string
   /** The folder the person opened, when it is one inside the repository: sourcePath is git's top folder. */
   openedPath?: string
+  /** The main checkout, when sourcePath is a worktree of it: the agent is listed there too. */
+  repositoryPath?: string
   /** The branch checked out when the workspace was made. Its pull request goes into it. */
   sourceBranch?: string
   /** The branch checked out in the repository when the changes were last read: a merge goes into it. */
@@ -1020,6 +1022,7 @@ export default function NewLayout(props: ParentProps) {
   const [followUpDrafts, setFollowUpDrafts] = createSignal<ExternalAgentFollowUpDrafts>({})
   const [followUpBusy, setFollowUpBusy] = createSignal(false)
   const [pendingAgentOpenID, setPendingAgentOpenID] = createSignal<string>()
+  const [agentRerun, setAgentRerun] = createSignal<{ id: string; from: string }>()
   const [backgroundTaskRecords, setBackgroundTaskRecords] = createSignal<BackgroundTaskRecord[]>([], {
     equals: samePolledRecords,
   })
@@ -2038,7 +2041,9 @@ export default function NewLayout(props: ParentProps) {
     scope: { sourcePath: string; parentSessionId?: string },
   ) => {
     const recordScope = scopeForParallelRecord(record)
-    const folders = [recordScope.projectPath, ...(record.openedPath ? [record.openedPath] : [])]
+    const folders = [recordScope.projectPath, record.openedPath, record.repositoryPath].filter(
+      (folder) => folder !== undefined,
+    )
     if (dashboardAlone()) {
       const repository = taskRepository()
       return !repository || folders.some((folder) => sameFolder(folder, repository))
@@ -2054,6 +2059,15 @@ export default function NewLayout(props: ParentProps) {
     if (!record?.agentSessionId) return
     setPendingAgentOpenID(undefined)
     void openParallelWorkspace(record)
+  })
+
+  // An agent run again works in a new session: the chat it was started from gives way to that one, once there is one.
+  createEffect(() => {
+    const rerun = agentRerun()
+    const record = rerun && parallelRecords().find((item) => item.id === rerun.id)
+    if (!rerun || !record?.agentSessionId || record.agentSessionId === rerun.from) return
+    setAgentRerun(undefined)
+    if (untrack(currentSessionID) === rerun.from) void openParallelWorkspace(record)
   })
 
   const formatParallelDate = (value: string) => {
@@ -2221,6 +2235,13 @@ export default function NewLayout(props: ParentProps) {
 
   const externalReady = (runtime: ParallelAgentRuntime) =>
     !externalOffInLocal() && !externalOffInZdr() && externalRuntimeReady(externalRuntimeStatus(runtime))
+
+  // What a Vector agent in a new workspace of the open repository goes without.
+  const launcherUnused = () => {
+    const folder = activeWorkspaceScope().sourcePath
+    const sync = agentEngine().sync
+    return unusedByAgents(sync.data.config, folder ? sync.child(folder, { bootstrap: false })[0].config : undefined)
+  }
 
   const parallelRuntimeReady = () =>
     parallelRuntime() === "vector" ? parallelModelOptions().length > 0 : externalReady(parallelRuntime())
@@ -3003,6 +3024,7 @@ export default function NewLayout(props: ParentProps) {
           name: parallelCompareRuntimes()
             ? `${launch.name.trim() || "Comparison"} · ${parallelRuntimeLabel(runtime)}`
             : launch.name,
+          ...(signature() ? { nameFromTask: true } : {}),
           taskPrompt,
           runtime,
           provider: runtime === "vector" ? parallelProvider() : undefined,
@@ -3068,6 +3090,18 @@ export default function NewLayout(props: ParentProps) {
     setParallelBusy(false)
     if (!records?.length) return
     const first = records[0]!
+    // The engine learns of a workspace when it is first opened, and the sidebar lists the folders the engine knows. An
+    // agent whose chat nobody opened yet would stand nowhere.
+    if (signature())
+      records
+        .filter((record) => record.runtime === "vector")
+        .forEach(
+          (record) =>
+            void agentEngine()
+              .sdk.createClient({ directory: record.isolatedPath, throwOnError: true })
+              .project.current()
+              .catch(() => undefined),
+        )
     const here = launch.here(scope.parentSessionId)
     const follows = launch.finish() && here
     // Another page lists its own session's agents.
@@ -5433,6 +5467,11 @@ export default function NewLayout(props: ParentProps) {
           ),
         )
       },
+      run: async (id) => {
+        const from = parallelRecords().find((record) => record.id === id)?.agentSessionId
+        await runParallelWorkspace(id)
+        if (from && !parallelMessage()) setAgentRerun({ id, from })
+      },
       merge: (id, message, expected) =>
         onWorkspace(id, (record) =>
           mergeParallelWorkspace(record, false, message ? { message } : undefined, undefined, expected),
@@ -5498,11 +5537,7 @@ export default function NewLayout(props: ParentProps) {
       checkHosts: async () => void (await detectExternalRuntimes({ refresh: true })),
       openHosts: openHostLocally,
       providerReady: () => parallelModelOptions().length > 0,
-      unused: () => {
-        const folder = activeWorkspaceScope().sourcePath
-        const sync = agentEngine().sync
-        return unusedByAgents(sync.data.config, folder ? sync.child(folder, { bootstrap: false })[0].config : undefined)
-      },
+      unused: launcherUnused,
       model: parallelModelState,
       hostModel: launchModelState,
       compare: { get: parallelCompareRuntimes, set: setParallelCompareRuntimes },
@@ -6528,6 +6563,35 @@ export default function NewLayout(props: ParentProps) {
                   {why()}
                 </p>
               )}
+            </Show>
+            {/* Outside the part that scrolls, beside the button it is about. */}
+            <Show
+              when={
+                (parallelLaunchMode() === "swarm" ||
+                  (parallelCompareRuntimes()
+                    ? readyComparisonRuntimes().includes("vector")
+                    : parallelRuntime() === "vector")) &&
+                (launcherUnused().servers.length > 0 || launcherUnused().plugins)
+              }
+            >
+              <p
+                data-vector-launcher-unused
+                class="px-6 py-2.5 text-[11px] leading-4 text-[color:var(--vx-text-muted)]"
+                title={launcherUnused().servers.join(", ")}
+              >
+                {[
+                  ...(launcherUnused().plugins
+                    ? [
+                        "Plugins made for normal sessions don’t run in a new workspace, so what they check or refuse does not apply there.",
+                      ]
+                    : []),
+                  ...(launcherUnused().servers.length > 0
+                    ? [
+                        `Agents in a new workspace can’t use your MCP servers yet: ${launcherUnused().servers.slice(0, NAMED).join(", ")}${launcherUnused().servers.length > NAMED ? ` and ${launcherUnused().servers.length - NAMED} more` : ""}.`,
+                      ]
+                    : []),
+                ].join(" ")}
+              </p>
             </Show>
             <footer class="vx-launcher__footer flex items-center justify-between px-6 py-4">
               <span class="text-[11px] text-white/38">

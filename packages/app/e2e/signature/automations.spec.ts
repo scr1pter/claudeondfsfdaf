@@ -236,7 +236,8 @@ test("by keyboard alone: write, choose, create", async ({ page }) => {
       recurrence: { kind: "daily", time: "02:00" },
       runAt: "2026-11-12T02:00:00.000Z",
       targets: [{ directory: VECTOR, sessionId: "ses_warn" }],
-      model: expect.objectContaining({ id: expect.any(String), providerID: expect.any(String) }),
+      // The session it continues has a model of its own.
+      model: undefined,
     }),
   ])
   await expect(page.locator('[data-vxs-auto="form"]')).toHaveCount(0)
@@ -607,6 +608,117 @@ async function retention(page: Page, state: { enabled?: boolean }) {
     return route.fulfill({ status: 200, ...ANSWER, body: JSON.stringify(body) })
   })
 }
+
+const OPUS = { providerID: "anthropic", modelID: "claude-opus-5" }
+const GEMINI = { providerID: "google", modelID: "gemini-3-pro" }
+
+/** A key of the person's own for each of two providers, of which agents in their own workspace can use the first. */
+async function ownKeys(page: Page) {
+  const provider = (key: typeof OPUS, name: string, model: string, npm: string) => ({
+    ...{ id: key.providerID, name, source: "api", env: [], options: {} },
+    models: {
+      [key.modelID]: {
+        ...{ id: key.modelID, providerID: key.providerID, name: model, api: { id: key.modelID, npm, url: "" } },
+        ...{ limit: { context: 200_000, output: 32_000 }, cost: { input: 1, output: 1 }, variants: {} },
+      },
+    },
+  })
+  const all = [
+    provider(OPUS, "Anthropic", "Claude Opus 5", "@ai-sdk/anthropic"),
+    provider(GEMINI, "Google", "Gemini 3 Pro", "@ai-sdk/google"),
+  ]
+  await page.route(/\/provider(?:\?|$)/, (route) =>
+    route.fulfill({
+      status: 200,
+      ...ANSWER,
+      body: JSON.stringify({ all, connected: all.map((item) => item.id), default: {} }),
+    }),
+  )
+}
+const lastUsed = (...recent: (typeof OPUS)[]) => ({
+  "vector.global.dat:model": JSON.stringify({ user: [], recent, variant: {} }),
+})
+const withheld = "Google: Agents in a new workspace can’t use this provider yet. A normal session can."
+
+test("a last used model no automation can run makes way for the one before it, and the form says so", async ({
+  page,
+}) => {
+  await open(page, { records: [], storage: lastUsed(GEMINI, OPUS), before: () => ownKeys(page) })
+  await button(page, "New automation").click()
+  await task(page).fill("Review the branch")
+  const vector = page.getByRole("checkbox", { name: /^vector \d/ })
+  await vector.setChecked(true)
+  const words = `Runs use Claude Opus 5, because Gemini 3 Pro can’t run here. ${withheld}`
+  await expect(page.locator("#vxs-auto-model")).toHaveText(words)
+  await expect(create(page)).toHaveAccessibleDescription(new RegExp(words))
+  await vector.setChecked(false)
+  await expect(page.locator("#vxs-auto-model")).toBeEmpty()
+  await vector.setChecked(true)
+  await create(page).click()
+  await expect(page.getByText("Automation created", { exact: false })).toBeVisible()
+  expect(await calls(page)).toEqual([
+    ["create", expect.objectContaining({ model: { providerID: OPUS.providerID, id: OPUS.modelID } })],
+  ])
+})
+
+test("without a model an automation can run, the form says why and Create makes nothing", async ({ page }) => {
+  await open(page, { records: [], storage: lastUsed(GEMINI), before: () => ownKeys(page) })
+  await button(page, "New automation").click()
+  await task(page).fill("Review the branch")
+  await page.getByRole("checkbox", { name: /^vector \d/ }).setChecked(true)
+  const words = `Gemini 3 Pro can’t run an automation. ${withheld} Choose another model in a session first.`
+  await expect(page.locator("#vxs-auto-model")).toHaveText(words)
+  await expect(create(page)).toHaveAttribute("aria-disabled", "true")
+  await expect(create(page)).toHaveAttribute("title", words)
+  await create(page).click({ force: true })
+  await page.keyboard.press("Enter")
+  await expect(page.locator('[data-vxs-auto="form"]')).toBeVisible()
+  expect(await calls(page)).toEqual([])
+})
+
+test("a run that continues a session takes that session's model, and one beside it that starts anew needs one", async ({
+  page,
+}) => {
+  await open(page, { records: [], storage: lastUsed(GEMINI), before: () => ownKeys(page) })
+  await button(page, "New automation").click()
+  await task(page).fill("Review the branch")
+  await page.getByRole("checkbox", { name: /^vector \d/ }).setChecked(true)
+  const note = page.locator("#vxs-auto-model")
+  await expect(note).toHaveText(/^Gemini 3 Pro can’t run an automation\./)
+  await page.getByRole("button", { name: /^Each run in vector: / }).click()
+  await page.getByRole("menuitemradio", { name: /^Continue: Warn/ }).click()
+  await expect(note).toBeEmpty()
+  await expect(create(page)).not.toHaveAttribute("aria-disabled")
+  const site = page.getByRole("checkbox", { name: /^vectordev\.ai \d/ })
+  await site.setChecked(true)
+  await expect(note).toHaveText(/^Gemini 3 Pro can’t run an automation\./)
+  await expect(create(page)).toHaveAttribute("aria-disabled", "true")
+  await site.setChecked(false)
+  await create(page).click()
+  await expect(page.getByText("Automation created", { exact: false })).toBeVisible()
+  expect(await calls(page)).toEqual([
+    [
+      "create",
+      expect.objectContaining({
+        model: undefined,
+        targets: [{ directory: expect.any(String), sessionId: "ses_warn" }],
+      }),
+    ],
+  ])
+})
+
+test("switch off: today's form names the model it takes, and makes nothing without one", async ({ page }) => {
+  await open(page, { on: false, path: "home", records: [], storage: lastUsed(GEMINI), before: () => ownKeys(page) })
+  await page.locator('[data-action="home-open-automations"]').click()
+  const panel = page.locator("[data-vector-automations]")
+  await button(panel, "New automation").first().click()
+  await panel.locator("textarea").fill("Do the old thing")
+  await panel.getByRole("checkbox").first().setChecked(true)
+  await expect(panel.getByRole("status")).toHaveText(
+    `Gemini 3 Pro can’t run an automation. ${withheld} Choose another model in a session first.`,
+  )
+  await expect(panel.getByRole("button", { name: "Create automation", exact: true })).toBeDisabled()
+})
 
 test("while zero data retention refuses every run, the form and the waiting cards say so", async ({ page }) => {
   const state: { enabled?: boolean } = { enabled: true }

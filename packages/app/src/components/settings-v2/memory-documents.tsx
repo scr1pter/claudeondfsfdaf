@@ -500,8 +500,8 @@ function DocumentRow(props: {
   onReplace: () => void
   change: (run: (client: VectorClient) => Promise<{ error?: unknown; data?: unknown }>, done: string) => Promise<void>
 }) {
-  const [confirming, setConfirming] = createSignal(false)
   let more: HTMLButtonElement | undefined
+  const [confirming, setConfirming] = createSignal(false)
   const id = () => props.document.id
   const act = (action: "approve" | "reject" | "reindex" | "pause" | "resume", done: string) =>
     props.change((client) => client.memory.documents.update({ documentID: id(), action }), done)
@@ -616,7 +616,7 @@ function DocumentRow(props: {
               icon={<Icon name="outline-dots" />}
               aria-label={`More for ${props.document.title}`}
             />
-            {/* Settings is a dialog: on the body the menu lies under it, unseen and hidden from a screen reader. */}
+            {/* Settings is a dialog: a menu portalled to the body would lie under it, unseen. */}
             <MenuV2.Portal mount={more?.closest<HTMLElement>('[data-slot="dialog-content"]') ?? undefined}>
               <MenuV2.Content>
                 <MenuV2.Item

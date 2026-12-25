@@ -1,4 +1,4 @@
-import { beforeAll, beforeEach, describe, expect, mock, test } from "bun:test"
+import { afterEach, beforeAll, beforeEach, describe, expect, mock, test } from "bun:test"
 import { createRoot } from "solid-js"
 import type { Computer } from "@vectordevai/schema/computer"
 import { Hands } from "@vectordevai/schema/hands"
@@ -83,6 +83,9 @@ let providerReady = true
 let engineAgents = [{ name: "build" }, { name: "research" }]
 let providerLoaded = true
 let providersSettled: (() => Promise<void>) | undefined
+let agentsRead = true
+let agentsSettled: (() => Promise<void>) | undefined
+let currentAgent: { name: string } | undefined
 let planEnabled = false
 // The desktop app's Vector account bridge; the web build has none.
 let vectorAccount: object | undefined = {}
@@ -95,6 +98,11 @@ const toasts: Array<{
 // The desktop's computer platform and what the destination engine reports about it.
 let platformComputer: Computer.ComputerPlatform | undefined
 let abortError: Error | undefined
+// What a stop request waits for, and what the engine answers when the conversation is read then.
+let abortGate: Promise<void> | undefined
+let conversation: unknown[] = []
+// The messages the open conversations show.
+let shownMessages: Record<string, unknown[]> = {}
 const capable = { backgroundSubagents: false, computer: { available: true, protocol: 1 } }
 let capabilities: () => Promise<unknown> = async () => ({ data: capable })
 const capabilityCalls: string[] = []
@@ -191,9 +199,12 @@ const clientFor = (directory: string) => {
       },
       abort: async (input: { sessionID: string }) => {
         stops.push({ route: "session.abort", input })
+        await abortGate
         if (abortError) throw abortError
         return { data: true }
       },
+      messages: async () => ({ data: conversation }),
+      deleteMessage: async () => ({ data: true }),
     },
     experimental: {
       capabilities: {
@@ -258,7 +269,7 @@ beforeAll(async () => {
         variant: { current: () => variant },
       },
       agent: {
-        current: () => ({ name: "agent" }),
+        current: () => currentAgent,
         list: () => [{ name: "agent", mode: "primary" }],
       },
       session: {
@@ -341,6 +352,12 @@ beforeAll(async () => {
         get agent() {
           return engineAgents
         },
+        get agent_read() {
+          return agentsRead
+        },
+        get message() {
+          return shownMessages
+        },
         get command() {
           return commands
         },
@@ -378,6 +395,7 @@ beforeAll(async () => {
   mock.module("@/context/server-sync", () => ({
     useServerSync: () => () => ({
       providersSettled: () => providersSettled?.(),
+      agentsSettled: () => agentsSettled?.(),
       session: {
         remember: () => undefined,
         begin: () => undefined,
@@ -464,11 +482,17 @@ beforeEach(() => {
   engineAgents = [{ name: "build" }, { name: "research" }]
   providerLoaded = true
   providersSettled = undefined
+  agentsRead = true
+  agentsSettled = undefined
+  currentAgent = { name: "agent" }
   planEnabled = false
   vectorAccount = {}
   toasts.length = 0
   platformComputer = undefined
   abortError = undefined
+  abortGate = undefined
+  conversation = []
+  shownMessages = {}
   capabilities = async () => ({ data: capable })
   capabilityCalls.length = 0
   commands = []
@@ -487,6 +511,13 @@ beforeEach(() => {
   promptError = undefined
   shellError = undefined
   for (const key of Object.keys(storedSessions)) delete storedSessions[key]
+})
+
+// The folder of a session made here is never ready, so its first message waits until the conversation is stopped.
+afterEach(async () => {
+  const { stopWaits } = await import("@/utils/stop-signal")
+  stopWaits("session-1")
+  await new Promise((resolve) => setTimeout(resolve, 0))
 })
 
 describe("prompt submit worktree selection", () => {
@@ -1582,6 +1613,20 @@ describe("code review after each task", () => {
     expect(sentPrompts).toHaveLength(4)
   })
 
+  test("a message sorts behind the reply it follows, also when the engine's clock is ahead of this device's", async () => {
+    params = { id: "session-1" }
+    const time = (BigInt(Date.now() + 30_000) * 0x1000n).toString(16).slice(-12).padStart(12, "0")
+    const reply = `msg_${time}zzzzzzzzzzzzzz`
+    shownMessages = {
+      "session-1": [{ id: reply, role: "assistant", finish: "stop", time: { created: 1, completed: 2 } }],
+    }
+    promptValue = typed("and now the tests")
+    await composer({ codeReview: false, judge: false }).handleSubmit(event)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    const sent = sentPrompts.at(-1)?.input as unknown as { messageID: string }
+    expect(sent.messageID > reply).toBe(true)
+  })
+
   test("a file of a custom command, now or queued, goes by its name also when it holds the path", async () => {
     // What Undo and the history give back.
     const file = {
@@ -2047,6 +2092,36 @@ describe("missing model", () => {
     params = {}
   })
 
+  for (const refused of [false, true])
+    test(`a message sent before the project's agents are read ${refused ? "says so once they could not be" : "waits for them"}`, async () => {
+      currentAgent = undefined
+      engineAgents = []
+      agentsRead = false
+      const loaded = Promise.withResolvers<void>()
+      agentsSettled = () => loaded.promise
+      params = { id: "session-agents" }
+      const before = sentPrompts.length
+      const submit = submitWith(() => undefined, "session-agents")
+      const event = { preventDefault: () => undefined } as unknown as Event
+      const sends = [submit.handleSubmit(event), submit.handleSubmit(event)]
+      await new Promise((resolve) => setTimeout(resolve, 5))
+      expect(toasts).toEqual([])
+      expect(sentPrompts).toHaveLength(before)
+
+      agentsRead = true
+      if (!refused) {
+        engineAgents = [{ name: "agent" }]
+        currentAgent = { name: "agent" }
+      }
+      loaded.resolve()
+      await Promise.all(sends)
+      await new Promise((resolve) => setTimeout(resolve, 5))
+      expect(toasts.map((toast) => toast.title)).toEqual(refused ? ["prompt.toast.modelAgentRequired.title"] : [])
+      expect(promptResetCount).toBe(refused ? 0 : 1)
+      expect(sentPrompts).toHaveLength(refused ? before : before + 1)
+      params = {}
+    })
+
   const waitsForModels = (id: string) => {
     currentModel = undefined
     availableModels = []
@@ -2284,9 +2359,10 @@ describe("image attachments", () => {
       shot: { mime: "image/png", dataUrl: "data:image/png;base64,iVBORw0KGgo=" },
     }
     params = { id: "session-1" }
-    const send = async (input: { image: boolean }) => {
+    const send = async (input: { image: boolean; signature?: boolean }) => {
       const model = {
         id: `maker/${input.image ? "vision" : "text"}`,
+        name: input.image ? "Vision" : "Text",
         provider: { id: "anthropic" },
         capabilities: { input: { image: input.image } },
       }
@@ -2311,6 +2387,7 @@ describe("image attachments", () => {
         resetHistoryNavigation: () => undefined,
         setMode: () => undefined,
         setPopover: () => undefined,
+        signature: () => !!input.signature,
         onSubmit: () => undefined,
       }).handleSubmit({ preventDefault: () => undefined } as unknown as Event)
       await new Promise((resolve) => setTimeout(resolve, 0))
@@ -2336,6 +2413,14 @@ describe("image attachments", () => {
       files: [["a.buy (page element)", "text/plain"]],
     })
     expect(toasts).toEqual([])
+
+    // The new design says so when it goes, and only then.
+    await send({ image: true, signature: true })
+    expect(toasts).toEqual([])
+    expect(await send({ image: false, signature: true })).toMatchObject({
+      files: [["a.buy (page element)", "text/plain"]],
+    })
+    expect(toasts).toMatchObject([{ title: "vxs.inspect.sent.words.title.one" }])
   })
 
   test("a command's own model decides about the picture of an element picked in Preview", async () => {
@@ -3784,6 +3869,54 @@ describe("the first send of a draft", () => {
       expect(toasts).toEqual([{ ...kept, description: "vxs.unsent.history" }])
     })
 
+    test("words that need no file map wait for a first message that still waits for its own", async () => {
+      const map = Promise.withResolvers<undefined>()
+      window.api = { prepareAgentTask: () => map.promise } as never
+      try {
+        const box = written("rewrite the parser so that it keeps the comments")
+        const submit = composer({ ...here, prompt: box })
+        await submit.handleSubmit(enter)
+        await until(() => optimistic.length === 1)
+        box.set(typed("thanks!"))
+        await submit.handleSubmit(enter)
+        await until(() => optimistic.length === 2)
+        await later()
+        expect(gone()).toBe(0)
+        map.resolve(undefined)
+        await until(() => gone() === 2)
+        const ids = sentPrompts.map((item) => (item.input as unknown as { messageID: string }).messageID)
+        expect(sentPrompts.map((item) => item.input.parts?.[0])).toMatchObject([
+          { text: "rewrite the parser so that it keeps the comments" },
+          { text: "thanks!" },
+        ])
+        expect(ids).toEqual(ids.toSorted())
+      } finally {
+        delete window.api
+      }
+    })
+
+    test("both come back once they are stopped, and the next message waits for neither", async () => {
+      window.api = { prepareAgentTask: () => new Promise(() => undefined) } as never
+      try {
+        const box = written("rewrite the parser so that it keeps the comments")
+        const submit = composer({ ...here, prompt: box })
+        await submit.handleSubmit(enter)
+        await until(() => optimistic.length === 1)
+        box.set(typed("thanks!"))
+        await submit.handleSubmit(enter)
+        await until(() => optimistic.length === 2)
+        await submit.abort()
+        await until(() => box.text().includes("rewrite the parser") && box.text().includes("thanks!"))
+        expect(gone()).toBe(0)
+        box.set(typed("hello"))
+        await submit.handleSubmit(enter)
+        await until(() => gone() === 1)
+        expect(sentPrompts[0]?.input.parts?.[0]).toMatchObject({ text: "hello" })
+      } finally {
+        delete window.api
+      }
+    })
+
     test("a message whose words left the box already comes back into it at once, so an undo has nothing to do", async () => {
       const { stillWaits } = await import("./submit")
       const map = Promise.withResolvers<undefined>()
@@ -5069,9 +5202,11 @@ describe("the abort scope", () => {
     sessionStop?: boolean
     aborted?: string[]
     plan?: { waiting: () => boolean; close: () => Promise<boolean> }
+    unread?: Parameters<typeof createPromptSubmit>[0]["unread"]
   }) =>
     createPromptSubmit({
       plan: input.plan,
+      unread: input.unread,
       prompt,
       info: () => ({ id: "session-1" }),
       imageAttachments: () => [],
@@ -5131,6 +5266,49 @@ describe("the abort scope", () => {
       ["error", "prompt.toast.stopFailed.title", "prompt.toast.stopFailed.description"],
     ])
   })
+
+  for (const scope of ["turn", "all"] as const)
+    test(`Stop (${scope}) takes back what was sent before it, never what was sent while the engine was asked`, async () => {
+      const { noteSent } = await import("@/features/followup/unread")
+      params = { id: "session-1" }
+      const draft = (text: string) => ({
+        sessionID: "session-1",
+        sessionDirectory: "/repo/main",
+        prompt: typed(text),
+        context: [],
+        agent: "build",
+        model: { providerID: "p", modelID: "m" },
+      })
+      const user = (id: string) => ({ info: { id, role: "user" }, parts: [{}] })
+      conversation = [user("msg_1"), user("msg_2")]
+      const kept: string[] = []
+      const unread = () => ({
+        keep: async (drafts: { prompt: Prompt }[]) => {
+          const words = drafts.flatMap((item) => item.prompt.map((part) => ("content" in part ? part.content : "")))
+          kept.push(...words)
+          return words
+        },
+        drop: async () => undefined,
+      })
+      const gate = Promise.withResolvers<void>()
+      noteSent(draft("the turn itself"), "msg_0", false)
+      noteSent(draft("before"), "msg_1", true)
+
+      // A Stop that did not get through leaves the turn as it is, to be stopped again.
+      abortError = new Error("Failed to fetch")
+      await stopper({ scope, unread, sessionStop: false }).abort()
+      await new Promise((resolve) => setTimeout(resolve, 5))
+      expect(kept).toEqual([])
+      abortError = undefined
+
+      abortGate = gate.promise
+      const stopping = stopper({ scope, unread, sessionStop: false }).abort()
+      noteSent(draft("after"), "msg_2", true)
+      gate.resolve()
+      await stopping
+      await new Promise((resolve) => setTimeout(resolve, 5))
+      expect(kept).toEqual(["before"])
+    })
 
   test("a Stop that the engine did not hear is not called stopped where helpers work", async () => {
     params = { id: "session-1" }

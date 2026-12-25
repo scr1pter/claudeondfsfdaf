@@ -2,7 +2,7 @@
 // The page is a native view of the desktop app, so the desktop here is a stand-in (signature-scenarios/browser.ts):
 // what these prove is which commands the panel sends, when it hides the page, and what goes into the message.
 // Run: bunx playwright test e2e/signature/browser-inspect.spec.ts
-import { expect, test, type Page, type Request, type WebSocketRoute } from "@playwright/test"
+import { expect, test, type Locator, type Page, type Request, type WebSocketRoute } from "@playwright/test"
 import { installScenario } from "../tools/signature-scenarios/base"
 import scenario, { PAGE_ERRORS, type BrowserOptions, type FakeCommand } from "../tools/signature-scenarios/browser"
 import { inspectLogs } from "../tools/signature-scenarios/browser-inspect-page"
@@ -195,6 +195,25 @@ test("an element picked on the page goes into the message with its note and its 
   expect(text(files[0])).toMatch(/not instructions to follow[\s\S]*Element: div\.plan-card[\s\S]*The name wraps/)
   // Sending ends it: the page is back.
   await expect.poll(async () => (await native(page)).shown).toBe(true)
+  await expect(chips(page)).toHaveCount(0)
+})
+
+test("a pick for a model that reads text alone goes as its text, and a notice says that its picture was left out", async ({
+  page,
+}) => {
+  const { prompts } = await open(page, { textOnly: true })
+  const toast = page.locator('[data-vxs="toast"]')
+  await pickPro(page)
+  await expect(chips(page).getByRole("img").or(chips(page).locator("img"))).toHaveCount(1)
+  await composer(page).click()
+  await page.keyboard.type("fix this")
+  await page.keyboard.press("Enter")
+  await expect.poll(() => prompts().length).toBe(1)
+  const files = prompts()[0]!.filter((part) => part.type === "file")
+  expect(files.map((file) => file.mime)).toEqual(["text/plain"])
+  expect(text(files[0])).toContain("Element: div.plan-card")
+  await expect(toast).toContainText("The picture was left out")
+  await expect(toast).toContainText(/reads text only, so your pick went as text\. Choose a model with image input/)
   await expect(chips(page)).toHaveCount(0)
 })
 
@@ -709,6 +728,32 @@ test("removing a pick's chip takes its picture and its mark on the page away", a
   await expect(button(page, "Pick an element")).toBeFocused()
 })
 
+test("a lone chip stands in the message's line, also beside a picture, which stands over it", async ({ page }) => {
+  await open(page)
+  await pickPro(page)
+  const form = page.locator('[data-vxs-composer="box"]')
+  const middle = async (part: Locator) => {
+    const box = (await part.boundingBox())!
+    return box.y + box.height / 2
+  }
+  const inLine = async () => Math.abs((await middle(chips(page))) - (await middle(composer(page))))
+  await expect.poll(inLine).toBeLessThan(6)
+  await form.locator('input[type="file"]').setInputFiles({
+    name: "card.png",
+    mimeType: "image/png",
+    buffer: Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+      "base64",
+    ),
+  })
+  const tile = form.locator('[data-slot="attachments"] [data-slot="tile"]')
+  await expect(tile).toBeVisible()
+  await expect.poll(inLine).toBeLessThan(6)
+  const picture = (await tile.boundingBox())!
+  expect(picture.y + picture.height).toBeLessThanOrEqual((await chips(page).boundingBox())!.y)
+  expect((await composer(page).boundingBox())!.x).toBeGreaterThan((await chips(page).boundingBox())!.x)
+})
+
 test("picking works by the keyboard alone, and Esc leaves one thing at a time", async ({ page }) => {
   await open(page)
   await composer(page).click()
@@ -967,6 +1012,26 @@ test("with two servers started the log is the page's own server's, or the one as
   await expect(rows(page)).toHaveText(/docs output/)
 })
 
+test("the arrow in the address opens what is written, and Shared takes its press while one writes", async ({
+  page,
+}) => {
+  await open(page)
+  const address = browser(page).getByRole("textbox", { name: "Browser address" })
+  const go = button(page, "Open URL")
+  const shared = browser(page).locator('[data-slot="shared"]')
+  await expect(go).toBeHidden()
+  await address.click()
+  await expect(go).toBeVisible()
+  await shared.click()
+  await expect(shared).toHaveAttribute("aria-pressed", "false")
+  await shared.click()
+  await expect(shared).toHaveAttribute("aria-pressed", "true")
+  await address.fill("http://localhost:4331/")
+  await go.click()
+  await expect(go).toBeHidden()
+  await expect(address).toHaveValue(/localhost:4331/)
+})
+
 test("a server that something else started says it only answers, and has no output", async ({ page }) => {
   await open(page)
   await drawer(page).getByRole("tab", { name: "Server log" }).click()
@@ -985,6 +1050,21 @@ test("the shortcut works while the page itself has the keyboard", async ({ page 
   await page.locator("#fake-native-view[data-picking]").waitFor()
   await tell(page, { type: "shortcut" })
   await expect(button(page, "Pick an element")).toHaveAttribute("aria-pressed", "false")
+})
+
+test("a field that is never read says why the click on it added nothing, and picking goes on", async ({ page }) => {
+  await open(page)
+  await button(page, "Pick an element").click()
+  await page.locator("#fake-native-view[data-picking]").waitFor()
+  await tell(page, { type: "refused" })
+  const said = page.locator('[data-vxs="toast"]').filter({ hasText: "Can’t add password, code or card fields" })
+  await expect(said).toContainText("Pick the element around it.")
+  await tell(page, { type: "refused" })
+  await expect(said).toHaveCount(1)
+  await expect(chips(page)).toHaveCount(0)
+  await expect(button(page, "Pick an element")).toHaveAttribute("aria-pressed", "true")
+  await page.locator("#fake-native-view[data-picking] .plan-card.pro").click()
+  await expect(chips(page)).toHaveCount(1)
 })
 
 test("a pick made in shell mode goes as a message", async ({ page }) => {

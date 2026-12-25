@@ -357,9 +357,11 @@ for (const on of [true, false]) {
       await expect.poll(() => copies(page)).toBe(1)
       await page.waitForTimeout(300)
       const context = page.context()
-      const kill = await context.newCDPSession(page)
-      void kill.send("Page.crash").catch(() => undefined)
-      await page.waitForEvent("crash")
+      // Its process ends at once, as when the system takes it. One that crashes leaves a dump first, which GitHub's Linux
+      // machines do not get done with.
+      const killed = page.waitForEvent("crash")
+      void page.goto("chrome://kill").catch(() => undefined)
+      await killed
 
       const next = await context.newPage()
       // The engine that is there now lists the session.
@@ -512,6 +514,35 @@ test("words dictated while the first message goes out come to the session made o
   await expect(box(page)).toHaveText("Then name the file")
 })
 
+test("the first message stands in the chat as soon as its page opens, while the engine is still asked if it may leave", async ({
+  page,
+}) => {
+  await open(page, { on: true, retention: true })
+  const asked = Promise.withResolvers<void>()
+  let made = false
+  page.on("response", (response) => {
+    if (response.request().method() === "POST" && /\/session(?:\?|$)/.test(response.url())) made = true
+  })
+  await page.route(/\/zdr(?:\?|$)/, async (route) => {
+    if (made && ofPage(route.request().url())) await asked.promise
+    await route.fallback().catch(() => undefined)
+  })
+  const sent: string[] = []
+  page.on("request", (request) => {
+    if (/\/prompt_async/.test(request.url())) sent.push(JSON.parse(request.postData()!).messageID)
+  })
+  await send(page)
+  await expect(page).toHaveURL(/\/session\/ses_new$/)
+  const message = page.locator('[data-component="user-message"]')
+  await expect(message).toContainText(TEXT, { timeout: 3_000 })
+  await expect(page.getByText("What can I do for you?")).toHaveCount(0)
+  expect(sent).toEqual([])
+  asked.resolve()
+  await expect.poll(() => sent.length).toBe(1)
+  await expect(message).toHaveCount(1)
+  await expect(message).toContainText(TEXT)
+})
+
 // The last question before the first message leaves is what zero data retention allows now.
 for (const answer of ["slow", "on", "missing"] as const)
   test(`a first message keeps its words and its mode while zero data retention is ${answer}`, async ({ page }) => {
@@ -552,6 +583,7 @@ for (const answer of ["slow", "on", "missing"] as const)
     const why = answer === "on" ? "Zero data retention is on" : "Your message was not sent"
     await expect(page.getByText(why, { exact: true }).first()).toBeVisible({ timeout: 20_000 })
     await expect(box(page)).toHaveText(TEXT)
+    await expect(page.locator('[data-component="user-message"]')).toHaveCount(0)
     await expect(mode).toHaveAccessibleName("Mode: Plan")
     expect(sent).toEqual([])
   })

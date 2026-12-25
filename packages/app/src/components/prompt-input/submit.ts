@@ -71,7 +71,7 @@ import { withoutShots, withShots } from "@/features/preview-inspect/preview-insp
 import { NO_CAPABILITIES, type EngineCapabilities } from "@/features/background-tasks/engine-capabilities"
 import { NO_HELPERS, stopSession, type HelperTargets, type StopScope } from "@/features/background-tasks/stop-helpers"
 import { backgroundTasksPane } from "@/features/background-tasks/background-tasks-state"
-import { forgetSent, noteSent, takeUnread } from "@/features/followup/unread"
+import { beforeStop, forgetSent, noteSent, type UnreadQueue } from "@/features/followup/unread"
 import { WORKFLOW_EVENT, workflowOpen, type WorkflowOpenDetail } from "@/features/background-tasks/workflow-model"
 import { readSignatureMirror } from "@/signature/flag"
 import { messageSent } from "@/signature/frame/sent"
@@ -191,6 +191,8 @@ type FollowupSendInput = {
   /** The desktop's computer platform, if any. Required, so a caller that forgets it refuses a computer mention. */
   computer: Computer.ComputerPlatform | undefined
   messageID?: string
+  /** The message is in the chat already (`showDraft`). */
+  shown?: DraftEcho
   optimisticBusy?: boolean
   before?: () => Promise<boolean> | boolean
   /** The last question before the words leave, asked once more when a file map was made after `before`. */
@@ -231,11 +233,79 @@ const SYNTHETIC_SLOTS = 2
 
 // Messages on screen whose words have not gone to the engine yet.
 const echoes = new Set<string>()
+// Settles once every message on its way out of a conversation has left or was taken back. The engine answers messages in
+// the order of their ids: one that came after a younger one had been answered would never be.
+const leaving = new Map<string, Promise<unknown>>()
 /**
  * Whether a message on screen still waits to go out, for its worktree or its file map. The engine has not heard of it:
  * once its conversation is stopped, it goes back by itself to where it was sent from, so there is nothing to undo.
  */
 export const stillWaits = (messageID: string) => echoes.has(messageID)
+
+type DraftEcho = { directory: string; message: Message & { role: "user" }; parts: ReturnType<typeof buildRequestParts> }
+
+/** A draft as the chat shows it until the engine has it, and the parts it is sent with. */
+function draftEcho(input: {
+  draft: FollowupDraft
+  scope: ServerScope
+  agent: string
+  images: ReturnType<typeof draftImages>
+  text: string
+  messageID: string
+}): DraftEcho {
+  const parts = withPasted(
+    withPlan(
+      withResearchOptions(
+        buildRequestParts({
+          prompt: input.draft.prompt,
+          context: input.draft.context,
+          images: input.images,
+          text: input.text,
+          sessionID: input.draft.sessionID,
+          messageID: input.messageID,
+          sessionDirectory: input.draft.sessionDirectory,
+          paths: input.scope === ServerScope.local,
+          syntheticSlots: SYNTHETIC_SLOTS,
+        }),
+        input.agent === RESEARCH ? input.draft.research : undefined,
+      ),
+      input.draft.plan,
+    ),
+    input.draft.pasted,
+  )
+  return {
+    directory: input.draft.sessionDirectory,
+    parts,
+    message: {
+      id: input.messageID,
+      sessionID: input.draft.sessionID,
+      role: "user",
+      time: { created: Date.now() },
+      agent: input.agent,
+      model: { ...input.draft.model, variant: input.draft.variant },
+      executionMode: input.draft.executionMode,
+    },
+  }
+}
+
+const addEcho = (sync: DirectorySync, echo: DraftEcho) => {
+  echoes.add(echo.message.id)
+  sync.session.optimistic.add({
+    directory: echo.directory,
+    sessionID: echo.message.sessionID,
+    message: echo.message,
+    parts: echo.parts.optimisticParts,
+  })
+}
+
+const removeEcho = (sync: DirectorySync, echo: DraftEcho) => {
+  echoes.delete(echo.message.id)
+  sync.session.optimistic.remove({
+    directory: echo.directory,
+    sessionID: echo.message.sessionID,
+    messageID: echo.message.id,
+  })
+}
 
 /** Resolves false when `before` held it back or it was stopped: nothing went out, and its echo is gone. */
 export async function sendFollowupDraft(input: FollowupSendInput) {
@@ -243,7 +313,9 @@ export async function sendFollowupDraft(input: FollowupSendInput) {
   await requireLocalEngine(input.client)
   const text = draftText(input.draft.prompt)
   const images = draftImages(input.draft.prompt)
-  const messages = input.sync.data.message?.[input.draft.sessionID] ?? []
+  const messages = (input.sync.data.message?.[input.draft.sessionID] ?? []).filter(
+    (message) => message.id !== input.shown?.message.id,
+  )
   const difficulty =
     // "Approve and run" and "Continue the plan" start real work, however short they are.
     (runsPlan(input.draft.plan) ? ("standard" as const) : undefined) ??
@@ -376,57 +448,23 @@ export async function sendFollowupDraft(input: FollowupSendInput) {
     }
   }
 
-  const messageID = input.messageID ?? Identifier.ascending("message")
-  const baseParts = withPasted(
-    withPlan(
-      withResearchOptions(
-        buildRequestParts({
-          prompt: input.draft.prompt,
-          context: input.draft.context,
-          images,
-          text,
-          sessionID: input.draft.sessionID,
-          messageID,
-          sessionDirectory: input.draft.sessionDirectory,
-          paths: input.scope === ServerScope.local,
-          syntheticSlots: SYNTHETIC_SLOTS,
-        }),
-        agent === RESEARCH ? input.draft.research : undefined,
-      ),
-      input.draft.plan,
-    ),
-    input.draft.pasted,
-  )
-
-  const message: Message = {
-    id: messageID,
-    sessionID: input.draft.sessionID,
-    role: "user",
-    time: { created: Date.now() },
-    agent,
-    model: { ...input.draft.model, variant: input.draft.variant },
-    executionMode: input.draft.executionMode,
-  }
-
-  const add = () => {
-    echoes.add(messageID)
-    input.sync.session.optimistic.add({
-      directory: input.draft.sessionDirectory,
-      sessionID: input.draft.sessionID,
-      message,
-      parts: baseParts.optimisticParts,
+  const echo =
+    input.shown ??
+    draftEcho({
+      ...input,
+      agent,
+      images,
+      text,
+      messageID:
+        input.messageID ?? Identifier.after("message", input.sync.data.message?.[input.draft.sessionID]?.at(-1)?.id),
     })
-  }
+  const messageID = echo.message.id
+  const baseParts = echo.parts
 
   const takeBack = () =>
     batch(() => {
-      echoes.delete(messageID)
       setIdle()
-      input.sync.session.optimistic.remove({
-        directory: input.draft.sessionDirectory,
-        sessionID: input.draft.sessionID,
-        messageID,
-      })
+      removeEcho(input.sync, echo)
     })
 
   // With no worktree to wait for, the mention is checked before the session is marked busy or the message echoed, so a
@@ -435,8 +473,13 @@ export async function sendFollowupDraft(input: FollowupSendInput) {
 
   batch(() => {
     setBusy()
-    add()
+    if (!input.shown) addEcho(input.sync, echo)
   })
+  const earlier = leaving.get(input.draft.sessionID)
+  const left = Promise.withResolvers<void>()
+  // One that was stopped does not go any more, whatever it still waits for.
+  const all = Promise.all([earlier, Promise.race([left.promise, ...(input.stop ? [stopped(input.stop)] : [])])])
+  leaving.set(input.draft.sessionID, all)
 
   try {
     if (!(await wait())) {
@@ -463,7 +506,9 @@ export async function sendFollowupDraft(input: FollowupSendInput) {
       configured: input.sync.data.config.budget?.run,
       policy: await cachedSpendPolicy(),
     })
-    if (input.stop?.aborted || (mapping && input.leave && !(await input.leave()))) {
+    // Words that need no file map would overtake a first message that still waits for its own.
+    if (earlier) await Promise.race([earlier, ...(input.stop ? [stopped(input.stop)] : [])])
+    if (input.stop?.aborted || ((mapping || earlier) && input.leave && !(await input.leave()))) {
       takeBack()
       return false
     }
@@ -490,6 +535,11 @@ export async function sendFollowupDraft(input: FollowupSendInput) {
     forgetSent(input.draft.sessionID, messageID)
     takeBack()
     throw err
+  } finally {
+    left.resolve()
+    void all.then(() => {
+      if (leaving.get(input.draft.sessionID) === all) leaving.delete(input.draft.sessionID)
+    })
   }
 }
 
@@ -897,6 +947,8 @@ type Sending = {
   back: () => boolean
   /** Aborted once its session is stopped. */
   stop?: AbortSignal
+  /** Takes the message out of the chat of the session it has just made, where it stands before it was sent. */
+  unshow?: () => void
 }
 
 /**
@@ -1098,7 +1150,7 @@ type PromptSubmitInput = {
   plan?: { waiting: Accessor<boolean>; close: () => Promise<boolean> }
   onAbort?: () => void
   /** Asked at a Stop: what keeps the messages the run had not read. True once kept; they then leave the conversation. */
-  unread?: (sessionID: string) => (drafts: FollowupDraft[]) => Promise<boolean>
+  unread?: (sessionID: string) => UnreadQueue | undefined
   /** What Stop, Esc and Ctrl+G stop when no scope is named (Settings → General → Stop button). */
   stopScope?: Accessor<StopScope>
   /** The live background helpers under the root session, for "Stop including helpers" and the toast after a Stop. */
@@ -1209,6 +1261,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     heard(own)
     releaseSlot(own.slot)
     endModelWait(own.lane)
+    own.unshow?.()
     dropped(own, own.back())
   }
 
@@ -1347,16 +1400,13 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     client: sdk().client,
     capabilities: input.capabilities?.() ?? serverSync().capabilities?.() ?? NO_CAPABILITIES,
     targets: input.helpers?.() ?? NO_HELPERS,
-    unread: input.unread?.(sessionID),
+    // What the stopped run had not read waits above the box again.
+    queue: input.unread?.(sessionID),
   })
-
-  // What the stopped run had not read waits above the box again.
-  const takeBackUnread = (target: ReturnType<typeof stopTarget>) => {
-    if (target.unread) void takeUnread({ client: target.client, sessionID: target.sessionID, keep: target.unread })
-  }
 
   // "Stop including helpers": the main turn and every helper this conversation started (5.I.2).
   const stopAll = async (target: ReturnType<typeof stopTarget>) => {
+    const unread = beforeStop(target)
     const result = await stopSession(target).catch((error: unknown) => {
       showToast({
         variant: "error",
@@ -1365,8 +1415,9 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       })
       return undefined
     })
+    if (!result || result.goesOn) unread.failed()
     if (!result) return
-    takeBackUnread(target)
+    if (!result.goesOn) void unread.stopped()
     if (result.failed > 0) {
       showToast({
         variant: "error",
@@ -1422,6 +1473,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
 
     if (pending.has(pendingKey(sessionID))) return Promise.resolve()
     if (scope === "all") return stopAll(target)
+    const unread = beforeStop(target)
     const stopped = await target.client.session
       .abort({
         sessionID,
@@ -1436,7 +1488,8 @@ export function createPromptSubmit(input: PromptSubmitInput) {
         title: language.t("prompt.toast.stopFailed.title"),
         description: language.t("prompt.toast.stopFailed.description"),
       })
-    if (stopped) takeBackUnread(target)
+    if (!stopped) unread.failed()
+    if (stopped) void unread.stopped()
     const left = target.targets.count
     if (left === 0 || !stopped) return stopped
     showToast({
@@ -1679,6 +1732,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     if (sessionID) watch(sessionID)
     return submit(options, first, own, watch).finally(() => {
       own.stop?.removeEventListener("abort", stop)
+      own.unshow?.()
       first?.release()
       releaseSlot(own.slot)
       release(own)
@@ -1871,8 +1925,11 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       own.slot.key = key
       setSessionSends((keys) => new Set([...keys, key]))
     }
+    // Right after the app has started, the project's lists can still be on their way.
+    const unlisted =
+      !waited?.models && (!sync().data.provider_ready || (!sync().data.agent_read && sync().data.agent.length === 0))
     try {
-      requireResearch(mode !== "shell" && requestedExecutionMode === "research", sync().data.agent)
+      requireResearch(!unlisted && mode !== "shell" && requestedExecutionMode === "research", sync().data.agent)
       await requireLocalEngine(destination.client)
     } catch (error) {
       showToast({ title: "This engine cannot run this request", description: errorMessage(error) })
@@ -1880,15 +1937,19 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     }
     if (!newest(own) || strayed()) return
 
-    // Nothing is sent with a model the project's own settings may have closed: its list comes first.
-    if (!waited?.models && !sync().data.provider_ready) {
+    // Nothing is sent with a model the project's own settings may have closed, or before its agents are known: the lists
+    // come first.
+    if (unlisted) {
       const waiting = own.lane
       const before = modelWaits()[waiting]
       if (before && same(before, currentPrompt)) return
       setModelWaits((current) => ({ ...current, [waiting]: currentPrompt }))
       // Here a corrected message may take the place of this one, so the session is free until the models are known.
       releaseSlot(own.slot)
-      await serverSync().providersSettled?.(destination.directory)
+      await Promise.all([
+        serverSync().providersSettled?.(destination.directory),
+        serverSync().agentsSettled?.(destination.directory),
+      ])
       if (!newest(own) || modelWaits()[waiting] !== currentPrompt) return
       endModelWait(waiting)
       if (strayed()) return
@@ -2196,6 +2257,19 @@ export function createPromptSubmit(input: PromptSubmitInput) {
         duration: 5_000,
       })
     }
+    // The new design says when a pick goes without its picture. Today's says beforehand, in the pick's own window.
+    const tellLeftOut = (reader: typeof currentModel | string) => {
+      const left = images.filter((image) => image.shot).length
+      if (!input.signature?.() || !left) return
+      const form = left === 1 ? "one" : "other"
+      showToast({
+        title: language.t(`vxs.inspect.sent.words.title.${form}`),
+        description: language.t(`vxs.inspect.sent.words.${form}`, {
+          model: typeof reader === "string" ? reader : modelDisplayName(reader),
+        }),
+        duration: 10_000,
+      })
+    }
     const marks = drafts.get(target)
     const pasted = takePastes(target, text)
     const plan =
@@ -2310,6 +2384,25 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       return true
     }
 
+    // Its page opens now, while the engine is still asked whether the message may leave: the words stand in the chat
+    // meanwhile, not nowhere. A computer mention and a command are looked at first.
+    const synced = sync()
+    const shownFirst =
+      isNewSession && input.signature?.() && mode === "normal" && !marked && !text.startsWith("/")
+        ? draftEcho({
+            draft,
+            scope: destination.scope,
+            agent,
+            images: draftImages(draft.prompt),
+            text: draftText(draft.prompt),
+            messageID: Identifier.ascending("message"),
+          })
+        : undefined
+    if (shownFirst) {
+      addEcho(synced, shownFirst)
+      own.unshow = () => removeEcho(synced, shownFirst)
+    }
+
     const stop = stopSignal(session.id)
     // The words never left their box. Those of a first message go on to the session that was made for it.
     own.back = () => {
@@ -2380,6 +2473,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       for (const item of queued.context) submission.target().context.remove(item.key)
       clearInput()
       messageSent()
+      if (!shots) tellLeftOut(routed.model)
       return true
     }
     // A failed steer leaves the run it was joining as it was: still busy, never shown as idle.
@@ -2425,6 +2519,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
           : (customCommand.model ?? (agentModel && `${agentModel.providerID}/${agentModel.modelID}`))
         const reader = named ? allModels.find((item) => `${item.provider.id}/${item.id}` === named) : routed.model
         const seen = !!reader && routeModelForImages({ current: reader, available: [] }).model !== undefined
+        if (!seen) tellLeftOut(reader ?? named ?? routed.model)
         client.session
           .command({
             sessionID: session.id,
@@ -2459,7 +2554,8 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     }
 
     const commentItems = context.filter((item) => item.type === "file" && !!item.comment?.trim())
-    const messageID = Identifier.ascending("message")
+    const messageID =
+      shownFirst?.message.id ?? Identifier.after("message", sync().data.message?.[session.id]?.at(-1)?.id)
 
     /** The words are back in the box, with their comments: nothing went out. False: the box had no place for them. */
     const restoreMessage = () => {
@@ -2509,6 +2605,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       return leave()
     }
 
+    own.unshow = undefined
     const sending = sendFollowupDraft({
       client,
       scope: destination.scope,
@@ -2517,6 +2614,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       draft,
       computer: platform.computer,
       messageID,
+      shown: shownFirst,
       optimisticBusy: !steering,
       before: waitForWorktree,
       leave,
@@ -2525,6 +2623,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       (sent) => {
         const boxed = sent || restoreMessage()
         if (!sent && stop.aborted) dropped(own, boxed)
+        if (sent && !shots) tellLeftOut(routed.model)
         // A steer joins the run at its next step boundary, which a foreground subagent holds until it finishes its own
         // step (5.I.1).
         if (!sent || !hold) return sent
@@ -2539,6 +2638,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       },
       (err) => {
         pending.delete(pendingKey(session.id))
+        if (shownFirst) removeEcho(synced, shownFirst)
         const refused = zdrRefusal(err)
         if (err instanceof ComputerSendGate.Refusal) refuseComputer(err)
         // Zero data retention refused it before anything was saved or sent.

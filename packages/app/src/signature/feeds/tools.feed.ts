@@ -1,5 +1,5 @@
 // What a session at work uses, as a sign on its row in Live (Browser-A board): a globe while it is in the browser, the
-// pointer while Vector Hands works. It reads the messages the app already holds, so a session nobody opened has none.
+// pointer while the computer agent works. It reads the messages the app already holds, so a session nobody opened has none.
 import { createMemo } from "solid-js"
 import { useServerSync } from "@/context/server-sync"
 import { provideLiveMarks, type LiveMark } from "../data/live-marks"

@@ -21,13 +21,13 @@ import { isRecord } from "@/util/record"
 import { FSUtil } from "@vectordevai/core/fs-util"
 import { Redaction } from "@vectordevai/core/redaction"
 import { InstanceState } from "@/effect/instance-state"
-import { Context, Duration, Effect, Fiber, Layer, Option, Schema, Semaphore } from "effect"
+import { Context, Duration, Effect, Fiber, Layer, Option, RcMap, Schema, Semaphore } from "effect"
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/unstable/http"
 import { EffectFlock } from "@vectordevai/core/util/effect-flock"
 import type { InstanceContext } from "../project/instance-context"
 import { ConfigV1 } from "@vectordevai/core/v1/config/config"
 import { ConfigMCPV1 } from "@vectordevai/core/v1/config/mcp"
-import { RemoteAuthError } from "@vectordevai/core/v1/config/error"
+import { RemoteAuthError, RemoteError } from "@vectordevai/core/v1/config/error"
 import { ConfigPermissionV1 } from "@vectordevai/core/v1/config/permission"
 import { ConfigPluginV1 } from "@vectordevai/core/v1/config/plugin"
 import { ConfigAgent } from "./agent"
@@ -575,6 +575,14 @@ function projectProviderEndpointsAllowed(provider: unknown) {
   })
 }
 
+// For the person. The host alone names the server, since the rest of the address may hold a token.
+function remoteError(url: string, why: string, cause?: unknown) {
+  return new RemoteError(
+    { message: `Your organization's settings could not be loaded: ${URL.parse(url)?.host ?? "their server"} ${why}.` },
+    { cause },
+  )
+}
+
 async function substituteWellKnownRemoteConfig(input: {
   value: unknown
   dir: string
@@ -642,6 +650,7 @@ type State = {
   trusted: boolean
   trustedSnapshot: WorkspaceTrust.TrustedSnapshot | undefined
   ceiling: PermissionCeiling | undefined
+  company: PermissionCeiling
   research: ResearchDomains
   ownMcp: NonNullable<Info["mcp"]>
   repositoryCommands: ReadonlySet<string>
@@ -660,7 +669,19 @@ export type Source = {
 }
 
 /** What loading a folder settles, as the second engine is handed it (SettledSettings). */
-export type Settled = Pick<State, "config" | "directories" | "trust" | "trusted" | "ceiling" | "sources">
+export type Settled = Pick<
+  State,
+  | "config"
+  | "directories"
+  | "trust"
+  | "trustInputs"
+  | "trustInputWorkspace"
+  | "trusted"
+  | "ceiling"
+  | "company"
+  | "research"
+  | "sources"
+>
 
 /**
  * The sites research prefers and avoids by the user's own config and the company's, without any a repository added. A
@@ -773,6 +794,8 @@ export interface Interface {
   readonly revoke: () => Effect.Effect<boolean>
   readonly inheritTrust: (directory: string) => Effect.Effect<boolean>
   readonly permissionCeiling: () => Effect.Effect<PermissionCeiling | undefined>
+  /** The company's own rules alone (managed settings): what they deny holds over every other rule, for every agent. */
+  readonly companyPermission: () => Effect.Effect<PermissionCeiling>
   readonly researchDomains: () => Effect.Effect<ResearchDomains>
   /** The names of the commands whose template a trusted repository wrote, not the user or their company. */
   readonly repositoryCommands: () => Effect.Effect<ReadonlySet<string>>
@@ -795,6 +818,10 @@ export const use = serviceUse(Service)
 
 // Machine-local config layer inside .vector directories (ConfigUserFiles says why they stay gitignored).
 const LOCAL_CONFIG_FILES = ConfigUserFiles.LOCAL_CONFIG_FILES
+
+/** The folder the desktop copies a repository to for an agent in a workspace of its own. */
+const AGENT_COPY = /[\\/]parallel-workspace-runs[\\/][^\\/]+[\\/]workspace$/
+
 // How many repository files the ignored budget.run notice remembers having told the user about.
 const IGNORED_BUDGETS_KEPT = 200
 
@@ -2063,6 +2090,40 @@ const layer = Layer.effect(
 
     const readConfigFile = (filepath: string) => fs.readFileStringSafe(filepath).pipe(Effect.orDie)
 
+    // Folders that open together ask an organization's server once. The answer is not kept for one that opens later: it
+    // goes by what holds then. Every chat and agent waits here, so a server that hangs is given up on.
+    const remoteAnswers = yield* RcMap.make({
+      lookup: (request: { readonly url: string; readonly headers: Record<string, string> }) =>
+        withTransientReadRetry(http)
+          .execute(
+            HttpClientRequest.get(request.url).pipe(
+              HttpClientRequest.acceptJson,
+              HttpClientRequest.setHeaders(request.headers),
+            ),
+          )
+          .pipe(
+            EgressHttpClient.labelled("remote-config"),
+            Effect.flatMap((response) =>
+              response.text.pipe(
+                Effect.map((body) => ({
+                  status: response.status,
+                  contentType: response.headers["content-type"] ?? "",
+                  body,
+                })),
+              ),
+            ),
+            Effect.catch((error) =>
+              error.reason._tag === "TransportError" && error.reason.cause instanceof EgressGuard.EgressBlocked
+                ? Effect.succeed(undefined)
+                : Effect.die(remoteError(request.url, "did not answer", error)),
+            ),
+            Effect.timeoutOrElse({
+              duration: "10 seconds",
+              orElse: () => Effect.die(remoteError(request.url, "did not answer")),
+            }),
+          ),
+    })
+
     const fetchRemoteJson = Effect.fnUntraced(function* <S extends Schema.Top>(
       url: string,
       headers: Record<string, string> | undefined,
@@ -2082,18 +2143,7 @@ const layer = Layer.effect(
         )
         return
       }
-      const response = yield* withTransientReadRetry(http)
-        .execute(
-          HttpClientRequest.get(url).pipe(HttpClientRequest.acceptJson, HttpClientRequest.setHeaders(headers ?? {})),
-        )
-        .pipe(
-          EgressHttpClient.labelled("remote-config"),
-          Effect.catch((error) =>
-            error.reason._tag === "TransportError" && error.reason.cause instanceof EgressGuard.EgressBlocked
-              ? Effect.succeed(undefined)
-              : Effect.die(new Error(`failed to fetch remote config from ${url}: ${String(error)}`)),
-          ),
-        )
+      const response = yield* RcMap.get(remoteAnswers, { url, headers: headers ?? {} }).pipe(Effect.scoped)
       // A hop Vector Local refused as it was sent, such as a redirect to a host it does not allow.
       if (!response) {
         yield* Effect.logWarning(`Vector Local blocked a request for the organization config at ${url}.`)
@@ -2106,17 +2156,13 @@ const layer = Layer.effect(
         return
       }
       if (response.status < 200 || response.status >= 300)
-        return yield* Effect.die(new Error(`Remote config at ${url} returned HTTP ${response.status}`))
-      const body = yield* response.text.pipe(
-        Effect.catch((error) => Effect.die(new Error(`failed to read remote config from ${url}: ${String(error)}`))),
-      )
+        return yield* Effect.die(remoteError(url, `answered with an error (HTTP ${response.status})`))
       // An auth proxy can answer with an HTML login page at HTTP 200 (passes filterStatusOk); treat it as a re-auth error, not a decode failure.
-      const contentType = (response.headers["content-type"] ?? "").toLowerCase()
-      if (contentType.includes("html") || /^\s*<!doctype|^\s*<html/i.test(body)) {
+      if (response.contentType.toLowerCase().includes("html") || /^\s*<!doctype|^\s*<html/i.test(response.body)) {
         return yield* Effect.die(new RemoteAuthError({ url: loginOrigin, remote: url }))
       }
-      return yield* Schema.decodeEffect(Schema.fromJsonString(schema))(body).pipe(
-        Effect.catch((error) => Effect.die(new Error(`failed to decode remote config from ${url}: ${String(error)}`))),
+      return yield* Schema.decodeEffect(Schema.fromJsonString(schema))(response.body).pipe(
+        Effect.catch((error) => Effect.die(remoteError(url, "sent something other than settings", error))),
       )
     })
 
@@ -2371,6 +2417,9 @@ const layer = Layer.effect(
         const writeRoot = (dir: string) =>
           parentDirectories.includes(dir) ? path.dirname(dir) : projectContains(dir) ? trustWorkspace : dir
         const prepareProjectFile = Effect.fnUntraced(function* (filepath: string) {
+          // An agent's copy has the approval of its repository only while their settings are the same, and what is
+          // written there counts as a change of the agent.
+          if (AGENT_COPY.test(trustWorkspace)) return
           // This runs before any trust decision, and writing follows links: a project's vector.json linked, or
           // hard-linked, to ../../.codex/config.toml would turn that file into JSON. Only a plain file really inside
           // the workspace is rewritten.
@@ -2510,6 +2559,8 @@ const layer = Layer.effect(
         let userPermissions: Info = {}
         // The rules in the person's own files alone, without an organization's or the company's.
         let personRules: Info = {}
+        // The company's rules alone.
+        let companyRules: Info = {}
         // The user's own and the company's research block merged alone: a repository's avoid list joins the merged
         // config, never this one.
         let userResearch: Pick<Info, "research"> = {}
@@ -2547,6 +2598,7 @@ const layer = Layer.effect(
         const addRules = (config: Info, owner: Source["owner"]) => {
           userPermissions = mergeSource(userPermissions, rulesOf(config), owner, userPermissions)
           if (owner === "user") personRules = mergeSource(personRules, rulesOf(config), owner, personRules)
+          if (owner === "company") companyRules = mergeSource(companyRules, rulesOf(config), owner, companyRules)
         }
 
         const merge = (source: string, input: Info, kind?: ConfigPlugin.Scope) => {
@@ -2621,9 +2673,7 @@ const layer = Layer.effect(
                   if (data === undefined) return undefined
                   if (isRecord(data) && isRecord(data.config)) return data.config
                   if (isRecord(data)) return data
-                  return yield* Effect.die(
-                    new Error(`failed to decode remote config from ${remote.url}: expected object`),
-                  )
+                  return yield* Effect.die(remoteError(remote.url, "sent something other than settings"))
                 })
               : {}
             if (!fetchedConfig) continue
@@ -2934,6 +2984,10 @@ const layer = Layer.effect(
                   agent: pickBy(outsideAgents, (rules) => Object.keys(rules).length > 0),
                 }
               : undefined,
+          company: {
+            permission: permissionWithTools(companyRules, {}, companyRules),
+            agent: mapValues(agentsWithModes(companyRules, {}, companyRules), (agent) => agent?.permission ?? {}),
+          },
           research: {
             prefer: userResearch.research?.domains?.prefer ?? [],
             avoid: userResearch.research?.domains?.avoid ?? [],
@@ -2977,6 +3031,10 @@ const layer = Layer.effect(
 
     const permissionCeiling = Effect.fn("Config.permissionCeiling")(function* () {
       return yield* InstanceState.use(state, (s) => s.ceiling)
+    })
+
+    const companyPermission = Effect.fn("Config.companyPermission")(function* () {
+      return yield* InstanceState.use(state, (s) => s.company)
     })
 
     const repositoryCommandNames = Effect.fn("Config.repositoryCommands")(function* () {
@@ -3256,6 +3314,7 @@ const layer = Layer.effect(
       revoke,
       inheritTrust,
       permissionCeiling,
+      companyPermission,
       researchDomains,
       repositoryCommands: repositoryCommandNames,
       localPolicy,

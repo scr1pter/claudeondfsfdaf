@@ -448,7 +448,7 @@ test("the status legend opens beside its row, and only moves up as far as it has
       const at = element.offsetParent!.getBoundingClientRect()
       return { left: at.left, bottom: at.bottom }
     })
-  await expect.poll(box).toEqual({ left: 615, bottom: 886 })
+  await expect.poll(box).toEqual({ left: 532, bottom: 886 })
 })
 
 test("Pin in a row's menu lists the row under Pinned, and Unpin takes it out", async ({ page }) => {
@@ -463,7 +463,8 @@ test("Pin in a row's menu lists the row under Pinned, and Unpin takes it out", a
   await page.getByRole("menuitem", { name: "Pin", exact: true }).click()
   await expect
     .poll(() => names(page, pinned))
-    .toEqual(["Give the packaging dry-run a Windows-sized limit, Failed", "Release 1.99.114 checklist, Done"])
+    // A new pin goes below the older ones, as on the More board.
+    .toEqual(["Release 1.99.114 checklist, Done", "Give the packaging dry-run a Windows-sized limit, Failed"])
   await row.hover()
   await row.locator("[aria-haspopup]").click()
   await page.getByRole("menuitem", { name: "Unpin", exact: true }).click()

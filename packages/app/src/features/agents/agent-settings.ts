@@ -17,3 +17,6 @@ export function unusedByAgents(...settings: readonly (Settings | undefined)[]) {
     plugins: settings.some((item) => Boolean(item?.plugin?.length)),
   }
 }
+
+/** So many names stand in the launcher's line; the rest are counted, so the line stays beside the launch button. */
+export const NAMED = 3

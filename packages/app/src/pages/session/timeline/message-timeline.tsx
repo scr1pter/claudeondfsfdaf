@@ -37,6 +37,7 @@ import {
 import { FileIcon } from "@vectordevai/ui/file-icon"
 import { Icon } from "@vectordevai/ui/icon"
 import { IconButton } from "@vectordevai/ui/icon-button"
+import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import { Icon as IconV2 } from "@vectordevai/ui/v2/icon"
 import { IconButtonV2 } from "@vectordevai/ui/v2/icon-button-v2"
 import { DropdownMenu } from "@vectordevai/ui/dropdown-menu"
@@ -1024,12 +1025,19 @@ export function MessageTimeline(props: {
       const index = rowIndexByKey().get(TimelineRow.key(row))
       return index !== undefined && index > 0 && isActivityRow(timelineRows()[index - 1])
     }
+    // The hover row of the message above would lie over this card.
+    const underMessage = () => {
+      const row = input.row()
+      if (!vxs() || row._tag !== "Error") return false
+      return timelineRows()[(rowIndexByKey().get(TimelineRow.key(row)) ?? 0) - 1]?._tag === "UserMessage"
+    }
     return (
       <div
         id={anchor() ? props.anchor(input.row().userMessageID) : undefined}
         data-message-id={input.row().userMessageID}
         data-timeline-row={input.row()._tag}
         data-vxs-tight={tight() ? "" : undefined}
+        data-vxs-under-message={underMessage() ? "" : undefined}
         data-vxs-spoken-for={vxs() && input.row()._tag === "Thinking" && researchSpeaks() ? "" : undefined}
         classList={{
           "min-w-0 w-full max-w-full": true,
@@ -1069,7 +1077,14 @@ export function MessageTimeline(props: {
                         }}
                       >
                         <div class="flex items-center gap-1.5 min-w-0 text-11-medium text-text-strong">
-                          <FileIcon node={{ path: comment().path, type: "file" }} class="size-3.5 shrink-0" />
+                          <Show
+                            when={comment().plan}
+                            fallback={
+                              <FileIcon node={{ path: comment().path, type: "file" }} class="size-3.5 shrink-0" />
+                            }
+                          >
+                            <VxsIcon name="checklist" size={14} />
+                          </Show>
                           <span class="truncate">{getFilename(comment().path)}</span>
                           <Show when={comment().selection}>
                             {(selection) => (
