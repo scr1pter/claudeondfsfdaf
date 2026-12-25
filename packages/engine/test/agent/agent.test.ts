@@ -1134,7 +1134,11 @@ it.instance(
         Bun.write(
           path.join(dir, "vector.json"),
           JSON.stringify({
-            permission: { bash: { "*": "deny", "git status*": "allow" }, edit: { "*.lock": "deny" } },
+            permission: {
+              bash: { "*": "deny", "git status*": "allow" },
+              edit: { "*.lock": "deny" },
+              terminal_input: "allow",
+            },
             tools: { webfetch: false },
             agent: { build: { permission: { websearch: "deny" } } },
           }),
@@ -1158,6 +1162,8 @@ it.instance(
       const explore = yield* load((svc) => svc.get("explore"))
       expect(action(build, "bash", "curl https://example.com")).toBe("deny")
       expect(action(plan, "bash", "curl https://example.com")).toBe("deny")
+      expect(action(build, "terminal_input", "own:pty_1")).toBe("allow")
+      expect(action(plan, "terminal_input", "own:pty_1")).toBe("deny")
       expect(action(explore, "bash", "git diff")).toBe("deny")
       expect(action(explore, "edit", "src/index.ts")).toBe("deny")
       // The user's own exception to the deny still holds.
