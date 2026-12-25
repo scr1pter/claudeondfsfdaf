@@ -112,6 +112,10 @@ export type DrainEnv = {
   now(): number
 }
 
+/** The pause before what the engine did not answer is asked again. A folder's gets twice as long each time, up to a minute. */
+const READ_AGAIN_MS = 5_000
+const READ_AGAIN_MAX_MS = 60_000
+
 export type DrainResult = "sent" | "delivered" | "dropped" | "failed" | "held" | "waiting" | "busy" | "empty"
 
 export type FollowupDrain = ReturnType<typeof createFollowupDrain>
@@ -141,6 +145,30 @@ export function holdLock(locks: FollowupLocks, name: string, held: (value: boole
   }
 }
 
+/**
+ * Reads a conversation for its queue: from this copy, and anew where the connection was lost since it was last read
+ * here. How a run ended meanwhile, with a spend stop or an error, came as no event, and the copy does not say it.
+ */
+export function readsOf(input: {
+  /** Counts how often the connection came back. */
+  reconnects: () => number
+  sync: (sessionID: string, options?: { force?: boolean }) => Promise<void>
+}) {
+  const reads = new Map<string, number>()
+  const read = async (sessionID: string): Promise<void> => {
+    const connection = input.reconnects()
+    const missed = connection !== (reads.get(sessionID) ?? 0)
+    // A read on its way is shared, and may have been asked for before the connection was lost: it is waited out.
+    await input.sync(sessionID).catch((error: unknown) => {
+      if (!missed) throw error
+    })
+    if (missed) await input.sync(sessionID, { force: true })
+    if (connection !== input.reconnects()) return read(sessionID)
+    reads.set(sessionID, connection)
+  }
+  return read
+}
+
 /** The drainer itself, free of Solid so the tests drive it directly. */
 export function createFollowupDrain(input: {
   server: string
@@ -151,10 +179,13 @@ export function createFollowupDrain(input: {
   showing?: () => ReadonlySet<string>
   onHolding?: (holding: boolean) => void
   onSending?: (session: string, id: string | undefined) => void
+  /** Before a conversation that could not be read is read again, in milliseconds. */
+  pause?: number
 }) {
   const { server, store, env } = input
   const running = new Set<string>()
   const again = new Set<string>()
+  const later = new Map<string, ReturnType<typeof setTimeout>>()
   let holding = false
   let disposed = false
   let releaseDrain: (() => void) | undefined
@@ -246,7 +277,18 @@ export function createFollowupDrain(input: {
     try {
       await env.sync(session)
     } catch (error) {
-      if (!env.notFound(error, session)) return "waiting"
+      if (!env.notFound(error, session)) {
+        // Nothing else wakes a queue whose conversation could not be read.
+        if (!disposed && !later.has(session))
+          later.set(
+            session,
+            setTimeout(() => {
+              later.delete(session)
+              void attempt(session)
+            }, input.pause ?? READ_AGAIN_MS),
+          )
+        return "waiting"
+      }
       await update(session, () => undefined)
       return "dropped"
     }
@@ -302,6 +344,8 @@ export function createFollowupDrain(input: {
     },
     dispose() {
       disposed = true
+      later.forEach(clearTimeout)
+      later.clear()
       unlisten()
       releaseDrain?.()
       releaseDrain = undefined
@@ -595,9 +639,6 @@ export function pausedText(reason: PauseReason, t: (key: string) => string) {
 }
 
 const ZDR_RETRY_MS = 30_000
-/** The pause before a folder is asked again for what it has not answered. Each one is twice as long, up to a minute. */
-const READ_AGAIN_MS = 5_000
-const READ_AGAIN_MAX_MS = 60_000
 
 /** One server's drainer, mounted under that server's SDK and sync providers. */
 function ServerDrain() {
@@ -630,7 +671,10 @@ function ServerDrain() {
       const known = directoryOf(item.sessionDirectory)?.data.known
       return folderNeeds(item).every((need) => known?.[need])
     },
-    sync: (sessionID) => serverSync().session.sync(sessionID),
+    sync: readsOf({
+      reconnects: () => serverSync().reconnects(),
+      sync: (sessionID, options) => serverSync().session.sync(sessionID, options),
+    }),
     working: (sessionID) => serverSync().session.data.session_working(sessionID),
     gate(item) {
       const sync = serverSync()
