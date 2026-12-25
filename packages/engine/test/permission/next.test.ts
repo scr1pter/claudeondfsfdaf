@@ -2,6 +2,7 @@ import { PermissionV1 } from "@vectordevai/core/v1/permission"
 import { PermissionPolicy } from "@vectordevai/schema/permission-policy"
 import { test, expect } from "bun:test"
 import os from "os"
+import path from "path"
 import { Cause, Deferred, Effect, Exit, Fiber, Layer } from "effect"
 import { EventV2Bridge } from "../../src/event-v2-bridge"
 import { CrossSpawnSpawner } from "@vectordevai/core/cross-spawn-spawner"
@@ -2313,6 +2314,17 @@ test("hold - a statement that cannot be read still asks where the agent has no r
   expect(held({})).toBe("allow")
   expect(held({ "*": "allow", "git *": "ask" })).toBe("ask")
   expect(held({ "*": "allow", "git *": "ask", "#unread git*": "allow" })).toBe("allow")
+})
+
+test("fromConfig - the example in the settings guide refuses what it says", async () => {
+  const guide = await Bun.file(path.join(import.meta.dir, "../../../core/src/plugin/skill/customize-vector.md")).text()
+  const rules = Permission.fromConfig(JSON.parse(`{${guide.match(/^"permission": \{[^]*?^\}/m)![0]}}`).permission)
+  const action = (permission: string, pattern: string) => Permission.evaluate(permission, pattern, rules).action
+  expect(action("bash", "rm x")).toBe("deny")
+  expect(action("bash", "git status")).toBe("allow")
+  expect(action("bash", "ls")).toBe("ask")
+  expect(action("external_directory", path.join(os.homedir(), "secrets/*"))).toBe("deny")
+  expect(action("external_directory", path.join(os.homedir(), "notes/*"))).toBe("allow")
 })
 
 test("hold - a company's list of sites grows with its sites, not with their square", () => {
