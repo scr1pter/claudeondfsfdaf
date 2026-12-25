@@ -2804,7 +2804,7 @@ const scanner = Effect.gen(function* () {
       const tokens = words.map((item) => item.text)
       const joined = tokens[0] === undefined ? undefined : glued(tokens[0], shellKind)
       const command = joined
-        ? [joined.name, joined.rest].map((text) => ({ type: "word", text })).concat(words.slice(1))
+        ? [joined.name, joined.rest].map((text): Part => ({ type: "word", text })).concat(words.slice(1))
         : words
       // PowerShell runs `Microsoft.PowerShell.Management\Get-Content` and its alias `gc` as Get-Content, cmd runs
       // `ty^pe` as `type`, and bash runs `c''at` as `cat`.
@@ -2836,7 +2836,7 @@ const scanner = Effect.gen(function* () {
         item,
         {
           ...item,
-          command: [...item.command.slice(0, 1), ...words.map((text) => ({ type: "word", text }))],
+          command: [...item.command.slice(0, 1), ...words.map((text): Part => ({ type: "word", text }))],
           tokens: [...item.tokens.slice(0, 1), ...words],
         },
       ]
