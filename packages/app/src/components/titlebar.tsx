@@ -228,7 +228,7 @@ export function Titlebar() {
       onDblClick={maximize}
     >
       <NativeWindowChrome
-        enabled={useV2Titlebar()}
+        enabled={useV2Titlebar() && !platform.surface}
         platform={platform.platform}
         os={platform.os}
         zoom={zoom()}

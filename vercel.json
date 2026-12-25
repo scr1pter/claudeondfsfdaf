@@ -185,7 +185,12 @@
     },
     {
       "source": "/docs/follow",
-      "destination": "/docs/multiplayer#follow",
+      "destination": "/docs/desktop-app#follow",
+      "permanent": true
+    },
+    {
+      "source": "/docs/multiplayer",
+      "destination": "/docs/desktop-app#follow",
       "permanent": true
     },
     {

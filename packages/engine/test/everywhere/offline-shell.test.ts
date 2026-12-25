@@ -87,7 +87,6 @@ const tool = testEffect(
 
 const MODEL = "lmstudio/test-model"
 const OWNER_PASSWORD = randomBytes(24).toString("base64url")
-const GUEST_PASSWORD = randomBytes(24).toString("base64url")
 const MARKS = {
   [UNATTENDED_KEY]: { by: "everywhere", jid: "vej_fixture", platform: "slack" },
   [UNATTENDED_SHELL_KEY]: UNATTENDED_SHELL_OFFLINE,
@@ -121,8 +120,6 @@ function harness(providerUrl: string, checkout?: string) {
       const names = [
         "VECTOR_SERVER_USERNAME",
         "VECTOR_SERVER_PASSWORD",
-        "VECTOR_SERVER_GUEST_USERNAME",
-        "VECTOR_SERVER_GUEST_PASSWORD",
         "VECTOR_DISABLE_DEFAULT_PLUGINS",
         "VECTOR_SHELL_SANDBOX",
       ]
@@ -130,8 +127,6 @@ function harness(providerUrl: string, checkout?: string) {
       Object.assign(process.env, {
         VECTOR_SERVER_USERNAME: "vector",
         VECTOR_SERVER_PASSWORD: OWNER_PASSWORD,
-        VECTOR_SERVER_GUEST_USERNAME: "guest",
-        VECTOR_SERVER_GUEST_PASSWORD: GUEST_PASSWORD,
         VECTOR_DISABLE_DEFAULT_PLUGINS: "1",
       })
       // The owner's other sessions run as they always do: no sandbox switch for the whole engine.
@@ -148,12 +143,11 @@ function harness(providerUrl: string, checkout?: string) {
       const directory = checkout ?? tmp.path
       const listener = await Server.listen({ hostname: "127.0.0.1", port: 0 })
       const owner = ServerAuth.header({ username: "vector", password: OWNER_PASSWORD })!
-      const guest = ServerAuth.header({ username: "guest", password: GUEST_PASSWORD })!
       const send = async (
         route: string,
         method: string,
         body?: unknown,
-        as: "owner" | "forwarded" | "guest" | "anonymous" = "owner",
+        as: "owner" | "forwarded" | "anonymous" = "owner",
       ): Promise<Sent> => {
         const url = new URL(route, listener.url)
         url.searchParams.set("directory", directory)
@@ -161,7 +155,7 @@ function harness(providerUrl: string, checkout?: string) {
           method,
           keepalive: false,
           headers: {
-            ...(as === "anonymous" ? {} : { authorization: as === "guest" ? guest : owner }),
+            ...(as === "anonymous" ? {} : { authorization: owner }),
             ...(as === "forwarded" ? { "x-vector-guest-request": "1" } : {}),
             ...(body === undefined ? {} : { "content-type": "application/json" }),
           },
@@ -189,7 +183,7 @@ function harness(providerUrl: string, checkout?: string) {
 
 type Harness = Effect.Success<ReturnType<typeof harness>>
 
-function create(h: Harness, body: Record<string, unknown>, as: "owner" | "forwarded" | "guest" = "owner") {
+function create(h: Harness, body: Record<string, unknown>, as: "owner" | "forwarded" = "owner") {
   return Effect.promise(() => h.send("/session", "POST", body, as))
 }
 
@@ -332,8 +326,6 @@ describe("which sessions are offline-only (R-M2)", () => {
       const before = yield* Effect.promise(() => h.send("/session", "GET"))
       const forwarded = yield* create(h, { title: "Forwarded", metadata: MARKS }, "forwarded")
       expect([forwarded.status, forwarded.body.message]).toEqual([403, UnattendedShell.OWNER_ONLY])
-      // A guest's own credentials are refused as well (this guest, scoped to no workspace, before the check).
-      expect((yield* create(h, { title: "Guest", metadata: MARKS }, "guest")).status).toBe(403)
       const after = yield* Effect.promise(() => h.send("/session", "GET"))
       expect(after.body).toEqual(before.body)
 
@@ -522,14 +514,13 @@ describe("which sessions are offline-only (R-M2)", () => {
       const h = yield* harness(llm.url)
       const answer = yield* Effect.promise(() => h.send("/experimental/shell/unattended", "GET"))
       expect(answer).toEqual({ status: 200, body: { shell: offline ? "offline-v1" : "none" } })
-      for (const as of ["forwarded", "guest"] as const) {
-        const refused = yield* Effect.promise(() => h.send("/experimental/shell/unattended", "GET", undefined, as))
-        expect({ as, status: refused.status, message: refused.body.message }).toEqual({
-          as,
-          status: 403,
-          message: "The unattended shell policy requires the authenticated server owner.",
-        })
-      }
+      const refused = yield* Effect.promise(() =>
+        h.send("/experimental/shell/unattended", "GET", undefined, "forwarded"),
+      )
+      expect([refused.status, refused.body.message]).toEqual([
+        403,
+        "The unattended shell policy requires the authenticated server owner.",
+      ])
       expect(
         (yield* Effect.promise(() => h.send("/experimental/shell/unattended", "GET", undefined, "anonymous"))).status,
       ).toBe(401)

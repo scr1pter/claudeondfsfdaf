@@ -139,6 +139,8 @@ export type TaskAgent = {
   /** Why a queued child has not started, e.g. "Waiting for a free subagent slot". */
   queuedReason?: string
   waiting?: TaskWaiting
+  /** Its work has ended and the person has not looked at it yet: an agent of the desktop app, ready to review. */
+  review?: boolean
   interrupted?: TaskInterrupted
   workflow?: TaskWorkflow
   /**

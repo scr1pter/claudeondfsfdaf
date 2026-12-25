@@ -1,6 +1,6 @@
-// Settings › Providers & keys: the Settings-General board's page=providers. Connecting and disconnecting use today's
-// dialogs and calls (components/settings-v2/providers.tsx), which stays in use with shell.signature off. A key is
-// typed only into those dialogs; this page never reads one.
+// Settings › Providers & keys: the Settings-General board's page=providers. Connecting opens the Onboarding board's
+// dialogs (screens/onboarding), disconnecting makes today's calls (components/settings-v2/providers.tsx, which stays in
+// use with shell.signature off). A key is typed only into those dialogs; this page never reads one.
 import { Billing } from "@vectordevai/schema/billing"
 import { providerEnabled, providerRuntimeEnabled } from "@vectordevai/schema/provider-policy"
 import { useDialog } from "@vectordevai/ui/context/dialog"
@@ -9,9 +9,6 @@ import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { showVxsToast } from "@vectordevai/ui/signature/recipes/toast"
 import { createMemo, createResource, createUniqueId, For, onCleanup, Show, type JSX } from "solid-js"
 import { createStore } from "solid-js/store"
-import { DialogConnectProvider } from "@/components/dialog-connect-provider"
-import { DialogCustomProvider } from "@/components/dialog-custom-provider"
-import { DialogSelectProvider } from "@/components/dialog-select-provider"
 import { disconnectProvider } from "@/components/provider-disconnect"
 import { useLanguage } from "@/context/language"
 import { usePlatform } from "@/context/platform"
@@ -25,6 +22,9 @@ import { oneClick, oneKey } from "@/utils/one-press"
 import { signatureSample } from "../../data/sample"
 import { useFrameContext } from "../../frame/frame-context"
 import { defineSettingsPage, type SettingsSearchEntry } from "../../registry/settings-pages"
+import { DialogConnectModel } from "../../screens/onboarding/dialog-connect"
+import { DialogCustomModel } from "../../screens/onboarding/dialog-custom"
+import { DialogProviderSteps } from "../../screens/onboarding/dialog-provider"
 import { settingsShown } from "../facts"
 import { SettingsCard, SettingsCardRow, SettingsPage, SettingsSection } from "../parts"
 import { settingsEntry } from "../search-index"
@@ -274,7 +274,14 @@ function Popular() {
                     aria-label={ctx.t("vxs.settings.providers.connectNamed", {
                       provider: brandProviderName(item.id, item.name),
                     })}
-                    onClick={() => dialog.show(() => <DialogConnectProvider provider={item.id} />)}
+                    onClick={() =>
+                      dialog.show(() => (
+                        <DialogProviderSteps
+                          provider={item.id}
+                          onBack={() => dialog.show(() => <DialogConnectModel />)}
+                        />
+                      ))
+                    }
                   >
                     {language.t("common.connect")}
                   </VxsButton>
@@ -283,7 +290,7 @@ function Popular() {
             </For>
           </SettingsCard>
         </Show>
-        <button type="button" data-u37="more" onClick={() => dialog.show(() => <DialogSelectProvider />)}>
+        <button type="button" data-u37="more" onClick={() => dialog.show(() => <DialogConnectModel />)}>
           {ctx.t("vxs.settings.providers.more")}
           <VxsIcon name="chevron-down" size={12} />
         </button>
@@ -310,7 +317,10 @@ function Custom() {
         <p data-part="description">{ctx.t("vxs.settings.providers.custom.text")}</p>
         <div data-part="row">
           <span>{ctx.t("vxs.settings.providers.custom.add")}</span>
-          <VxsButton aria-describedby={id} onClick={() => dialog.show(() => <DialogCustomProvider back="close" />)}>
+          <VxsButton
+            aria-describedby={id}
+            onClick={() => dialog.show(() => <DialogCustomModel onBack={() => dialog.close()} />)}
+          >
             {language.t("common.connect")}
           </VxsButton>
         </div>

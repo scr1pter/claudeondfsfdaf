@@ -1,5 +1,7 @@
 import { FreeModelsResume } from "../free-model-resume"
-import { Cause, Effect, Layer } from "effect"
+import { Cause, Effect, Layer, Option } from "effect"
+import { Config } from "../../config"
+import type { Location } from "../../location"
 import { LocationServiceMap } from "../../location-service-map"
 import { makeGlobalNode } from "../../effect/app-node"
 import { PluginInternal } from "../../plugin/internal"
@@ -32,6 +34,17 @@ const layer = Layer.effect(
           ),
         )
     const locations = yield* LocationServiceMap.Service
+    // The folder's terminals stay when it opens anew.
+    const reopen = (ref: Location.Ref) => {
+      PtyHold.carry(ref)
+      return locations.invalidate(ref)
+    }
+    // A folder whose settings could not be used may have been opened by anything, such as the chat that shows the error.
+    // Each message reads them anew, so one sent after the mistake is corrected gets its answer.
+    const reopenUnusable = Effect.fnUntraced(function* (ref: Location.Ref) {
+      const config = yield* Effect.serviceOption(Config.Service).pipe(Effect.provide(locations.get(ref)))
+      if (Option.isSome(config) && config.value.problem) yield* reopen(ref)
+    })
     const coordinator = yield* SessionRunCoordinator.make<
       SessionSchema.ID,
       SessionRunner.RunError | FreeModelsResume.Rejected
@@ -40,6 +53,7 @@ const layer = Layer.effect(
         yield* ordinary(sessionID)
         const session = yield* store.get(sessionID)
         if (!session) return yield* Effect.die(`Session not found: ${sessionID}`)
+        yield* reopenUnusable(session.location)
         return yield* loaded(
           ordinary(sessionID).pipe(
             Effect.andThen(SessionRunner.Service.use((runner) => runner.run({ sessionID, force }))),
@@ -51,17 +65,10 @@ const layer = Layer.effect(
               ? Effect.void
               : Effect.logError("Failed to drain Session", cause).pipe(Effect.annotateLogs({ sessionID })),
           ),
-          // The folder read settings that changed since, or could not be used. The next message opens it on what they
-          // say then; terminals running there stay.
-          Effect.tapError((error) => {
-            if (
-              error._tag !== "SessionRunnerModel.SettingsChangedError" &&
-              error._tag !== "SessionRunnerModel.SettingsInvalidError"
-            )
-              return Effect.void
-            PtyHold.carry(session.location)
-            return locations.invalidate(session.location)
-          }),
+          // The folder read settings that changed since. The next message opens it on what they say then.
+          Effect.tapError((error) =>
+            error._tag === "SessionRunnerModel.SettingsChangedError" ? reopen(session.location) : Effect.void,
+          ),
         )
       }),
     })

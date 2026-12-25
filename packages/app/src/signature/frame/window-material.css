@@ -31,7 +31,8 @@ html[data-shell="signature"][data-vxs-material][data-vector-high-contrast="true"
      colour of the first paint. */
   html[data-shell="signature"][data-vxs-material="vibrancy"],
   html[data-shell="signature"][data-vxs-material="mica"] {
-    background: linear-gradient(var(--vxs-main), var(--vxs-main)) var(--vxs-toast-left, 0px) 0 no-repeat transparent !important;
+    background: linear-gradient(var(--vxs-main), var(--vxs-main)) var(--vxs-toast-left, 0px)
+      var(--vector-native-chrome-height, 0px) no-repeat transparent !important;
   }
 
   html[data-shell="signature"][data-vxs-material="vibrancy"] body,
@@ -62,7 +63,7 @@ html[data-shell="signature"][data-vxs-material="mica"] [data-vxs-stage] {
 }
 
 html[data-shell="signature"][data-vxs-window="inset"][data-vxs-material] [data-vxs-shell] {
-  background: var(--vxs-sidebar-fill);
+  background: var(--vxs-sidebar-shine) var(--vxs-sidebar-fill);
 }
 
 html[data-shell="signature"][data-vxs-window="inset"][data-vxs-material] [data-vxs-sidebar] {
@@ -84,8 +85,18 @@ html[data-shell="signature"][data-vxs-window="inset"][data-vxs-material] [data-c
    (specs/1-concept.md 5.1). */
 @media (prefers-color-scheme: light) {
   html[data-shell="signature"][data-vxs-material] {
-    --vxs-sidebar-tint-vibrancy: rgba(32, 31, 36, 0.95);
-    --vxs-sidebar-tint-mica: rgba(32, 31, 36, 0.95);
+    --vxs-sidebar-tint-vibrancy: rgba(33, 30, 43, 0.95);
+    --vxs-sidebar-tint-mica: rgba(33, 30, 43, 0.95);
+  }
+}
+
+/* The purple at the sidebar's top and foot takes a little of that contrast. The quiet words get it back: 4.5:1 and more. */
+@media not (prefers-contrast: more) {
+  html[data-shell="signature"][data-vxs-material="vibrancy"]:not([data-vector-high-contrast="true"])
+    :is([data-vxs-sidebar], [data-vxs-settings="nav"]),
+  html[data-shell="signature"][data-vxs-material="mica"]:not([data-vector-high-contrast="true"])
+    :is([data-vxs-sidebar], [data-vxs-settings="nav"]) {
+    --vxs-text-3: #99969f;
   }
 }
 

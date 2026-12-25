@@ -18,7 +18,7 @@ test("the Host locally page states every runtime rule in plain words", async () 
     "No role or working style of Vector's, nothing Vector remembers, and no teammates' messages",
     "Swarms, automations, Vectorscope reviews and Vector's background work never run one",
     "At most four of them run at once, in the chat and the terminal together",
-    "An invite guest can't see, start, message or resume them, or open the terminal one runs in",
+    "They run on this computer, signed in to your own accounts, from this computer's own Vector",
     "Host locally is off while Vector is connected to a server elsewhere",
     "reach you as it wrote them",
     "work without a Vector plan, and nothing in it is sold as an upgrade",
@@ -33,16 +33,12 @@ test("the Host locally page states every runtime rule in plain words", async () 
 })
 
 // The README no longer describes these agents (owner, 24 October 2026), so what it said is held where the docs say it:
-// the multiplayer page says they stay the user's, the parallel agents page gives the limit of four, and the Host
-// locally page above gives Try a fix.
-test("the multiplayer and parallel agents pages agree with it", async () => {
-  const multiplayer = plain(await read("src/pages/docs/multiplayer.astro"))
-  expect(multiplayer).not.toContain("can still use your terminal and agents")
-  expect(multiplayer).toContain("Your own coding agents stay yours")
+// the parallel agents page gives the limit of four, and the Host locally page above says they run for the user alone and
+// gives Try a fix.
+test("the parallel agents and tokenomics pages agree with it", async () => {
   expect(plain(await read("src/pages/docs/external-agents.astro"))).not.toContain(
     "is available again from desktop 1.99.106",
   )
-  expect(multiplayer).toContain("a guest can't see, start, message or resume them, or open the terminal one runs in")
   const parallel = plain(await read("src/pages/docs/parallel-agents.astro"))
   expect(parallel).toContain("Vector sets no cap on how many of its own agents run at once")
   expect(parallel).toContain("coding agents you installed yourself run up to four at once")
@@ -52,11 +48,7 @@ test("the multiplayer and parallel agents pages agree with it", async () => {
 })
 
 test("none of it uses the words the owner ruled out", async () => {
-  for (const path of [
-    "src/pages/docs/external-agents.astro",
-    "src/pages/docs/multiplayer.astro",
-    "src/pages/docs/parallel-agents.astro",
-  ]) {
+  for (const path of ["src/pages/docs/external-agents.astro", "src/pages/docs/parallel-agents.astro"]) {
     const text = plain(await read(path)).replace("LF Projects, LLC", "LF")
     expect({ path, ruled: text.match(/\bprojects?\b|\bexactly\b|never exceeds|absolute privacy/gi) }).toEqual({
       path,

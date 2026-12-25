@@ -79,11 +79,14 @@ test("the pages carry the privacy statements in the app's own words", () => {
   expect(brain).toContain("Codium Brain helpers require a separate opt-in; a subscription alone grants no permission.")
   expect(brain).toContain("encrypted Brain Vault backup are separate opt-in transfers")
   // A statement may follow the release label, which lowers its first letter.
-  for (const name of ["privacy", "draft", "guests", "shares", "team"]) {
+  for (const name of ["privacy", "draft", "shares", "team"]) {
     const statement = constant(skills, name)
     const lowered = `${statement[0]!.toLowerCase()}${statement.slice(1)}`
     expect([name, brain.includes(statement) || brain.includes(lowered)]).toEqual([name, true])
   }
+  expect(brain).toContain(
+    "Sessions that read the web, used MCP tools, took a subagent's report or read an outside document only draft skills held for your review.",
+  )
   expect(brain).toContain(constant(workflow, "privacy"))
   expect(brain).toContain(
     "Erasing memory, a session's memory or one skill in Vector 1.99.113 or later erases its skills, skill versions, skill uses and workflow records, and rolls back skill text that session taught. An erase of all or of a repository's memory from an older Vector build is finished the next time this version opens that memory; erasing one session from an older build does not reach skills.",

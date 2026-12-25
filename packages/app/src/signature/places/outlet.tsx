@@ -9,7 +9,6 @@ import { Navigate, useNavigate, useParams } from "@solidjs/router"
 import { onCleanup, onMount, Show, type ComponentProps } from "solid-js"
 import { Dynamic } from "solid-js/web"
 import { useLanguage } from "@/context/language"
-import { usePlatform } from "@/context/platform"
 import { useSettings } from "@/context/settings"
 import { useSignature } from "../flag"
 import { useShellSidebar } from "../frame/stores"
@@ -24,7 +23,6 @@ export function PlaceOutlet() {
   const settings = useSettings()
   const signature = useSignature()
   const language = useLanguage()
-  const platform = usePlatform()
   const sidebar = useShellSidebar()
   const place = () => places.get(params.id)
   let root: HTMLDivElement | undefined
@@ -44,7 +42,6 @@ export function PlaceOutlet() {
                   title={language.t(def().title)}
                   subtitle={def().subtitle ? language.t(def().subtitle!) : undefined}
                   glyph={<VxsIcon name={def().glyph as ComponentProps<typeof VxsIcon>["name"]} size={16} />}
-                  windows={platform.os === "windows"}
                 />
               </Show>
               <div data-vxs-part="place-body">

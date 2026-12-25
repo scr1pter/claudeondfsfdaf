@@ -220,7 +220,7 @@ export function Choice<T extends string>(props: {
           <VxsIcon name="chevron-down" size={12} />
         </span>
       </VxsMenuTrigger>
-      <VxsMenuContent data-brain="choice-menu" label={props.label} width={props.menuWidth}>
+      <VxsMenuContent data-brain="choice-menu" data-values="" label={props.label} width={props.menuWidth}>
         <VxsMenuRadioGroup
           value={props.value}
           onChange={(value: string) => {

@@ -4,7 +4,7 @@ A working list, kept by the lead while units are joined. The wording is the owne
 
 ## New
 
-- The new design. Settings opens as its own full screen, without the sidebar; Back and Escape return to where you were. Escape closes every full page.
+- The new design. Settings opens as its own full screen, without the sidebar; Back and Escape return to where you were. Escape closes every full page. The sidebar can be dragged narrower or wider, down to a row of icons.
 - Manual really asks before every edit and every command, and new conversations start in Manual. Full access, Plan and automations work as before. (both)
 - "Allow always" saves exactly what the question shows, except for a short list of commands that only read or print. A command from that list asks again as soon as it leads outside the folder or to a file with secrets. (both)
 - A saved "Allow always" answers only a line written in plain words: one with a variable, a wildcard or a redirect asks again, and so does every line typed into a terminal after one that changed its shell. (both)
@@ -96,6 +96,7 @@ A working list, kept by the lead while units are joined. The wording is the owne
 - Such an agent does not use your MCP servers or the plugins made for normal sessions; the launcher says so where you have some. A model it cannot run is not offered for it, with the reason.
 - A mistake in a settings file stops such an agent before its next request, and the chat names the file and the place. (both)
 - In a narrow window, a panel beside the chat covers it until you close the panel.
+- `vector invite` is no longer part of Vector; to show someone a conversation, share it. (both)
 
 ## Faster or repaired
 
@@ -137,6 +138,7 @@ A working list, kept by the lead while units are joined. The wording is the owne
 - A site that asks for a certificate in Vector's browser gets none of yours, and a page that goes full screen fills its own view. (both)
 - After "Stop automatic sharing", the public copies made automatically no longer follow their conversations, and one that never went through is withdrawn. (both)
 - What you type into a dialog that opens together with another page stays in that dialog.
+- Keys pressed right as a dialog opens go to the dialog.
 - Dictation leaves the keyboard in the message box.
 - Tab reaches every button of Connect a provider. (both)
 - A chat begun under zero data retention offers only the models it may use. (both)

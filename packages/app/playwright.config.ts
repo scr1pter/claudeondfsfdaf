@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url"
 import { defineConfig, devices } from "@playwright/test"
 
 const port = Number(process.env.PLAYWRIGHT_PORT ?? 3000)
@@ -18,6 +19,7 @@ export default defineConfig({
     // The acceptance suite starts a real engine and app of its own: e2e/acceptance/acceptance.playwright.config.ts.
     "acceptance/**",
   ],
+  globalSetup: fileURLToPath(new URL("./e2e/utils/prepare-server.ts", import.meta.url)),
   outputDir: "./e2e/test-results",
   timeout: 60_000,
   expect: {

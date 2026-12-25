@@ -34,12 +34,6 @@ export function SignatureScale() {
     // saves, or another would write its older copy over what was just changed here.
     saves: () => document.hasFocus(),
   })
-  // The Mac's window buttons do not grow with the zoom: what keeps clear of them (frame.css) must know it.
-  createEffect(() => {
-    if (platform.os !== "macos" || !signature()) return
-    document.documentElement.style.setProperty("--vxs-lights-zoom", `${zoom()}`)
-    onCleanup(() => document.documentElement.style.removeProperty("--vxs-lights-zoom"))
-  })
   return null
 }
 
