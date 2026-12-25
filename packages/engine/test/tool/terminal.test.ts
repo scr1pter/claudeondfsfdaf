@@ -2024,9 +2024,11 @@ describe("tool.terminal input safety", () => {
           writeFileSync(path.join(folder, "private/a.txt"), "Nothing.\n")
         }
         const packages = Array.from({ length: 20 }, (_, index) => path.join(directory, `packages/p${index}`))
-        for (const folder of packages) mkdirSync(folder, { recursive: true })
+        const others = Array.from({ length: 17 }, (_, index) => path.join(outside, `others/p${index}`))
+        for (const folder of [...packages, ...others]) mkdirSync(folder, { recursive: true })
         const rules = [{ permission: "external_directory", pattern: `${outside}/private/*`, action: "deny" as const }]
         const tool = yield* init()
+        const shell = shellLike(directory, IDLE)
         // What becomes of the last line: refused, asked about as written, or typed.
         const typed = Effect.fnUntraced(function* (calls: string[]) {
           const asked: Ask[] = []
@@ -2038,7 +2040,7 @@ describe("tool.terminal input safety", () => {
             }),
             heldRules: () => Effect.succeed(rules),
           }
-          const id = (yield* tool.execute({ action: "open", ...shellLike(directory, IDLE) }, context())).metadata.id
+          const id = (yield* tool.execute({ action: "open", ...shell }, context())).metadata.id
           const exits = yield* Effect.forEach(calls, (text) =>
             tool.execute({ action: "type", id, text, enter: true }, ctx).pipe(Effect.exit),
           )
@@ -2055,20 +2057,28 @@ describe("tool.terminal input safety", () => {
         const rejected = "Error: rejected external_directory"
         const inside = (folder: string) => `(cd ${folder} && ls)`
         const maybe = (folder: string) => `[ -f nosuch ] && cd ${folder}`
-        const cases = (
-          [
-            [[`cd ${outside}`, ...enter(20, inside), cat], rejected],
-            [[`cd ${outside}`, ...enter(17, (folder) => `echo "$(cd ${folder} && pwd)"`), cat], rejected],
-            [[`cd ${outside}`, ...enter(3, maybe), cat], rejected],
-            // More than are kept: any folder may be the one.
-            [[`cd ${outside}`, ...enter(17, maybe), cat], "asked as written"],
-            [[...enter(20, inside), cat], "typed"],
-            [[`(cd ${outside} && ls)`, cat], "typed"],
-          ] as const
-        ).flatMap(([lines, outcome]) => [[lines.join("\n")], [...lines]].map((calls) => ({ calls, outcome })))
-        // Each in a terminal of its own.
-        const outcomes = yield* Effect.forEach(cases, (item) => typed(item.calls), { concurrency: 4 })
-        expect(cases.map((item, index) => ({ calls: item.calls, outcome: outcomes[index] }))).toEqual(cases)
+        const cases = [
+          [[`cd ${outside}`, ...enter(20, inside), cat], rejected],
+          [[`cd ${outside}`, ...enter(17, (folder) => `echo "$(cd ${folder} && pwd)"`), cat], rejected],
+          [[`cd ${outside}`, ...enter(3, maybe), cat], rejected],
+          [[...enter(20, inside), cat], "typed"],
+          [[`(cd ${outside} && ls)`, cat], "typed"],
+        ] as const
+        const calls = [
+          ...cases.flatMap(([lines, outcome]) => [[lines.join("\n")], [...lines]].map((calls) => ({ calls, outcome }))),
+          // Of more folders than are kept, the ones outside stay.
+          { calls: [[`cd ${outside}`, ...enter(17, maybe), cat].join("\n")], outcome: rejected },
+          // Where there are more of those too, any folder may be the one.
+          { calls: [`cd ${outside}`, ...others.map(maybe), cat], outcome: "asked as written" },
+        ]
+        // Side by side, as most of the time goes to waiting.
+        expect(
+          yield* Effect.forEach(
+            calls,
+            (item) => typed(item.calls).pipe(Effect.map((outcome) => ({ calls: item.calls, outcome }))),
+            { concurrency: 4 },
+          ),
+        ).toEqual(calls)
       }),
     ),
   )

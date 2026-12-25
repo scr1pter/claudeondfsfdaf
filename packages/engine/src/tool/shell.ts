@@ -3870,14 +3870,16 @@ export const ShellPermission = Effect.gen(function* () {
             )
             const left = reads.flatMap((read) => read.leaves ?? [])
             const last = reads[standing.folders.indexOf(standing.last)]?.leaves?.last ?? standing.last
-            // The likeliest first: where the line leads, then the folders that are there, the ones reached last before
-            // the others, then those that this line or an earlier one may make. No change leads to any other.
+            // The ones that matter most first: where the line leads, then the folders that are there, the ones outside
+            // before the others and the ones reached last before those before, then those that this line or an earlier
+            // one may make. No change leads to any other.
             const reached = [...new Set(left.flatMap((item) => [item.last, ...item.folders.toReversed()]))]
             const there = reached.filter((folder) => kindOf(folder) === "folder")
             const made = reached.filter(
               (folder) => standing.folders.includes(folder) || left.some((item) => item.made?.has(folder)),
             )
-            const folders = [...new Set([last, ...there, ...made])]
+            const beyond = there.filter((folder) => !containsPath(folder, instance))
+            const folders = [...new Set([last, ...beyond, ...there, ...made])]
             scan.leaves = {
               folders: folders.slice(0, MOST_STANDING),
               last,
