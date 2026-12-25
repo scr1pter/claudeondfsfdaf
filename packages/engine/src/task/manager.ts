@@ -901,7 +901,7 @@ const layer = Layer.effect(
                 sql`json_extract(${PartTable.data}, '$.metadata.taskMessage.taskID') = ${session.id}`,
               ),
             )
-            .orderBy(desc(PartTable.id))
+            .orderBy(desc(PartTable.time_created), desc(PartTable.id))
             .limit(MAX_MESSAGES)
             .all()
             .pipe(Effect.orDie)
