@@ -938,7 +938,7 @@ export function showComputerRefusal(
       variant: "error",
       actions: [
         ...(switchModel ? [{ label: t("computer.action.switchModel", params), onClick: switchModel }] : []),
-        ...(openSetup
+        ...(openSetup && refusal.key === "computer.availability.mayTrain"
           ? [{ label: t("computer.action.changeInSettings", params), onClick: () => openSetup("training") }]
           : []),
       ],
@@ -2178,15 +2178,9 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     // Section 1.4: a model that may train on prompts sees the screen only where the person turned off keeping it from
     // them; elsewhere the engine withholds its tool there, so the pill would do nothing. Routing picks such a model only
     // when it is the one selected.
-    if (marked && freeModelMayTrain(routed.model) && !(await ComputerSendGate.training(platform.computer))) {
-      showComputerRefusal(
-        new ComputerSendGate.Refusal("computer.availability.mayTrain", "training"),
-        language.t,
-        input.openComputerSetup,
-        input.switchModel,
-      )
-      return
-    }
+    const unseen =
+      marked && freeModelMayTrain(routed.model) ? await ComputerSendGate.training(platform.computer) : undefined
+    if (unseen) return void showComputerRefusal(unseen, language.t, input.openComputerSetup, input.switchModel)
     if (!(await workspaceAvailable())) return
     // Before anything is created or sent: the draft stays in the editor if the user does not accept.
     if (

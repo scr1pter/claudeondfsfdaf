@@ -1371,13 +1371,18 @@ export const Capabilities = Schema.Struct({
     /** Locked use is deferred: always false. */
     locked: Schema.Literal(false),
   }),
-  /** The person turned off keeping the screen from models that may train on it. */
-  training: optional(Schema.Boolean),
 }).annotate({ identifier: "Computer.Capabilities" })
+
+/**
+ * Whether the person turned off keeping the screen from models that may train on it. Asked before every request to such
+ * a model, so it is a question of its own: the desktop answers it from its settings, without checking its helper.
+ */
+export const Training = Schema.Struct({ training: Schema.Boolean })
 
 /** Bridge HTTP surface (section 2.8). */
 export const BRIDGE = Object.freeze({
   capabilitiesPath: "/computer/capabilities",
+  trainingPath: "/computer/training",
   commandPath: "/computer",
   protocolHeader: "Vector-Computer-Protocol",
   urlEnv: "VECTOR_COMPUTER_BRIDGE_URL",

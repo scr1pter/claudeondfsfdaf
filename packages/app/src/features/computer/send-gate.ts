@@ -17,6 +17,7 @@ export type RefusalKey =
       | "computer.mention.quick"
       | "computer.mention.research"
       | "computer.availability.mayTrain"
+      | "computer.availability.mayTrainCompany"
       | "computer.availability.engine"
       | "computer.availability.disabled"
       | "computer.availability.localNone"
@@ -203,15 +204,20 @@ export async function check(input: {
   if (key) return new Refusal(key, "engine")
 }
 
-/** Whether the person turned off keeping the screen from models that may train on it. No answer means it is kept. */
-export async function training(computer: Computer.ComputerPlatform | undefined) {
-  if (!computer) return false
+/**
+ * Why a model that may train on it does not see the screen; nothing where the person turned off keeping it from them. No
+ * answer means it is kept. Where a company decides, Settings has nothing to change.
+ */
+export async function training(computer: Computer.ComputerPlatform | undefined): Promise<Refusal | undefined> {
+  const kept = new Refusal("computer.availability.mayTrain", "training")
+  if (!computer) return kept
   const limit = AbortSignal.timeout(LIMIT)
   const settings = await Promise.race([
     computer.prefs(),
     new Promise<undefined>((resolve) => limit.addEventListener("abort", () => resolve(undefined), { once: true })),
   ]).catch(() => undefined)
-  return settings?.prefs.training === true
+  if (settings?.prefs.training === true) return undefined
+  return settings?.policy.managed ? new Refusal("computer.availability.mayTrainCompany", "training") : kept
 }
 
 /**

@@ -636,6 +636,18 @@ const layer = Layer.effect(
         yield* session.updateMessage(ctx.assistantMessage)
       })
 
+      // Ends this turn before its request is sent, with the reason.
+      const refuse = Effect.fn("SessionProcessor.refuse")(function* (message: string, code: string) {
+        ctx.assistantMessage.error = new SessionV1.APIError({
+          message,
+          isRetryable: false,
+          metadata: { code },
+        }).toObject()
+        ctx.blocked = true
+        yield* session.updateMessage(ctx.assistantMessage)
+        yield* events.publish(Session.Event.Error, { sessionID: ctx.sessionID, error: ctx.assistantMessage.error })
+      })
+
       const finishReasoning = Effect.fn("SessionProcessor.finishReasoning")(function* (reasoningID: string) {
         if (!(reasoningID in ctx.reasoningMap)) return
         // oxlint-disable-next-line no-self-assign -- reactivity trigger
@@ -1295,14 +1307,7 @@ const layer = Layer.effect(
               })
             : undefined
         if (refused) {
-          ctx.assistantMessage.error = new SessionV1.APIError({
-            message: refused,
-            isRetryable: false,
-            metadata: { code: "ContextTooSmall" },
-          }).toObject()
-          ctx.blocked = true
-          yield* session.updateMessage(ctx.assistantMessage)
-          yield* events.publish(Session.Event.Error, { sessionID: ctx.sessionID, error: ctx.assistantMessage.error })
+          yield* refuse(refused, "ContextTooSmall")
           return "stop" as const
         }
         const turns = yield* Queue.unbounded<boolean>()
@@ -1366,6 +1371,11 @@ const layer = Layer.effect(
               const stop = yield* guard.stopped(ctx.sessionID)
               if (stop) {
                 yield* stopTurn(stop)
+                return
+              }
+              const withheld = streamInput.withheld && (yield* restore(streamInput.withheld))
+              if (withheld) {
+                yield* refuse(withheld, "Withheld")
                 return
               }
               yield* restore(status.set(ctx.sessionID, { type: "busy" }))

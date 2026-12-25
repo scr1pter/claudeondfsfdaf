@@ -6,17 +6,42 @@ import { ComputerAvailability } from "./availability"
 import type { ComputerScale } from "./scale"
 
 /**
- * A frame is for the chosen model, never a helper. A model whose training policy permits using it gets one only where
- * the person said so (ComputerAvailability.training).
+ * A frame is for the chosen model, never a helper. A model whose training policy permits using it gets one, and the
+ * words Hands read from the screen, only where the person said so (ComputerAvailability.training).
  */
 export function replay(
   messages: readonly SessionV1.WithParts[],
   model: Pick<Provider.Model, "freeModel">,
   options?: { helper?: boolean; training?: boolean },
 ): SessionV1.WithParts[] {
-  return options?.helper || (ComputerAvailability.mayTrain(model) && options?.training !== true)
-    ? ComputerScreenshots.stripHistory(messages)
-    : [...messages]
+  if (ComputerAvailability.mayTrain(model) && options?.training !== true)
+    return ComputerScreenshots.stripHistory(messages).map((message) => ({
+      ...message,
+      parts: message.parts.map(unread),
+    }))
+  return options?.helper ? ComputerScreenshots.stripHistory(messages) : [...messages]
+}
+
+/** Whether anything Hands saw stands in these messages. */
+export function seen(messages: readonly SessionV1.WithParts[]) {
+  return messages.some((message) => message.parts.some((part) => part.type === "tool" && part.tool === "computer"))
+}
+
+/** A step of Hands without the screen's text: in its result, or in what a step that was cut off had got so far. */
+function unread(part: SessionV1.Part): SessionV1.Part {
+  if (part.type !== "tool" || part.tool !== "computer") return part
+  if (part.state.status === "completed")
+    return { ...part, state: { ...part.state, output: withoutReading(part.state.output) } }
+  if (part.state.status !== "error") return part
+  const got = part.state.metadata?.output
+  return {
+    ...part,
+    state: {
+      ...part.state,
+      error: withoutReading(part.state.error),
+      ...(typeof got === "string" ? { metadata: { ...part.state.metadata, output: withoutReading(got) } } : {}),
+    },
+  }
 }
 
 /** The text a model that cannot see got back in place of a picture. It ages as a picture does: its refs are dead. */

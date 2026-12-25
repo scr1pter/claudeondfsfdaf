@@ -136,6 +136,7 @@ describe("computer English copy", () => {
       ["computer.availability.macos", "macOS 14 or later"],
       ["computer.availability.company", "Your company turned off"],
       ["computer.availability.mayTrain", "keeps your screen from models that may train on it"],
+      ["computer.availability.mayTrainCompany", "Your company keeps your screen"],
       ["computer.availability.localNone", "Web access is None"],
       ["computer.availability.localNone", "could reach the network without Vector seeing it"],
       ["computer.availability.localNone", "Change Web access in Vector Local"],

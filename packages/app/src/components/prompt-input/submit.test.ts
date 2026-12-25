@@ -4623,6 +4623,23 @@ describe("computer mention send gate", () => {
     expect(opened).toEqual(["training"])
     nothingHappened()
 
+    // Where a company decides, Settings has nothing to change.
+    toasts.length = 0
+    platformComputer = createFakeComputer({
+      prefs: { enabled: true, consentedAt: 1 },
+      permissions: granted,
+      policy: { managed: true },
+    })
+    await submitFor({ switchModel: () => switched++, openComputerSetup: (target) => opened.push(target) }).handleSubmit(
+      event,
+    )
+    await settle()
+    expect(toasts).toHaveLength(1)
+    expect(toasts[0].title).toBe("computer.availability.mayTrainCompany")
+    expect(toasts[0].actions).toMatchObject([{ label: "computer.action.switchModel" }])
+    nothingHappened()
+    platformComputer = readyComputer()
+
     toasts.length = 0
     currentModel = {
       id: "cohere/north-mini-code:free",

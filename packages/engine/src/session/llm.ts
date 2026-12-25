@@ -111,6 +111,8 @@ export type StreamInput = {
   accepted?: () => void
   // Called at the first event of the response, once the provider has the request and is answering it.
   answering?: () => void
+  // Asked before each attempt, so also before one that waited: why these messages may no longer go to this model.
+  withheld?: Effect.Effect<string | undefined>
   // What the request carries out of the brain (personal memory, private document passages, repository excerpts), for
   // Vector Local's network log. It travels in the request's attribution, never in a header.
   carried?: LocalMode.Carried

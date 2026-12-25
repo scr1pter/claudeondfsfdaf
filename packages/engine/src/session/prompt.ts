@@ -4577,6 +4577,14 @@ const layer = Layer.effect(
             ...(session.internal === "brain.distill" ? { purpose: "brain" as const } : {}),
             ...(pinnedReview ? { pinnedContext: true as const } : {}),
             answering: () => Deferred.doneUnsafe(answering, Effect.succeed(true)),
+            // The person may take the screen back from such a model while the request waits to be tried again.
+            ...(training && ComputerScreens.seen(history)
+              ? {
+                  withheld: computer
+                    .training(model)
+                    .pipe(Effect.map((sees) => (sees ? undefined : ComputerAvailability.message("may-train")))),
+                }
+              : {}),
             prepared: (request) =>
               breakdown.record({
                 sessionID,

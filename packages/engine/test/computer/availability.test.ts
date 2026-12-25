@@ -106,7 +106,7 @@ describe("computer availability", () => {
   )
 
   const settled: { training?: unknown } = {}
-  const asked = fixture(() => ({ ...ready, ...settled }))
+  const asked = fixture(() => settled)
   asked.it.effect("whether a model that may train sees the screen is asked each time, and only for such a model", () =>
     environment(
       Effect.gen(function* () {
@@ -124,6 +124,11 @@ describe("computer availability", () => {
         // An answer that cannot be read keeps the screen.
         settled.training = "yes"
         expect(yield* service.training(trains)).toBe(false)
+        // A question of its own: it never has the desktop check its helper.
+        expect(new Set(asked.calls.map((call) => call.url))).toEqual(
+          new Set(["http://127.0.0.1:45100/computer/training"]),
+        )
+        expect(asked.calls[0].headers.authorization).toBe("Bearer computer-test")
       }).pipe(withTmpdirInstance()),
     ),
   )

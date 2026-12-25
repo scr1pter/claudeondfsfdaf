@@ -1,5 +1,5 @@
 import os from "node:os"
-import { Context, Duration, Effect, Layer } from "effect"
+import { Context, Duration, Effect, Layer, Schema } from "effect"
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/unstable/http"
 import { LayerNode } from "@vectordevai/core/effect/layer-node"
 import { httpClient } from "@vectordevai/core/effect/app-node-platform"
@@ -111,7 +111,7 @@ function endpoint() {
     parsed.pathname !== "/"
   )
     return undefined
-  return { url: `${parsed.origin}${Computer.BRIDGE.capabilitiesPath}`, token }
+  return { origin: parsed.origin, token }
 }
 
 const layer = Layer.effect(
@@ -135,29 +135,39 @@ const layer = Layer.effect(
               : flags.client === "desktop" && process.platform === "linux"
                 ? "platform"
                 : "desktop"
-        const read = bridge
-          ? Effect.gen(function* () {
-              const decision = Egress.decide({ source: "computer-bridge", url: bridge.url, method: "GET" })
-              if (decision.decision !== "allow") return { reason: "bridge_unavailable" } satisfies Probe
-              return yield* client
-                .execute(
-                  HttpClientRequest.get(bridge.url).pipe(
-                    HttpClientRequest.setHeaders({
-                      authorization: `Bearer ${bridge.token}`,
-                      [Computer.BRIDGE.protocolHeader]: String(Computer.PROTOCOL),
-                    }),
-                  ),
-                )
-                .pipe(
-                  Effect.flatMap(HttpClientResponse.schemaBodyJson(Computer.Capabilities)),
-                  Effect.map((capabilities): Probe => ({ capabilities })),
-                )
-            }).pipe(
-              Effect.timeout("5 seconds"),
-              Effect.catch(() => Effect.succeed<Probe>({ reason: "bridge_unavailable" })),
-            )
-          : Effect.succeed<Probe>({ reason: "no_desktop_bridge" })
-        return { read, probe: yield* Effect.cachedWithTTL(read, Duration.seconds(30)), host }
+        // Nothing without a bridge, where Vector Local does not let it be asked, and for an answer that cannot be read.
+        const ask = <A>(path: string, answer: Schema.Codec<A, unknown>) =>
+          Effect.gen(function* () {
+            if (!bridge) return undefined
+            const url = `${bridge.origin}${path}`
+            if (Egress.decide({ source: "computer-bridge", url, method: "GET" }).decision !== "allow") return undefined
+            return yield* client
+              .execute(
+                HttpClientRequest.get(url).pipe(
+                  HttpClientRequest.setHeaders({
+                    authorization: `Bearer ${bridge.token}`,
+                    [Computer.BRIDGE.protocolHeader]: String(Computer.PROTOCOL),
+                  }),
+                ),
+              )
+              .pipe(Effect.flatMap(HttpClientResponse.schemaBodyJson(answer)))
+          }).pipe(
+            Effect.timeout("5 seconds"),
+            Effect.catch(() => Effect.succeed(undefined)),
+          )
+        const read = ask(Computer.BRIDGE.capabilitiesPath, Computer.Capabilities).pipe(
+          Effect.map(
+            (capabilities): Probe =>
+              capabilities ? { capabilities } : { reason: bridge ? "bridge_unavailable" : "no_desktop_bridge" },
+          ),
+        )
+        return {
+          training: ask(Computer.BRIDGE.trainingPath, Computer.Training).pipe(
+            Effect.map((answer) => answer?.training === true),
+          ),
+          probe: yield* Effect.cachedWithTTL(read, Duration.seconds(30)),
+          host,
+        }
       }),
     )
 
@@ -207,8 +217,7 @@ const layer = Layer.effect(
     }) {
       if (!mayTrain(model) || (yield* policy())) return false
       const current = yield* InstanceState.get(state)
-      const value = (yield* current.read).capabilities
-      return value?.training === true && value.backend !== "remote"
+      return yield* current.training
     })
 
     return Service.of({ unavailable, capabilities, actions, training })
