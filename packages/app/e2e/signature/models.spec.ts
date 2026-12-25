@@ -369,6 +369,29 @@ for (const frames of [0, 1, 2])
     await expect(searchOf(pickerOf(page))).toBeFocused()
   })
 
+test("flag on: a second Enter on a model, while the picker fades out, still chooses it and opens nothing", async ({
+  page,
+}) => {
+  await open(page)
+  await page.emulateMedia({ reducedMotion: "no-preference", colorScheme: "dark" })
+  await openPicker(page)
+  // The picker stays drawn on its way out until it is let go, as on a slow computer.
+  await page.addStyleTag({ content: "[data-vxs-picker][data-closed] { animation-play-state: paused !important }" })
+  await page.keyboard.type("haiku")
+  await page.keyboard.press("Enter")
+  const leaving = page.locator("[data-vxs-picker][data-closed]")
+  await expect(leaving).toBeAttached()
+  await page.keyboard.press("Enter")
+  await page.waitForTimeout(300)
+  await expect(page.locator("[data-vxs-picker]:not([data-closed])")).toHaveCount(0)
+  await leaving.evaluate((element) => element.getAnimations().forEach((animation) => animation.finish()))
+  await expect(chipOf(page)).toContainText("Haiku")
+  await expect(pickerOf(page)).toHaveCount(0)
+  await expect(editorOf(page)).toBeFocused()
+  // Once it has gone, the chip opens it again.
+  await openPicker(page)
+})
+
 test("flag on: a double click on a section never chooses the model that comes under the pointer", async ({ page }) => {
   await open(page)
   const picker = await openPicker(page)

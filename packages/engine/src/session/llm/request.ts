@@ -68,6 +68,22 @@ export type Prepared = {
 const mergeOptions = (target: Record<string, any>, source: Record<string, any> | undefined): Record<string, any> =>
   mergeDeep(target, source ?? {}) as Record<string, any>
 
+// The package for compatible servers writes these two fields itself, and only from its own names for them.
+const NAMES = new Map([
+  ["reasoning_effort", "reasoningEffort"],
+  ["verbosity", "textVerbosity"],
+])
+
+const named = (model: Provider.Model, options: Record<string, any>) => {
+  if (model.api.npm !== "@ai-sdk/openai-compatible") return options
+  return Object.fromEntries(
+    Object.entries(options).map(([key, value]) => {
+      const name = NAMES.get(key)
+      return [name && typeof value === "string" && !(name in options) ? name : key, value]
+    }),
+  )
+}
+
 // System text every request this process sends carries after the session's own, whatever its session, agent or user
 // message. `vector github run` pins its repository-work policy here (INV-S14): one user message's `system` reaches only
 // the turns that message starts, so the run's subagents, compaction and judge follow-ups would go without it.
@@ -198,8 +214,11 @@ export const prepare = Effect.fn("LLMRequestPrep.prepare")(function* (input: Pre
         providerOptions: input.provider.options,
       })
   const options = mergeOptions(
-    mergeOptions(mergeOptions(mergeOptions(base, input.model.options), sized), input.agent.options),
-    variant,
+    mergeOptions(
+      mergeOptions(mergeOptions(base, named(input.model, input.model.options)), sized),
+      named(input.model, input.agent.options),
+    ),
+    named(input.model, variant),
   )
   // A fork's first request of a run names its root's key, so it is routed to the cache that holds the parent's prefix.
   if (input.cacheKey)

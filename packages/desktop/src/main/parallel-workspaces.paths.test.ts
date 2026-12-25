@@ -1,3 +1,4 @@
+import { AgentBrief } from "@vectordevai/core/agent-brief"
 import { afterAll, afterEach, beforeEach, describe, expect, mock, test } from "bun:test"
 import { mkdir, mkdtemp, readFile, rename, rm, stat, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
@@ -46,8 +47,10 @@ mock.module("./store", () => ({
 const {
   createParallelWorkspace,
   discardParallelWorkspace,
+  listParallelWorkspaces,
   mergeParallelWorkspace,
   mergeParallelWorkspaceSelection,
+  parallelAgentPrompt,
   refreshParallelWorkspace,
   removeParallelWorkspaceRecord,
   runGit,
@@ -85,6 +88,56 @@ beforeEach(async () => {
 
 afterEach(async () => {
   await rm(userDataPath, { recursive: true, force: true })
+})
+
+test("the chat finds the person's task in the instructions an agent gets, and no folder of this computer", async () => {
+  await put(sourcePath, "README.md", "shop\n")
+  const record = await createParallelWorkspace({
+    name: "Agent 3",
+    taskPrompt: "Add a news page\n\nTask: one page",
+    parentSessionId: "ses-1",
+    sourcePath,
+  })
+  const read = AgentBrief.read(parallelAgentPrompt(record))
+  expect(read?.task).toBe("Add a news page\n\nTask: one page")
+  expect(read?.instructions).toContain("must remain untouched")
+  expect(read?.instructions).not.toContain(userDataPath)
+})
+
+test("agents are named after their task, each once in the repository, also those of a worktree of it", async () => {
+  await runGit(["init", "-q", "-b", "main"], sourcePath)
+  await put(sourcePath, "README.md", "shop\n")
+  await runGit(["add", "-A"], sourcePath)
+  await runGit(
+    ["-c", "user.name=Vector Test", "-c", "user.email=test@example.com", "commit", "-qm", "base"],
+    sourcePath,
+  )
+  const worktree = join(userDataPath, "tree")
+  await runGit(["worktree", "add", "-q", "-b", "side", worktree], sourcePath)
+  const task = "Add a news page, with the three newest posts first and a link to each.\nKeep the style."
+  const launch = (input: Partial<Parameters<typeof createParallelWorkspace>[0]> & { sourcePath: string }) =>
+    createParallelWorkspace({ taskPrompt: task, ...input })
+  const first = await launch({ sourcePath, parentSessionId: "ses-1", nameFromTask: true })
+  const second = await launch({ sourcePath: worktree, parentSessionId: "ses-2", nameFromTask: true })
+  expect(first.name).toBe("Add a news page, with the three newest")
+  expect(second.name).toBe("Add a news page, with the three newest (2)")
+  // No word is left out in the middle: "to" would still fit after "handling", which does not.
+  const third = await launch({
+    sourcePath,
+    parentSessionId: "ses-1",
+    nameFromTask: true,
+    taskPrompt: "Rewrite the sign-in and the session handling to a new form",
+  })
+  expect(third.name).toBe("Rewrite the sign-in and the session")
+  // Without the redesign's flag the names stay numbers, and are no longer given twice.
+  expect((await launch({ sourcePath, parentSessionId: "ses-1" })).name).toBe("Agent 1")
+  expect((await launch({ sourcePath, parentSessionId: "ses-2" })).name).toBe("Agent 2")
+  expect((await launch({ sourcePath, parentSessionId: "ses-3", name: "News" })).name).toBe("News")
+  // It merges into the worktree it came from, and the repository's own list has it too.
+  expect(first.repositoryPath).toBeUndefined()
+  expect(slashes(second.sourcePath)).toEndWith("/tree")
+  expect(listParallelWorkspaces({ sourcePath }).map((record) => record.id)).toContain(second.id)
+  expect(listParallelWorkspaces({ sourcePath: worktree }).map((record) => record.id)).toEqual([second.id])
 })
 
 describe.each(["git-worktree", "copy"] as const)("names in folders, in a %s", (isolation) => {

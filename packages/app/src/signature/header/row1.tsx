@@ -4,6 +4,7 @@
 // has its two chips beside the title (SessionTools board, view=child).
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import { VxsBadge } from "@vectordevai/ui/signature/recipes/badge"
+import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { VxsChip } from "@vectordevai/ui/signature/recipes/chip"
 import { Show } from "solid-js"
 import { PresenceBanner } from "@/components/presence-banner"
@@ -12,6 +13,8 @@ import { useSessionHeaderState } from "@/components/session/use-session-header-s
 import { useCommand } from "@/context/command"
 import { useLanguage } from "@/context/language"
 import { useSessionLayout } from "@/pages/session/session-layout"
+import { useChatAgent } from "../composer/agent-notice"
+import { useShellBridge } from "../frame/shell-bridge"
 import { BranchChip } from "./branch-popover"
 import { PanelsButton, useSidePanelState } from "./panels-button"
 import { changesActive } from "./panels-menu"
@@ -55,6 +58,9 @@ export function SessionTools() {
   const state = useSessionHeaderState()
   const layout = useSessionLayout()
   const panel = useSidePanelState()
+  const bridge = useShellBridge()
+  // An agent whose work waits for the person: the one next step stands where they read it.
+  const agent = useChatAgent(() => state.params.id)
   // Lit only while Changes is the pane on show; another pane lights Panels instead (panels-menu.ts). aria-expanded
   // speaks for the panel the button controls, so it stays true while another pane shows there.
   const review = () => changesActive(panel())
@@ -71,6 +77,19 @@ export function SessionTools() {
       <ProjectTrustPrompt />
       <PresenceBanner />
       <SessionChips child={false} />
+      <Show when={agent()?.state === "review" && agent()}>
+        {(ready) => (
+          <VxsButton
+            kind="secondary"
+            size={24}
+            data-vxs-tool="review-merge"
+            aria-haspopup="dialog"
+            onClick={() => bridge.open.review(ready().record.id)}
+          >
+            {language.t("vxs.header.menu.review")}
+          </VxsButton>
+        )}
+      </Show>
       <TasksButton />
       <VxsChip
         kind="tool"

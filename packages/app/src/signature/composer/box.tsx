@@ -34,6 +34,8 @@ export function SignatureComposerBox(props: {
   overlay: JSX.Element
   /** The rows above the editor: file comments, attachments, remember chips. */
   above: JSX.Element
+  /** One chip of Inspect among them, which stands in the message's own line. */
+  loneChip: boolean
   editor: JSX.Element
   /** The Deep research row, under the editor. */
   research: JSX.Element
@@ -75,6 +77,7 @@ export function SignatureComposerBox(props: {
       data-layout={props.stacked ? "stacked" : "inline"}
       data-terminal={props.terminal ? "" : undefined}
       data-dragging={props.dragging ? "" : undefined}
+      data-chip={props.loneChip ? "lone" : undefined}
       class={props.class}
       onSubmit={props.onSubmit}
     >

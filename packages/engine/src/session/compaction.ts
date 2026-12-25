@@ -589,7 +589,7 @@ const layer = Layer.effect(
       })
       const ctx = yield* InstanceState.context
       const msg: SessionV1.Assistant = {
-        id: MessageID.ascending(),
+        id: MessageID.after(yield* session.newestMessageID(input.sessionID)),
         role: "assistant",
         parentID: input.parentID,
         sessionID: input.sessionID,
@@ -668,7 +668,7 @@ const layer = Layer.effect(
             original.agent !== "plan" &&
             Plan.planning(yield* session.messages({ sessionID: input.sessionID }).pipe(Effect.orDie))
           const replayMsg = yield* session.updateMessage({
-            id: MessageID.ascending(),
+            id: MessageID.after(yield* session.newestMessageID(input.sessionID)),
             role: "user",
             sessionID: input.sessionID,
             time: { created: Date.now() },
@@ -729,7 +729,7 @@ const layer = Layer.effect(
             )).enabled
           ) {
             const continueMsg = yield* session.updateMessage({
-              id: MessageID.ascending(),
+              id: MessageID.after(yield* session.newestMessageID(input.sessionID)),
               role: "user",
               sessionID: input.sessionID,
               time: { created: Date.now() },
@@ -791,7 +791,7 @@ const layer = Layer.effect(
           )
         : input.model
       const msg = yield* session.updateMessage({
-        id: MessageID.ascending(),
+        id: MessageID.after(yield* session.newestMessageID(input.sessionID)),
         role: "user",
         // Not rebuilt: the loop hands over the last user message's model with its variant.
         model,

@@ -265,6 +265,7 @@ async function open(
   return {
     tasks: root.tasks,
     dispose: root.dispose,
+    apply: store.apply,
     reconnect: () => setReconnects((value) => value + 1),
     agent: () => root.tasks.cards()[0]?.agents[0],
   }
@@ -330,6 +331,24 @@ describe("Background tasks after the event stream dropped", () => {
     await until(() => Boolean(page.tasks.error()?.includes("Task updates unavailable")))
     expect(page.agent()?.cost).toBe(0.2)
     expect(page.agent()?.status).toBe("running")
+    page.dispose()
+  })
+
+  // Its page is still open for a moment then, on a busy computer for longer than a refresh waits.
+  test("a deleted conversation is not asked about again", async () => {
+    const fake = engine()
+    const page = await open(fake, [ROOT])
+    await until(() => fake.boards.length > 0)
+    await pause(200)
+    const asked = fake.boards.length
+    const info = session(ROOT, 1_200)
+    page.apply({ type: "session.updated", properties: { sessionID: ROOT, info } })
+    page.apply({ type: "session.deleted", properties: { sessionID: ROOT, info } })
+    await pause(250)
+    expect(fake.boards.length).toBe(asked)
+
+    page.apply({ type: "session.created", properties: { sessionID: ROOT, info } })
+    await until(() => fake.boards.length > asked)
     page.dispose()
   })
 

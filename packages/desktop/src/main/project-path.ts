@@ -10,7 +10,10 @@ export function sameProject(left: string | undefined, right: string | undefined)
   return Boolean(left && right) && key(left!) === key(right!)
 }
 
-/** A record belongs to git's top folder and to the folder in it that the person opened. */
-export function inProject(record: { sourcePath: string; openedPath?: string }, path: string) {
-  return sameProject(record.sourcePath, path) || sameProject(record.openedPath, path)
+/**
+ * A record belongs to git's top folder, to the folder in it that the person opened and, when that is a worktree, to the
+ * repository the worktree is of.
+ */
+export function inProject(record: { sourcePath: string; openedPath?: string; repositoryPath?: string }, path: string) {
+  return [record.sourcePath, record.openedPath, record.repositoryPath].some((folder) => sameProject(folder, path))
 }

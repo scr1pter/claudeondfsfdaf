@@ -2,11 +2,15 @@ export * as Wildcard from "./wildcard"
 
 // "*" stands for any text and "?" for one character. "ls *" matches "ls" alone too.
 export function match(input: string, pattern: string) {
+  const [text, rule] = [spelled(input), spelled(pattern)]
+  return (rule.endsWith(" *") && fits(text, rule.slice(0, -2))) || fits(text, rule)
+}
+
+/** A text or a pattern as they are compared. */
+export function spelled(text: string) {
   // The desktop renderer has no `process` (VS-23d's holdback runs there), so it matches with case, as on Linux.
   const windows = typeof process !== "undefined" && process.platform === "win32"
-  const plain = (text: string) => (windows ? text.toLowerCase() : text).replaceAll("\\", "/")
-  const [text, rule] = [plain(input), plain(pattern)]
-  return (rule.endsWith(" *") && fits(text, rule.slice(0, -2))) || fits(text, rule)
+  return (windows ? text.toLowerCase() : text).replaceAll("\\", "/")
 }
 
 // Read letter by letter, not with an expression: a pattern with many wildcards would take ages to say no, and with
@@ -31,4 +35,37 @@ function fits(text: string, rule: string) {
     now.at = ++back.at
   }
   return /^\**$/.test(rule.slice(now.rule))
+}
+
+/**
+ * The patterns for what two patterns both match, or undefined where they have too many wildcards to work that out.
+ * "ls *" matches "ls" alone too, so the two are worked out apart.
+ */
+export function overlap(first: string, second: string) {
+  const [one, other] = [spelled(first), spelled(second)]
+  if (one === "*" || one === other) return [other]
+  if (other === "*") return [one]
+  const stars = (pattern: string) => pattern.split("*").length - 1
+  if (stars(one) * stars(other) > 12) return
+  const apart = (pattern: string) => (pattern.endsWith(" *") ? [pattern.slice(0, -2), pattern] : [pattern])
+  const found = new Set(apart(one).flatMap((a) => apart(other).flatMap((b) => meet(a, b))))
+  return [...found].map((pattern) =>
+    pattern.endsWith(" *") && !found.has(pattern.slice(0, -2)) ? `${pattern}*` : pattern,
+  )
+}
+
+function meet(one: string, other: string): string[] {
+  if (one === "*" || one === other) return [other]
+  if (other === "*") return [one]
+  if (!one || !other) return /^\**$/.test(one + other) ? [""] : []
+  if (one[0] !== "*" && other[0] !== "*") {
+    if (one[0] !== other[0] && one[0] !== "?" && other[0] !== "?") return []
+    return meet(one.slice(1), other.slice(1)).map((rest) => (one[0] === "?" ? other[0] : one[0]) + rest)
+  }
+  if (one[0] === other[0])
+    return [...meet(one.slice(1), other), ...meet(one, other.slice(1))].map((rest) =>
+      rest.startsWith("*") ? rest : `*${rest}`,
+    )
+  const [star, text] = one[0] === "*" ? [one, other] : [other, one]
+  return [...meet(star.slice(1), text), ...meet(star, text.slice(1)).map((rest) => text[0] + rest)]
 }
