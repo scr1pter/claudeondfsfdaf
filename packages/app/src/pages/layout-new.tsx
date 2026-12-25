@@ -2222,6 +2222,13 @@ export default function NewLayout(props: ParentProps) {
   const externalReady = (runtime: ParallelAgentRuntime) =>
     !externalOffInLocal() && !externalOffInZdr() && externalRuntimeReady(externalRuntimeStatus(runtime))
 
+  // What a Vector agent in a new workspace of the open repository goes without.
+  const launcherUnused = () => {
+    const folder = activeWorkspaceScope().sourcePath
+    const sync = agentEngine().sync
+    return unusedByAgents(sync.data.config, folder ? sync.child(folder, { bootstrap: false })[0].config : undefined)
+  }
+
   const parallelRuntimeReady = () =>
     parallelRuntime() === "vector" ? parallelModelOptions().length > 0 : externalReady(parallelRuntime())
 
@@ -5498,11 +5505,7 @@ export default function NewLayout(props: ParentProps) {
       checkHosts: async () => void (await detectExternalRuntimes({ refresh: true })),
       openHosts: openHostLocally,
       providerReady: () => parallelModelOptions().length > 0,
-      unused: () => {
-        const folder = activeWorkspaceScope().sourcePath
-        const sync = agentEngine().sync
-        return unusedByAgents(sync.data.config, folder ? sync.child(folder, { bootstrap: false })[0].config : undefined)
-      },
+      unused: launcherUnused,
       model: parallelModelState,
       hostModel: launchModelState,
       compare: { get: parallelCompareRuntimes, set: setParallelCompareRuntimes },
@@ -6441,6 +6444,28 @@ export default function NewLayout(props: ParentProps) {
                   <span>Connect a model provider to launch agents</span>
                   <span>Open settings</span>
                 </button>
+              </Show>
+              <Show
+                when={
+                  (parallelLaunchMode() === "swarm" ||
+                    (!parallelCompareRuntimes() && parallelRuntime() === "vector")) &&
+                  (launcherUnused().servers.length > 0 || launcherUnused().plugins)
+                }
+              >
+                <p class="px-1 text-[11px] leading-5 text-white/48">
+                  {[
+                    ...(launcherUnused().servers.length > 0
+                      ? [
+                          `Agents in a new workspace can’t use your MCP servers yet: ${launcherUnused().servers.join(", ")}.`,
+                        ]
+                      : []),
+                    ...(launcherUnused().plugins
+                      ? [
+                          "Plugins made for normal sessions don’t run in a new workspace, so what they check or refuse does not apply there.",
+                        ]
+                      : []),
+                  ].join(" ")}
+                </p>
               </Show>
               <Show
                 when={

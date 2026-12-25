@@ -43,6 +43,13 @@ const CREDENTIAL_LOCATIONS: [string, RegExp][] = [
   ["the keychain", /find-(?:generic|internet)-password|\bkeytar\b|SecKeychain|Claude Code-credentials/i],
 ]
 
+// Settings can bring over the sign-ins of the person's own Chrome, which macOS asks them about by name. This one file
+// asks the keychain for Chrome's item and for nothing else.
+const CHROME = {
+  path: "desktop/src/main/cookie-import/keychain.ts",
+  item: '["find-generic-password", "-w", "-s", "Chrome Safe Storage", "-a", "Chrome"]',
+}
+
 async function sources() {
   const files = await Promise.all(
     ROOTS.map(async (root) =>
@@ -68,9 +75,11 @@ describe("agent credentials stay out of Vector", () => {
         "schema/src/external-agent.ts",
       ]),
     )
-    const hits = files.flatMap((file) =>
-      CREDENTIAL_LOCATIONS.filter(([, pattern]) => pattern.test(file.text)).map(([name]) => `${file.path}: ${name}`),
-    )
+    expect(files.find((file) => file.path === CHROME.path)?.text.split(CHROME.item)).toHaveLength(2)
+    const hits = files.flatMap((file) => {
+      const text = file.path === CHROME.path ? file.text.replace(CHROME.item, "") : file.text
+      return CREDENTIAL_LOCATIONS.filter(([, pattern]) => pattern.test(text)).map(([name]) => `${file.path}: ${name}`)
+    })
     expect(hits).toEqual([])
   })
 

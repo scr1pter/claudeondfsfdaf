@@ -91,7 +91,12 @@ describe("vector serve started by the desktop app", () => {
         const content = messages.data.flatMap((message) => message.content ?? [])
         expect(
           content.flatMap((part) => (part.type === "tool" ? [part.state?.error?.message ?? part.state?.status] : [])),
-        ).toEqual([REASON, REASON, "Unable to execute command: rm notes.txt", "completed"])
+        ).toEqual([
+          REASON,
+          REASON,
+          "Not run, because the rules for this agent do not allow this command: rm notes.txt",
+          "completed",
+        ])
         expect(content.findLast((part) => part.type === "text")?.text).toBe("Finished without the command.")
 
         const inputs = yield* llm.inputs

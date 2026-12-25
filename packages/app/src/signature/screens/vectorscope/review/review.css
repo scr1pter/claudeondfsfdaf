@@ -1377,7 +1377,7 @@ html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-a
 
 /* ---- Menus with two lines to a row ---- */
 /* The menus open outside the page, and carry the surface mark themselves. */
-html[data-shell="signature"] [data-vxs-part="vr-runs-menu"] {
+html[data-shell="signature"] [data-vxs="menu"][data-vxs-part="vr-runs-menu"] {
   max-height: min(420px, var(--kb-popper-content-available-height, 420px));
   overflow-y: auto;
 }

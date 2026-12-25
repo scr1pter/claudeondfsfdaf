@@ -83,6 +83,9 @@ let providerReady = true
 let engineAgents = [{ name: "build" }, { name: "research" }]
 let providerLoaded = true
 let providersSettled: (() => Promise<void>) | undefined
+let agentsRead = true
+let agentsSettled: (() => Promise<void>) | undefined
+let currentAgent: { name: string } | undefined
 let planEnabled = false
 // The desktop app's Vector account bridge; the web build has none.
 let vectorAccount: object | undefined = {}
@@ -264,7 +267,7 @@ beforeAll(async () => {
         variant: { current: () => variant },
       },
       agent: {
-        current: () => ({ name: "agent" }),
+        current: () => currentAgent,
         list: () => [{ name: "agent", mode: "primary" }],
       },
       session: {
@@ -347,6 +350,9 @@ beforeAll(async () => {
         get agent() {
           return engineAgents
         },
+        get agent_read() {
+          return agentsRead
+        },
         get command() {
           return commands
         },
@@ -384,6 +390,7 @@ beforeAll(async () => {
   mock.module("@/context/server-sync", () => ({
     useServerSync: () => () => ({
       providersSettled: () => providersSettled?.(),
+      agentsSettled: () => agentsSettled?.(),
       session: {
         remember: () => undefined,
         begin: () => undefined,
@@ -470,6 +477,9 @@ beforeEach(() => {
   engineAgents = [{ name: "build" }, { name: "research" }]
   providerLoaded = true
   providersSettled = undefined
+  agentsRead = true
+  agentsSettled = undefined
+  currentAgent = { name: "agent" }
   planEnabled = false
   vectorAccount = {}
   toasts.length = 0
@@ -2061,6 +2071,36 @@ describe("missing model", () => {
     expect(promptResetCount).toBe(1)
     params = {}
   })
+
+  for (const refused of [false, true])
+    test(`a message sent before the project's agents are read ${refused ? "says so once they could not be" : "waits for them"}`, async () => {
+      currentAgent = undefined
+      engineAgents = []
+      agentsRead = false
+      const loaded = Promise.withResolvers<void>()
+      agentsSettled = () => loaded.promise
+      params = { id: "session-agents" }
+      const before = sentPrompts.length
+      const submit = submitWith(() => undefined, "session-agents")
+      const event = { preventDefault: () => undefined } as unknown as Event
+      const sends = [submit.handleSubmit(event), submit.handleSubmit(event)]
+      await new Promise((resolve) => setTimeout(resolve, 5))
+      expect(toasts).toEqual([])
+      expect(sentPrompts).toHaveLength(before)
+
+      agentsRead = true
+      if (!refused) {
+        engineAgents = [{ name: "agent" }]
+        currentAgent = { name: "agent" }
+      }
+      loaded.resolve()
+      await Promise.all(sends)
+      await new Promise((resolve) => setTimeout(resolve, 5))
+      expect(toasts.map((toast) => toast.title)).toEqual(refused ? ["prompt.toast.modelAgentRequired.title"] : [])
+      expect(promptResetCount).toBe(refused ? 0 : 1)
+      expect(sentPrompts).toHaveLength(refused ? before : before + 1)
+      params = {}
+    })
 
   const waitsForModels = (id: string) => {
     currentModel = undefined

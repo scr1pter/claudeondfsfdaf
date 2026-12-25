@@ -161,6 +161,7 @@ type ChangeMode = "git" | "branch" | "turn"
 type VcsMode = "git" | "branch"
 
 const MIN_REVIEW_PANEL_WIDTH = 240
+const MIN_CHAT_WIDTH = 280
 // What a panel that opens at its board's width leaves the chat, while a panel this wide still fits beside it. A person
 // can drag the chat narrower.
 const MIN_OPENING_CHAT_WIDTH = 360
@@ -651,8 +652,25 @@ export default function Page() {
   )
   const desktopSidePanelOpen = createMemo(() => desktopReviewOpen() || desktopFileTreeOpen())
   const desktopCodespaceOpen = createMemo(() => desktopReviewOpen() && tabs().active() === "codespace")
+  const least = createMemo(
+    () => (signature() && panels.forTab(tabs().active() ?? "review")?.least) || MIN_REVIEW_PANEL_WIDTH,
+  )
+  // The row the chat, the panel and the docked Tasks pane share.
+  let split: HTMLDivElement | undefined
+  const [splitWidth, setSplitWidth] = createSignal<number>()
+  createResizeObserver(
+    () => (signature() && desktopReviewOpen() ? split : undefined),
+    () => setSplitWidth(split?.offsetWidth),
+  )
+  // A wide window has no room for both either, once the sidebar and Tasks have taken theirs.
+  const crowded = createMemo(() => {
+    const width = splitWidth()
+    if (!width || !isDesktop() || !desktopReviewOpen() || browserRuns(sessionKey())) return false
+    const tasks = params.id ? backgroundTasksPane.dockedWidth(window.innerWidth) : 0
+    return width - tasks < MIN_CHAT_WIDTH + least()
+  })
   // The editor has the stage in any window, and its own place for the conversation.
-  const panelCovers = createMemo(() => !isDesktop() && desktopSidePanelOpen() && !desktopCodespaceOpen())
+  const panelCovers = createMemo(() => (!isDesktop() || crowded()) && desktopSidePanelOpen() && !desktopCodespaceOpen())
   // The message box it covers lets go of the keyboard, which goes along to the panel.
   createEffect(
     on(panelCovers, (covers) => covers && handFocus(() => {}, ['#review-panel [role="tab"][aria-selected="true"]']), {
@@ -684,24 +702,23 @@ export default function Page() {
   const sessionPanelWidth = createMemo(() => {
     const reserve = tasksPaneReserve()
     const less = reserve ? ` - ${reserve}` : ""
-    if (panelCovers()) return "100%"
+    if (panelCovers()) return reserve ? `calc(100%${less})` : "100%"
     // Codespace (the editor) takes the whole surface: collapse the session chat pane.
     if (desktopCodespaceOpen()) return "0px"
     if (!desktopSidePanelOpen()) return reserve ? `calc(100%${less})` : "100%"
+    // With Background tasks docked beside it, the review keeps a usable width
+    // and the conversation gives up the difference instead.
+    const floor = reserve ? Math.max(least(), 360) : least()
     // Signature: the panel takes its board's width and the chat the rest, until a person drags the handle.
     const opening = desktopReviewOpen() ? openingWidth() : undefined
     if (opening) {
       const kept = opening.chat
-        ? `min(${opening.chat}px, calc(100% - ${MIN_REVIEW_PANEL_WIDTH}px${less}))`
+        ? `min(${opening.chat}px, calc(100% - ${floor}px${less}))`
         : `min(${MIN_OPENING_CHAT_WIDTH}px, calc(100% - ${MIN_OPENING_PANEL_WIDTH}px${less}))`
-      return `max(280px, ${kept}, calc(100% - ${opening.width}px${less}))`
+      return `max(${MIN_CHAT_WIDTH}px, ${kept}, calc(100% - ${opening.width}px${less}))`
     }
-    if (desktopReviewOpen()) {
-      // With Background tasks docked beside it, the review keeps a usable width
-      // and the conversation gives up the difference instead.
-      const floor = reserve ? Math.max(MIN_REVIEW_PANEL_WIDTH, 360) : MIN_REVIEW_PANEL_WIDTH
-      return `min(${layout.session.width()}px, max(280px, calc(100% - ${floor}px${less})))`
-    }
+    if (desktopReviewOpen())
+      return `min(${layout.session.width()}px, max(${MIN_CHAT_WIDTH}px, calc(100% - ${floor}px${less})))`
     return `calc(100% - ${layout.fileTree.width()}px${less})`
   })
   const centered = createMemo(() => isDesktop() && !desktopReviewOpen())
@@ -2799,7 +2816,13 @@ export default function Page() {
         <Show when={signature()} fallback={<SessionHeader />}>
           <SignatureHeader kind="session" title={info()?.title} project={getFilename(sdk().directory)} />
         </Show>
-        <div data-vector-session-split class="relative flex-1 min-h-0 flex flex-col md:flex-row">
+        <div
+          ref={split}
+          data-vector-session-split
+          data-vxs-covered={signature() && panelCovers() ? "" : undefined}
+          class="relative flex-1 min-h-0 flex flex-col md:flex-row"
+          style={{ "--vxs-beside": tasksPaneReserve() }}
+        >
           <Show when={!isDesktop() && !!params.id && !settings.general.newLayoutDesigns()}>{mobileTabs()}</Show>
 
           <div
