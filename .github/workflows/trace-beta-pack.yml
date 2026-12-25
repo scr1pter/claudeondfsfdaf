@@ -169,7 +169,7 @@ jobs:
           echo "::warning::Vector $version will be published without Apple notarization or Windows Authenticode signing."
           echo "### Unsigned release approved for Vector $version" >> "$GITHUB_STEP_SUMMARY"
         fi
-    if: ${{ contains(github.event.head_commit.message, '(pack)') }}
+    if: ${{ (contains(github.event.head_commit.message, '(pack)') || contains(github.event.head_commit.message, '(apps)') || contains(github.event.head_commit.message, '(helper)')) }}
   computer-helper:
     name: Build or restore the tested immutable computer helpers
     needs: prepare
@@ -184,7 +184,7 @@ jobs:
       full-desktop-e2e: false
       privileged-required: false
       isolated-desktop: false
-    if: ${{ contains(github.event.head_commit.message, '(pack)') }}
+    if: ${{ (contains(github.event.head_commit.message, '(pack)') || contains(github.event.head_commit.message, '(helper)')) }}
   catalog:
     name: Prepare one immutable release catalog
     needs: prepare
@@ -280,7 +280,7 @@ jobs:
         path: release-catalog/
         if-no-files-found: error
         retention-days: 1
-    if: ${{ contains(github.event.head_commit.message, '(pack)') }}
+    if: ${{ (contains(github.event.head_commit.message, '(pack)') || contains(github.event.head_commit.message, '(apps)')) }}
   build:
     name: Build smoke (${{ matrix.name }})
     needs:
@@ -435,13 +435,13 @@ jobs:
     with:
       source_revision: ${{ github.sha }}
       targets: x64,arm64
-    if: ${{ contains(github.event.head_commit.message, '(pack)') }}
+    if: ${{ (contains(github.event.head_commit.message, '(pack)') || contains(github.event.head_commit.message, '(apps)')) }}
   mac:
     name: macOS desktop apps
     needs:
     - catalog
     - prepare
-    - computer-helper
+    - handover
     runs-on: macos-15
     timeout-minutes: 90
     outputs:
@@ -670,13 +670,13 @@ jobs:
         if-no-files-found: error
         compression-level: 0
         retention-days: 1
-    if: ${{ contains(github.event.head_commit.message, '(pack)') }}
+    if: ${{ contains(github.event.head_commit.message, '(apps)') }}
   windows:
     name: Windows desktop apps
     needs:
     - catalog
     - prepare
-    - computer-helper
+    - handover
     - windows-holder-build
     runs-on: windows-2025
     timeout-minutes: 60
@@ -938,7 +938,7 @@ jobs:
         if-no-files-found: error
         compression-level: 0
         retention-days: 1
-    if: ${{ contains(github.event.head_commit.message, '(pack)') }}
+    if: ${{ contains(github.event.head_commit.message, '(apps)') }}
   linux:
     name: Linux desktop apps
     needs:
@@ -1052,7 +1052,36 @@ jobs:
         else { $arguments += @("--expect-signing", "authenticode", "--publisher", $env:VECTOR_COMPUTER_HELPER_PUBLISHER_SUBJECT) }
         & bun @arguments
         if ($LASTEXITCODE -ne 0) { throw "The final ARM64 helper package verification failed." }
-    if: ${{ contains(github.event.head_commit.message, '(pack)') }}
+    if: ${{ (contains(github.event.head_commit.message, '(pack)') || contains(github.event.head_commit.message, '(apps)')) }}
+  handover:
+    name: The helpers built and checked in run 51743867974
+    permissions:
+      contents: read
+      actions: read
+    if: ${{ contains(github.event.head_commit.message, '(apps)') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+    - name: Take them
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        for name in computer-helper-darwin-v1.99.120-beta computer-helper-win32-v1.99.120-beta; do gh run download 51743867974 --repo "$GITHUB_REPOSITORY" --name "$name" --dir "from/$name"; done
+        find from -type f
+    - name: Hand on computer-helper-darwin.tar
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      with:
+        name: computer-helper-darwin-v1.99.120-beta
+        path: from/computer-helper-darwin-v1.99.120-beta/computer-helper-darwin.tar
+        if-no-files-found: error
+        retention-days: 1
+    - name: Hand on computer-helper-win32.tar
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      with:
+        name: computer-helper-win32-v1.99.120-beta
+        path: from/computer-helper-win32-v1.99.120-beta/computer-helper-win32.tar
+        if-no-files-found: error
+        retention-days: 1
   start-windows:
     name: start-windows
     permissions:
