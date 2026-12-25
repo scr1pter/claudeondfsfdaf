@@ -1,5 +1,6 @@
 import type { AssistantMessage, Message } from "@vectordevai/sdk/v2"
 import { type Accessor, createMemo, createResource } from "solid-js"
+import { undoneBy } from "../util/session"
 import { getSessionContext } from "../util/session-context"
 import { useSDK } from "./sdk"
 import { useSync } from "./sync"
@@ -38,7 +39,8 @@ export function useSessionContext(sessionID: Accessor<string | undefined>, messa
     if (!described) {
       // What an undo takes back is still among the messages, but no longer sent.
       const undone = sync.session.get(latest.sessionID)?.revert?.messageID
-      const kept = undone ? getSessionContext(messages().filter((message) => message.id < undone)) : last
+      const taken = undoneBy(messages(), undone)
+      const kept = undone ? getSessionContext(messages().filter((message) => !taken(message))) : last
       return { ...(kept ?? { ...last, tokens: 0 }), window: undefined }
     }
     return {

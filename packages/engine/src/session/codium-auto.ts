@@ -1,6 +1,7 @@
 export * as SessionCodiumAuto from "./codium-auto"
 
 import { ModelPlanStatus } from "@vectordevai/core/model-plan-status"
+import { MessageOrder } from "@vectordevai/core/session/message-order"
 import { SessionV1 } from "@vectordevai/core/v1/session"
 import { NamedError } from "@vectordevai/core/util/error"
 import type { Provider } from "@/provider/provider"
@@ -23,13 +24,13 @@ export function isAuto(model: { providerID: string; modelID: string } | undefine
  */
 export function contextTokens(visible: readonly SessionV1.WithParts[], added: readonly SessionV1.Part[] = []) {
   const all = estimate(visible.flatMap((message) => message.parts))
-  const boundary = visible.findLast((message) => message.info.role === "assistant" && message.info.summary)?.info.id
+  const boundary = visible.findLast((message) => message.info.role === "assistant" && message.info.summary)?.info
   const index = visible.findLastIndex(
     (message) =>
       message.info.role === "assistant" &&
       !message.info.summary &&
       !!message.info.finish &&
-      (!boundary || message.info.id > boundary),
+      (!boundary || MessageOrder.compare(message.info, boundary) > 0),
   )
   const last = visible[index]
   if (last?.info.role !== "assistant") return all + estimate(added)

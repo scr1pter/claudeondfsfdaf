@@ -1,3 +1,4 @@
+import { Identifier } from "@vectordevai/core/id/id"
 import { Billing } from "@vectordevai/schema/billing"
 import { randomUUID } from "node:crypto"
 
@@ -284,7 +285,7 @@ function assistantFailure(response: EngineMessageResponse, afterMessageId?: stri
       const assistant = assistantOf(message)
       if (!assistant) return false
       const id = assistant.id
-      return !afterMessageId || !id || id > afterMessageId
+      return !afterMessageId || !id || Identifier.compare(id, afterMessageId) > 0
     })
     .at(-1)
   const assistant = item && assistantOf(item)
