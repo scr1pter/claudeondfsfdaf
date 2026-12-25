@@ -598,7 +598,14 @@ const SETTERS = new Set(["read", "mapfile", "readarray", "getopts", "let", "set"
 
 // The line a command hands to a shell as text (`sh -c "..."`, `eval ...`, `bash <<'EOF'`), and the shell that reads it.
 // `open`: what the text holds is known only once the line runs. `word`: which word of the command it is, if one alone.
-function handed(node: Node, cwd: string, ps: boolean, shell: string, variables: ReadonlyMap<string, string>) {
+function handed(
+  node: Node,
+  cwd: string,
+  ps: boolean,
+  shell: string,
+  variables: ReadonlyMap<string, string>,
+  behind: (node: Node) => boolean,
+) {
   const kind = ShellID.toKind(Shell.name(shell))
   const words = parts(node).map((item) => marked(item.text, kind, variables))
   const read = words.map((word) => shellWord(word, cwd, ps, shell))
@@ -627,13 +634,8 @@ function handed(node: Node, cwd: string, ps: boolean, shell: string, variables: 
     return line(/['"\\]/.test(start) ? body : bashWord(marked(`"${body.replaceAll('"', '\\"')}"`, kind, variables)))
   }
   // What another command prints (`curl ... | sh`, `sh <(curl ...)`).
-  const printed =
-    inputs(rootOf(node), false).behind(node) || node.children.some((child) => child?.type === "process_substitution")
+  const printed = behind(node) || node.children.some((child) => child?.type === "process_substitution")
   return printed ? { ...line(""), open: true } : undefined
-}
-
-function rootOf(node: Node): Node {
-  return node.parent ? rootOf(node.parent) : node
 }
 
 // The text a line gives a command as its input, found as redirectsOf finds the command's redirects.
@@ -2948,7 +2950,7 @@ const scanner = Effect.gen(function* () {
           : searched(item.command.map((arg) => arg.text))
       if (search !== undefined && handsOn(item.node))
         yield* askedRead(bashWord(item.command[search].text).replace(/[\\^$]/g, ""), item.node)
-      const texts = [search, handed(item.node, cwd, ps, shell, settings)?.word]
+      const texts = [search, handed(item.node, cwd, ps, shell, settings, input.behind)?.word]
       for (const [index, arg] of item.command.entries())
         if (index > 0 && !texts.includes(index)) yield* askedRead(arg.text, item.node)
 
@@ -3230,8 +3232,9 @@ const scanner = Effect.gen(function* () {
   ): Effect.fn.Return<Scan, Effect.Error<ReturnType<typeof collect>>> {
     const scan = yield* collect(root, cwd, ps, shell, instance, changed)
     const settings = ShellID.toKind(Shell.name(shell)) === "bash" ? settled(root) : new Map<string, string>()
+    const input = inputs(root, ps)
     for (const node of commands(root)) {
-      const line = handed(node, cwd, ps, shell, settings)
+      const line = handed(node, cwd, ps, shell, settings, input.behind)
       if (!line) continue
       scan.reaches = true
       const folders = scan.from ? yield* scan.from(node) : [cwd]
