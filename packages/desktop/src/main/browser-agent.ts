@@ -11,6 +11,7 @@ import {
   focusField,
   focusedCredential,
   focusedFileField,
+  holdPage,
   observePage,
   pressHeld,
   readPage,
@@ -104,6 +105,8 @@ export type BrowserTab = {
   landings: number
   /** Whether the debugger holds every file chooser its page opens (interceptFileChoosers); it is not driven otherwise. */
   chooser: boolean
+  /** Whether the page is kept from printing and copying, as its debugger was last told, under a key of this tab's (holdTab). */
+  hold?: { readonly key: string; readonly held: boolean; readonly set: Promise<string | undefined> }
   /** The user keeps this page to themselves: no command of the agent's reads, captures or uses it until they share it. */
   private?: boolean
   /** Vector itself loads the page again: it is about to, or it is loading. */
@@ -668,12 +671,12 @@ function safeUrl(rawUrl: string, allowExternal = false) {
 
 // Installed in each page's own world when its document is ready: page errors, and the JavaScript dialogs it opens.
 // Dialogs are off in this browser (alert returns, confirm answers false and prompt null at once), so what a page asked
-// is kept for the report instead.
+// is kept for the report instead. Its print and its copying are held earlier, before its scripts (holdPage).
 const PAGE_ISSUE_HOOK = `(() => {
   if (window.__vectorAgentIssueHook) return true;
   window.__vectorAgentIssueHook = true;
-  window.__vectorAgentIssues = [];
-  window.__vectorAgentDialogs = [];
+  window.__vectorAgentIssues ??= [];
+  window.__vectorAgentDialogs ??= [];
   const push = (message) => {
     try {
       window.__vectorAgentIssues.push(String(message).slice(0, 500));
@@ -940,6 +943,7 @@ function wireTab(context: BrowserContext, tab: BrowserTab) {
     recordPageInput(context.intent, input.type, Date.now())
     if (context.intent.userInputAt === before) return
     Object.assign(tab, { gestureAt: context.intent.userInputAt, again: undefined, driven: false })
+    void holdTab(tab, false)
     // The user is in the page now, so it hears the truth about its focus again.
     if (tab.emulated) void emulateShown(tab, false)
   })
@@ -1004,7 +1008,10 @@ function wireTab(context: BrowserContext, tab: BrowserTab) {
     // Whose page comes next. One Vector loads again stays whose it was.
     const again = tab.again === "soon"
     const hand = !again && byHand()
-    if (hand) tab.driven = false
+    if (hand) {
+      tab.driven = false
+      void holdTab(tab, false)
+    }
     const page = tab.users && (again || !tab.driven) && !isLocalBrowserUrl(details.url)
     tab.coming = hand ? "hand" : page ? "page" : undefined
     if (details.initiator !== undefined) return
@@ -1126,7 +1133,7 @@ async function drainInjectedIssues(tab = activeTab(currentContext())) {
     const dialogs = records
       .filter((item): item is Record<string, unknown> => typeof item === "object" && item !== null)
       .flatMap((item): BrowserAgentDialog[] =>
-        item.type === "alert" || item.type === "confirm" || item.type === "prompt"
+        item.type === "alert" || item.type === "confirm" || item.type === "prompt" || item.type === "print"
           ? [
               {
                 type: item.type,
@@ -1441,6 +1448,7 @@ function interceptFileChoosers(context: BrowserContext, tab: BrowserTab) {
   contents.once("destroyed", () => void release())
   tools.on("detach", () => {
     tab.chooser = false
+    tab.hold = undefined
     tab.emulated = false
     tab.scaled = undefined
     tab.light = undefined
@@ -1458,9 +1466,13 @@ function interceptFileChoosers(context: BrowserContext, tab: BrowserTab) {
     tab.pageErrors = [...tab.pageErrors, CHOOSER_DROPPED].slice(-40)
     pushAction("Dropped a file picker the page opened", false, CHOOSER_DROPPED, undefined, context)
   })
-  const prepare = () =>
-    void tools
-      .sendCommand("Page.enable")
+  const prepare = () => {
+    const enabled = tools.sendCommand("Page.enable")
+    // Sent at once, not when the domain has answered: a page of this computer's can run its first script by then.
+    const held = tab.driven !== false
+    tab.hold = { key: crypto.randomUUID(), held: !held, set: Promise.resolve(undefined) }
+    void holdTab(tab, held)
+    void enabled
       .then(() => tools.sendCommand("Page.setInterceptFileChooserDialog", { enabled: true }))
       .then(
         () => {
@@ -1470,10 +1482,36 @@ function interceptFileChoosers(context: BrowserContext, tab: BrowserTab) {
           tab.chooser = false
         },
       )
+  }
   // A web contents that has loaded nothing has no page for the debugger yet; its first navigation's start has one,
   // before any of the page's scripts run.
   if (contents.getURL() === "" && !contents.isLoading()) contents.once("did-start-navigation", prepare)
   else prepare()
+}
+
+/**
+ * Keeps a tab's page from printing and copying, or lets it (holdPage). A page Vector opened or was the last to use is
+ * held: a print dialog would come up over whatever the user does, also out of the hidden park window, and hold every
+ * command until somebody answers it, and what the user copied elsewhere would give way to what the page chose. Once the
+ * user uses the page, both are theirs. Set over the debugger, so it is there before any script of a page or its frames;
+ * those of other sites run in their own process and are not held, as with file choosers. Awaited before what could make
+ * the page do either, and by nothing that leaves a page that does not answer.
+ */
+function holdTab(tab: BrowserTab, held: boolean) {
+  const before = tab.hold
+  if (!before || before.held === held) return before?.set
+  const tools = tab.contents.debugger
+  const source = `(${holdPage.toString()})(window, ${JSON.stringify(before.key)}, ${held})`
+  const set = tools
+    .sendCommand("Page.addScriptToEvaluateOnNewDocument", { source, runImmediately: true })
+    .then(async (added: { identifier?: string }) => {
+      const identifier = await before.set
+      if (identifier) await tools.sendCommand("Page.removeScriptToEvaluateOnNewDocument", { identifier })
+      return added.identifier
+    })
+    .catch(() => undefined)
+  tab.hold = { key: before.key, held, set }
+  return set
 }
 
 // Makes a tab the one commands act on and the Preview shows, and tells the Preview.
@@ -1830,8 +1868,10 @@ export async function openUrl(url: string, allowExternal = false, focus = false)
     }
   } finally {
     // An address that gave no page, such as a download, leaves the one in front as it was: the agent did nothing in it.
-    if (turn?.before && turn.tab === tab && tab.landings === landings)
+    if (turn?.before && turn.tab === tab && tab.landings === landings) {
       Object.assign(tab, { ...turn.before, driven: tab.driven && turn.before.driven })
+      void holdTab(tab, tab.driven !== false)
+    }
   }
   if (contextStorage.getStore()?.over) throw new Error(TURN_OVER)
   tab.title = contents.getTitle()
@@ -2750,6 +2790,7 @@ export async function runBrowserAgent(
             driven: agent || front.driven,
             drivenAt: agent ? context.forgotten.length : front.drivenAt,
           })
+          if (agent) void holdTab(front, true)
         }
         context.picking?.stop("agent")
       },
@@ -2895,6 +2936,8 @@ async function runBrowserAgentInContext(
     await checkExpected(input)
     // A tab whose file choosers Vector does not hold is not driven: a click or a key there could open one.
     if (CHOOSER_COMMANDS.has(command) && activeTab(currentContext())?.chooser !== true) throw new Error(CHOOSER_UNHELD)
+    const pressed = CHOOSER_COMMANDS.has(command) ? activeTab(currentContext()) : undefined
+    if (pressed && contextStorage.getStore()?.agent) await holdTab(pressed, true)
     if (KEY_COMMANDS.has(command)) refuseKeyboard()
     if (command === "openUrl" || command === "openTab") safeUrl(input.url ?? "", input.allowExternal)
     if (command === "openTab") refuseFullBrowser()

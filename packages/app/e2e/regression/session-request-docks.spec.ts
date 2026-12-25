@@ -108,8 +108,8 @@ for (const always of [[], ["git status", "git diff"]]) {
 
       const permission = page.locator('[data-component="dock-prompt"][data-kind="permission"]')
       await expect(permission).toBeVisible()
-      await expect(permission.getByText("git status")).toBeVisible()
-      await expect(permission.getByText("git diff")).toBeVisible()
+      await expect(permission.getByText("git status", { exact: true })).toBeVisible()
+      await expect(permission.getByText("git diff", { exact: true })).toBeVisible()
       await expect(permission.locator('[data-slot="permission-footer-actions"] button')).toHaveCount(
         always.length ? 3 : 2,
       )

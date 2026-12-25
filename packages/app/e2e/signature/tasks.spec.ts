@@ -5,7 +5,7 @@
 import { expect, test, type Locator, type Page } from "@playwright/test"
 import type { Computer } from "@vectordevai/schema/computer"
 import { installScenario, projects } from "../tools/signature-scenarios/base"
-import scenario, { computerScript, tasksSample, type TasksOptions } from "../tools/signature-scenarios/tasks"
+import scenario, { computerScript, tasks, tasksSample, type TasksOptions } from "../tools/signature-scenarios/tasks"
 import cloudScenario, { type CloudWindow } from "../tools/signature-scenarios/cloud"
 import { calls, pushState } from "../utils/fake-computer"
 import { seedSignature } from "./flag"
@@ -480,6 +480,51 @@ for (const [name, action, after] of [
     await page.keyboard.press("Tab")
     await expect(pane.locator(":focus")).toHaveCount(1)
   })
+
+test("flag on: a double click on Stop stops that one task, not the next too", async ({ page }) => {
+  const stopped: string[] = []
+  const presses: string[][] = []
+  const reply = (body: unknown) => ({
+    status: 200,
+    contentType: "application/json",
+    headers: { "access-control-allow-origin": "*" },
+    body: JSON.stringify(body),
+  })
+  const pane = await open(page)
+  await page.route(/\/tasks\/stop(\?|$)/, async (route) => {
+    const { taskIDs } = route.request().postDataJSON() as { taskIDs: string[] }
+    stopped.push(...taskIDs)
+    presses.push(taskIDs)
+    await route.fallback()
+  })
+  await page.route(/\/tasks(\?|$)/, (route) =>
+    route.fulfill(
+      reply({
+        tasks: tasks().map((item) =>
+          stopped.includes(item.id) ? { ...item, status: "stopped", completedAt: Date.now() } : item,
+        ),
+        shells: [],
+        truncated: false,
+      }),
+    ),
+  )
+  const stops = pane.getByRole("list", { name: "Running tasks" }).locator(".vxs-tasks-stop")
+  await expect(stops.nth(1)).toBeEnabled()
+  const running = await stops.count()
+  const next = await stops.nth(1).getAttribute("aria-label")
+  const spot = (await stops.first().boundingBox())!
+  await page.mouse.move(spot.x + spot.width / 2, spot.y + spot.height / 2)
+  await page.mouse.down()
+  await page.mouse.up()
+  await expect(stops).toHaveCount(running - 1)
+  await expect(stops.first()).toHaveAttribute("aria-label", next!)
+  expect((await stops.first().boundingBox())!.y).toBeCloseTo(spot.y, 0)
+  await page.mouse.down({ clickCount: 2 })
+  await page.mouse.up({ clickCount: 2 })
+  await page.waitForTimeout(300)
+  expect(presses).toHaveLength(1)
+  await expect(stops).toHaveCount(running - 1)
+})
 
 test("flag on: when a task with the focus leaves the list, the pane keeps it", async ({ page }) => {
   const pane = await open(page)

@@ -31,6 +31,12 @@ beforeAll(async () => {
     },
   }
   mock.module("@/context/sdk", () => ({ useSDK: () => () => ({ client }) }))
+  // The conversation as this window has it: no other window did anything to the plan.
+  const conversation = {
+    data: { message: {}, part: {}, session_status: {} },
+    session: { sync: async () => undefined, get: () => undefined },
+  }
+  mock.module("@/context/sync", () => ({ useSync: () => () => conversation }))
   mock.module("@/context/language", () => ({ useLanguage: () => ({ t: (key: string) => key }) }))
   mock.module("@/context/plan-mode", () => ({
     usePlanMode: () => ({ enabled: () => planning, setEnabled: (value: boolean) => (planning = value) }),

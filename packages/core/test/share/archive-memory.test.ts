@@ -118,8 +118,9 @@ describe("memory words in saved parts", () => {
       )
     expect(outputOf(part("repository"))).toMatchObject({
       input: { action: "add", kind: "lesson", scope: "repository", text: `[m3k2a7] ${ENTRY}` },
-      metadata: { id: "m3k2a7", learned: { scope: "repository", text: `[m3k2a7] ${ENTRY}` } },
     })
+    // The line says it in words of its own: an id is nothing to read.
+    expect(outputOf(part("repository"))?.metadata.learned).toEqual({ scope: "repository" })
     expect(outputOf(part("personal"))?.input.text).toBe("[m3k2a7] (personal memory)")
     expect(JSON.stringify([part("repository"), part("personal")])).not.toContain("kestrel")
   })
