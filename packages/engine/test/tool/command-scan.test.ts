@@ -3320,4 +3320,17 @@ console.log(JSON.stringify(await Effect.runPromise(read.pipe(Effect.provide(Laye
       expect(performance.now() - start).toBeLessThan(5_000)
     }),
   )
+
+  it.live("reads code with many quotes that have no second one at once", () =>
+    Effect.gen(function* () {
+      const folder = yield* tmpdirScoped()
+      const scan = yield* CommandScan.Service
+      const command = `python3 ${`-c "${"\\\\'".repeat(20_000)}" `.repeat(12)}`
+      // The time of this process alone, whatever else the computer does.
+      const start = process.cpuUsage()
+      yield* scan.read({ command, cwd: folder, shell: "/bin/bash", directory: folder, worktree: folder, git: false })
+      const spent = process.cpuUsage(start)
+      expect(spent.user + spent.system).toBeLessThan(5_000_000)
+    }),
+  )
 })

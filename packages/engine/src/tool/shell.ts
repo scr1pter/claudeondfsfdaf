@@ -1311,11 +1311,20 @@ function coded(words: readonly string[]) {
     .flatMap(quoted)
 }
 function quoted(code: string) {
-  return [...code.matchAll(/(["'`])((?:\\[\s\S]|(?!\1)[^\\])*)\1/g)]
-    .map((match) => match[2])
-    .filter(
-      (text) => /^[^\s'"$`\\]*[a-z]{2}[^\s'"$`\\]*$/i.test(text) && !/\b(?:process|import\.meta)\.env\b/.test(text),
-    )
+  return between(code, "\"'`").filter(
+    (text) => /^[^\s'"$`\\]*[a-z]{2}[^\s'"$`\\]*$/i.test(text) && !/\b(?:process|import\.meta)\.env\b/.test(text),
+  )
+}
+// What stands between two of the `quotes`. A quote without a second one begins no string, and none of its kind does
+// behind it, so that the code is read once for each kind and not once for each quote.
+function between(code: string, quotes: string): string[] {
+  const found = [...code.matchAll(new RegExp(`([${quotes}])((?:\\\\[^]?|(?!\\1)[^\\\\])*)(\\1?)`, "g"))]
+  const open = found.findIndex((match) => !match[3])
+  if (open === -1) return found.map((match) => match[2])
+  return [
+    ...found.slice(0, open).map((match) => match[2]),
+    ...between(code.slice(found[open].index + 1), quotes.replace(found[open][1], "")),
+  ]
 }
 // The same for code of many lines that a program gets as its input. A string ends on its line there, as the sign in
 // `# don't` begins none, and one between three quotes that goes on for lines is text.
