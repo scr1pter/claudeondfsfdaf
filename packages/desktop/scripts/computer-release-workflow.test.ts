@@ -31,6 +31,42 @@ const expression = (value: string, dryRun: boolean, secrets: object = {}, prerel
     { timeout: 100 },
   ) as unknown
 
+test("only a trial run makes the Windows installer without the Mac helper, and a release needs every part", () => {
+  const windows = job("windows")
+  // One line and nothing after it: GitHub takes an expression with a line break behind it for a text, which is always true.
+  expect(String(windows.if)).toMatch(/^\$\{\{[^\n]*\}\}$/)
+  const runs = (dryRun: boolean, results: Record<string, string>, cancelled = false) =>
+    runInNewContext(
+      String(windows.if).replace(/^\s*\$\{\{([\s\S]*)\}\}\s*$/, "$1"),
+      {
+        inputs: { dry_run: dryRun },
+        needs: Object.fromEntries(
+          (windows.needs as string[]).map((name) => [name, { result: results[name] ?? "success" }]),
+        ),
+        cancelled: () => cancelled,
+      },
+      { timeout: 100 },
+    ) as unknown
+  for (const dryRun of [true, false]) {
+    expect(runs(dryRun, {})).toBe(true)
+    expect(runs(dryRun, {}, true)).toBe(false)
+    for (const result of ["failure", "cancelled", "skipped"])
+      expect(runs(dryRun, { "computer-helper": result })).toBe(dryRun)
+    for (const name of windows.needs as string[]) {
+      if (name === "computer-helper") continue
+      for (const result of ["failure", "cancelled", "skipped"]) expect(runs(dryRun, { [name]: result })).toBe(false)
+    }
+  }
+  const restore = steps(windows).find((step) => step.name === "Restore the exact tested native Windows helper source")
+  expect(restore?.run).toContain("--required")
+  expect(job("mac").if).toBeUndefined()
+  expect(job("windows-arm64-helper").if).toBe(
+    "${{ !cancelled() && needs.prepare.result == 'success' && needs.windows.result == 'success' }}",
+  )
+  expect(job("release").if).toBe("${{ !inputs.dry_run }}")
+  for (const name of ["mac", "windows", "windows-arm64-helper", "linux"]) expect(job("release").needs).toContain(name)
+})
+
 test("release builds depend on tested immutable helper artifacts without attempt-specific names", () => {
   const helper = job("computer-helper")
   expect(helper.needs).toBe("prepare")
