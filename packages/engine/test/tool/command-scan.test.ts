@@ -942,6 +942,8 @@ describe("the scan core's bash tool gets", () => {
         await fs.symlink(path.join(real, "src", "locked"), path.join(real, "kept"), "junction")
       })
       const scan = yield* CommandScan.Service
+      const win = process.platform === "win32"
+      const other = slashed(yield* Effect.promise(() => fs.realpath(path.join(root, "other"))))
       for (const [project, name] of [
         [real, slashed(alias)],
         [alias, slashed(real)],
@@ -956,10 +958,11 @@ describe("the scan core's bash tool gets", () => {
             [`ls ${name} ${name}/src/`]: {},
             // What a link in the project leads to is held by the names of both.
             [`echo x > ${name}/kept/a.ts`]: { writes: ["kept/a.ts", "src/locked/a.ts"] },
-            // Beside the project and behind a link out of it nothing is the project's.
-            [`cd ${name} && cat ../other/b.txt`]: { directories: [`${path.posix.dirname(name)}/other`] },
-            [`cat ${name}/../other/b.txt`]: { directories: [`${path.posix.dirname(name)}/other`] },
-            [`echo x > ${name}/out/b.txt`]: { directories: [`${name}/out`] },
+            // Beside the project and behind a link out of it nothing is the project's. Windows names a folder by where it
+            // really is.
+            [`cd ${name} && cat ../other/b.txt`]: { directories: [win ? other : `${path.posix.dirname(name)}/other`] },
+            [`cat ${name}/../other/b.txt`]: { directories: [win ? other : `${path.posix.dirname(name)}/other`] },
+            [`echo x > ${name}/out/b.txt`]: { directories: [win ? other : `${name}/out`] },
           },
           pwsh: {
             [`Copy-Item notes.txt ${name}/src/locked`]: { writes: ["src/locked/notes.txt"] },
