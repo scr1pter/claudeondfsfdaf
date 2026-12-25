@@ -57,10 +57,12 @@ export function overlap(first: string, second: string) {
   if (other === "*") return [one]
   const plain = [one, other].find((pattern) => !/[*?]/.test(pattern))
   if (plain !== undefined) return match(plain, plain === one ? other : one) ? [plain] : []
-  const stars = (pattern: string) => pattern.split("*").length - 1
+  // Several "*" in a row stand for what one does, but "ls **" does not match "ls" alone.
+  const stars = (pattern: string) => pattern.split(/\*+/).length - 1
   if (stars(one) * stars(other) > 12) return
   if (differ(ends(one), ends(other))) return []
-  const apart = (pattern: string) => (pattern.endsWith(" *") ? [pattern.slice(0, -2), pattern] : [pattern])
+  const apart = (pattern: string) =>
+    (pattern.endsWith(" *") ? [pattern.slice(0, -2), pattern] : [pattern]).map((part) => part.replace(/\*+/g, "*"))
   const found = new Set(apart(one).flatMap((a) => apart(other).flatMap((b) => meet(a, b))))
   return [...found].map((pattern) =>
     pattern.endsWith(" *") && !found.has(pattern.slice(0, -2)) ? `${pattern}*` : pattern,

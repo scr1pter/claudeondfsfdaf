@@ -54,6 +54,7 @@ import {
   heldLink,
   readPatterns,
   readsUnasked,
+  wholePaths,
 } from "@/tool/external-directory"
 import type { Tool } from "@/tool/tool"
 import { ReviewMcp } from "@/review/mcp"
@@ -1209,7 +1210,7 @@ const layer = Layer.effect(
             .ask({
               ...req,
               sessionID,
-              ruleset: Permission.merge(taskAgent.permission, session.permission ?? []),
+              ruleset: Permission.joined(taskAgent.permission, session.permission),
             })
             .pipe(Effect.orDie),
       }).pipe(
@@ -1404,7 +1405,7 @@ const layer = Layer.effect(
               .ask({
                 ...req,
                 sessionID,
-                ruleset: Permission.merge(input.judge.permission, input.session.permission ?? []),
+                ruleset: Permission.joined(input.judge.permission, input.session.permission),
               })
               .pipe(Effect.orDie),
         })
@@ -1510,7 +1511,7 @@ const layer = Layer.effect(
       const judge = yield* agents.get("judge")
       const parent = yield* agents.get("build")
       if (!judge || judge.mode === "primary" || !parent) return "done" as const
-      if (Permission.evaluate("task", "judge", parent.permission, input.session.permission ?? []).action === "deny")
+      if (Permission.evaluate("task", "judge", Permission.joined(parent.permission, input.session.permission)).action === "deny")
         return "done" as const
 
       const round = input.rounds + 1
@@ -1693,7 +1694,7 @@ const layer = Layer.effect(
       const lead = yield* agents.get(ResearchRun.LEAD)
       if (!judge || judge.mode === "primary" || !lead) return "done" as const
       if (
-        Permission.evaluate("task", ResearchRun.JUDGE, lead.permission, input.session.permission ?? []).action ===
+        Permission.evaluate("task", ResearchRun.JUDGE, Permission.joined(lead.permission, input.session.permission)).action ===
         "deny"
       )
         return "done" as const
@@ -1714,7 +1715,7 @@ const layer = Layer.effect(
         metadata: () => Effect.void,
         ask: (req) =>
           permission
-            .ask({ ...req, sessionID, ruleset: Permission.merge(lead.permission, input.session.permission ?? []) })
+            .ask({ ...req, sessionID, ruleset: Permission.joined(lead.permission, input.session.permission) })
             .pipe(Effect.orDie),
       } satisfies Tool.Context
       const found = yield* researchRun.current(scope)
@@ -2353,15 +2354,18 @@ const layer = Layer.effect(
           const askRead = (
             request: Parameters<Tool.Context["ask"]>[0],
             link?: ReturnType<typeof heldLink>,
-          ) =>
-            permission
+          ) => {
+            const ruleset = Permission.joined(ag.permission, current.permission)
+            return permission
               .ask({
                 ...request,
+                patterns: [...request.patterns, ...wholePaths(instance, request, ruleset)],
                 metadata: { ...request.metadata, ...(link ? { link } : {}) },
                 sessionID: input.sessionID,
                 ruleset,
               })
               .pipe(Effect.orDie)
+          }
           switch (url.protocol) {
             case "data:":
               if (part.mime === "text/plain") {
@@ -3013,7 +3017,7 @@ const layer = Layer.effect(
       // agent may read it, under every name it may have had, without asking.
       const place = yield* InstanceState.context
       const reader = input.agent ? yield* agents.get(input.agent) : yield* agents.defaultInfo()
-      const own = reader ? Permission.merge(reader.permission, session.permission ?? []) : []
+      const own = reader ? Permission.joined(reader.permission, session.permission) : []
       const held = PlanGuard.held(session.permission)
       const rules = held || reader?.name === "plan" ? PlanGuard.rules(held ? "helper" : "plan", own) : own
       const recovered = human
@@ -3485,16 +3489,13 @@ const layer = Layer.effect(
       let closing: "due" | "done" | undefined
       // Steps in a row that the provider refused as too long, each behind a new summary.
       let overflows = 0
-      // The next step asks for a short reply, since the last one was refused as too long before anything was counted.
+      // The next step asks for the shortest reply, since the last one was refused as too long with a longer one.
       let short = false
       // The latest compaction that failed in this run with a message behind it.
       let passed: MessageID | undefined
       let step = 0
       // Rounds that were no step of the agent: one that asked for a summary, or whose request was refused as too long.
       let spared = 0
-      // The latest step of this run and the model it ran on, which has the room to summarise what it read. A message that
-      // came meanwhile can name one with less.
-      let wrote: Pick<SessionV1.User, "id" | "model" | "selected"> | undefined
       // The latest user message whose agent was checked against what the person is doing.
       let followed: MessageID | undefined
       // Every message this run writes sorts after this ID, which is how the judge finds the requests the run answered.
@@ -3849,7 +3850,30 @@ const layer = Layer.effect(
           (yield* compaction.isOverflow({ tokens: grown.tokens, model })) &&
           (yield* SessionCompaction.helps({ messages: msgs, reply: grown, model }))
         ) {
-          const by = wrote?.id === grown.id ? wrote : lastUser
+          // The model that goes on writes the summary where it has the room to read the conversation. Where it has not,
+          // the one that wrote the last reply does, unless the newest summary that failed was its own, so that the two take
+          // turns, or it may no longer be used: a message on it would then fail before the person's.
+          const by = yield* Effect.gen(function* () {
+            const writer = msgs.find((message) => message.info.id === grown.parentID)?.info
+            if (writer?.role !== "user") return lastUser
+            if (yield* SessionCompaction.summarises({ messages: msgs, model })) return lastUser
+            const old = yield* provider.getModel(writer.model.providerID, writer.model.modelID).pipe(Effect.option)
+            if (Option.isNone(old)) return lastUser
+            // One that the person stopped says nothing about the model.
+            const failed = (yield* sessions.messages({ sessionID }).pipe(Effect.orDie)).findLast(
+              (message) =>
+                message.info.role === "assistant" &&
+                message.info.summary &&
+                message.info.error &&
+                !SessionV1.AbortedError.isInstance(message.info.error) &&
+                message.info.id > grown.id,
+            )?.info
+            return failed?.role === "assistant" &&
+              failed.providerID === old.value.providerID &&
+              failed.modelID === old.value.id
+              ? lastUser
+              : writer
+          })
           yield* compaction.create({
             sessionID,
             agent: lastUser.agent,
@@ -3885,7 +3909,7 @@ const layer = Layer.effect(
           ? {
               ...configured,
               permission: [
-                ...PlanGuard.rules(planning, Permission.merge(configured.permission, live.permission ?? [])),
+                ...PlanGuard.rules(planning, Permission.joined(configured.permission, live.permission)),
               ],
             }
           : configured
@@ -4493,13 +4517,26 @@ const layer = Layer.effect(
           const reviews = session.internal?.startsWith(VECTORSCOPE) === true
           const room = reviews
             ? undefined
-            : short
-              ? HEADROOM
-              : yield* SessionCompaction.room({ messages: history, agent: stepAgent.name, model })
-          wrote = { id: handle.message.id, model: lastUser.model, selected: lastUser.selected }
+            : yield* SessionCompaction.room({
+                messages: history,
+                agent: stepAgent.name,
+                model,
+                fixed: SessionProcessor.fixedTokens({
+                  tools,
+                  agent: warm?.agent ?? stepAgent,
+                  model,
+                  stableSystem: warm ? warm.stableSystem : env.stable,
+                  system: warm?.system ?? system,
+                  user: lastUser,
+                }),
+              })
+          const asks = { cut: false, shortest: true }
           const result = yield* handle.process({
             user: lastUser,
-            ...(room === undefined ? {} : { room }),
+            ...(short ? { room: HEADROOM } : room?.reply),
+            limited: (reply) => {
+              Object.assign(asks, reply)
+            },
             agent: warm?.agent ?? stepAgent,
             explore: warm ? warm.explore : explore,
             effort: warm ? warm.effort : sizedEffort,
@@ -4611,13 +4648,11 @@ const layer = Layer.effect(
               if (msg.info.id !== lastUser.id) return msg.parts.some((part) => part.type === "compaction")
               return !msg.parts.some((part) => part.type === "file" && MessageV2.isMedia(part.mime))
             })
-          // Some providers count the whole reply a request asks for. Until they have counted a request it asks for the
-          // model's longest, so one behind which a summary would find little to shorten goes out again with a short one.
+          // Some providers count the whole reply a request asks for, and count more than we estimate. A refused request
+          // costs nothing, where a summary does and leaves out pictures. So one whose reply was already cut to the room
+          // that was left goes out once more with the shortest, as does one behind which a summary finds little.
           short =
-            refused &&
-            !reviews &&
-            room === undefined &&
-            (yield* SessionCompaction.brief({ messages: history, model, alone }))
+            refused && !asks.shortest && room?.fits === true && (asks.cut || alone || room.little)
           if (short) return "continue" as const
           overflows = refused ? overflows + 1 : 0
           // A second summary can still help, since the first keeps recent turns word for word. A third would not. A review
@@ -5780,7 +5815,7 @@ const layer = Layer.effect(
         ? prepared.shellCommands.map((command) => PlanShell.refusal({ command }, instance, shell)).find(Boolean)
         : undefined
       if (changes) return yield* refusePlan(input.sessionID, `/${input.command} was not sent. ${changes}`)
-      const merged = Permission.merge(agent.permission, currentSession.permission ?? [])
+      const merged = Permission.joined(agent.permission, currentSession.permission)
       const ruleset = planning ? PlanGuard.rules(planning, merged) : merged
       const snippetRuleset =
         cmd.source === "command"

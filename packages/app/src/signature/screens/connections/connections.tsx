@@ -282,24 +282,28 @@ function Screen(props: { rest: string; repository?: RepositoryTools }) {
     }
     run[action.id]()
   }
-  let title: HTMLHeadingElement | undefined
   const disconnect = (row: ToolRow) => {
     const provider = row.disconnect?.provider
     if (!provider) return
+    const unread = row.state === "cantcheck"
+    // Asked of the page itself: it can have been left and opened again by the time the answer comes.
+    const drawn = () => [...document.querySelectorAll<HTMLElement>('[data-vxs-connections="screen"] [data-tool]')]
     void tools.accounts
       .disconnect(provider)
-      .then((revoked) => {
-        const at = shown().findIndex((item) => item.id === row.id)
-        const held = document.activeElement?.closest("[data-tool]")?.getAttribute("data-tool") === row.id
-        tools.accounts.forget(provider)
+      .then((answer) => {
+        if (!answer) return
+        const at = drawn().findIndex((item) => item.dataset.tool === row.id)
+        const held = drawn()[at]?.contains(document.activeElement)
+        answer.drop()
         // The button went with its row: the next row has the focus then, or the page's title after the last one.
-        const next = at < 0 ? undefined : shown()[at]
-        const button =
-          next && document.querySelector<HTMLElement>(`[data-tool="${CSS.escape(next.id)}"] [data-cell="tool"]`)
-        if (held) (button ?? title)?.focus({ preventScroll: true })
+        const next =
+          drawn()[at]?.querySelector<HTMLElement>('[data-cell="tool"]') ??
+          document.querySelector<HTMLElement>('[data-vxs-connections="screen"] h1')
+        if (held) next?.focus({ preventScroll: true })
+        const words = unread ? "unread" : answer.revoked ? "revoked" : "kept"
         showVxsToast({
           title: ctx.t("vxs.connections.disconnect.done", { name: row.name }),
-          description: ctx.t(`vxs.connections.disconnect.${revoked ? "revoked" : "kept"}`, { name: row.name }),
+          description: answer.missing ? undefined : ctx.t(`vxs.connections.disconnect.${words}`, { name: row.name }),
         })
       })
       .catch(fail)
@@ -412,9 +416,7 @@ function Screen(props: { rest: string; repository?: RepositoryTools }) {
         <span data-part="glyph" aria-hidden="true">
           <VxsIcon name="connected" size={14} />
         </span>
-        <h1 ref={title} tabIndex={-1}>
-          {ctx.t("vxs.connections.title")}
-        </h1>
+        <h1 tabIndex={-1}>{ctx.t("vxs.connections.title")}</h1>
         <span data-part="subtitle">{subtitle()}</span>
         <span data-part="spacer" />
         <div data-part="filter">

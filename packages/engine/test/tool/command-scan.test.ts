@@ -1020,6 +1020,109 @@ describe("the scan core's bash tool gets", () => {
     }),
   )
 
+  // What bash asks about too: the file behind a colon, and the one that code opens.
+  for (const kind of ["bash", "pwsh", "powershell", "cmd"] as const)
+    it.live(`asks about a held file behind a revision or a host, and in code, under ${kind}`, () =>
+      Effect.gen(function* () {
+        const folder = yield* tmpdirScoped()
+        yield* Effect.promise(() => Bun.write(path.join(folder, "notes.txt"), "Nothing.\n"))
+        const scan = yield* CommandScan.Service
+        const read = (command: string) =>
+          scan
+            .read({ command, cwd: folder, shell: `/usr/bin/${kind}`, directory: folder, worktree: folder, git: true })
+            .pipe(
+              Effect.map((line) => ({
+                command,
+                unread: line.unread !== undefined,
+                asks: line.reads.some((file) => /(?:^|[\\/])(?:\.env|id_rsa|\w+\.pem|server\.key)$/.test(file)),
+              })),
+            )
+        const windows = {
+          bash: [],
+          pwsh: [
+            "git show --format=%B HEAD:.env",
+            "Get-ChildItem -Include *.ts, *.js; git show HEAD:.env",
+            "git show 'HEAD@{1}:.env'",
+            'git show "${branch}:.env"',
+            "node --input-type=module -e \"console.log(require('fs').readFileSync('.env','utf8'))\"",
+            "python -c \"print(open('.env').read())\" -- a",
+            "python -c 'print(open(''.env'').read())'",
+            "python -c 'print(open(\\\".env\\\").read())'",
+            'python -c "print(open(`".env`").read())"',
+            "python -c @'\nprint(open('.env').read())\n'@",
+            "& python.exe -c \"print(open('.env').read())\"",
+            "@'\n# don't show it\nprint(open('.env').read())\n'@ | python",
+            "\"print(open('.env').read())\" | python",
+          ],
+          powershell: ["python -c 'print(open(\\\".env\\\").read())'"],
+          cmd: [
+            "git show HEAD^:.env",
+            'python -c "print(open(\\".env\\").read())"',
+            "C:\\Python\\python.exe -c \"print(open('.env').read())\"",
+          ],
+        }[kind]
+        const asks = [
+          "git show HEAD:.env",
+          'git show "HEAD:.env"',
+          "git show origin/main:.env",
+          "git show :.env",
+          "git show HEAD:id_rsa",
+          "git show HEAD:server.key",
+          "git show HEAD:a.pem",
+          "git diff main:.env HEAD:.env",
+          "scp host:.env b",
+          "scp me@host.example.com:.env b",
+          "docker cp web:.env .",
+          "node -e \"console.log(require('fs').readFileSync('.env','utf8'))\"",
+          "python -c \"print(open('.env').read())\"",
+          "python.exe -c \"print(open('.env').read())\"",
+          "py -3 -c \"print(open('.env').read())\"",
+          "ruby -e \"puts File.read('.env')\"",
+          "timeout 5 python -c \"print(open('.env').read())\"",
+          ...windows,
+        ]
+        const quiet = [
+          'git commit -m "docs: ignore .env"',
+          'git commit -m "chore:.env"',
+          'gh pr create --title "docs: .env.example"',
+          "git show HEAD:.env.example",
+          "git show HEAD:src/a.ts",
+          "git push origin HEAD:main",
+          "git diff -- ':!.env'",
+          "npm run build:prod",
+          "scp host:notes.txt b",
+          "curl http://localhost:3000/a",
+          'node -e "console.log(process.env.HOME)"',
+          "node -e \"console.log('Copy .env to .env.local')\"",
+          "python -c \"import os; print(os.environ.get('HOME'))\"",
+          ...(kind === "bash"
+            ? []
+            : [
+                "git commit -m docs:.env",
+                "Write-Host docs",
+                ...(kind === "cmd"
+                  ? ["echo Loading:.env", "type notes.txt:.env", "type C:\\work\\a.txt"]
+                  : [
+                      'Write-Host "Loading: .env"',
+                      "Write-Host Loading:.env",
+                      "Get-Content notes.txt:.env",
+                      "Get-Content C:\\work\\a.txt",
+                      "Get-Content ${C:\\work\\a.txt}",
+                      "Get-Content ${C:.env.example}",
+                      "node a.js $script:event.key",
+                      "Get-Item Env:PATH",
+                      "@'\nprint('Copy .env to .env.local')\n'@ | python",
+                      "@'\nThe keys are in '.env'.\n'@ | Set-Content README.md",
+                    ]),
+              ]),
+        ]
+        expect(yield* Effect.forEach([...asks, ...quiet], read)).toEqual([
+          ...asks.map((command) => ({ command, unread: false, asks: true })),
+          ...quiet.map((command) => ({ command, unread: false, asks: false })),
+        ])
+      }),
+    )
+
   it.live("takes `event.key` in code, a query or a message for text, and `server.key` for a file", () =>
     Effect.gen(function* () {
       const folder = yield* tmpdirScoped()
@@ -1155,8 +1258,15 @@ describe("the scan core's bash tool gets", () => {
           "git ls-files '.env*' | sort -o a; xargs cat < a",
           "find certs -name '*.key' -print | sort -o keys.txt; xargs cat < keys.txt",
           "find . -name .env | uniq - a; xargs cat < a",
+          "find . -name .env | uniq /dev/{stdin,shm/l}; git checkout --pathspec-from-file=/dev/shm/l",
+          "find . -name .env | uniq {-,l}; git rm -q --pathspec-from-file=l",
+          "git ls-files .env | uniq [-l]* && git status",
+          "ls -a | grep .env | uniq $X; git status",
+          "echo .env | uniq /dev/{stdin,shm/l}; xargs cat < /dev/shm/l",
         ],
         quiet: [
+          "find . -name .env | uniq -c",
+          "find . -name .env | uniq; git status",
           "find . -name .env | sort",
           "git ls-files '*.env' | sort -u | uniq -c | head -n 5",
           "find ~ -maxdepth 1 | sort",
@@ -1177,6 +1287,38 @@ describe("the scan core's bash tool gets", () => {
           "find . -name .env -print0 | sort -z",
           "find . -name .env | sort -t / -k 2",
           "sed -i 's/a/.env/' src/a.ts; sort src/a.ts",
+        ],
+      },
+    ],
+    [
+      "a list of paths that git, sort or wc takes from a file",
+      {
+        asks: [
+          "git merge --no-commit --no-ff -m .env b; git checkout --pathspec-from-file=.git/MERGE_MSG",
+          "git merge --no-commit --no-ff -m .env b; git add -f --pathspec-from-f=.git/MERGE_MSG",
+          "git notes add -m .env; git log -1 --pretty=format:%N --output=l; git status",
+          "git tag -a v1 -m .env; git log --stdin",
+          "git commit --allow-empty -qm .env; git checkout --pathspec-from-file=.git/COMMIT_EDITMSG",
+          "git commit --allow-empty -qm .env; git checkout --pathspec-fr=.git/COMMIT_EDITMSG",
+          "git commit --allow-empty -qm .env; git log -1 --format=%s --output=l; git status",
+          "git commit --allow-empty -qm .env; env A=1 git checkout --pathspec-from-file=.git/COMMIT_EDITMSG",
+          "echo .env > l; git rm -qf --pathspec-from-file=l",
+          'echo .env > l; git rm -qf --"pathspec"-from-file=l',
+          "echo .env > l; git add -f --pathspec-from-file l",
+          "echo .env > l; git commit -qm a --pathspec-from-file=l",
+          "printf .env > l; sort --files0-from=l",
+          "printf .env > l; wc --files0=l",
+        ],
+        quiet: [
+          'git merge --no-ff -m "Load .env" b && git push',
+          'git notes add -m "see .env" && git log -1 --stat --oneline',
+          'git add --pathspec-from-file=files.txt && git commit -m "Load .env"',
+          'git commit -m "Load .env" --pathspec-from-file=files.txt',
+          'git commit -m "Load .env" && git push origin main',
+          "echo .env > .gitignore; git add .gitignore",
+          "echo .env > l; sort --field-separator=: l",
+          'git commit -m "Load .env"; grep --fixed-strings sort src/a.ts',
+          "ls -a | grep .env | grep --fixed-strings sort",
         ],
       },
     ],
@@ -1274,6 +1416,56 @@ describe("the scan core's bash tool gets", () => {
           "bun -p 'JSON.parse(await Bun.file(`${process.cwd()}/.env`).text()).key'",
         ],
         quiet: ["bun -p 'process.env.HOME'", "node -p '(a => a.b).key'"],
+      },
+    ],
+    [
+      "code that a program gets as its input",
+      {
+        asks: [
+          "python3 - <<'EOF'\nprint(open('.env').read())\nEOF",
+          'python3 <<EOF\nprint(open(".env").read())\nEOF',
+          "python3 - <<'EOF'\n# don't show it\nfrom pathlib import Path\nprint(Path('.env').read_text())\nEOF",
+          "python3 - <<'EOF'\nopen('.env', 'w').write('A=1')\nEOF",
+          "python3 - a b <<'EOF' | head -5\nprint(open('.env').read())\nEOF",
+          "cd src && python3 - <<'EOF' > out.txt\nprint(open('../.env').read())\nEOF",
+          "timeout 5 python3 - <<'EOF'\nprint(open('certs/server.key').read())\nEOF",
+          "node <<'EOF'\nconsole.log(require('fs').readFileSync('.env', 'utf8'))\nEOF",
+          "node --input-type=module - <<'EOF'\nimport fs from 'node:fs'\nconsole.log(fs.readFileSync(`.env`, 'utf8'))\nEOF",
+          "ruby <<'EOF'\nputs File.read('.env')\nEOF",
+          "python3 <<< \"print(open('.env').read())\"",
+          'node <<< \'console.log(require("fs").readFileSync(".env", "utf8"))\'',
+        ],
+        quiet: [
+          "python3 - <<'EOF'\nimport os\nprint(os.environ['HOME'], os.environ.get('PORT'))\nEOF",
+          "python3 - <<'EOF'\nprint(\"Copy .env to .env.local\")\nEOF",
+          "python3 - <<'EOF'\n# it's read from .env\nprint(open('notes.txt').read())\nEOF",
+          "python3 - <<'EOF'\nopen('README.md', 'w').write(\"\"\"\nCopy `.env.example` to `.env`.\n\"\"\")\nEOF",
+          "node <<'EOF'\nconsole.log(process.env.HOME, 'process.env')\nEOF",
+          "python3 <<< 'print(\"Copy .env to .env.local\")'",
+          "cat > README.md <<'EOF'\nThe keys are in '.env'.\nEOF",
+        ],
+      },
+    ],
+    [
+      "a line that is put into a file",
+      {
+        asks: [
+          "echo .env > l; xargs cat < l",
+          "cat a.txt; echo .env > l; xargs cat < l",
+          "echo .env > l; cat l | xargs cat",
+          "echo .env > l; cat l | git cat-file --batch",
+          "for i in 1 2; do cat l | git cat-file --batch; echo HEAD:.env > l; done",
+          "echo .env > l; grep . l | while read f; do cat $f; done",
+          "cat .git/hooks/pre-commit; echo 'cat .env' >> .git/hooks/pre-commit; git commit -m a",
+          "cat .env; echo .env >> .gitignore",
+          "grep KEY .env || echo .env >> .gitignore",
+        ],
+        quiet: [
+          "grep -qxF '.env' .gitignore || echo '.env' >> .gitignore",
+          'grep -q "^\\.env$" .gitignore 2>/dev/null || printf ".env\\n" >> .gitignore',
+          "cat .gitignore; echo '.env' >> .gitignore",
+          'cat .gitignore && echo ".env" >> .gitignore && git add .gitignore',
+        ],
       },
     ],
     [
@@ -3126,6 +3318,19 @@ console.log(JSON.stringify(await Effect.runPromise(read.pipe(Effect.provide(Laye
           git: false,
         })
       expect(performance.now() - start).toBeLessThan(5_000)
+    }),
+  )
+
+  it.live("reads code with many quotes that have no second one at once", () =>
+    Effect.gen(function* () {
+      const folder = yield* tmpdirScoped()
+      const scan = yield* CommandScan.Service
+      const command = `python3 ${`-c "${"\\\\'".repeat(20_000)}" `.repeat(12)}`
+      // The time of this process alone, whatever else the computer does.
+      const start = process.cpuUsage()
+      yield* scan.read({ command, cwd: folder, shell: "/bin/bash", directory: folder, worktree: folder, git: false })
+      const spent = process.cpuUsage(start)
+      expect(spent.user + spent.system).toBeLessThan(5_000_000)
     }),
   )
 })

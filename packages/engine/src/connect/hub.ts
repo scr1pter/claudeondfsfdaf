@@ -732,7 +732,7 @@ export const layerWith = <R>(factories: readonly ConnectAdapter.Factory<R>[]) =>
         const name = requester.agent ?? (yield* agents.defaultAgent())
         const agent = yield* agents.get(name)
         if (!agent) return yield* refusal("not-allowed", `There is no agent named ${name}, so connect did not start.`)
-        return Permission.merge(agent.permission, session?.permission ?? [])
+        return Permission.joined(agent.permission, session?.permission)
       })
 
       const asker = (entry: Entry, sessionID: SessionID | undefined, rules: PermissionV1.Ruleset) =>

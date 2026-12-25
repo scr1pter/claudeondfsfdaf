@@ -87,17 +87,15 @@ export const rules = Effect.fn("Manual.rules")(function* (input: {
   config: Pick<Config.Interface, "getGlobal">
   session: Pick<Session.Info, "id" | "parentID" | "metadata" | "internal">
   agent: string
-  request: Pick<PermissionV1.Request, "permission" | "patterns">
+  request: Pick<PermissionV1.Request, "permission" | "patterns" | "metadata">
   ruleset: PermissionV1.Ruleset
 }) {
   const permission = input.request.permission
-  const answers = input.request.patterns.map((pattern) => ({
-    pattern,
-    action: Permission.evaluate(permission, pattern, input.ruleset).action,
-  }))
-  // One that is refused refuses them all. A question about another (`rm *`) could cover it.
-  if (answers.some((answer) => answer.action === "deny")) return input.ruleset
-  const allowed = answers.filter((answer) => answer.action === "allow").map((answer) => answer.pattern)
+  const answer = (pattern: string) => Permission.evaluate(permission, pattern, input.ruleset).action
+  // One that is refused, or the whole line, refuses them all. A question about another (`rm *`) could cover it.
+  if (Permission.counted(input.request, input.ruleset).some((pattern) => answer(pattern) === "deny"))
+    return input.ruleset
+  const allowed = input.request.patterns.filter((pattern) => answer(pattern) === "allow")
   if (allowed.length === 0 || (yield* mode(input.sessions, input.session)) !== "manual") return input.ruleset
   const global = yield* input.config.getGlobal()
   const own = Permission.fromConfig({ ...global.permission })

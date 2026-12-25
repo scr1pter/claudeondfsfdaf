@@ -10,7 +10,7 @@ import {
 
 import { cloudProjectScopeKey } from "./cloud-console"
 import { decryptCloudCredential, encryptCloudCredential } from "./cloud-credential-vault"
-import { getStore, removeStoreFileIfEmpty } from "./store"
+import { getStore, removeStoreFile, removeStoreFileIfEmpty } from "./store"
 import { validateCloudProviderToken, type CloudProviderId } from "./cloud-provider-token"
 import { vercelApiBase } from "./cloud-vercel-api"
 import { cloudFetch } from "./cloud-fetch"
@@ -219,6 +219,11 @@ export function cachedCloudProviderConnection(provider: CloudProviderId): CloudP
     connectedAt: local?.connectedAt,
     detail: local ? `Connected${local.account ? ` as ${local.account}` : ""}.` : "Not connected.",
   }
+}
+
+/** Every provider as it is saved here. It asks nobody else, and throws when the saved accounts cannot be read. */
+export function savedCloudProviderConnections(): CloudProviderConnection[] {
+  return PROVIDERS.map(cachedCloudProviderConnection)
 }
 
 function makePkce(): { verifier: string; challenge: string } {
@@ -442,13 +447,22 @@ export async function handleCloudOAuthDeepLinks(urls: string[], request: CloudFe
 // integration installation, which is what its token belongs to. A personal
 // access token the user pasted is theirs, so only Vector's copy is deleted.
 // The local credential goes even when revoking fails, and `detail` says which.
+// Accounts that cannot be read cannot be told apart either: the file goes, and
+// with it every saved account, so none stays that nobody can remove.
 export async function disconnectCloudProvider(
   provider: CloudProviderId,
   request: CloudFetch = cloudFetch,
-): Promise<{ revoked: boolean; detail: string }> {
-  cancelFlow(provider, new Error(`${connectionLabel(provider)} connection was cancelled.`))
-  const connection = storedConnection(provider)
+): Promise<{ revoked: boolean; missing?: boolean; detail: string }> {
   const label = connectionLabel(provider)
+  cancelFlow(provider, new Error(`${label} connection was cancelled.`))
+  if (!readable()) {
+    removeStoreFile(CONNECTION_STORE)
+    return {
+      revoked: false,
+      detail: `Vector could not read its saved accounts and deleted them. Vector's access stays valid on ${label} until you remove it there.`,
+    }
+  }
+  const connection = storedConnection(provider)
   // A credential this device can no longer decrypt cannot be revoked with, and must not keep the connection here for ever.
   const revoked = connection ? await revokeConnection(connection, request).catch(() => false) : undefined
   const records = readConnections().filter((item) => item.provider !== provider)
@@ -465,11 +479,19 @@ export async function disconnectCloudProvider(
           : "Supabase disconnected from Vector, but Supabase did not confirm revoking Vector's access. It still has access until you remove Vector under your Supabase organization's OAuth Apps.",
     }
   }
+  if (!connection) return { revoked: false, missing: true, detail: `${label} is not connected.` }
   return {
     revoked: false,
-    detail: connection
-      ? `${label} disconnected. Vector deleted its copy of your access token; the token itself stays valid until you delete it in ${label}'s token settings.`
-      : `${label} is not connected.`,
+    detail: `${label} disconnected. Vector deleted its copy of your access token; the token itself stays valid until you delete it in ${label}'s token settings.`,
+  }
+}
+
+function readable() {
+  try {
+    readConnections()
+    return true
+  } catch {
+    return false
   }
 }
 
@@ -587,7 +609,7 @@ export function setCloudProviderDefaultTeam(provider: Exclude<CloudProviderId, "
   if (!record) throw new Error(`${connectionLabel(provider)} is not connected.`)
   if (record.configurationId && record.teamId !== teamId) {
     throw new Error(
-      `This ${connectionLabel(provider)} sign-in is installed on one ${record.teamId ? "team" : "personal account"} only. To use another, disconnect and sign in again choosing it on Vercel's install screen, or connect with an access token.`,
+      `This ${connectionLabel(provider)} sign-in is installed on one ${record.teamId ? "team" : "personal account"} only.`,
     )
   }
   saveConnection({ ...record, teamId })

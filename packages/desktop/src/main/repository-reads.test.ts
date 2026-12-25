@@ -33,6 +33,7 @@ mock.module("./store", () => ({
     }
   },
   removeStoreFileIfEmpty: () => undefined,
+  removeStoreFile: () => undefined,
 }))
 
 const { detectCiRepo } = await import("./ci-watch")

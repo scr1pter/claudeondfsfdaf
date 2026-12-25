@@ -22,6 +22,18 @@ describe("a whole path that lies on another computer on Windows", () => {
       expect({ file, elsewhere: elsewhere(file) }).toEqual({ file, elsewhere: false })
   })
 
+  test("Linux on this computer is on it, under both of its names, and a name like them is not", () => {
+    for (const file of ["\\\\wsl$\\Ubuntu\\home", "//wsl.localhost/Ubuntu", "\\\\?\\UNC\\WSL.localhost\\Ubuntu\\home"])
+      expect({ file, elsewhere: elsewhere(file) }).toEqual({ file, elsewhere: false })
+    for (const file of [
+      "\\\\wsl\\Ubuntu",
+      "\\\\wsl.localhost.evil\\Ubuntu",
+      "\\\\wsl$.evil\\a",
+      "\\\\wsl.localhost@80\\a",
+    ])
+      expect({ file, elsewhere: elsewhere(file) }).toEqual({ file, elsewhere: true })
+  })
+
   test("the project's own share is looked at, in either form, and no other of that computer", () => {
     for (const folder of ["\\\\Server\\share\\project", "\\\\?\\UNC\\server\\share\\project"]) {
       expect(elsewhere("\\\\server\\share\\key", [folder])).toBe(false)

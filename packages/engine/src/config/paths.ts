@@ -52,24 +52,27 @@ export const directories = Effect.fn("ConfigPaths.directories")(function* (direc
   const afs = yield* FSUtil.Service
   yield* migrate(directory, worktree)
   const agentDirectory = yield* environmentPath(Flag.VECTOR_AGENT_CONFIG_DIR, { directory, worktree })
-  const result = unique([
+  const home = yield* afs.up({
+    targets: [".vector"],
+    start: Global.Path.home,
+    stop: Global.Path.home,
+  })
+  const project = Flag.VECTOR_DISABLE_PROJECT_CONFIG
+    ? []
+    : yield* afs.up({
+        targets: [".vector"],
+        start: directory,
+        stop: worktree,
+        skip: NetworkPath.skip([directory]),
+      })
+  // The last one has the say: the nearest folder of the project's as with its files, and behind it the person's own,
+  // also where the way up passes their home.
+  return unique([
     Global.Path.config,
-    ...(!Flag.VECTOR_DISABLE_PROJECT_CONFIG
-      ? yield* afs.up({
-          targets: [".vector"],
-          start: directory,
-          stop: worktree,
-          skip: NetworkPath.skip([directory]),
-        })
-      : []),
-    ...(yield* afs.up({
-      targets: [".vector"],
-      start: Global.Path.home,
-      stop: Global.Path.home,
-    })),
+    ...project.toReversed().filter((folder) => !home.includes(folder)),
+    ...home,
     ...(agentDirectory ? [agentDirectory.path] : []),
   ])
-  return result
 })
 
 export function fileInDirectory(dir: string, name: string) {

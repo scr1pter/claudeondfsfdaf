@@ -1,6 +1,6 @@
+import { readdir } from "fs"
 import { glob, globSync, type GlobOptions } from "glob"
 import { minimatch } from "minimatch"
-import path from "path"
 
 export namespace Glob {
   export interface Options {
@@ -22,6 +22,10 @@ export namespace Glob {
               ignored: (item: { fullpath: () => string }) => skip(item.fullpath()),
               childrenIgnored: (item: { fullpath: () => string }) => skip(item.fullpath()),
             },
+            // A folder that the pattern names is listed before anything asks what is ignored.
+            fs: {
+              readdir: (folder, entries, done) => (skip(folder) ? done(null, []) : readdir(folder, entries, done)),
+            },
           }
         : {}),
       cwd: options.cwd,
@@ -33,11 +37,6 @@ export namespace Glob {
   }
 
   export async function scan(pattern: string, options: Options = {}): Promise<string[]> {
-    // The folders before the first wildcard are opened as they are named, whatever is ignored.
-    const parts = pattern.split(/[\\/]/)
-    const wild = parts.findIndex((part) => /[*?[\]{}()!+@]/.test(part))
-    const named = path.resolve(options.cwd ?? ".", ...parts.slice(0, wild === -1 ? undefined : wild))
-    if (options.skip?.(named)) return []
     return glob(pattern, toGlobOptions(options)) as Promise<string[]>
   }
 

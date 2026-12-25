@@ -822,6 +822,40 @@ jobs:
   # The desktop runs the engine's Node bundle in Electron's utility process, while every engine test runs on Bun, so a
   # stray Bun API passes them all and still fails every desktop message ("Bun is not defined", 1.99.99). This boots
   # the bundle under Node and sends one prompt through a Read tool call against a fake model.
+  # turbo has no test task for packages/desktop, and the unit job runs only some of its files: the rest first ran in the
+  # release workflow, which is too late to find a test that fails on GitHub's machines. This is that workflow's own test.
+  desktop:
+    needs: validate-dispatch
+    if: github.event_name != 'workflow_dispatch' || (!inputs.desktop_engine_node && !inputs.computer_helper && !inputs.hands_ui && !inputs.hands_benchmark && !inputs.release_evidence && !inputs.production_benchmark && !inputs.offline_footprint)
+    name: desktop (linux)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Setup Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "24"
+
+      - name: Setup Bun
+        uses: ./.github/actions/setup-bun
+
+      - name: Install the Electron runtime
+        run: bun packages/desktop/node_modules/electron/install.js
+
+      - name: Run desktop tests
+        working-directory: packages/desktop
+        env:
+          VECTOR_EXPERIMENTAL_DISABLE_FILEWATCHER: "true"
+        run: GITHUB_ACTIONS=false bun run test
+
   desktop-engine-node:
     needs: validate-dispatch
     if: github.event_name != 'workflow_dispatch' || (!inputs.computer_helper && !inputs.hands_ui && !inputs.hands_benchmark && !inputs.release_evidence && !inputs.production_benchmark && !inputs.offline_footprint)

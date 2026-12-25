@@ -328,6 +328,36 @@ it.live("a tool call that asks the same single-slot server again gets its answer
   ),
 )
 
+it.live("a reply that thinks within its limit is never asked for with less than its budget and a short answer", () =>
+  withServer((server) =>
+    provideTmpdirInstance(
+      () =>
+        Effect.gen(function* () {
+          server.auto = true
+          const provider = yield* Provider.Service
+          const big = Provider.withPriority(yield* provider.getModel(BIG, MODEL), "user")
+          const ask = (options?: Record<string, { budget_tokens: number; type: "enabled" }>) =>
+            Effect.gen(function* () {
+              const result = streamText({
+                model: yield* provider.getLanguage(big),
+                maxOutputTokens: 32_000,
+                messages: [{ role: "user", content: "x".repeat(370_000) }],
+                ...(options ? { providerOptions: { big: options } } : {}),
+              })
+              return yield* Effect.promise(() => result.text)
+            })
+          yield* ask()
+          yield* ask({ thinking: { type: "enabled", budget_tokens: 16_000 } })
+          // By our estimate, which leans high, 7,700 tokens are left; a budget at or above the limit is refused.
+          expect(server.seen[0]!.max_tokens).toBeLessThan(8_000)
+          expect(server.seen[1]!.thinking).toEqual({ type: "enabled", budget_tokens: 16_000 })
+          expect(server.seen[1]!.max_tokens).toBe(20_096)
+        }),
+      { trusted: true, config: config(server.url, { big: true, output: 64_000 }) },
+    ),
+  ),
+)
+
 it.live("a reply stays inside the context the server has left after the prompt", () =>
   withServer((server) =>
     provideTmpdirInstance(
@@ -780,7 +810,7 @@ function config(
           }
         : {}),
       ...(options.company ? { company: provider(url, 0, undefined, 4_096, COMPANY_ORIGIN) } : {}),
-      ...(options.big ? { big: provider(url, 0, undefined, 131_072) } : {}),
+      ...(options.big ? { big: provider(url, options.output, undefined, 131_072) } : {}),
     },
   }
 }

@@ -456,6 +456,7 @@ const api: ElectronAPI = {
     },
     connections: {
       list: () => ipcRenderer.invoke("cloud-connections-list"),
+      saved: () => ipcRenderer.invoke("cloud-connections-saved"),
       connect: (provider) => ipcRenderer.invoke("cloud-connections-connect", provider),
       cancel: (provider) => ipcRenderer.invoke("cloud-connections-cancel", provider),
       connectWithToken: (provider, token) => ipcRenderer.invoke("cloud-connections-connect-token", provider, token),

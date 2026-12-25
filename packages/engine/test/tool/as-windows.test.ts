@@ -5,7 +5,7 @@ import path from "node:path"
 
 const root = path.join(import.meta.dir, "../..")
 
-for (const name of ["files", "scan", "settings"])
+for (const name of ["files", "scan", "settings", "shell"])
   test(`on an emulated Windows: ${name}`, async () => {
     const child = Bun.spawn([process.execPath, "test", "--timeout", "30000", `./test/windows/${name}.ts`], {
       cwd: root,

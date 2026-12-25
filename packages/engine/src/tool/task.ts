@@ -961,7 +961,7 @@ export const TaskTool = Tool.define(
           return yield* Effect.fail(new Error("The workflow's original caller is no longer available."))
         const disabled = Permission.disabled(
           ["task", "workflow"],
-          Permission.merge(currentCaller.permission, currentRoot.permission ?? []),
+          Permission.joined(currentCaller.permission, currentRoot.permission),
         )
         if (disabled.has("task") || disabled.has("workflow"))
           return yield* Effect.fail(new Error("Task or workflow permission is no longer available."))
@@ -973,7 +973,7 @@ export const TaskTool = Tool.define(
             (currentAgent.native && currentAgent.hidden) ||
             Agent.researchTools(subagentType) ||
             Permission.evaluate(id, subagentType, currentCaller.permission).action === "deny" ||
-            Permission.evaluate(id, subagentType, currentCaller.permission, currentRoot.permission ?? []).action ===
+            Permission.evaluate(id, subagentType, Permission.joined(currentCaller.permission, currentRoot.permission)).action ===
               "deny"
           )
             return yield* Effect.fail(new Error("The workflow's caller may no longer launch this agent."))
@@ -1010,19 +1010,20 @@ export const TaskTool = Tool.define(
         workflowAgent &&
         (!caller ||
           Permission.evaluate(id, subagentType, caller.permission).action === "deny" ||
-          Permission.evaluate(id, subagentType, caller.permission, policyParent.permission ?? []).action === "deny")
+          Permission.evaluate(id, subagentType, Permission.joined(caller.permission, policyParent.permission)).action === "deny")
       )
         return yield* Effect.fail(new Error("The workflow's caller may no longer launch this agent."))
       // The task permission's pattern "fork" decides forks: denied here, asked below.
       if (
         forking &&
-        Permission.evaluate(id, "fork", caller?.permission ?? [], parent.permission ?? []).action === "deny"
+        Permission.evaluate(id, "fork", Permission.joined(caller?.permission ?? [], parent.permission)).action === "deny"
       )
         return yield* Effect.fail(new Error(SessionFork.denied(ctx.agent)))
       if (!forking && (generalOff || missing || (!requested && !invoked))) {
         // An omitted type means the general Subagent only where the caller may launch it.
+        const rules = Permission.joined(caller?.permission ?? [], parent.permission)
         const denied = (name: string) =>
-          Permission.evaluate(id, name, caller?.permission ?? [], parent.permission ?? []).action === "deny"
+          Permission.evaluate(id, name, rules).action === "deny"
         const permitted = agents
           .filter((item) => item.mode !== "primary" && !denied(item.name))
           .map((item) => item.name)

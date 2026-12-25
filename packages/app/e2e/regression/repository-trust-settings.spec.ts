@@ -194,23 +194,20 @@ test("Memory shows and changes what one folder remembers, never another's", asyn
       return route.fulfill({ json: true })
     },
   )
-  // A repository's worktrees share its memory. The old design asks for it with the agent workspace's folder, the new one
-  // with the repository's (signature/settings/page-data.ts).
+  // Both designs ask for the memory with the folder the agent works in (signature/settings/page-data.ts).
   const shell = await signature(page)
   const settings = await openSettings(page, "Memory")
 
-  const texts = ["The agent runs on port 4100.", "The repository runs on port 4100."]
-  await expect(settings.getByText(texts[shell ? 1 : 0], { exact: true })).toBeVisible()
-  await expect(settings.getByText(texts[shell ? 0 : 1], { exact: true })).toHaveCount(0)
+  await expect(settings.getByText("The agent runs on port 4100.", { exact: true })).toBeVisible()
+  await expect(settings.getByText("The repository runs on port 4100.", { exact: true })).toHaveCount(0)
 
   if (shell) {
     await settings.getByRole("button", { name: "More actions for this entry" }).click()
     await page.getByRole("menuitem", { name: /^Pin/ }).click()
   } else await settings.getByRole("button", { name: "Pin", exact: true }).click()
   await expect(page.getByText("Pinned: it now goes with every request.", { exact: true }).first()).toBeVisible()
-  const folder = shell ? repository : workspace
-  expect(changed).toEqual([{ folder, body: { pinned: true } }])
-  expect(new Set(asked)).toEqual(new Set([folder]))
+  expect(changed).toEqual([{ folder: workspace, body: { pinned: true } }])
+  expect(new Set(asked)).toEqual(new Set([workspace]))
 })
 
 function memory(text: string) {

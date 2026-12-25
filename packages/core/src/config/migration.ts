@@ -272,6 +272,8 @@ export const discover = Effect.fn("ConfigMigration.discover")(function* (input: 
   }
   if (!input.disableProject) visit(path.resolve(input.directory))
   const skip = NetworkPath.skip([input.directory, workspace])
+  // The opened folder comes under its real name, and the home folder may be a link.
+  const homes = [input.home, FSUtil.resolve(input.home)]
   // A link to another computer is not followed to read settings, and without them what they forbid would not hold, so
   // the folder does not open. A .vector folder that links out of the project holds none, and the user's own folders are
   // read wherever they link.
@@ -281,7 +283,7 @@ export const discover = Effect.fn("ConfigMigration.discover")(function* (input: 
       const inside = path.join(directory, ".vector")
       return [
         ...settingsNames.map((name) => path.join(directory, name)),
-        ...(directory === input.home || skip(inside)
+        ...(homes.includes(directory) || skip(inside)
           ? []
           : [...settingsNames, "vector.local.json", "vector.local.jsonc"]
         ).map((name) => path.join(inside, name)),

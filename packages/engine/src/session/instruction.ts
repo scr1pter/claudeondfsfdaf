@@ -173,7 +173,8 @@ export interface Interface {
    * are the texts prompts in this process were sent, never fetched again here.
    */
   readonly contents: () => Effect.Effect<{ readonly work: string[]; readonly private: string[] }, FSUtil.Error>
-  readonly find: (dir: string) => Effect.Effect<string | undefined, FSUtil.Error>
+  /** `skip`: a name that nothing may look for, where the caller looks in many folders. */
+  readonly find: (dir: string, skip?: (file: string) => boolean) => Effect.Effect<string | undefined, FSUtil.Error>
   /**
    * Instruction files near a file (never one a job's checkout holds), the memory about it, and with `asking`, the line
    * naming what is linked to it.
@@ -464,8 +465,9 @@ const layer: Layer.Layer<
 
       // The first project-level match wins so we don't stack AGENTS.md/CLAUDE.md from every ancestor.
       if (!Flag.VECTOR_DISABLE_PROJECT_CONFIG) {
+        const away = elsewhere(ctx)
         for (const file of instructionFiles) {
-          const matches = yield* projectFiles(fs.findUp(file, ctx.directory, ctx.worktree, elsewhere(ctx)))
+          const matches = yield* projectFiles(fs.findUp(file, ctx.directory, ctx.worktree, away))
           if (matches.length > 0) {
             matches.forEach((item) => paths.add(path.resolve(item)))
             break
@@ -556,8 +558,8 @@ const layer: Layer.Layer<
       }
     })
 
-    const find = Effect.fn("Instruction.find")(function* (dir: string) {
-      const away = elsewhere(yield* InstanceState.context)
+    const find = Effect.fn("Instruction.find")(function* (dir: string, skip?: (file: string) => boolean) {
+      const away = skip ?? elsewhere(yield* InstanceState.context)
       for (const file of instructionFiles) {
         const filepath = path.resolve(path.join(dir, file))
         if (!away(filepath) && (yield* fs.existsSafe(filepath))) return filepath
@@ -580,11 +582,12 @@ const layer: Layer.Layer<
 
       const target = path.resolve(filepath)
       let current = path.dirname(target)
+      const away = elsewhere(yield* InstanceState.context)
 
       // Walk upward from the file being read and attach nearby instruction files once per message. One a job's checkout
       // holds is passed over, and the walk goes on upward.
       while (current.startsWith(root) && current !== root) {
-        const found = yield* find(current)
+        const found = yield* find(current, away)
         if (
           !found ||
           found === target ||

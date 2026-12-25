@@ -387,6 +387,8 @@ export function sandboxStarts(
  * resolves or probes bubblewrap for that command passes them, so no bubblewrap a command could have put there runs.
  */
 export function writableFolders(input: { readonly cwd: string; readonly workspaceRoot: string }) {
+  // Windows has no sandbox to ask for, and would sign in to another computer to look for a folder there.
+  if (process.platform === "win32") return []
   const folders = [canonical(input.workspaceRoot), canonical(input.cwd), ...linkedGitFolder(input.workspaceRoot)]
   return Array.from(new Set(folders)).filter((folder) => folder !== "/")
 }

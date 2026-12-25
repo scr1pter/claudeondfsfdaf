@@ -816,7 +816,7 @@ export async function applyEnv(
   for (const item of vars) {
     if (/[\r\n]/.test(item.value)) {
       throw new Error(
-        `The value for "${item.key}" contains a line break, which cannot be written to .env. Remove it here and set it in the On Vercel panel of Environment variables, which sends it to the linked Vercel project without writing .env.`,
+        `The value for "${item.key}" contains a line break, which cannot be written to .env. Remove it here and set it in Vercel itself.`,
       )
     }
   }
@@ -892,7 +892,7 @@ function formatViteEnvValue(value: string) {
   )
   if (!quote) {
     throw new Error(
-      "A variable contains a combination of quotes that cannot be written literally for Vite. Remove it here and set it in the On Vercel panel of Environment variables, which sends it to the linked Vercel project without writing .env.",
+      "A variable contains a combination of quotes that cannot be written literally for Vite. Remove it here and set it in Vercel itself.",
     )
   }
   return `${quote}${value.replace(/\$/g, "\\$")}${quote}`

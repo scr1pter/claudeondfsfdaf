@@ -516,9 +516,13 @@ jobs:
       - name: Run package tests
         working-directory: ${{ matrix.directory }}
         env:
-          GITHUB_ACTIONS: "false"
           VECTOR_EXPERIMENTAL_DISABLE_FILEWATCHER: "true"
-        run: ${{ matrix.command }}
+        # As in the test workflow: GitHub keeps its own GITHUB_ACTIONS whatever `env` says, so the command sets it, and the
+        # names that choose what this release builds are not the tests'.
+        run: >-
+          env -u VECTOR_CHANNEL -u VECTOR_PRODUCT_NAME -u VECTOR_PRACTICE_BUILD
+          -u RELEASE_TAG -u RELEASE_PRERELEASE -u RELEASE_DRY_RUN -u HELPER_ARTIFACT_SUFFIX
+          GITHUB_ACTIONS=false ${{ matrix.command }}
 
   build:
     name: Build smoke (${{ matrix.name }})
@@ -864,6 +868,19 @@ jobs:
       - build
       - computer-helper
       - windows-holder-build
+    # GitHub can be short of Macs for hours, and one unfinished Mac helper ends the whole helper workflow. A trial run
+    # then still makes the Windows installer: it restores the tested Windows helper, or stops there when there is none.
+    # A release needs every part.
+    if: >-
+      ${{ !cancelled() &&
+      needs.catalog.result == 'success' &&
+      needs.credentials.result == 'success' &&
+      needs.prepare.result == 'success' &&
+      needs.typecheck.result == 'success' &&
+      needs.test.result == 'success' &&
+      needs.build.result == 'success' &&
+      needs['windows-holder-build'].result == 'success' &&
+      (needs['computer-helper'].result == 'success' || inputs.dry_run) }}
     runs-on: windows-2025
     timeout-minutes: 60
     outputs:
@@ -1143,6 +1160,7 @@ jobs:
   windows-arm64-helper:
     name: Verify the final ARM64 helper and actual packed Main pins
     needs: [prepare, windows]
+    if: ${{ !cancelled() && needs.prepare.result == 'success' && needs.windows.result == 'success' }}
     runs-on: windows-11-arm
     timeout-minutes: 15
     permissions:

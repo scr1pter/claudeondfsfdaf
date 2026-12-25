@@ -20,8 +20,11 @@ const electronMock = {
   },
 }
 mock.module("electron", () => ({ default: electronMock, ...electronMock }))
+/** Stores whose file is there and cannot be read. */
+const broken = new Set<string>()
 mock.module("./store", () => ({
   getStore: (name = "default") => {
+    if (broken.has(name)) throw new SyntaxError("Unexpected end of JSON input")
     if (!store.has(name)) store.set(name, new Map())
     const bucket = store.get(name)!
     const path = join(userDataPath, name)
@@ -35,6 +38,10 @@ mock.module("./store", () => ({
     }
   },
   removeStoreFileIfEmpty: () => undefined,
+  removeStoreFile: (name: string) => {
+    broken.delete(name)
+    store.delete(name)
+  },
 }))
 
 const { createCloudDatabase, pendingProvision, supabaseProjectName, uniqueProjectName } = await import(
@@ -672,4 +679,18 @@ test("disconnecting a Supabase sign-in revokes it through the broker and says wh
     else process.env.VECTOR_OAUTH_BROKER_URL = previous
     await server.stop(true)
   }
+})
+
+test("accounts that cannot be read are deleted by disconnecting one, and one that is not there is said to be so", async () => {
+  const { disconnectCloudProvider, savedCloudProviderConnections } = await import("./cloud-connections")
+  seedConnection()
+  broken.add("cloud-provider-connections")
+  expect(() => savedCloudProviderConnections()).toThrow()
+  expect(await disconnectCloudProvider("vercel")).toMatchObject({ revoked: false })
+  expect(savedCloudProviderConnections().map((item) => item.connected)).toEqual([false, false])
+  expect(await disconnectCloudProvider("vercel")).toEqual({
+    revoked: false,
+    missing: true,
+    detail: "Vercel is not connected.",
+  })
 })

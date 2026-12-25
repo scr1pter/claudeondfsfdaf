@@ -34,6 +34,7 @@ mock.module("./store", () => ({
     }
   },
   removeStoreFileIfEmpty: () => undefined,
+  removeStoreFile: () => undefined,
 }))
 
 const {
@@ -261,7 +262,7 @@ describe("managed cloud environment", () => {
   })
 })
 
-function seedHost(provider: "vercel" | "netlify", linked = true) {
+function seedHost(provider: "vercel" | "netlify" | "supabase", linked = true) {
   const records = stores.get("cloud-provider-connections")?.get("records")
   stores.set(
     "cloud-provider-connections",
@@ -458,6 +459,7 @@ describe("cloud bridge publish destination", () => {
       expect(await describe({ action })).toMatchObject({ ok: false, needsSetup: true })
     }
     // Creating something the user is billed for names who pays.
+    seedHost("supabase", false)
     expect(await describe({ action: "create_database", organizationId: "org_1", region: "eu-west-2" })).toMatchObject({
       ok: true,
       scope: {

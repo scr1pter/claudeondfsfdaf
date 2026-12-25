@@ -60,7 +60,10 @@ test("the way out of Settings has the boards' focus ring once the keyboard is th
     await page.keyboard.press("Shift+Tab")
     expect(await back.evaluate((el) => el === document.activeElement)).toBe(true)
   }).toPass({ intervals: [0] })
-  await expect(back).toHaveCSS("outline", "rgb(182, 159, 247) solid 2px")
+  // One by one: browsers list the parts of "outline" in different orders.
+  await expect(back).toHaveCSS("outline-color", "rgb(182, 159, 247)")
+  await expect(back).toHaveCSS("outline-style", "solid")
+  await expect(back).toHaveCSS("outline-width", "2px")
   await expect(back).toHaveCSS("outline-offset", "2px")
 })
 

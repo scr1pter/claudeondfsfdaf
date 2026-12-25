@@ -174,11 +174,13 @@ export type CloudApi = {
   onChange: (callback: () => void) => () => void
   connections: {
     list: () => Promise<CloudProviderConnection[]>
+    /** The accounts as saved here, at once: nothing is asked of the network. */
+    saved: () => Promise<CloudProviderConnection[]>
     connect: (provider: CloudProviderId) => Promise<CloudProviderConnection>
     /** Ends a browser sign-in `connect` is waiting on; `connect` then rejects. */
     cancel: (provider: CloudProviderId) => Promise<void>
     connectWithToken: (provider: CloudProviderId, token: string) => Promise<CloudProviderConnection>
-    disconnect: (provider: CloudProviderId) => Promise<{ revoked: boolean; detail: string }>
+    disconnect: (provider: CloudProviderId) => Promise<{ revoked: boolean; missing?: boolean; detail: string }>
   }
   providers: {
     resources: (provider: CloudProviderId) => Promise<CloudProviderResource[]>

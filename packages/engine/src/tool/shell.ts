@@ -842,13 +842,7 @@ function handed(
   }
   if (!found.input || kind !== "bash") return
   const input = inputOf(node)
-  if (input?.type === "herestring_redirect")
-    return line(bashWord(marked(input.lastNamedChild?.text ?? "", kind, variables)))
-  if (input) {
-    const body = input.descendantsOfType("heredoc_body").find((item) => item !== null)?.text ?? ""
-    const start = input.descendantsOfType("heredoc_start").find((item) => item !== null)?.text ?? ""
-    return line(/['"\\]/.test(start) ? body : bashWord(marked(`"${body.replaceAll('"', '\\"')}"`, kind, variables)))
-  }
+  if (input) return line(textOf(input, (word) => bashWord(marked(word, kind, variables))))
   // What another command prints (`curl ... | sh`, `sh <(curl ...)`).
   const printed = behind(node) || node.children.some((child) => child?.type === "process_substitution")
   return printed ? { ...line(""), open: true } : undefined
@@ -864,6 +858,26 @@ function inputOf(node: Node): Node | undefined {
     return parent.children.findLast((child) => child !== null && kinds.includes(child.type)) ?? undefined
   if (!["list", "pipeline", "negated_command"].includes(parent.type) || parent.lastNamedChild?.id !== node.id) return
   return inputOf(parent)
+}
+
+// What a program gets of such a text. `read`: what a word of the line comes to.
+function textOf(input: Node, read: (word: string) => string) {
+  if (input.type === "herestring_redirect") return read(input.lastNamedChild?.text ?? "")
+  const body = input.descendantsOfType("heredoc_body").find((item) => item !== null)?.text ?? ""
+  const start = input.descendantsOfType("heredoc_start").find((item) => item !== null)?.text ?? ""
+  return /['"\\]/.test(start) ? body : read(`"${body.replaceAll('"', '\\"')}"`)
+}
+
+// The text a line gives a command, as far as the line has it: in PowerShell the strings before it in its pipeline.
+function codeInput(node: Node, ps: boolean) {
+  const input = ps ? undefined : inputOf(node)
+  if (input) return textOf(input, bashWord)
+  const before = ps && node.parent?.type === "pipeline_chain" ? node.previousNamedSibling : null
+  if (!before || before.type === "command") return ""
+  return before
+    .descendantsOfType("string_literal")
+    .flatMap((item) => (item ? [psCode(item.text)] : []))
+    .join("\n")
 }
 
 // The command a redirect belongs to: the last one of what the grammar attaches it to (see redirectsOf).
@@ -1102,11 +1116,12 @@ function handsOn(node: Node, fed = false, on = false): boolean {
     const name = bashWord(command.childForFieldName("name")?.text ?? "")
     // `sort --files0-from=-` opens the files it is told of, and `cat $(cat)` those the inner one reads.
     const words = parts(command).map((part) => bashWord(part.text))
-    const told = /^(?:sort|wc)$/.test(name) && words.some((word) => /^--f(?!ie)/.test(word))
+    const told = ShellQuiet.lists(words)
     // These put what they get in a file, whose lines another command may take for names.
     const puts =
       (name === "sort" && words.some((word) => /^(?:-\w*o|--o)/.test(word))) ||
-      (name === "uniq" && words.filter((word) => !/^-./.test(word)).length > 2)
+      (name === "uniq" &&
+        (words.filter((word) => !/^-./.test(word)).length > 2 || words.some((word) => /[*?[{$]/.test(word))))
     const reads =
       /`|[$<>]\(/.test(item.text) &&
       item
@@ -1133,18 +1148,30 @@ const WRITES_ONLY = new Set([
   "wc",
 ])
 
+// Which words of a command are the message of a commit.
+function messages(tokens: readonly string[]) {
+  if (tokens[0] !== "git" || tokens[1] !== "commit") return []
+  return tokens.flatMap((word, index) =>
+    /^(?:-\w*m|--message)$/.test(tokens[index - 1]) || /^(?:--message=|-\w*m["'])/.test(word) ? [index] : [],
+  )
+}
+
 // Which words of a bash command are text: the message of a commit, and what echo or printf print, unless another command
-// gets it.
-function spoken(node: Node, tokens: readonly string[], root: Node, handed: boolean) {
+// gets it. `listed`: one behind it takes names from a file.
+function spoken(node: Node, tokens: readonly string[], root: Node, handed: boolean, listed: boolean) {
   const all = tokens.map((_, index) => index).slice(1)
-  if (tokens[0] === "git" && tokens[1] === "commit")
-    return all.filter(
-      (index) => /^(?:-\w*m|--message)$/.test(tokens[index - 1]) || /^(?:--message=|-\w*m["'])/.test(tokens[index]),
-    )
+  if (tokens[0] === "git" && tokens[1] === "commit") return listed ? [] : messages(tokens)
   if (!["echo", "printf"].includes(tokens[0]) || /^-v/.test(tokens[1] ?? "") || handsOn(node, true, handed)) return []
   if (redirectsOf(node).length === 0) return all
-  const only = commands(root).every((item) => WRITES_ONLY.has(item.childForFieldName("name")?.text ?? ""))
-  return only && !/[<`]|[$>]\(/.test(root.text) ? all : []
+  const names = tokens.slice(1).every((word) => /^(?:\\n|[\w.*/!\n-])+$/.test(bashWord(word)))
+  const only = commands(root).every((item) => {
+    const name = item.childForFieldName("name")?.text ?? ""
+    // What shows a file, and to no other command, before names are put in one
+    // (`grep -qxF .env .gitignore || echo .env >> .gitignore`).
+    const shows = names && /^(?:cat|grep)$/.test(name) && item.startIndex < node.startIndex && !pipeline(item)
+    return shows || WRITES_ONLY.has(name)
+  })
+  return only && !listed && !/[<`]|[$>]\(/.test(root.text) ? all : []
 }
 
 // Programs that take nothing typed next for a line of their own, so that none of it is read in the folder they are in.
@@ -1275,17 +1302,37 @@ function leftOut(tokens: readonly string[]) {
   })
 }
 
-// The strings in the code a bash command gives its program (`node -e "read('.env')"`), each of which may be a file it
-// opens. One with a space in it is text.
-const RUNS_CODE = /^(?:node|bun|deno|python[\d.]*|ruby|perl|php)$/
-function coded(tokens: readonly string[]) {
-  if (!RUNS_CODE.test(path.basename(tokens[0] ?? ""))) return []
-  return tokens
-    .filter((_, index) => /^(?:-[a-zA-Z]*[ecErp]|--eval|--print|eval)$/.test(tokens[index - 1]))
-    .flatMap((code) => [...code.matchAll(/(["'`])((?:\\[\s\S]|(?!\1)[^\\])*)\1/g)].map((match) => match[2]))
-    .filter(
-      (text) => /^[^\s'"$`\\]*[a-z]{2}[^\s'"$`\\]*$/i.test(text) && !/\b(?:process|import\.meta)\.env\b/.test(text),
-    )
+// The strings in the code a command gives its program (`node -e "read('.env')"`), each of which may be a file it opens.
+// One with a space in it is text.
+const RUNS_CODE = /^(?:.*[\\/])?(?:bun|deno|node|perl|php|py|python[\d.]*|ruby)(?:\.exe)?$/i
+function coded(words: readonly string[]) {
+  return words
+    .filter((_, index) => /^(?:-[a-zA-Z]*[ecErp]|--eval|--print|eval)$/.test(words[index - 1]))
+    .flatMap(quoted)
+}
+function quoted(code: string) {
+  return between(code, "\"'`").filter(
+    (text) => /^[^\s'"$`\\]*[a-z]{2}[^\s'"$`\\]*$/i.test(text) && !/\b(?:process|import\.meta)\.env\b/.test(text),
+  )
+}
+// What stands between two of the `quotes`. A quote without a second one begins no string, and none of its kind does
+// behind it, so that the code is read once for each kind and not once for each quote.
+function between(code: string, quotes: string): string[] {
+  const found = [...code.matchAll(new RegExp(`([${quotes}])((?:\\\\[^]?|(?!\\1)[^\\\\])*)(\\1?)`, "g"))]
+  const open = found.findIndex((match) => !match[3])
+  if (open === -1) return found.map((match) => match[2])
+  return [
+    ...found.slice(0, open).map((match) => match[2]),
+    ...between(code.slice(found[open].index + 1), quotes.replace(found[open][1], "")),
+  ]
+}
+// The same for code of many lines that a program gets as its input. A string ends on its line there, as the sign in
+// `# don't` begins none, and one between three quotes that goes on for lines is text.
+function quotedLines(code: string) {
+  return code
+    .replace(/("""|''')[\s\S]*?\1/g, (text) => (text.includes("\n") ? "" : text))
+    .split("\n")
+    .flatMap(quoted)
 }
 
 // The words a bash line gives its variables, which any command of it may open. One set for a single command
@@ -1457,6 +1504,14 @@ function unixWords(text: string) {
   return (text.match(/(?:'[^']*'?|"(?:[^"\\]|\\[\s\S])*"?|[^\s'"])+/g) ?? []).map(bashWord)
 }
 
+// The code a PowerShell string holds.
+function psCode(text: string) {
+  const here = /^@["'][ \t]*\r?\n([\s\S]*)\n["']@$/.exec(text)?.[1]
+  const single = /^@?'/.test(text)
+  const code = here ?? unquote(text).replaceAll(single ? "''" : '""', single ? "'" : '"')
+  return single ? code : code.replace(/`([\s\S])/g, "$1")
+}
+
 // The word a program gets from bash once bash removes quotes and escapes: `.e""nv`, `.e\nv`, `$'.env'` and
 // `$'\x2eenv'` all open `.env`. An expansion is kept as written, so a word that holds one stays unknown.
 function bashWord(text: string) {
@@ -1601,6 +1656,10 @@ function fileName(text: string, win: boolean, expansion: RegExp) {
   const colon = base.replace(expansion, (text) => "*".repeat(text.length)).indexOf(":")
   return { dir, name: (colon === -1 ? base : base.slice(0, colon)).replace(/[ .]+$/, "") }
 }
+
+// The name behind the last colon of a word without a blank, but for that of a drive or a variable (`$script:a`).
+// `:!.env` leaves the file out.
+const BEHIND = /^(?!(?:[a-z]|\$\w+):)(?:[^\s"'`(){}]|[$@]\{[^\s{}]*\})*:([^\s:\\/!^(][^\s:\\/]*)$/i
 
 // A provider may be named with its module (`Microsoft.PowerShell.Core\FileSystem::C:\x`).
 function provider(text: string) {
@@ -2092,11 +2151,11 @@ function lookups(instance: Pick<ScanPlace, "directory" | "worktree">) {
     reached,
     // What is there under a name, links followed.
     kind: (file: string) => (away(file) ? "away" : kindOf(file)),
-    // A path as Windows spells what is there.
+    // A path as Windows spells what is there. One that a link leads to another computer is its place there, by its name
+    // alone, as the link itself may lie in the project.
     spelled: (file: string) =>
-      process.platform === "win32" && !away(file) && found.there(path.dirname(file))
-        ? FSUtil.normalizePath(file)
-        : file,
+      found.away(file) ??
+      (process.platform === "win32" && found.there(path.dirname(file)) ? FSUtil.normalizePath(file) : file),
     // The same, but for a link on the way, which keeps its own name.
     named: (file: string) => (process.platform === "win32" && !away(file) ? named(file) : file),
   }
@@ -2791,8 +2850,8 @@ const ask = Effect.fn("ShellTool.ask")(function* (
 
   // The same permission the edit tool asks for, so an agent that may not edit files cannot write one through a redirect.
   if (scan.writes.size > 0) {
-    const { worktree } = yield* InstanceState.context
-    const written = yield* Effect.forEach(scan.written, (file) => editPatterns(ctx, worktree, file))
+    const instance = yield* InstanceState.context
+    const written = yield* Effect.forEach(scan.written, (file) => editPatterns(ctx, instance, file))
     yield* ctx.ask({
       permission: "edit",
       patterns: [...new Set([...scan.writes, ...written.flat()])],
@@ -3117,7 +3176,7 @@ const scanner = Effect.gen(function* () {
         if (file) return file
       }
     }
-    return path.resolve(root, FSUtil.windowsPath(text))
+    return path.resolve(root, NetworkPath.short(FSUtil.windowsPath(text)))
   })
 
   // The same as Windows spells what is there.
@@ -3145,7 +3204,8 @@ const scanner = Effect.gen(function* () {
     shell: string,
     resolve: typeof namedPath,
   ) {
-    const file = text && prefix(text)
+    // The `?` of Windows' long form (`\\?\UNC\host\share`) is no wildcard.
+    const file = text && prefix(NetworkPath.short(text))
     if (!file || dynamic(file, ps, Shell.name(shell) === "cmd")) return
     const next = ps ? provider(file) : file
     if (!next) return
@@ -3302,8 +3362,10 @@ const scanner = Effect.gen(function* () {
         // `cmd //c dir`, `findstr //S x`: Git Bash gives a program of Windows `//c` alone as its option `/c`.
         const option =
           /^\\\\[^\\]+\\\*\\$/.test(file) && (word.windows || (!word.opens && !word.through && !word.lists))
-        // No computer has such a name (`//%h`, `// a comment`), and no path such a colon (`//c/a:/b`).
+        // No computer has such a name (`//%h`, `// a comment`), and no path such a colon (`//c/a:/b`). A link's name is
+        // no such text.
         const text =
+          /^\\\\/.test(file) &&
           input.lookup.away(file) &&
           (word.script || option || !/^\\\\(?:\?|[\p{L}\p{N}._@-]+)\\/u.test(file) || /:[\\/]/.test(file))
         const all =
@@ -3407,8 +3469,9 @@ const scanner = Effect.gen(function* () {
     }
     // A name can also start from a folder the line names elsewhere: `git -C ~ -C private`, `CDPATH=~ cd private`.
     const said = input.within ? relative.map((text) => ({ text, through: false, moves: false })) : []
+    const each = new Map([...whole, ...said].map((word) => [`${word.through} ${word.moves} ${word.text}`, word]))
     for (const from of [...visited].slice(0, 16))
-      for (const word of [...whole, ...said])
+      for (const word of each.values())
         if (
           !path.isAbsolute(word.text) &&
           !/^[./\\]+$/.test(word.text) &&
@@ -3592,8 +3655,10 @@ const scanner = Effect.gen(function* () {
     const known = (file: string) => asked(win ? fold(file).replace(/^[a-z]:/, "$&/") : file)
     // Whether a rule of the person's own holds a file, given by its real path.
     const ruled = (file: string) => {
-      const name = path.relative(instance.worktree, own(file)).replaceAll("\\", "/")
-      return instance.files?.some((rule) => Wildcard.match(name, rule)) ?? false
+      const place = own(file)
+      // A file outside may be named by its whole path too (wholePaths).
+      const names = [path.relative(instance.worktree, place), ...(containsPath(place, instance) ? [] : [place])]
+      return names.some((name) => instance.files?.some((rule) => Wildcard.match(name.replaceAll("\\", "/"), rule)))
     }
     // Where a plain word is looked for: the command's folder and each one it changes to, from there and from the last.
     const places = {
@@ -4010,7 +4075,9 @@ const scanner = Effect.gen(function* () {
           places.untold = true
         }
         if (inner.some((item) => !made.apart.has(item.node.id))) for (const at of found) places.left.add(led(at))
-        return { loop, found: [...found].map(led) }
+        // On another computer any name may be a folder, so there the first of them stand for the rest, which count as
+        // unknown above.
+        return { loop, found: [...found].filter((at, index) => index < MOST_ROUNDS || !away(at)).map(led) }
       }),
     )
     // Where the line leaves open which of the folders a command runs in, its words are looked up from each. A line with
@@ -4454,6 +4521,12 @@ const scanner = Effect.gen(function* () {
     })
     scan.names = both(mentioned, onlyNamed(others))
 
+    // Where the last command stands that takes names of files from a file, or may put them in one for others.
+    const listing =
+      list.findLast((item) =>
+        [item.tokens, ...CloudCli.started(item.written, true)].some((run) => ShellQuiet.lists(run.map(bashWord))),
+      )?.node.startIndex ?? root.startIndex
+
     for (const item of list) {
       const tokens = item.tokens
       const args = item.command.slice(1).map((arg) => arg.text)
@@ -4518,14 +4591,22 @@ const scanner = Effect.gen(function* () {
         yield* Effect.forEach(new Set(choices(bashWord(item.command[search].text))), (text) =>
           askedWord(text, item.node),
         )
-      if (shellKind === "bash")
-        yield* Effect.forEach(
-          new Set((started.length ? started : [tokens]).flatMap((run) => coded(run.map(bashWord)))),
-          (text) => askedWord(`'${text}'`, item.node),
-        )
+      const codes = (started.length ? started : [tokens]).filter((run) =>
+        RUNS_CODE.test(shellWord(run[0] ?? "", cwd, ps, shell)),
+      )
+      // Windows PowerShell hands on a double quote only behind a backslash.
+      const code = (word: string) => (ps ? psCode(word).replaceAll('\\"', '"') : bashWord(word))
+      yield* Effect.forEach(
+        new Set([
+          ...codes.flatMap((run) => coded(run.map(code))),
+          ...(codes.length > 0 ? quotedLines(codeInput(item.node, ps)) : []),
+        ]),
+        // To cmd a single quote is a letter.
+        (text) => askedWord(shellKind === "cmd" ? text : `'${text}'`, item.node),
+      )
       const said = [
         ...(shellKind === "bash" ? leftOut(tokens.map(bashWord)) : []),
-        ...(steered ? [] : spoken(item.node, tokens, root, handedTo)),
+        ...(steered ? [] : spoken(item.node, tokens, root, handedTo, item.node.startIndex < listing)),
         search,
       ]
       const texts = new Set([
@@ -4542,6 +4623,10 @@ const scanner = Effect.gen(function* () {
       const script = SCRIPTS.has(path.basename(cmd ?? ""))
         ? item.command.findIndex((arg, index) => index > 0 && !arg.text.startsWith("-"))
         : -1
+      // A program takes `HEAD:.env` and `host:.env` for the file behind the colon, where the commands of PowerShell and cmd
+      // see a stream of another one.
+      const parted = win && !!cmd && !(ps ? FILES : CMD_FILES).has(cmd) && !BashArity.NAMES_NO_FILE.has(cmd)
+      const message = messages(tokens)
       for (const [index, arg] of item.command.entries()) {
         if (index === 0 || texts.has(index)) continue
         if (index !== script || !/[*?[]/.test(arg.text) || bare(arg.text) !== "")
@@ -4553,6 +4638,9 @@ const scanner = Effect.gen(function* () {
               .filter((text) => text && !/[*?[]/.test(text)),
             (text) => askedRead(text, item.node),
           )
+        const behind =
+          parted && !message.includes(index) ? BEHIND.exec(shellWord(arg.text, cwd, ps, shell))?.[1] : undefined
+        if (behind) yield* askedWord(behind, item.node)
       }
 
       // A file a command writes by name asks what the edit tool asks, as a redirect's does, so the edit rules and the

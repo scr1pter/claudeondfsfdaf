@@ -35,6 +35,8 @@ type PrepareInput = {
   readonly messages: ModelMessage[]
   readonly small?: boolean
   readonly room?: number
+  readonly most?: number
+  readonly limited?: (reply: { cut: boolean; shortest: boolean }) => void
   // Reasoning effort from the request's task size. The user's own pick wins, except that a greeting ("off") never
   // reasons at whatever effort the user chose for real work.
   readonly effort?: TaskSize.Effort
@@ -311,13 +313,18 @@ export const prepare = Effect.fn("LLMRequestPrep.prepare")(function* (input: Pre
   // A provider that counts the reply it is asked for as part of the window refuses one there is no room for.
   // A thinking budget comes on top of the limit with the packages of Anthropic and Bedrock; elsewhere it is part of the
   // limit, which is refused when it is no larger.
-  if (input.room !== undefined && params.maxOutputTokens !== undefined) {
-    const budget = ProviderTransform.thinkingBudget(params.options)
+  const budget = ProviderTransform.thinkingBudget(params.options)
+  const least = budget.within + HEADROOM
+  const whole = params.maxOutputTokens
+  if (input.room !== undefined && params.maxOutputTokens !== undefined)
     params.maxOutputTokens = Math.min(
       params.maxOutputTokens,
-      Math.max(input.room - budget.beside, budget.within + HEADROOM),
+      Math.max(Math.min(input.room - budget.beside, input.most ?? Infinity), least),
     )
-  }
+  input.limited?.({
+    cut: params.maxOutputTokens !== whole,
+    shortest: params.maxOutputTokens === undefined || params.maxOutputTokens <= least,
+  })
 
   // Provider hooks may omit a normal task's limit. An automatic title must keep its smaller ceiling afterwards.
   if (input.small && input.agent.name === "title")
@@ -411,7 +418,7 @@ export const prepare = Effect.fn("LLMRequestPrep.prepare")(function* (input: Pre
 export function resolveTools(input: Pick<PrepareInput, "tools" | "agent" | "permission" | "user">) {
   const disabled = Permission.disabled(
     Object.keys(input.tools),
-    Permission.merge(input.agent.permission, input.permission ?? []),
+    Permission.joined(input.agent.permission, input.permission),
   )
   // A request with an output schema is answered only through StructuredOutput, which acts on nothing. The runtime adds
   // it, so no agent's rules take it away: a read-only agent denies every tool it does not list and could not answer.

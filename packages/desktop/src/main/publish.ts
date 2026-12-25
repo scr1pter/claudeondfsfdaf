@@ -404,7 +404,7 @@ async function runPreflightChecks(
           status: required ? "failed" : "skipped",
           required,
           details: required
-            ? `Configure a ${label.toLowerCase()} command in Build & runtime.`
+            ? `This repository has no ${label.toLowerCase()} command. set_release_settings saves one.`
             : "No command configured.",
         }),
       )
@@ -699,7 +699,7 @@ async function runPostDeployChecks(
       deployment: browser({
         status: "skipped",
         required: false,
-        details: "Browser smoke testing is disabled in Build & runtime.",
+        details: "Browser smoke testing is off in the release settings.",
       }),
       blocked: health?.kind === "protected",
     }

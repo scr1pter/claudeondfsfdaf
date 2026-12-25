@@ -1,6 +1,7 @@
 // Windows as the path module, the disk and the shells show it, for a test on any computer. It changes both for the whole
 // process, so a test that uses it runs in one of its own (`emulated`).
 import { mock } from "bun:test"
+import * as globPackage from "glob"
 import * as nodeFs from "node:fs"
 import * as nodeFsPromises from "node:fs/promises"
 import nodePath from "node:path"
@@ -182,11 +183,30 @@ export function asWindows(disk: Disk) {
   }
   const paths = { ...win, win32: win, posix: nodePath.posix }
   const awaited = { ...real(nodeFsPromises), ...promises, ...opened }
-  const all = { ...real(nodeFs), ...sync, promises: awaited }
+  // The glob package lists a folder with a callback.
+  const listed = (file: string, options: never, done: (error: unknown, found?: unknown) => void) => {
+    if (!emulated(file)) return nodeFs.readdir(file, options, done as never)
+    looked.push(`readdir ${file}`)
+    try {
+      done(null, readdir(file, options))
+    } catch (error) {
+      done(error)
+    }
+  }
+  const all = { ...real(nodeFs), ...sync, readdir: listed, promises: awaited }
   for (const name of ["path", "node:path"]) void mock.module(name, () => ({ ...paths, default: paths }))
   for (const name of ["fs", "node:fs"]) void mock.module(name, () => ({ ...all, default: all }))
   for (const name of ["fs/promises", "node:fs/promises"])
     void mock.module(name, () => ({ ...awaited, default: awaited }))
+  // The glob package keeps the platform and the functions of the disk that it started with.
+  const { glob, globSync } = { ...globPackage }
+  const windows = (options: globPackage.GlobOptions = {}) =>
+    ({ ...options, platform: "win32", fs: { ...all, ...options.fs } }) as globPackage.GlobOptions
+  void mock.module("glob", () => ({
+    ...globPackage,
+    glob: (pattern: string, options?: globPackage.GlobOptions) => glob(pattern, windows(options)),
+    globSync: (pattern: string, options?: globPackage.GlobOptions) => globSync(pattern, windows(options)),
+  }))
   Object.defineProperty(process, "platform", { value: "win32" })
   process.cwd = () => disk.cwd
 }

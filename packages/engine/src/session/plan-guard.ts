@@ -182,13 +182,16 @@ function named(earlier: PermissionV1.Ruleset) {
   )
 }
 
-// A rule about commands, kept to the ones that only read. A denial stays whole.
+// A rule about commands, kept to the part of it that only reads. A denial stays whole, and an allow counts only where it
+// names the command.
 function commands(rule: PermissionV1.Rule): PermissionV1.Rule[] {
   if (rule.action === "deny") return [{ ...rule, permission: "bash" }]
-  return COMMANDS.flatMap((pattern) => {
-    const prefix = pattern.replace(/ ?\*$/, "")
-    if (Wildcard.match(prefix, rule.pattern)) return [{ ...rule, permission: "bash", pattern }]
-    if (rule.pattern.split(/[*?]/)[0].startsWith(`${prefix} `)) return [{ ...rule, permission: "bash" }]
-    return []
+  return COMMANDS.flatMap((command) => {
+    const start = command.replace(/ ?\*$/, "")
+    const named = Wildcard.match(start, rule.pattern) || rule.pattern.split(/[*?]/)[0].startsWith(`${start} `)
+    if (rule.action === "allow" && !named) return []
+    // Where that part has too many wildcards to work out, a question is for all of the command and an allow for none.
+    const parts = Wildcard.overlap(command, rule.pattern) ?? (rule.action === "ask" ? [command] : [])
+    return parts.map((pattern) => ({ ...rule, permission: "bash", pattern }))
   })
 }

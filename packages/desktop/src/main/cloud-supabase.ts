@@ -1,4 +1,4 @@
-import { getCloudProviderProjectLink } from "./cloud-connections"
+import { cachedCloudProviderConnection, getCloudProviderProjectLink } from "./cloud-connections"
 import { getDatabase, listEnv } from "./cloud-console"
 import { applyCloudMigrations } from "./cloud-migrations"
 import type { CloudProvisionProgress } from "./cloud-provision"
@@ -435,6 +435,13 @@ export async function describeSupabaseCommand(
         ],
         approved: { version: planned.version },
       }
+    }
+    // Nobody is asked to allow what cannot be done without an account.
+    if (
+      ["link_database", "create_organization", "create_project"].includes(command) &&
+      !cachedCloudProviderConnection("supabase").connected
+    ) {
+      throw new SupabaseSetupError("Supabase is not connected.", "Tell the user that Supabase is not connected.")
     }
     if (command === "link_database") {
       const ref = required(input, "projectRef")

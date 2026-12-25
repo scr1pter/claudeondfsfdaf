@@ -18,6 +18,6 @@ It is the question `.env` has: under "read", with the file's name. "Always allow
 
 **Where it differs from `.env`.** `credentials` is also a plain word, and `.key` also a property (`jq .key`, `$_.Key`). These two ask only where a file of that name is on this disk, or where the scan cannot know. So `grep -rn credentials src` stays quiet, and so does `git log -p -- credentials` for a file that is deleted.
 
-**Where nothing asks, for `.env` and for keys alike.** A name set before the command (`GIT_SSH_COMMAND="ssh -i server.pem" git push`) and one inside a script's own quotes (`python3 -c "open('server.pem').read()"`). `git push` over ssh names no file.
+**Where nothing asks, for `.env` and for keys alike.** A name set before the command (`GIT_SSH_COMMAND="ssh -i server.pem" git push`). `git push` over ssh names no file. Code that a line gives a program (`python3 -c "open('server.pem').read()"`, or a here document) asks like any other command.
 
 **Open: the second engine has no such question.** Tried: `cat .env` and `cat server.pem` there ask only under "bash", which its built-in agents allow, while its read tool asks for both. Its shell tool never asks under "read".

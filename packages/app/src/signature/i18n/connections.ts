@@ -348,12 +348,16 @@ export const connections = {
   "vxs.connections.disconnect": "Disconnect",
   "vxs.connections.disconnect.label": "Disconnect {{name}}",
   "vxs.connections.disconnect.question": "Disconnect?",
+  "vxs.connections.disconnect.question.label": "Disconnect {{name}}?",
   "vxs.connections.disconnect.tip": "Vector forgets its access to your {{name}} account",
   "vxs.connections.disconnect.pending": "Disconnecting…",
+  "vxs.connections.disconnect.pending.label": "Disconnecting {{name}}",
   "vxs.connections.disconnect.done": "{{name}} is disconnected",
   "vxs.connections.disconnect.revoked": "Vector’s access is removed on {{name}} too.",
   "vxs.connections.disconnect.kept":
     "Vector forgot its access. To end it on {{name}} too, remove Vector or its token in {{name}}’s own settings.",
+  "vxs.connections.disconnect.unread":
+    "Vector deleted the saved accounts it could not read. To end its access, remove Vector or its token in Vercel’s and Supabase’s own settings.",
   "vxs.connections.account.vercel": "Vercel",
   "vxs.connections.account.supabase": "Supabase",
   "vxs.connections.account.text": "An account you connected before",

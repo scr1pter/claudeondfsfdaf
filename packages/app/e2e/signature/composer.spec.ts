@@ -177,6 +177,7 @@ for (const on of [true, false])
     if (!on) {
       await page.setViewportSize({ width: 1520, height: 900 })
       await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+      await seedSignature(page, { on: false })
       await page.goto(setup.paths.session)
     }
     const editor = page.locator('[data-component="prompt-input"]').first()
@@ -343,6 +344,7 @@ for (const on of [true, false])
     if (!on) {
       await page.setViewportSize({ width: 1520, height: 900 })
       await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+      await seedSignature(page, { on: false })
       await page.goto(setup.paths.session)
     }
     const stops: string[] = []
@@ -639,6 +641,7 @@ for (const on of [true, false])
       if (!on) {
         await page.setViewportSize({ width: 1520, height: 900 })
         await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+        await seedSignature(page, { on: false })
       }
       // The browser reads the picture for as long as the test wants.
       await page.addInitScript(() => {
@@ -719,6 +722,7 @@ for (const on of [true, false])
     if (!on) {
       await page.setViewportSize({ width: 1520, height: 900 })
       await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+      await seedSignature(page, { on: false })
       await page.goto(setup.paths.session)
     }
     const editor = page.locator('[data-component="prompt-input"]').first()
@@ -929,6 +933,7 @@ for (const on of [true, false])
     if (!on) {
       await page.setViewportSize({ width: 1520, height: 900 })
       await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+      await seedSignature(page, { on: false })
       await page.goto(setup.paths.session)
     }
     await many()
@@ -952,6 +957,7 @@ for (const on of [true, false])
     if (!on) {
       await page.setViewportSize({ width: 1520, height: 900 })
       await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+      await seedSignature(page, { on: false })
       await page.goto(setup.paths.session)
     }
     const sent: string[] = []
@@ -983,6 +989,7 @@ for (const on of [true, false])
     if (!on) {
       await page.setViewportSize({ width: 1520, height: 900 })
       await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+      await seedSignature(page, { on: false })
       await page.goto(setup.paths.session)
     }
     const editor = page.locator('[data-component="prompt-input"]').first()
@@ -1296,6 +1303,7 @@ test("flag off: a file dropped beside the open code editor stands in the message
   const setup = withReadme(scenario())
   await page.setViewportSize({ width: 1520, height: 900 })
   await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+  await seedSignature(page, { on: false })
   await page.goto(setup.paths.session)
   await openEditor(page)
   const drop = (from: "tree" | "computer") =>
@@ -1340,6 +1348,7 @@ for (const on of [true, false])
       if (on) return open(page, {}, setup)
       await page.setViewportSize({ width: 1520, height: 900 })
       await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+      await seedSignature(page, { on: false })
       await page.goto(setup.paths.session)
     }
     const card = await context.newPage()
@@ -1424,12 +1433,10 @@ test("turning the new design off and on keeps the unsent words and their file", 
   const file = await chip.innerText()
   const toggle = async (on: boolean) => {
     await page.keyboard.press("Meta+Shift+p")
-    await page.getByRole("dialog").locator("input").first().fill("Signature")
-    await page
-      .getByRole("dialog")
-      .getByText(/Signature/)
-      .first()
-      .click()
+    // Today's design names the way to the new one in plain words; the new one has a developer's command.
+    const title = on ? "Switch to the new design" : "Signature: toggle (dev)"
+    await page.getByRole("dialog").locator("input").first().fill(title)
+    await page.getByRole("dialog").getByText(title, { exact: true }).first().click()
     await expect(page.locator('html[data-shell="signature"]')).toHaveCount(on ? 1 : 0)
     await expect(page.getByRole("dialog")).toHaveCount(0)
   }
