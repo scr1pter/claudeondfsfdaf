@@ -70,9 +70,17 @@ jobs:
         timeout-minutes: 15
         working-directory: packages/engine
         run: GITHUB_ACTIONS=false bun test --preload=./script/windows-holder-ci.ts --timeout 30000 ./test/tool/command-scan.test.ts ./test/tool/network-word.test.ts ./test/tool/as-windows.test.ts ./test/tool/terminal.test.ts ./test/permission/next.test.ts
-        env:
+        env: &holder
           VECTOR_WINDOWS_HOLDER_BUILD_RUN: ${{ steps.build.outputs.build_run_id }}
           VECTOR_WINDOWS_HOLDER_REVISION: ${{ steps.build.outputs.source_revision }}
           VECTOR_WINDOWS_HOLDER_MANIFEST_SHA256: ${{ steps.build.outputs.manifest_digest }}
           VECTOR_EXPERIMENTAL_DISABLE_FILEWATCHER: "true"
+
+      # Git's own bash runs this step, and with its PATH Vector does not find Git Bash, so its place is named.
+      - name: Run the shell tests, in Git Bash as well
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 30
+        working-directory: packages/engine
+        run: VECTOR_GIT_BASH_PATH='C:\Program Files\Git\bin\bash.exe' GITHUB_ACTIONS=false bun test --preload=./script/windows-holder-ci.ts --timeout 30000 ./test/tool/shell.test.ts
+        env: *holder
 # Taken out once this branch is joined.
