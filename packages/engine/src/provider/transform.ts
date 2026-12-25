@@ -1286,6 +1286,20 @@ export function variants(model: Traits): Record<string, Record<string, any>> {
         }
       }
 
+      // Converse hands these fields to the model as they are. GPT-5 and GPT-6 read the effort in `reasoning` and refuse
+      // the flat field gpt-oss reads, and the SDK knows an OpenAI model only by an id without a region.
+      if (/(?:^|\.)openai\./.test(model.api.id))
+        return Object.fromEntries(
+          (model.efforts?.length ? model.efforts : WIDELY_SUPPORTED_EFFORTS).map((effort) => [
+            effort,
+            {
+              additionalModelRequestFields: model.api.id.includes("gpt-oss")
+                ? { reasoning_effort: effort }
+                : { reasoning: { effort } },
+            },
+          ]),
+        )
+
       // For Amazon Nova models, use reasoningConfig with maxReasoningEffort
       return Object.fromEntries(
         WIDELY_SUPPORTED_EFFORTS.map((effort) => [
@@ -1490,7 +1504,12 @@ export function options(input: {
     return result
   }
 
-  if (gpt5OrNewer(input.model.api.id) && !input.model.api.id.includes("gpt-5-chat")) {
+  // Bedrock's SDK copies an option it does not know into the request itself, where neither of these belongs.
+  if (
+    gpt5OrNewer(input.model.api.id) &&
+    !input.model.api.id.includes("gpt-5-chat") &&
+    input.model.api.npm !== "@ai-sdk/amazon-bedrock"
+  ) {
     if (!input.model.api.id.includes("gpt-5-pro")) {
       result["reasoningEffort"] = "medium"
       if (

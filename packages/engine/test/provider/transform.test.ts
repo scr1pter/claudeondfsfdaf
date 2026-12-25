@@ -1,12 +1,14 @@
 import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
+import { createAmazonBedrock } from "@ai-sdk/amazon-bedrock"
 import { Provider } from "@/provider/provider"
 import { ProviderTransform } from "@/provider/transform"
 import { LLMRequestPrep } from "@/session/llm/request"
 import { ProviderV2 } from "@vectordevai/core/provider"
 import { ModelV2 } from "@vectordevai/core/model"
+import { ZdrBody } from "@vectordevai/core/zdr/body"
 import type { ModelCatalog } from "@vectordevai/schema/model-catalog"
-import { jsonSchema, type ModelMessage } from "ai"
+import { generateText, jsonSchema, type ModelMessage } from "ai"
 
 describe("ProviderTransform.options - setCacheKey", () => {
   const sessionID = "test-session-123"
@@ -4927,6 +4929,64 @@ test("ProviderTransform.smallOptions keeps an OpenRouter model thinking when its
     ["google/gemini-3.8-flash", undefined],
   ] as const)
     expect(small(id, options), id).toEqual({ reasoning: { effort: "none" } })
+})
+
+test("an OpenAI model on Bedrock is asked for its effort in the field its API reads, whatever region its id names", async () => {
+  const bodies: Record<string, unknown>[] = []
+  using server = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    fetch: async (request) => {
+      bodies.push((await request.json()) as Record<string, unknown>)
+      return Response.json({
+        output: { message: { role: "assistant", content: [{ text: "Hi." }] } },
+        stopReason: "end_turn",
+        usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 },
+      })
+    },
+  })
+  const sdk = createAmazonBedrock({ region: "us-east-1", apiKey: "test", baseURL: server.url.origin })
+  const sent = async (id: string, values: string[], pick: (model: Provider.Model) => Record<string, unknown>) => {
+    const model = Provider.fromModelCatalogProvider({
+      id: "amazon-bedrock",
+      name: "Amazon Bedrock",
+      env: [],
+      npm: "@ai-sdk/amazon-bedrock",
+      models: {
+        [id]: {
+          id,
+          name: id,
+          reasoning: true,
+          limit: { context: 200_000, output: 32_000 },
+          reasoning_options: [{ type: "effort", values }],
+        },
+      },
+    } as unknown as ModelCatalog.Provider).models[id]
+    const options = { ...ProviderTransform.options({ model, sessionID: "ses_1" }), ...pick(model) }
+    await generateText({
+      model: sdk(id),
+      prompt: "Hi",
+      providerOptions: ProviderTransform.providerOptions(model, options),
+    })
+    return bodies.at(-1)
+  }
+  const variant = (name: string) => (model: Provider.Model) => model.variants?.[name] ?? {}
+  const gpt = ["none", "low", "medium", "high", "xhigh", "max"]
+
+  for (const [id, values, pick, fields] of [
+    ["us.openai.gpt-6-astra", gpt.slice(1), variant("max"), { reasoning: { effort: "max" } }],
+    ["us.openai.gpt-6-astra", gpt.slice(1), ProviderTransform.smallOptions, { reasoning: { effort: "low" } }],
+    ["global.openai.gpt-5.6-luna", gpt, ProviderTransform.smallOptions, { reasoning: { effort: "none" } }],
+    ["us-gov.openai.gpt-oss-120b-1:0", ["low", "medium", "high"], variant("high"), { reasoning_effort: "high" }],
+    ["openai.gpt-oss-120b-1:0", ["low", "medium", "high"], variant("high"), { reasoning_effort: "high" }],
+    ["global.openai.gpt-6-sol", gpt, () => ({}), undefined],
+  ] as const) {
+    const body = await sent(id, [...values], pick)
+    expect(body?.additionalModelRequestFields, id).toEqual(fields)
+    expect(Object.keys(body ?? {}), id).not.toContain("reasoningEffort")
+    expect(Object.keys(body ?? {}), id).not.toContain("textVerbosity")
+    expect(ZdrBody.bodyRefusal("bedrock-converse", body), id).toBeUndefined()
+  }
 })
 
 test("a model behind the Vercel gateway offers the efforts its entry lists", () => {
