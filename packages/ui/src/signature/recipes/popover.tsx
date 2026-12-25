@@ -1,5 +1,6 @@
 import { Popover, usePopoverContext } from "@kobalte/core/popover"
 import { createEffect, mergeProps, onCleanup, Show, splitProps, type ComponentProps, type ParentProps } from "solid-js"
+import { dismissWhile } from "./dismiss-while"
 import { overDialog } from "./over-dialog"
 
 /**
@@ -71,7 +72,7 @@ export function VxsPopoverContent(props: VxsPopoverContentProps) {
   // focus scope has no element and focus neither moves in nor comes back.
   const body = () => (
     <Popover.Content
-      {...rest}
+      {...mergeProps(rest, dismissWhile(context.isOpen))}
       data-vxs="popover"
       data-over-dialog={overDialog()}
       data-flush={local.flush ? "" : undefined}

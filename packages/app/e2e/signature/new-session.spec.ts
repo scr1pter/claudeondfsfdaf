@@ -1113,10 +1113,10 @@ test("the safe first task is for the agent, also in a box that waits for a termi
   await open(page, { setup: true })
   await editor(page).click()
   await page.keyboard.type("!")
-  await expect(editor(page)).toHaveClass(/font-mono/)
+  await expect(editor(page)).toHaveAttribute("aria-placeholder", /^Run a terminal command/)
   await step(page, 3).getByRole("button", { name: "Try it" }).click()
   await expect(editor(page)).not.toHaveText("")
-  await expect(editor(page)).not.toHaveClass(/font-mono/)
+  await expect(editor(page)).not.toHaveAttribute("aria-placeholder", /^Run a terminal command/)
 })
 
 test("the engine offline: the notice says so, Reconnect asks again, and nothing is sent", async ({ page }) => {

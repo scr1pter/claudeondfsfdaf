@@ -72,6 +72,9 @@ test.afterAll(async () => {
   await restartEngine()
 })
 
+// What another spec of the run left in the log is not of this one.
+test.beforeAll(() => send("DELETE", "/local/egress", {}))
+
 test("nothing is recorded while zero data retention is off", async ({ page, model }) => {
   await model.text("Answered before it was on.")
   await openProject(page)

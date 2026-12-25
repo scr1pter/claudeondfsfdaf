@@ -1,6 +1,7 @@
 import { Dialog, useDialogContext } from "@kobalte/core/dialog"
 import { onCleanup, Show, splitProps, type ComponentProps, type JSX, type ParentProps } from "solid-js"
 import { useLayersAbove } from "../../context/dialog"
+import { dismissWhile } from "./dismiss-while"
 import { menuButton } from "./menu-button"
 
 /**
@@ -100,6 +101,7 @@ export function VxsDialog(props: VxsDialogProps) {
           onEscapeKeyDown={stay}
           onInteractOutside={stay}
           {...focus}
+          {...dismissWhile(useDialogContext().isOpen)}
           {...(local.alert ? { role: "alertdialog" as const } : {})}
         >
           {local.children}

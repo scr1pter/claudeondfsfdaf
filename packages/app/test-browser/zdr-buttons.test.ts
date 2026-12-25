@@ -117,7 +117,9 @@ beforeAll(async () => {
     createServerSdkContext: () => undefined,
   }))
   mock.module("@/context/server-sync", () => ({ useServerSync: () => () => unused() }))
-  mock.module("@/context/sync", () => ({ useSync: () => () => ({ data, session: { get: () => chat } }) }))
+  mock.module("@/context/sync", () => ({
+    useSync: () => () => ({ data, session: { get: () => chat, sync: async () => undefined } }),
+  }))
   mock.module("@/context/local", () => ({
     useLocal: () => ({
       model: { current: () => ({ id: "coder", provider: { id: "acme" } }), set: () => undefined },

@@ -135,7 +135,8 @@ html[data-shell="signature"] [data-vxs-part="browser-tabs"] [role="tablist"] {
 html[data-shell="signature"] [data-vxs-part="browser-tabs"] [data-slot="page"] {
   position: relative;
   flex: none;
-  max-width: 200px;
+  /* In a narrow panel one tab fills the row, with its close button in view. */
+  max-width: min(200px, 100%);
   height: 28px;
 }
 
@@ -144,7 +145,7 @@ html[data-shell="signature"] [data-vxs-part="browser-tabs"] [role="tab"] {
   align-items: center;
   gap: 6px;
   box-sizing: border-box;
-  max-width: 200px;
+  max-width: min(200px, 100%);
   height: 28px;
   padding: 0 12px 0 8px;
   border-radius: 7px;
@@ -1246,7 +1247,16 @@ html[data-shell="signature"] .vxs-browser-off {
   color: var(--vxs-text-3);
 }
 
-/* Narrow panels give the address the room. */
+/* Narrow panels give the address the room. The dots of both marks stay, and each has a title. */
+@container vxsbrowser (max-width: 360px) {
+  html[data-shell="signature"]
+    [data-vxs-part="browser-address"]
+    :is([data-slot="local"], [data-slot="shared"])
+    > :not([aria-hidden]) {
+    display: none;
+  }
+}
+
 @container vxsbrowser (max-width: 300px) {
   html[data-shell="signature"] [data-vxs-browser] [data-slot="back"] {
     display: none;
