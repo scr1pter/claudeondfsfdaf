@@ -931,6 +931,68 @@ function spoken(node: Node, tokens: readonly string[], root: Node) {
   return only && !/[<`]|[$>]\(/.test(root.text) ? all : []
 }
 
+// What a search's pattern says as names, each side of a choice on its own (`\.(env|pem)$`), at most so many.
+function choices(pattern: string) {
+  return Array.from({ length: 6 })
+    .reduce<string[]>(
+      (list) =>
+        list
+          .flatMap((text) => {
+            const group = /\((?:\?[:=!])?([^()]*)\)/.exec(text)
+            if (!group) return [text]
+            const rest = text.slice(group.index + group[0].length)
+            return group[1].split("|").map((part) => text.slice(0, group.index) + part + rest)
+          })
+          .slice(0, MOST_BRACES),
+      [pattern.replace(/[\\^$]/g, "")],
+    )
+    .flatMap((text) => text.split("|"))
+}
+
+// Which words of a bash command name what it leaves out, and so no file it opens (`tar --exclude='.env*'`,
+// `find . ! -name .env`, `zip -r a.zip . -x .env`, `git add . ':!.env'`).
+const LEAVES_OUT = new Set([
+  "bsdtar",
+  "du",
+  "egrep",
+  "eslint",
+  "fgrep",
+  "grep",
+  "gtar",
+  "restic",
+  "rsync",
+  "tar",
+  "zip",
+])
+function leftOut(tokens: readonly string[]) {
+  const cut = tokens[0] === "zip" ? tokens.findIndex((word) => word === "-x" || word === "--exclude") : -1
+  const end = cut === -1 ? -1 : tokens.findIndex((word, index) => index > cut && word.startsWith("-"))
+  const not = (index: number) => tokens[index] === "!" || tokens[index] === "-not"
+  return tokens.flatMap((word, index) => {
+    if (/^--(?:exclude|exclude-dir|ignore-pattern)=/.test(word)) return [index]
+    if (tokens[0] === "git" && /^:(?:[!^]|\(exclude\))/.test(word)) return [index]
+    if (cut !== -1 && index > cut && (end === -1 || index < end)) return [index]
+    if (/^--(?:exclude|exclude-dir|ignore-pattern)$/.test(tokens[index - 1]))
+      return LEAVES_OUT.has(tokens[0]) ? [index] : []
+    return tokens[0] === "find" && /^-i?(?:name|path)$/.test(tokens[index - 1]) && not(index - 2) && !not(index - 3)
+      ? [index]
+      : []
+  })
+}
+
+// The strings in the code a bash command gives its program (`node -e "read('.env')"`), each of which may be a file it
+// opens. One with a space in it is text.
+const RUNS_CODE = /^(?:node|bun|deno|python[\d.]*|ruby|perl|php)$/
+function coded(tokens: readonly string[]) {
+  if (!RUNS_CODE.test(path.basename(tokens[0] ?? ""))) return []
+  return tokens
+    .filter((_, index) => /^(?:-[a-zA-Z]*[ecErp]|--eval|--print|eval)$/.test(tokens[index - 1]))
+    .flatMap((code) => [...code.matchAll(/(["'`])((?:\\[\s\S]|(?!\1)[^\\])*)\1/g)].map((match) => match[2]))
+    .filter(
+      (text) => /^[^\s'"$`\\]*[a-z]{2}[^\s'"$`\\]*$/i.test(text) && !/\b(?:process|import\.meta)\.env\b/.test(text),
+    )
+}
+
 // The words a bash line gives its variables, which any command of it may open. One set for a single command
 // (`NAME=.env node index.js`) is not read by the line.
 function values(root: Node) {
@@ -1032,12 +1094,19 @@ function harmless(node: Node) {
 const STEERS = /^(?:PATH|GREP|RIPGREP|GIT|LD|DYLD|BASH|ENV|ZDOTDIR|IFS|SHELLOPTS|FPATH|fpath|path)(?:_|$)/
 
 // The same for a wildcard: a name's ending (`*.pem`) stands for a file with the wildcard's own stem. One that spells less
-// than two letters of a name or an ending (`*`, `index.*`) is tested against the environment files alone.
+// than two letters of a name or an ending (`*`, `index.*`) is tested against the environment files alone, and one that
+// spells no more than a word in the ending of these (`*test*`) looks for other files.
 function examples(glob: string) {
   const dot = glob.lastIndexOf(".")
-  if (glob.slice(dot + 1).replace(/\[[^\]]*\]|\W/g, "").length < 2) return ENV_NAMES
+  const spelled = glob.split(/\[[^\]]*\]|[*?]/).filter((piece) => /[a-z]/i.test(piece))
+  const env = ENV_NAMES.filter(
+    (name) =>
+      spelled.length === 0 ||
+      spelled.some((piece) => name.toLowerCase().lastIndexOf(piece.toLowerCase(), ".env".length) !== -1),
+  )
+  if (glob.slice(dot + 1).replace(/\[[^\]]*\]|\W/g, "").length < 2) return env
   return [
-    ...ENV_NAMES,
+    ...env,
     ...OTHER_NAMES.flatMap((name) => {
       if (!name.startsWith("*")) return [name]
       return dot < 0 ? [] : [glob.slice(0, dot) + name.slice(1)]
@@ -1184,20 +1253,24 @@ function targetWord(arg: string, cwd: string, ps: boolean, shell: string) {
 // PowerShell's `Env:`), or starts a program with an emptied environment (`env -i`, `env -`, bash's `exec -c`,
 // PowerShell's `-UseNewEnvironment`).
 export function dropsMarker(command: string) {
-  // What a search looks for and the message of a commit are text.
+  // What a search looks for and the message of a commit are text. Quoted text is passed over as a whole, so no separator
+  // in it begins a search.
   const said = command
+    .replace(/\\\r?\n/g, "")
     .replace(/\bgit\s+commit\b(?:[^;&|\n"'`$()]|"(?:[^"$`\\]|\\[\s\S])*"|'[^']*')*/g, (text) =>
       text.replace(/(\s-\w*m|\s--message)[=\s]*(?:"(?:[^"$`\\]|\\[\s\S])*"|'[^']*')/g, "$1"),
     )
-    .replace(/(^|[;&|(\n`])\s*(?:grep|egrep|fgrep|rg|git\s+grep|find)\s[^;&|\n(`]*/g, (text, start: string) =>
-      /\s-(?:exec|ok)/.test(text) ? text : start,
+    .replace(
+      /\\[\s\S]|'[^']*'|"(?:[^"$`\\]|\\[\s\S])*"|(^|[;&|(\n`])[ \t]*(?:grep|egrep|fgrep|rg|git[ \t]+grep|find)\s(?:[^;&|\n(`"'\\]|\\[\s\S]|'[^']*'|"(?:[^"$`\\]|\\[\s\S])*")*/g,
+      (text, start?: string) => (start === undefined || /\s-(?:exec|ok)/.test(text) ? text : start),
     )
+  // The ways to read each option exclude one another, so a long line of them is read once.
   return (
     command.includes(AGENT_MARKER) ||
-    /(?:^|[\s;&|(`/"'])env["']?(?:\s+(?:-[uC]\s+[^-\s]\S*|-\S+|\w+=\S*))*?\s+(?:-[0v]*i\w*|--ignore-environment|-)(?=[\s"']|$)/.test(
+    /(?:^|[\s;&|(`/"'])env["']?(?:\s+["']?(?:(?:-[uCa]|--(?:unset|chdir|argv0))\s+[^-\s]\S*|-(?!(?:[uCa]|-(?:unset|chdir|argv0))\s)\S+|\w+=\S*))*?\s+["']?(?:-[0v]*i\w*|--ignore-environment|-)(?=[\s"']|$)/.test(
       said,
     ) ||
-    /(?:^|[;&|({`\n"']|\b(?:then|do|else|time|command|builtin)\s)\s*(?:\w+=\S*\s+)*exec(?:\s+(?:-a\s+[^-\s]\S*|-\S+))*?\s+-[cl]*c[cl]*(?=\s|$)/.test(
+    /(?:^|[;&|(){}`\n"'!]|\b(?:then|do|else|elif|if|while|until|time|coproc|command|builtin)\s)[ \t]*(?:-p\s+)?(?:(?:\w+=\S*|\d*[<>]>?\s*[^\s<>&|]\S*)\s+)*\\?exec["']?(?:\s+(?:-[cl]*a\s+[^-\s]\S*|-(?![cl]*a\s)\S+))*?\s+["']?-l*c[^\s'"]*(?=\s|$)/.test(
       said,
     ) ||
     /-UseNewEnvironment\b/i.test(command)
@@ -2842,9 +2915,11 @@ const scanner = Effect.gen(function* () {
         if (entry.type === "symlink" && !found.has(entry.name) && match.test(fold(entry.name)))
           yield* openedRead([file.dir + entry.name], node)
     })
-    // A list in braces that holds a folder, or stands in one, names each of its files (`{src/a.ts,.env}`, `{a,b}/.env*`).
+    // A list in braces names each of its files (`{src/a.ts,.env}`, `{a,b}/.env*`). A row alone is numbers or single
+    // letters (`{1..5}`).
     const askedRead = Effect.fnUntraced(function* (text: string, node?: Node) {
-      const names = !win && /\{.*\/|\/.*\}/s.test(bare(text)) ? braces(text) : [text]
+      if (!win && /^\{[^{},]*\.\.[^{},]*\}$/.test(text)) return
+      const names = !win && /\{.*[,/]|\/.*\}/s.test(bare(text)) ? braces(text) : [text]
       // One that names more than are looked at leaves the line to be approved as written.
       if (names.length === 0 || names.length >= MOST_BRACES) unread(scan, root.text)
       yield* Effect.forEach(names, (item) => askedWord(item, node), { discard: true })
@@ -3050,9 +3125,17 @@ const scanner = Effect.gen(function* () {
           ? undefined
           : searched(item.command.slice(timed).map((arg) => arg.text))
       const search = sought === undefined ? undefined : sought + timed
-      if (search !== undefined && handsOn(item.node))
-        yield* askedRead(bashWord(item.command[search].text).replace(/[\\^$]/g, ""), item.node)
+      const spared = item.command.some((arg) => /^(?:-[A-Za-z]*v[A-Za-z]*|--invert-match)$/.test(bashWord(arg.text)))
+      if (search !== undefined && !spared && handsOn(item.node))
+        yield* Effect.forEach(new Set(choices(bashWord(item.command[search].text))), (text) =>
+          askedWord(text, item.node),
+        )
+      if (shellKind === "bash")
+        yield* Effect.forEach(new Set(coded((started ?? tokens).map(bashWord))), (text) =>
+          askedWord(`'${text}'`, item.node),
+        )
       const texts = [
+        ...(shellKind === "bash" ? leftOut(tokens.map(bashWord)) : []),
         ...(steered ? [] : spoken(item.node, tokens, root)),
         search,
         handed(item.node, cwd, ps, shell, settings, input.behind)?.word,
