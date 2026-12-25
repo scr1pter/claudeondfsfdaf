@@ -845,6 +845,23 @@ describe("tool.terminal permissions", () => {
     ),
   )
 
+  ptyTest("a file that a line only looks for counts, since the shell can hand its name to the next line", () =>
+    project(({ directory, worktree }) =>
+      Effect.gen(function* () {
+        const tool = yield* init()
+        const id = (yield* tool.execute({ action: "open", ...shellLike(directory, RAW) }, context())).metadata.id
+        yield* tool.execute({ action: "wait", id, pattern: "ready" }, context())
+        const asked: Ask[] = []
+        yield* tool.execute({ action: "type", id, text: "find . -name .env", enter: true }, context(asked))
+        expect(asked.map((ask) => [ask.permission, ask.patterns])).toEqual([
+          ["terminal_input", [`own:${id}`]],
+          ["bash", ["find . -name .env"]],
+          ["read", [path.relative(worktree, path.join(directory, ".env"))]],
+        ])
+      }),
+    ),
+  )
+
   ptyTest("a line continued with a backslash is asked together with the next, as the shell runs them", () =>
     project(({ directory }) =>
       Effect.gen(function* () {
@@ -2455,6 +2472,17 @@ describe("tool.terminal input safety", () => {
         [[`cd ${outside}\n${nested}\ncd ${directory}\n${cat}`], "refused"],
         [[`cd ${outside}\nrmdir ${directory}/open\ncd ${directory}/open\n${cat}`], "refused"],
         [[`cd ${outside}\n${nested}`, `ls\ncd ${directory}\nexit\n${cat}`], "refused"],
+        // A shell that waits inside a line, for its own `read`, takes the next one for that.
+        ...["read x", `read x; cd ${outside}`, "read -e x", "ask() { read -e x; }; ask"].map(
+          (line): [string[], string] => [[`cd ${outside}`, line, `cd ${directory}\n${cat}`], "refused"],
+        ),
+        [[`cd ${outside}`, "read -ep 'name: ' x", "a", "read -ep 'name: ' x", `cd ${directory}\n${cat}`], "refused"],
+        ...(linux
+          ? ["read x", "read -e x", "cat > /dev/null; read x"].map((line): [string[], string] => [
+              [`cd ${outside}`, line, ...(line.startsWith("cat") ? ["^D"] : []), "a", `cd ${directory}\n${cat}`],
+              "typed",
+            ])
+          : []),
         // ctrl-c drops what is typed and not read yet.
         [[`cd ${outside}\nsleep 5\ncd ${directory}`, "^C", cat], "refused"],
       ],

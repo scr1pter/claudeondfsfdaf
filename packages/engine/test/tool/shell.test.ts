@@ -4309,6 +4309,17 @@ describe("tool.shell before a line that names another computer is allowed", () =
       "type link\\a.txt",
     ],
   }
+  // Lines that only leave such a file out, look for its name or tell it.
+  const TOLD = {
+    all: ['git commit -m "reads //{host}/share/private/.env"', "grep -rn x --exclude=//{host}/share/private/.env ."],
+    bash: [
+      "ls -a | grep -v //{host}/share/private/.env",
+      "git ls-files //{host}/share/private/.env",
+      "find . -name //{host}/share/private/.env",
+    ],
+    ps: ["dir | Select-String -NotMatch \\\\{host}\\share\\private\\.env"],
+    cmd: ["dir | findstr /v \\\\{host}\\share\\private\\.env"],
+  }
   // A program the scan knows nothing of may do anything with a share, and is asked about with the folder's rules.
   const PROGRAMS = {
     all: [
@@ -4347,7 +4358,7 @@ describe("tool.shell before a line that names another computer is allowed", () =
             expect({ command, names: there(names) }).toEqual({ command, names: [] })
             expect({ command, folder: asked?.permission === "external_directory" }).toEqual({ command, folder: false })
           }
-          for (const command of [...SHARES.all, ...SHARES[kind], ...PROGRAMS.all, ...PROGRAMS[kind]].map(host)) {
+          for (const command of [SHARES, TOLD, PROGRAMS].flatMap((lines) => [...lines.all, ...lines[kind]]).map(host)) {
             const { names, asked } = yield* before({ command })
             expect({ command, names: there(names) }).toEqual({ command, names: [] })
             const named = asked?.patterns.some((pattern) => pattern.includes("made-up-host"))

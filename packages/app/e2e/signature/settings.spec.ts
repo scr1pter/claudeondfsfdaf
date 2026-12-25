@@ -469,3 +469,30 @@ test("flag off: nothing of the new Settings is on the page", async ({ page }) =>
   await expect(page).not.toHaveURL(/\/(place|session)\//)
   await expect(page.locator("[data-vxs-settings]")).toHaveCount(0)
 })
+
+for (const way of ["Back to Vector", "Escape"] as const)
+  test(`Settings opened over Automations and closed by ${way} is not in the browser's history`, async ({ page }) => {
+    await open(page)
+    await page.keyboard.press("Escape")
+    await expect(root(page)).toHaveCount(0)
+    const session = page.url()
+    await sidebar(page).getByText("Automations", { exact: true }).first().click()
+    await expect(page).toHaveURL(/\/place\/automations/)
+    const automations = page.url()
+
+    await page.keyboard.press("F9")
+    await row(page, "Notifications").click()
+    await expect(page).toHaveURL(/notifications$/)
+    if (way === "Escape") await page.keyboard.press("Escape")
+    if (way !== "Escape") await root(page).getByRole("button", { name: way }).click()
+    await expect(root(page)).toHaveCount(0)
+    await expect(page).toHaveURL(automations)
+
+    // Settings left the page under it in the history once more: the first step back stays there.
+    await page.goBack()
+    await expect(page).toHaveURL(automations)
+    await expect(root(page)).toHaveCount(0)
+    await page.goBack()
+    await expect(page).toHaveURL(session)
+    await expect(root(page)).toHaveCount(0)
+  })

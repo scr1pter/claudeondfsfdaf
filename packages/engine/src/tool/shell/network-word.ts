@@ -30,3 +30,15 @@ export function kind(input: Input) {
   if (!shared || ADDRESS.test(input.word.slice(0, input.word.length - input.item.length))) return "address"
   return "file"
 }
+
+// Two slashes in a text, but for those of a drive (`C:\\work`).
+const DOUBLED = /(?<!(?:^|[\s"'`=(,;])[a-z]:)[\\/]{2}(?=\S)/gi
+
+/** Whether a text names a file on another computer, wherever in it (`reads //host/share/file`, `!//host/share/file`). */
+export function within(input: Omit<Input, "item">) {
+  return [...input.word.matchAll(DOUBLED)].some((match) => {
+    const item = input.word.slice(match.index)
+    // An address has no backslashes (`/log:\\host\share\file`).
+    return kind({ ...input, item, word: item.startsWith("/") ? input.word : item }) === "file"
+  })
+}

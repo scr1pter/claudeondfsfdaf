@@ -22,6 +22,7 @@ asWindows({
     [`${project}\\out`]: "C:\\work\\other",
     "C:\\way": "C:\\work",
     "Z:\\": project,
+    "C:\\Users\\me\\AppData\\Local\\Temp\\way": "\\\\srv\\share",
   },
 })
 
@@ -38,6 +39,7 @@ const layer = LayerNode.compile(EngineCommandScan.node, [
 const SHELLS = {
   bash: "C:\\Program Files\\Git\\bin\\bash.exe",
   pwsh: "C:\\Program Files\\PowerShell\\7\\pwsh.exe",
+  powershell: "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
   cmd: "C:\\Windows\\System32\\cmd.exe",
 }
 
@@ -185,9 +187,18 @@ test("no program is asked where a word lies that starts with two slashes of eith
     await read("bash", command, PRIVATE)
     expect(looked.filter((item) => /^cygpath [\\/]{2}/.test(item))).toEqual([])
   }
-  // One slash is a place of Git's own.
+  // One slash is a place of Git's own, and a link there may lead to another computer.
   await read("bash", "cat /usr/share/x.txt", PRIVATE)
-  expect(looked).toContain("cygpath /usr/share/x.txt")
+  expect(looked).toContain("cygpath /usr")
+  for (const command of [
+    "cat /tmp/way/private/a.txt",
+    "cat /tmp/x/../way/private/a.txt",
+    "cat /tmp/way/open/../private/a.txt",
+  ]) {
+    expect(await read("bash", command, PRIVATE)).toEqual({ command, asked: true, unread: false })
+    expect(looked.filter((item) => /^cygpath .*way/.test(item))).toEqual([])
+  }
+  expect(await read("bash", "cat /tmp/way/open/a.txt", PRIVATE)).toMatchObject({ asked: false })
 })
 
 test("a rule about every folder outside holds a computer, not what can be none", async () => {
@@ -319,4 +330,68 @@ test("a word of cmd is read with its variables filled in, and one that only a ru
     'git commit -m "wow! great! fix"',
   ])
     expect(await read("cmd", command, "*")).toEqual({ command, asked: false, unread: false })
+})
+
+test("a secret on another computer is asked about also where a line only leaves it out, looks for its name or tells it", async () => {
+  const asks = async (kind: keyof typeof SHELLS, command: string) => {
+    const { reads } = await scanned(kind, command)
+    return { kind, command, asks: reads.some((file) => file.endsWith(".env")) }
+  }
+  const all = [
+    "grep -rn x --exclude=//srv/share/.env .",
+    "git commit -m '//srv/share/.env'",
+    "git commit -m '\\\\srv\\share\\.env'",
+    "git commit -m 'reads //srv/share/.env'",
+  ]
+  const way = "C:/Users/me/AppData/Local/Temp/way"
+  const lines = {
+    bash: [
+      ...all,
+      "ls -a | grep -v //srv/share/.env",
+      "ls -a | grep -v '\\\\srv\\share\\.env'",
+      "grep -rn --exclude //srv/share/.env x .",
+      "grep -rn file://srv/share/.env src",
+      "find . -name //srv/share/.env",
+      "find . -not -path //srv/share/.env",
+      "git ls-files //srv/share/.env",
+      "git log --grep=//srv/share/.env",
+      "git tag -a v1 -m 'reads //srv/share/.env'",
+      "gh pr create -t a -b //srv/share/.env",
+      "rg x -g '!//srv/share/.env'",
+      "tree -I //srv/share/.env",
+      "zip -r a.zip . -x //srv/share/.env",
+      "echo //srv/share/.env",
+      // Behind a link, and in a folder that the line goes to.
+      `git commit -m 'reads ${way}/.env'`,
+      `git ls-files ${way}/.env`,
+      `cd ${way} && git ls-files .env`,
+      `cd ${way} && ls -a | grep -v .env`,
+      "cd //srv/share && find . -name .env",
+      "find //srv/share -name .env",
+    ],
+    pwsh: [...all, "ls | Select-String -NotMatch \\\\srv\\share\\.env", "ls -Exclude \\\\srv\\share\\.env"],
+    powershell: [...all, "ls | Select-String -NotMatch \\\\srv\\share\\.env", "ls -Exclude \\\\srv\\share\\.env"],
+    cmd: [
+      "grep -rn x --exclude=//srv/share/.env .",
+      'git commit -m "//srv/share/.env"',
+      'git commit -m "reads \\\\srv\\share\\.env"',
+      "dir | findstr /v \\\\srv\\share\\.env",
+    ],
+  }
+  for (const kind of ["bash", "pwsh", "powershell", "cmd"] as const)
+    for (const command of lines[kind]) expect(await asks(kind, command)).toEqual({ kind, command, asks: true })
+  // A name on this computer and a web address stay what they are elsewhere, in the same lines.
+  for (const command of [
+    "ls -a | grep -v .env",
+    "grep -rn --exclude=.env x .",
+    "find . -name .env",
+    "git ls-files .env",
+    "git log --grep=.env",
+    "git commit -m 'Load .env'",
+    "git commit -m 'Load .env, see https://srv/share'",
+    "git commit -m 'see https://srv/share/.env'",
+    "ls -a | grep -v C:/work/.env",
+    "ls -a | grep -v https://srv/share/.env",
+  ])
+    expect(await asks("bash", command)).toEqual({ kind: "bash", command, asks: false })
 })

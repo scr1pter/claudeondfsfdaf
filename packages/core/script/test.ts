@@ -1,9 +1,10 @@
 import path from "node:path"
 
-const SHARDS = 4
+const SHARDS = 8
 
-// Whole, the suite ran in one process for more than eight minutes, and Bun 1.3.14 crashed in it (a segmentation fault in
-// Bun itself). Every file still runs, one part after the other, and a failure in one part does not end the rest.
+// Bun 1.3.14 can crash in a process that has run for minutes and started thousands of others (a segmentation fault in
+// Bun itself): it did with the suite whole, and once more in four parts, so each part is kept short. Every file still
+// runs, one part after the other, and a failure in one part does not end the rest.
 const failed: number[] = []
 for (const shard of Array.from({ length: SHARDS }, (_, index) => index + 1)) {
   console.log(`\nCore tests: part ${shard} of ${SHARDS}`)
