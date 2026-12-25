@@ -25,7 +25,8 @@ defaults read "$app/Contents/Info" CFBundleIdentifier; defaults read "$app/Conte
 cat "$app/Contents/Resources/vector-build.json"; echo; ls "$app/Contents/Resources" | grep -i update; codesign -dv "$app" 2>&1 | grep -E "Identifier|Signature"; spctl --assess --type execute -v "$app" 2>&1
 hdiutil detach "$vol" -quiet
 say "3. Open it from there: the first warning"
-launch "$app"; sleep 12; shot 3-first-warning
+launch "$app"
+for i in $(seq 1 60); do case "$(ax 'tell application "System Events" to tell process "CoreServicesUIAgent" to get name of every button of window 1')" in *Done*) break;; esac; sleep 1; done; echo "the warning after $i s"; sleep 1; shot 3-first-warning
 ask
 pgrep -fl "$app/Contents/MacOS" | head -3 || true
 say "4. Done"
@@ -64,12 +65,35 @@ on run argv
 end run
 AS
 lim 90 osascript /tmp/find.applescript 2>&1 | grep -iE "vector|open anyway|allow|blocked|security" | head -20
-lim 90 osascript /tmp/find.applescript "Open Anyway" 2>&1 | tail -2; sleep 4; shot 5-open-anyway
-ask
-ax 'tell application "System Events" to tell process "CoreServicesUIAgent" to click button "Open Anyway" of window 1'; sleep 5; shot 5-confirm
-ask
-pass="$(uuidgen)"; sudo dscl . -passwd "/Users/$USER" "$pass" 2>&1 | head -2
-ax "tell application \"System Events\" to keystroke \"$pass\"" | sed 's/.*/  typed/'; ax 'tell application "System Events" to key code 36'; sleep 15; shot 5-opened
+sed -i '' 's/if r is "AXButton" and (t is item 1 of argv or (title of e as text) is item 1 of argv) then/if r is "AXButton" and t contains item 1 of argv then/; s/return "clicked " \& t/return "clicked"/' /tmp/find.applescript
+lim 90 osascript /tmp/find.applescript "was blocked" 2>&1 | tail -2; sleep 5; shot 5-open-anyway
+seen() { ax "tell application \"System Events\" to get name of every process whose name is \"SecurityAgent\" or name is \"CoreServicesUIAgent\""; ask; }
+seen
+dialog() { ax 'tell application "System Events" to tell process "CoreServicesUIAgent" to get name of every button of window 1'; }
+case "$(dialog)" in *"Open Anyway"*) ;; *) echo "  pressed by its place"; ax 'tell application "System Events" to click at {789, 474}'; sleep 5; shot 5-open-anyway-2; seen;; esac
+echo "the second question: $(dialog)"
+ax 'tell application "System Events" to tell process "CoreServicesUIAgent" to click button "Open Anyway" of window 1'; sleep 6; shot 5-confirm; seen
+# This machine's own user has no password anyone knows, so an administrator that lives as long as the machine confirms.
+who=rehearsal; pass="$(uuidgen)"; sudo sysadminctl -addUser "$who" -password "$pass" -admin >/dev/null 2>&1; dscl . -read /Groups/admin GroupMembership | grep -o "$who"
+ax 'tell application "System Events" to tell process "SecurityAgent" to get {role, name, description} of every UI element of window 1'
+lim 25 osascript - "$who" "$pass" <<'AS' 2>&1 | sed "s/$pass/x/"
+on run argv
+  tell application "System Events"
+    tell process "SecurityAgent"
+      set frontmost to true
+      set value of text field 1 of window 1 to item 1 of argv
+      set focused of text field 2 of window 1 to true
+    end tell
+    delay 1
+    keystroke (item 2 of argv)
+    delay 1
+    key code 36
+  end tell
+  return "confirmed"
+end run
+AS
+for i in $(seq 1 30); do n=$(lim 25 osascript -e "tell application \"System Events\" to count windows of process \"$name\"" 2>/dev/null); [ "${n:-0}" -gt 0 ] && break; sleep 1; done; echo "Vector Beta's windows after the confirmation: ${n:-0} ($i s)"; sleep 4; shot 5-opened; ask
+xattr "$app"
 lim 25 osascript -e 'tell application "System Settings" to quit' 2>/dev/null
 n=$(lim 25 osascript -e "tell application \"System Events\" to count windows of process \"$name\"" 2>/dev/null); if [ "${n:-0}" = 0 ]; then say "The dialogs did not go through on this machine; the mark of the download is taken off instead"; pkill -f "$app/Contents/MacOS"; sleep 2; xattr -dr com.apple.quarantine "$app"; launch "$app"; fi
 say "6. The window"
