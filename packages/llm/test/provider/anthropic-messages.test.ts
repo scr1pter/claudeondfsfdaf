@@ -41,6 +41,12 @@ const expectToolResult = (body: AnthropicMessages.AnthropicMessagesBody): Anthro
   return result!
 }
 
+// What the next request says of an answer.
+const sentBack = (message: Message) =>
+  LLMClient.prepare<AnthropicMessages.AnthropicMessagesBody>(
+    LLM.request({ model, messages: [message], cache: "none" }),
+  ).pipe(Effect.map((prepared) => prepared.body.messages[0]?.content))
+
 describe("Anthropic Messages route", () => {
   it.effect("prepares Anthropic Messages target", () =>
     Effect.gen(function* () {
@@ -491,6 +497,60 @@ describe("Anthropic Messages route", () => {
         reason: "stop",
         providerMetadata: { anthropic: { stopSequence: "\n\nHuman:" } },
       })
+    }),
+  )
+
+  it.effect("keeps a thought that a server closes with an empty signature, and sends it back", () =>
+    Effect.gen(function* () {
+      const response = yield* LLMClient.generate(request).pipe(
+        Effect.provide(
+          fixedResponse(
+            sseEvents(
+              { type: "content_block_start", index: 0, content_block: { type: "thinking", thinking: "" } },
+              { type: "content_block_delta", index: 0, delta: { type: "thinking_delta", thinking: "thinking" } },
+              { type: "content_block_delta", index: 0, delta: { type: "signature_delta", signature: "" } },
+              { type: "content_block_stop", index: 0 },
+              { type: "message_delta", delta: { stop_reason: "end_turn" } },
+            ),
+          ),
+        ),
+      )
+      expect(yield* sentBack(response.message)).toEqual([{ type: "thinking", thinking: "thinking", signature: "" }])
+    }),
+  )
+
+  it.effect("keeps a thought whose words are not shown, and sends it back before its tool call", () =>
+    Effect.gen(function* () {
+      const response = yield* LLMClient.generate(request).pipe(
+        Effect.provide(
+          fixedResponse(
+            sseEvents(
+              { type: "content_block_start", index: 0, content_block: { type: "thinking", thinking: "" } },
+              { type: "content_block_delta", index: 0, delta: { type: "signature_delta", signature: "sig_1" } },
+              { type: "content_block_stop", index: 0 },
+              { type: "content_block_start", index: 1, content_block: { type: "redacted_thinking", data: "hidden" } },
+              { type: "content_block_stop", index: 1 },
+              {
+                type: "content_block_start",
+                index: 2,
+                content_block: { type: "tool_use", id: "call_1", name: "look" },
+              },
+              { type: "content_block_delta", index: 2, delta: { type: "input_json_delta", partial_json: "{}" } },
+              { type: "content_block_stop", index: 2 },
+              { type: "message_delta", delta: { stop_reason: "tool_use" } },
+            ),
+          ),
+        ),
+      )
+      expect(response.message.content.slice(0, 2)).toEqual([
+        { type: "reasoning", text: "", providerMetadata: { anthropic: { signature: "sig_1" } } },
+        { type: "reasoning", text: "", providerMetadata: { anthropic: { redactedData: "hidden" } } },
+      ])
+      expect(yield* sentBack(response.message)).toEqual([
+        { type: "thinking", thinking: "", signature: "sig_1" },
+        { type: "redacted_thinking", data: "hidden" },
+        { type: "tool_use", id: "call_1", name: "look", input: {} },
+      ])
     }),
   )
 
