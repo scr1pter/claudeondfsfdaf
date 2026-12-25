@@ -6,6 +6,16 @@ export function match(input: string, pattern: string) {
   return (rule.endsWith(" *") && fits(text, rule.slice(0, -2))) || fits(text, rule)
 }
 
+/**
+ * Whether a pattern matches all that another one does: it matches its text then, but a "?" is one character only, and
+ * "ls *" matches "ls" alone too.
+ */
+export function covers(pattern: string, other: string) {
+  if (pattern === "*" || pattern === other) return true
+  if (pattern.includes("?") && other.includes("*")) return false
+  return match(other, pattern) && (!other.endsWith(" *") || match(other.slice(0, -2), pattern))
+}
+
 /** A text or a pattern as they are compared. */
 export function spelled(text: string) {
   // The desktop renderer has no `process` (VS-23d's holdback runs there), so it matches with case, as on Linux.
