@@ -3061,6 +3061,41 @@ finishingSnapshots.instance(
   30_000,
 )
 
+it.instance("a message sent after a stop is answered, also when it meets the run that ends what was stopped", () =>
+  Effect.gen(function* () {
+    const { llm } = yield* useServerConfig(providerCfg)
+    const prompt = yield* SessionPrompt.Service
+    const sessions = yield* Session.Service
+    const chat = yield* sessions.create({ title: "Pinned" })
+    const send = (text: string) =>
+      prompt
+        .prompt({ sessionID: chat.id, agent: "build", model: ref, parts: [{ type: "text", text }] })
+        .pipe(Effect.forkChild)
+    yield* llm.hang
+    yield* llm.text("answered")
+    const running = yield* send("count")
+    yield* llm.wait(1)
+    const joined = yield* joinRun(chat.id, "and this")
+    const first = yield* prompt.cancel(chat.id).pipe(Effect.forkChild)
+    // The second stop comes while this one is still taken in.
+    const stopped = yield* send("no, that")
+    const second = yield* prompt.cancel(chat.id).pipe(Effect.forkChild)
+    const last = yield* send("and now this")
+    yield* Effect.all([first, second].map(Fiber.await))
+    yield* Effect.all([running, joined, stopped, last].map(Fiber.await))
+    const stored = yield* sessions.messages({ sessionID: chat.id })
+    const replies = (text: string) => {
+      const sent = stored.find((message) => message.parts.some((part) => part.type === "text" && part.text === text))
+      return stored.filter((message) => message.info.role === "assistant" && message.info.parentID === sent?.info.id)
+    }
+    expect(replies("no, that")).toMatchObject([{ info: { error: { name: "MessageAbortedError" } } }])
+    expect(replies("and now this")).toHaveLength(1)
+    expect(replies("and now this")[0]?.parts).toContainEqual(
+      expect.objectContaining({ type: "text", text: "answered" }),
+    )
+  }),
+)
+
 it.instance("cancel interrupts loop and resolves with an assistant message", () =>
   Effect.gen(function* () {
     const { llm } = yield* useServerConfig(providerCfg)

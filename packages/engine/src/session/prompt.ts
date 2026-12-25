@@ -2953,6 +2953,7 @@ const layer = Layer.effect(
       if (input.noReply === true) return message
       const stopped = () => human && stops.get(input.sessionID) !== stopsBefore
       let quieted = false
+      let began = false
       const answer = () =>
         executing(
           input.sessionID,
@@ -2960,6 +2961,7 @@ const layer = Layer.effect(
             input.sessionID,
             lastAssistant(input.sessionID),
             Effect.gen(function* () {
+              began = true
               // Stop while the message was still being taken in: it stays, stopped as any other, and nothing is sent.
               if (stopped()) {
                 quieted = true
@@ -2992,7 +2994,7 @@ const layer = Layer.effect(
             }),
           ),
         )
-      const replyLoop = () =>
+      const replyLoop = (): ReturnType<typeof answer> =>
         Effect.suspend(() => {
           if (human)
             waiting.set(
@@ -3008,6 +3010,18 @@ const layer = Layer.effect(
               const held = waiting.get(input.sessionID)
               if (held?.delete(message.info.id) && held.size === 0) waiting.delete(input.sessionID)
             }),
+          ),
+          // One sent after the Stop can meet a run that still ends what was stopped, and that run answers nothing. It
+          // then starts its own.
+          Effect.flatMap((result) =>
+            began ||
+            !human ||
+            stopped() ||
+            result.info.role !== "assistant" ||
+            !SessionV1.AbortedError.isInstance(result.info.error) ||
+            result.info.id > message.info.id
+              ? Effect.succeed(result)
+              : (input.budget ? arm(input.budget) : Effect.void).pipe(Effect.andThen(replyLoop())),
           ),
         )
       const result = yield* replyLoop().pipe(
