@@ -212,6 +212,48 @@ describe("Vcs init", () => {
   )
 })
 
+describe("Vcs status", () => {
+  afterEach(async () => {
+    await disposeAllInstances()
+  })
+
+  countedIt.instance(
+    "status() without line counts starts no git per untracked file",
+    () =>
+      Effect.gen(function* () {
+        const test = yield* TestInstance
+        yield* write(path.join(test.directory, "tracked.txt"), "one\n")
+        yield* git(test.directory, ["add", "."])
+        yield* git(test.directory, ["commit", "--no-gpg-sign", "-m", "add tracked"])
+        yield* write(path.join(test.directory, "tracked.txt"), "two\n")
+        const vcs = yield* init()
+        const started = Effect.fnUntraced(function* (files: number) {
+          for (const index of Array.from({ length: files }, (_, index) => index))
+            yield* write(path.join(test.directory, `new-${index}.txt`), "new\n")
+          const before = gitProcesses.get(test.directory)!.started
+          const list = yield* vcs.status({ stats: false })
+          return { list, git: gitProcesses.get(test.directory)!.started - before }
+        })
+
+        const few = yield* started(1)
+        const many = yield* started(20)
+
+        expect(many.git).toBe(few.git)
+        expect(many.list).toHaveLength(21)
+        expect(few.list).toEqual([
+          { file: "new-0.txt", additions: 0, deletions: 0, status: "added" },
+          { file: "tracked.txt", additions: 0, deletions: 0, status: "modified" },
+        ])
+        // Everybody else still gets the counts.
+        const counted = yield* vcs.status()
+        expect(counted.map((item) => item.file)).toEqual(many.list.map((item) => item.file))
+        expect(counted.at(-1)).toEqual({ file: "tracked.txt", additions: 1, deletions: 1, status: "modified" })
+        expect(counted[0]).toEqual({ file: "new-0.txt", additions: 1, deletions: 0, status: "added" })
+      }),
+    { git: true },
+  )
+})
+
 describe("Vcs diff", () => {
   afterEach(async () => {
     await disposeAllInstances()

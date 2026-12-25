@@ -609,9 +609,12 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
     })
 
     // An isolated task, or a descendant of a retired one, is refused here with a client error before anything is
-    // stored, instead of failing inside the run.
-    const admitted = (sessionID: SessionID) =>
-      promptSvc.admit(sessionID).pipe(Effect.mapError(() => new HttpApiError.BadRequest({})))
+    // stored, instead of failing inside the run. So is a message whose ID sorts before the last answer.
+    const admitted = (sessionID: SessionID, messageID: MessageID | undefined) =>
+      promptSvc.admit(sessionID).pipe(
+        Effect.mapError(() => new HttpApiError.BadRequest({})),
+        Effect.andThen(SessionPrompt.requireNewest(session, sessionID, messageID).pipe(Effect.mapError(refused))),
+      )
 
     const recordReviewHold = (sessionID: SessionID) =>
       database.db
@@ -682,7 +685,7 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       const info = yield* requireSession(ctx.params.sessionID)
       yield* requireClassicHistory(ctx.params.sessionID)
       yield* requireOwnerToAllow({ tools: ctx.payload.tools })
-      yield* admitted(ctx.params.sessionID)
+      yield* admitted(ctx.params.sessionID, ctx.payload.messageID)
       yield* SessionAudienceHttp.admit(ctx.params.sessionID, yield* RequestOwner.owner)
       yield* holdReview(info, ctx.payload)
       const message = yield* promptSvc
@@ -700,7 +703,7 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       const info = yield* requireSession(ctx.params.sessionID)
       yield* requireClassicHistory(ctx.params.sessionID)
       yield* requireOwnerToAllow({ tools: ctx.payload.tools })
-      yield* admitted(ctx.params.sessionID)
+      yield* admitted(ctx.params.sessionID, ctx.payload.messageID)
       yield* SessionAudienceHttp.admit(ctx.params.sessionID, yield* RequestOwner.owner)
       yield* holdReview(info, ctx.payload)
       // The reply waits until the prompt is past the checks that refuse one (SessionPrompt.Refusal), not for its parts,
@@ -767,7 +770,7 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
     }) {
       yield* requireSession(ctx.params.sessionID)
       yield* requireClassicHistory(ctx.params.sessionID)
-      yield* admitted(ctx.params.sessionID)
+      yield* admitted(ctx.params.sessionID, ctx.payload.messageID)
       yield* SessionAudienceHttp.admit(ctx.params.sessionID, yield* RequestOwner.owner)
       return yield* promptSvc.command({ ...ctx.payload, sessionID: ctx.params.sessionID }).pipe(
         Effect.mapError(refused),
@@ -794,7 +797,7 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
         ),
       )
       if (unattended) return yield* new ForbiddenError({ message: UnattendedShell.USER_SHELL })
-      yield* admitted(ctx.params.sessionID)
+      yield* admitted(ctx.params.sessionID, ctx.payload.messageID)
       yield* SessionAudienceHttp.admit(ctx.params.sessionID, yield* RequestOwner.owner)
       return yield* promptSvc.shell({ ...ctx.payload, sessionID: ctx.params.sessionID }).pipe(
         Effect.catchTag("SessionBusyError", (error) => SessionError.mapBusy(Effect.fail(error))),

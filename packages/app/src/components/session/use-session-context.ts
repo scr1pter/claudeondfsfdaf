@@ -37,7 +37,8 @@ export function useSessionContext() {
         revision(),
         JSON.stringify([serverSync().globalConfig()?.compaction, sync().data.config.compaction]),
       ] as const,
-      enabled: sessionID !== undefined && supported(),
+      // A session that was deleted gives up its record and its messages while its page is still open for a moment.
+      enabled: session() !== undefined && supported(),
       queryFn: async () => {
         const result = await client.session.context({ sessionID: sessionID! })
         if (!result.data) throw new Error("The engine did not answer")

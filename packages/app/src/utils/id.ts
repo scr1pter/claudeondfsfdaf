@@ -20,6 +20,18 @@ export namespace Identifier {
   export function descending(prefix: Prefix, given?: string) {
     return generateID(prefix, true, given)
   }
+
+  /**
+   * The ID of a message that goes out after `messages`, the conversation's in their order. The clock's own would sort
+   * before the last of them on a device that is behind, and in every conversation from before 2026-08-14, when the time
+   * in an ID started over: the engine would take the message for one that is answered already.
+   */
+  export function next(messages: readonly { id: string }[] | undefined) {
+    const id = create("message", false)
+    const newest = /^msg_([0-9a-f]{12})/.exec(messages?.at(-1)?.id ?? "")?.[1]
+    if (!newest || newest < id.slice(4, 16)) return id
+    return `msg_${(BigInt(`0x${newest}`) + 1n).toString(16).padStart(12, "0")}${id.slice(16)}`
+  }
 }
 
 function generateID(prefix: Prefix, descending: boolean, given?: string): string {
