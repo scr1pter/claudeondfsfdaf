@@ -14,7 +14,7 @@ import {
 import {
   cachedCloudProviderConnection,
   getCloudProviderProjectLink,
-  listCloudProviderConnections,
+  savedCloudProviderConnections,
   listCloudProviderProjectLinks,
 } from "./cloud-connections"
 import { fetchCloudLogs } from "./cloud-logs"
@@ -270,6 +270,23 @@ function configuredPublishTargets(input: CloudCommandInput) {
   return [{ id: "vercel" as const, label: "Vercel", projectName: link.projectName }]
 }
 
+/** Which accounts are connected, and nothing of how one is: neither the agent nor a page of Vector can connect one. */
+const connectionsForAgent = () =>
+  savedCloudProviderConnections().map((item) => ({
+    provider: item.provider,
+    connected: item.connected,
+    account: item.account,
+    accountId: item.accountId,
+    connectedAt: item.connectedAt,
+  }))
+
+/** What the agent can do while this repository has no database. Both ways to one need a connected account. */
+function withoutDatabase() {
+  return cachedCloudProviderConnection("supabase").connected
+    ? "No database is connected. Offer to create one with create_database, which creates a real Supabase project on the user's connected Supabase account; if the user already has a Supabase project for this app, find it with supabase_projects and link it with link_database (the user approves both)."
+    : "No database is connected, and Supabase is not connected, so create_database and link_database cannot run. Tell the user so."
+}
+
 // What a changing action would touch, worded for the permission prompt: the
 // provider, the provider-side project and the environment. A report that is not
 // ok means the action cannot run yet, so the tool relays it without asking.
@@ -385,6 +402,10 @@ async function describeCloudAction(input: CloudCommandInput, workspace: CloudSco
         `Keep the Supabase project ${name} that is already connected; nothing new is created.`,
       )
     }
+    // Asked before anything else, or the person would allow a billed database that cannot be made.
+    if (!cachedCloudProviderConnection("supabase").connected) {
+      return { ok: false, needsSetup: true, error: "Supabase is not connected.", nextStep: withoutDatabase() }
+    }
     return scope(
       "Supabase",
       "a new one",
@@ -397,8 +418,7 @@ async function describeCloudAction(input: CloudCommandInput, workspace: CloudSco
       ok: false,
       needsSetup: true,
       error: "No Vector Cloud database is connected.",
-      nextStep:
-        "Run create_database to create one on the user's connected Supabase account, or link the user's existing Supabase project with link_database (supabase_projects lists them).",
+      nextStep: withoutDatabase(),
     }
   }
   if (input.action === "apply_migrations") {
@@ -470,7 +490,7 @@ async function runCloudCommand(request: CloudCommandInput, options: CloudBridgeO
   }
   const database = getDatabase(input.projectPath, input.taskId)
   if (input.command === "status") {
-    const connections = (["vercel", "supabase"] as const).map(cachedCloudProviderConnection)
+    const connections = connectionsForAgent()
     const targets = configuredPublishTargets(input)
     // A .vercel/project.json is only a suggestion: linking asks the user first.
     const candidate = getCloudProviderProjectLink(input.projectPath, input.taskId, "vercel")
@@ -513,9 +533,7 @@ async function runCloudCommand(request: CloudCommandInput, options: CloudBridgeO
             projectName: database.projectName,
           }
         : { connected: false },
-      nextStep: database
-        ? "This repository's database is ready through Vector Cloud."
-        : "No database is connected. Offer to create one with create_database, which creates a real Supabase project on the user's connected Supabase account; if the user already has a Supabase project for this app, find it with supabase_projects and link it with link_database (the user approves both).",
+      nextStep: database ? "This repository's database is ready through Vector Cloud." : withoutDatabase(),
     }
   }
   if (input.command === "create_database") {
@@ -537,8 +555,7 @@ async function runCloudCommand(request: CloudCommandInput, options: CloudBridgeO
         ok: false,
         needsSetup: true,
         error: "No Vector Cloud database is connected.",
-        nextStep:
-          "Run create_database to create one on the user's connected Supabase account, or link the user's existing Supabase project with link_database (supabase_projects lists them).",
+        nextStep: withoutDatabase(),
       }
     }
     return {
@@ -574,7 +591,7 @@ async function runCloudCommand(request: CloudCommandInput, options: CloudBridgeO
   if (input.command === "cloud_connections") {
     return {
       ok: true,
-      connections: await listCloudProviderConnections(),
+      connections: connectionsForAgent(),
       links: listCloudProviderProjectLinks(input.projectPath, input.taskId),
     }
   }

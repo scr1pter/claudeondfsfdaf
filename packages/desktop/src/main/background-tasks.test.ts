@@ -24,6 +24,7 @@ mock.module("./store", () => ({
     }
   },
   removeStoreFileIfEmpty: () => undefined,
+  removeStoreFile: () => undefined,
 }))
 
 const { createBackgroundTask, listBackgroundTasks } = await import("./background-tasks")

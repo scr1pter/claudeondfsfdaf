@@ -146,6 +146,7 @@ import {
   connectCloudProviderWithToken,
   disconnectCloudProvider,
   listCloudProviderConnections,
+  savedCloudProviderConnections,
   listCloudProviderProjectLinks,
   listCloudProviderResources,
   type CloudProviderId,
@@ -921,6 +922,7 @@ export function registerIpcHandlers(deps: Deps) {
     prepareWorkspace(projectPath),
   )
   handle("cloud-connections-list", () => listCloudProviderConnections())
+  handle("cloud-connections-saved", () => savedCloudProviderConnections())
   handle("cloud-connections-connect", (_event: IpcMainInvokeEvent, provider: CloudProviderId) =>
     connectCloudProvider(provider),
   )

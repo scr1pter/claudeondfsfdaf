@@ -37,6 +37,7 @@ mock.module("./store", () => ({
     }
   },
   removeStoreFileIfEmpty: () => undefined,
+  removeStoreFile: () => undefined,
 }))
 
 const { describeSupabaseCommand, runSupabaseCommand } = await import("./cloud-supabase")
@@ -1234,6 +1235,25 @@ describe("agent bridge", () => {
     })
     return (await response.json()) as Report
   }
+
+  test("without a Supabase account no new database is offered or put to the person", async () => {
+    expect(await bridgeCommand({ command: "describe", action: "create_database" })).toMatchObject({
+      ok: false,
+      needsSetup: true,
+      nextStep: expect.stringContaining("Supabase is not connected"),
+    })
+    const status = await bridgeCommand({ command: "database_status" })
+    expect(status).toMatchObject({ ok: true, database: { connected: false } })
+    expect(status.nextStep).toContain("Supabase is not connected")
+    expect(status.nextStep).not.toMatch(/offer/i)
+    expect((await bridgeCommand({ command: "prepare_database" })).nextStep).toContain("Supabase is not connected")
+    const known = await bridgeCommand({ command: "cloud_connections" })
+    expect(JSON.stringify(known)).not.toMatch(/token|sign-in/i)
+
+    connect()
+    expect(await bridgeCommand({ command: "describe", action: "create_database" })).toMatchObject({ ok: true })
+    expect((await bridgeCommand({ command: "database_status" })).nextStep).toContain("Offer to create one")
+  })
 
   test("describes each change for the permission prompt, naming what it would do", async () => {
     connect()

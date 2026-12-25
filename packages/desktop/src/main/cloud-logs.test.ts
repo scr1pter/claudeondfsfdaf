@@ -36,6 +36,7 @@ mock.module("./store", () => ({
     }
   },
   removeStoreFileIfEmpty: () => undefined,
+  removeStoreFile: () => undefined,
 }))
 
 const { boundLogLines, fetchCloudLogs, truncateLogTail, vercelLogEntries } = await import("./cloud-logs")

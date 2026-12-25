@@ -31,6 +31,7 @@ mock.module("./store", () => ({
     }
   },
   removeStoreFileIfEmpty: () => undefined,
+  removeStoreFile: () => undefined,
 }))
 
 const { applyCloudMigrations, applyMigrationFiles, discoverMigrations, planMigrations, supabaseSqlRunner } =
