@@ -456,6 +456,7 @@ function useAccounts() {
   read()
   // Another window can have disconnected one.
   makeEventListener(window, "focus", read)
+  onCleanup(cloudApi()?.onChange(read) ?? (() => {}))
   return {
     accounts: () => accounts().map((item) => ({ ...item, leaving: leaving().includes(item.provider) })),
     again: read,
