@@ -94,9 +94,10 @@ test("someone who leaves the queue while a message goes out is not brought back"
 /** A notice of the app itself, by the function that every part of it uses. */
 async function notice(page: Page, words: string | { title: string }) {
   await page.evaluate(async (words) => {
-    const toast: { showToast: (options: typeof words) => void } = await import(
-      /* @vite-ignore */ "/src/utils/toast.tsx" as string
-    )
+    type Module = { showToast: (options: typeof words) => void }
+    // The test build has it by name (e2e/vite.config.ts), the dev server as a file.
+    const built = (globalThis as { __appModules?: { toast: Module } }).__appModules?.toast
+    const toast: Module = built ?? (await import(/* @vite-ignore */ "/src/utils/toast.tsx" as string))
     toast.showToast(words)
   }, words)
   return page.locator('[data-vxs="toast"]').getByRole("button", { name: "Dismiss" })
