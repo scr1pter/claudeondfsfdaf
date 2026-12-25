@@ -277,6 +277,24 @@ test.describe("sidebar", () => {
 })
 
 test.describe("connect a model", () => {
+  test("with Vector Local on only models someone hosts are offered", async ({ page }) => {
+    await open(page, { desktop: { account: "out" }, local: true })
+    const model = card(page).getByRole("listitem").filter({ hasText: "Connect a model" })
+    await expect(model).toContainText(/Models on this (Mac|computer) or your network/)
+    await expect(model).not.toContainText("free models")
+    await expect(model.getByRole("button")).toHaveText(["Models I host"])
+    await model.getByRole("button").click()
+    const setup = dialog(page, "Set up Vector Local")
+    await expect(setup).toBeVisible()
+    await page.keyboard.press("Escape")
+    await expect(setup).toHaveCount(0)
+
+    // The chip under the message box leads there too.
+    await page.locator('[data-chip="model"]').click()
+    await expect(setup).toBeVisible()
+    await expect(dialog(page, "Connect a model")).toHaveCount(0)
+  })
+
   test("the list: search, more providers, and Escape gives the keyboard back", async ({ page }) => {
     await open(page, { providers: true })
     const opener = button(page, "Use my own API key")
