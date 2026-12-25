@@ -459,9 +459,28 @@ describe("InstructionContext", () => {
             "team",
           ])
           expect(asked).toEqual(["https://1.1.1.1/team.md"])
+          // A file that waits for approval may be a link: neither its own name nor the one it leads to may wait.
+          const link = (file: string) => fs.rm(file).then(() => fs.symlink(at("elsewhere", path.basename(file)), file))
+          yield* Effect.promise(async () => {
+            await Bun.write(at("elsewhere", "AGENTS.md"), "swapped global")
+            await Bun.write(at("elsewhere", "held.md"), "swapped held")
+            await Promise.all([link(at("global", "AGENTS.md")), link(at("rules", "held.md"))])
+          })
+          const linked = yield* read(settings(() => true))
+          expect(linked).toContain("swapped global")
+          expect(linked).toContain("swapped held")
+          for (const waiting of [[at("global", "AGENTS.md"), at("rules", "held.md")], [at("elsewhere")]])
+            expect(yield* read(settings((file) => !waiting.some((item) => file.startsWith(item))))).toEqual([
+              "package",
+              "near",
+              "house",
+              "one",
+              "two",
+              "team",
+            ])
           // A core that reads the settings files itself keeps to AGENTS.md.
-          expect(yield* read(settings())).toEqual(["global", "package"])
-          expect(asked).toHaveLength(1)
+          expect(yield* read(settings())).toEqual(["swapped global", "package"])
+          expect(asked).toHaveLength(4)
         }),
       ),
     ),
