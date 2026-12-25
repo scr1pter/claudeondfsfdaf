@@ -42,6 +42,15 @@ function png(width: number, height: number, bytes = 24) {
   return `data:image/png;base64,${data.toString("base64")}`
 }
 
+function asked(index: number, text: string): SessionV1.WithParts {
+  const { info, parts } = message(index, text)
+  const from = { providerID: model.providerID, modelID: model.id }
+  return {
+    info: { id: info.id, sessionID, role: "user", agent: "build", model: from, time: { created: index } },
+    parts,
+  }
+}
+
 function screenshot(index: number, url: string, frame?: { width: number; height: number }): SessionV1.WithParts {
   const msg = message(index, "Screenshot captured")
   msg.parts.push({
@@ -76,14 +85,6 @@ function screenshot(index: number, url: string, frame?: { width: number; height:
 describe("compaction select", () => {
   it.effect("keeps a newest message that waits for its answer word for word, whatever its size and the setting", () =>
     Effect.gen(function* () {
-      const asked = (index: number, text: string): SessionV1.WithParts => {
-        const { info, parts } = message(index, text)
-        const from = { providerID: model.providerID, modelID: model.id }
-        return {
-          info: { id: info.id, sessionID, role: "user", agent: "build", model: from, time: { created: index } },
-          parts,
-        }
-      }
       const messages = [asked(0, "zero"), message(1), asked(2, "x".repeat(400_000))]
       for (const compaction of [{}, { tail_turns: 0 }]) {
         const input = { messages, cfg: { compaction }, model }
@@ -112,6 +113,29 @@ describe("compaction image estimate", () => {
         expect(baseline).toBeGreaterThan(250)
         expect(baseline).toBeLessThan(5_000)
       }
+    }),
+  )
+
+  it.effect("counts the screens a model that may train gets, and none that the person keeps from it", () =>
+    Effect.gen(function* () {
+      const messages = [
+        asked(1, "look"),
+        screenshot(2, png(1440, 900)),
+        asked(3, "again"),
+        screenshot(4, png(1440, 900)),
+      ]
+      const mayTrain = { ...model, freeModel: { dataPolicy: "may-train" as const } } as typeof model
+      const kept = yield* estimate({ messages, model: mayTrain })
+      const seen = yield* estimate({ messages, model: mayTrain, training: true })
+      expect(kept).toBeLessThan(500)
+      expect(seen).toBeGreaterThan(kept + 1_500)
+      // So a summary keeps the turns word for word whose screens are not sent.
+      const cfg = { compaction: { preserve_recent_tokens: 1_000, tail_turns: 2 } }
+      const input = { messages: [asked(0, "x".repeat(20_000)), ...messages], cfg, model: mayTrain }
+      expect((yield* SessionCompaction.select(input)).tail_start_id).toBe(messages[0]!.info.id)
+      expect((yield* SessionCompaction.select({ ...input, training: true })).tail_start_id).not.toBe(
+        messages[0]!.info.id,
+      )
     }),
   )
 

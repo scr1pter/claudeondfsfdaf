@@ -3532,6 +3532,12 @@ const layer = Layer.effect(
         )
       })
 
+      // Whether this session's screens go to a model that may train: the person said so, and it is the person's own chat.
+      const training = Effect.fnUntraced(function* (model: Provider.Model) {
+        if (session.parentID || session.internal || (yield* guests.marked(sessionID))) return false
+        return yield* computer.training(model)
+      })
+
       while (true) {
         yield* status.set(sessionID, { type: "busy" })
         yield* Effect.logInfo("loop", { "session.id": sessionID, step })
@@ -3805,6 +3811,7 @@ const layer = Layer.effect(
             sessionID,
             auto: task.auto || unread || unfinished,
             overflow: task.overflow,
+            training,
             context: yield* researchDigest(sessionID),
             // A fork's summary covers what it inherited; only its own messages can be kept word for word.
             ...(fork?.record.fork?.from ? { floor: MessageID.make(fork.record.fork.from) } : {}),
@@ -3846,7 +3853,7 @@ const layer = Layer.effect(
           grown &&
           grown.summary !== true &&
           (yield* compaction.isOverflow({ tokens: grown.tokens, model })) &&
-          (yield* SessionCompaction.helps({ messages: msgs, reply: grown, model }))
+          (yield* SessionCompaction.helps({ messages: msgs, reply: grown, model, training: yield* training(model) }))
         ) {
           // The model that goes on writes the summary where it has the room to read the conversation. Where it has not,
           // the one that wrote the last reply does, unless the newest summary that failed was its own, so that the two take
@@ -4305,14 +4312,13 @@ const layer = Layer.effect(
             delete tools.workflow
           }
           // One answer for the whole request: whether it offers the tool and whether it shows earlier screens.
-          const training =
-            !session.parentID && !session.internal && !guest ? yield* computer.training(model) : false
+          const screens = yield* training(model)
           const computerReason = ComputerAvailability.sessionReason({
             parentID: session.parentID,
             internal: session.internal,
             guest,
             freeModel: model.freeModel,
-            training,
+            training: screens,
           })
           if (computerReason) delete tools.computer
 
@@ -4352,7 +4358,7 @@ const layer = Layer.effect(
               offered.includes("computer") ? askedForComputer(message) : message,
             ),
             model,
-            { helper: session.parentID !== undefined || session.internal !== undefined, training },
+            { helper: session.parentID !== undefined || session.internal !== undefined, training: screens },
           )
           const dropMedia = ComputerGeneric.retainHistory(model)
             ? undefined
@@ -4409,7 +4415,7 @@ const layer = Layer.effect(
                 ).pipe(Effect.orDie),
             quick || pinnedReview ? Effect.succeed(undefined) : sys.mcp(agent, rules, session.internal),
             // The quick lane sends this request's own messages; autocomplete only the newest one, below.
-            MessageV2.toModelMessagesEffect(history, model, { dropMedia, agent: stepAgent.name, training }),
+            MessageV2.toModelMessagesEffect(history, model, { dropMedia, agent: stepAgent.name, training: screens }),
           ])
           // Under holdback "secrets" (the session's stored rules, as the tools read them) a review session's instruction
           // files and Brain digest are redacted as the read tool redacts loaded instructions: a credential in AGENTS.md
@@ -4500,7 +4506,7 @@ const layer = Layer.effect(
             ? (yield* MessageV2.toModelMessagesEffect(
                 history.filter((message) => ancestry.has(message.info.id)),
                 model,
-                { dropMedia, training },
+                { dropMedia, training: screens },
               )).length
             : 0
           if (session.internal === "brain.distill" && Billing.isCodium(model.providerID)) {
@@ -4578,7 +4584,7 @@ const layer = Layer.effect(
             ...(pinnedReview ? { pinnedContext: true as const } : {}),
             answering: () => Deferred.doneUnsafe(answering, Effect.succeed(true)),
             // The person may take the screen back from such a model while the request waits to be tried again.
-            ...(training && ComputerScreens.seen(history)
+            ...(screens && ComputerScreens.seen(history)
               ? {
                   withheld: computer
                     .training(model)
@@ -4679,6 +4685,7 @@ const layer = Layer.effect(
               messages: summary < 0 ? all : all.slice(0, summary),
               agent: stepAgent.name,
               model,
+              training: screens,
             })
             handle.message.error = new SessionV1.ContextOverflowError({
               message:

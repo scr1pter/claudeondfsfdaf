@@ -71,9 +71,10 @@ type ImageSize = { width: number; height: number }
 export const estimate = Effect.fn("SessionCompaction.estimate")(function* (input: {
   messages: SessionV1.WithParts[]
   model: Provider.Model
+  /** The person lets a model that may train see the screen. Without it, its pictures are not sent and do not count. */
+  training?: boolean
 }) {
-  // What may not go to a model that may train has left the messages before; words of the screen that may go count.
-  const msgs = yield* MessageV2.toModelMessagesEffect(input.messages, input.model, { training: true })
+  const msgs = yield* MessageV2.toModelMessagesEffect(input.messages, input.model, { training: input.training })
   const hints = new Map<string, ImageSize>()
   for (const message of input.messages) {
     for (const part of message.parts) {
@@ -288,6 +289,7 @@ export const helps = Effect.fn("SessionCompaction.helps")(function* (input: {
   messages: SessionV1.WithParts[]
   reply: SessionV1.Assistant
   model: Provider.Model
+  training?: boolean
 }) {
   const since = sinceSummary(input.messages)
   const at = since.findIndex((message) => message.info.id === input.reply.id)
@@ -300,7 +302,7 @@ export const helps = Effect.fn("SessionCompaction.helps")(function* (input: {
   // The first count has nothing to grow from, so what stands before it is estimated, as is what the reply adds.
   const uncounted = [...since.slice(0, since.indexOf(first)), ...since.slice(at, at + 1)]
   const grown = sent(input.reply.tokens) - sent(first.info.tokens)
-  return grown + (yield* estimate({ messages: uncounted, model: input.model })) >= HEADROOM
+  return grown + (yield* estimate({ messages: uncounted, model: input.model, training: input.training })) >= HEADROOM
 })
 
 // The reply a request leaves room for in the window: what the provider counted, and what we estimated a third higher,
@@ -326,7 +328,8 @@ function left(model: Provider.Model, size: { counted: number; estimated: number 
  * numbers, unless the model has refused this conversation for good before, which includes the shortest reply. `guessed`
  * says that the reply has more room than an estimate alone leaves it: that may be far too high, but where the request
  * is refused, a shorter reply can still fit. `little` says whether a summary would find next to nothing to shorten
- * where none was counted: behind one, the message still to be answered stays as it is.
+ * where none was counted: behind one, the message still to be answered stays as it is. The messages come as they are
+ * sent, without any screen that may not go to the model.
  */
 export const room = Effect.fn("SessionCompaction.room")(function* (input: {
   messages: SessionV1.WithParts[]
@@ -352,23 +355,20 @@ export const room = Effect.fn("SessionCompaction.room")(function* (input: {
   const last = passed
     ? undefined
     : own.findLast((message) => agentOf(message.info) === input.agent && since.includes(message))
-  const newer = yield* estimate({ messages: last ? since.slice(since.indexOf(last)) : since, model: input.model })
+  const size = (messages: SessionV1.WithParts[]) => estimate({ messages, model: input.model, training: true })
+  const newer = yield* size(last ? since.slice(since.indexOf(last)) : since)
   if (last) {
-    const size = { counted: sent(last.info.tokens), estimated: newer }
+    const known = sent(last.info.tokens)
     return {
-      reply: left(input.model, size),
-      fits: !refused && size.counted + newer + HEADROOM <= context,
+      reply: left(input.model, { counted: known, estimated: newer }),
+      fits: !refused && known + newer + HEADROOM <= context,
       guessed: false,
       little: false,
     }
   }
-  const estimated =
-    (since === input.messages ? newer : yield* estimate({ messages: input.messages, model: input.model })) +
-    (yield* input.fixed)
+  const estimated = (since === input.messages ? newer : yield* size(input.messages)) + (yield* input.fixed)
   const waits = since === input.messages ? undefined : since.findLast((message) => message.info.role === "user")
-  const rest = waits
-    ? yield* estimate({ messages: since.filter((message) => message !== waits), model: input.model })
-    : newer
+  const rest = waits ? yield* size(since.filter((message) => message !== waits)) : newer
   return {
     ...(passed ? {} : { reply: left(input.model, { counted: 0, estimated }) }),
     fits: !refused && (passed || estimated + HEADROOM <= context),
@@ -399,13 +399,15 @@ export const fixed = Effect.fn("SessionCompaction.fixed")(function* (input: {
   messages: SessionV1.WithParts[]
   model: Provider.Model
   agent?: string
+  training?: boolean
 }) {
   const replies = sinceSummary(input.messages).filter(counted)
   const newest = replies.findLast((message) => input.agent === undefined || agentOf(message.info) === input.agent)
   const first = newest && replies.find((message) => comparable(message.info, newest.info))
   if (!first) return undefined
   const before = input.messages.slice(0, input.messages.indexOf(first))
-  return Math.max(0, sent(first.info.tokens) - (yield* estimate({ messages: before, model: input.model })))
+  const read = yield* estimate({ messages: before, model: input.model, training: input.training })
+  return Math.max(0, sent(first.info.tokens) - read)
 })
 
 function validSize(width: number, height: number) {
@@ -606,6 +608,7 @@ export const select = Effect.fn("SessionCompaction.select")(function* (input: {
   fixed?: number
   /** The run goes on after the summary, so the newest message is still to be answered when it has no reply. */
   waits?: boolean
+  training?: boolean
 }) {
   const order = input.floor && MessageOrder.to(input.messages, input.floor)
   const all = turns(input.messages).filter((turn) => !order || order(input.messages[turn.start]!) >= 0)
@@ -623,6 +626,7 @@ export const select = Effect.fn("SessionCompaction.select")(function* (input: {
       estimate({
         messages: input.messages.slice(turn.start, turn.end),
         model: input.model,
+        training: input.training,
       }),
     { concurrency: 1 },
   )
@@ -643,7 +647,7 @@ export const select = Effect.fn("SessionCompaction.select")(function* (input: {
       turn,
       model: input.model,
       budget: remaining,
-      estimate,
+      estimate: (part) => estimate({ ...part, training: input.training }),
     })
     if (split) keep = split
     else if (!keep) {
@@ -677,6 +681,8 @@ export interface Interface {
     context?: readonly string[]
     /** A fork's first own message: the kept tail and an overflow's replayed message come from it or after it. */
     floor?: MessageID
+    /** Whether the person lets this model, which may train, see the screen. */
+    training?: (model: Provider.Model) => Effect.Effect<boolean>
   }) => Effect.Effect<"continue" | "stop">
   readonly create: (input: {
     sessionID: SessionID
@@ -789,6 +795,7 @@ const layer = Layer.effect(
       overflow?: boolean
       context?: readonly string[]
       floor?: MessageID
+      training?: (model: Provider.Model) => Effect.Effect<boolean>
     }) {
       const parent = input.messages.findLast((m) => m.info.id === input.parentID)
       if (!parent || parent.info.role !== "user") {
@@ -874,13 +881,16 @@ const layer = Layer.effect(
         next?.role === "user"
           ? yield* provider.getModel(next.model.providerID, next.model.modelID).pipe(Effect.option)
           : Option.none<Provider.Model>()
+      const reads =
+        Option.isSome(goesOn) && usable({ cfg, model: goesOn.value }) < usable({ cfg, model }) ? goesOn.value : model
+      const training = input.training ?? (() => Effect.succeed(false))
       const selected = yield* select({
         messages: history.filter((_, index) => !hidden.has(index)),
         cfg,
-        model:
-          Option.isSome(goesOn) && usable({ cfg, model: goesOn.value }) < usable({ cfg, model }) ? goesOn.value : model,
+        model: reads,
+        training: yield* training(reads),
         floor: input.floor,
-        fixed: yield* fixed({ messages: input.messages, model }),
+        fixed: yield* fixed({ messages: input.messages, model, training: yield* training(model) }),
         waits: input.auto && !input.overflow,
       })
       // Allow plugins to inject context or replace compaction prompt.

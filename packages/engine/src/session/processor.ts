@@ -1373,11 +1373,13 @@ const layer = Layer.effect(
                 yield* stopTurn(stop)
                 return
               }
-              const withheld = streamInput.withheld && (yield* restore(streamInput.withheld))
-              if (withheld) {
-                yield* refuse(withheld, "Withheld")
-                return
-              }
+              // Asked before every request, since the person can take the screen back between two of them.
+              const keptBack = Effect.gen(function* () {
+                const reason = streamInput.withheld && (yield* streamInput.withheld)
+                if (reason) yield* refuse(reason, "Withheld")
+                return !!reason
+              })
+              if (yield* restore(keptBack)) return
               yield* restore(status.set(ctx.sessionID, { type: "busy" }))
               const request = {
                 messageID: input.assistantMessage.id,
@@ -1449,6 +1451,7 @@ const layer = Layer.effect(
                         yield* unsign
                         const stop = yield* guard.stopped(ctx.sessionID)
                         if (stop) return yield* stopTurn(stop)
+                        if (yield* keptBack) return
                         yield* send
                       }),
                   ),
