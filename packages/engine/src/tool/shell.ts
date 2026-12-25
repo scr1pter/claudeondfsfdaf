@@ -676,6 +676,8 @@ function handed(
     text: text.replaceAll(EXPANDED, ""),
     open: text.includes(EXPANDED),
     shell: own ? shell : (found.shell ?? shell),
+    // `eval` and `iex` run it in the shell itself, so its changes of folder stay.
+    stays: !found.shell || (found.shell === "powershell" && ps),
     word,
   })
   if (found.script !== undefined)
@@ -3651,6 +3653,13 @@ const scanner = Effect.gen(function* () {
         scan.gitReads.push(...inner.gitReads)
         scan.fed ||= inner.fed
         scan.names = both(scan.names, inner.names)
+        if (line.stays && scan.leaves && inner.leaves)
+          scan.leaves = {
+            folders: [...new Set([...scan.leaves.folders, ...inner.leaves.folders])],
+            last: inner.leaves.last === folder ? scan.leaves.last : inner.leaves.last,
+            lost: scan.leaves.lost || inner.leaves.lost,
+            made: new Set([...(scan.leaves.made ?? []), ...(inner.leaves.made ?? [])]),
+          }
       }
     }
     return scan
