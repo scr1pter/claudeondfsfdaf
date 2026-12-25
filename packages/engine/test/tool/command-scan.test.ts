@@ -306,6 +306,10 @@ const LINES: Record<"bash" | "sh" | "zsh" | "pwsh" | "cmd", Record<string, Expec
     },
     "echo x > bun.lock": { commands: ["echo x > bun.lock"], writes: ["bun.lock"] },
     "Get-Content (": { unread: true },
+    "'.env' | Get-Content": { commands: ["Get-Content"], reads: [".env"] },
+    "$f = '.env'; Get-Content $f": { commands: ["Get-Content $f", "$f = '.env'"], reads: [".env"] },
+    "foreach ($f in 'a', '.env') { Get-Content $f }": { commands: ["Get-Content $f"], reads: [".env"] },
+    "if ($f -eq '.env') { Get-Date }": { commands: ["Get-Date"] },
     // Text for another shell, or for this one, is a line of its own.
     "bash -c \"cat '.env'\"": { commands: ["bash -c \"cat '.env'\"", "cat '.env'"], reads: [".env"] },
     'cmd /c "type .env & del notes.txt"': {
@@ -513,6 +517,24 @@ describe("the scan core's bash tool gets", () => {
 
   // `.env` lies in the folder. A line that only speaks of such a file asks about none.
   const speaks = [
+    "ls -a | grep '\\.env$'",
+    "git ls-files | grep .env | sort | head -5",
+    "grep -rl process.env src | xargs sed -i s/a/b/",
+    "wc -l $(grep -rl process.env src)",
+    "for f in *; do cat $f; done",
+    'F="read .env first"; echo "$F"',
+    "find . -name '*' -type f",
+    "find . -path '*/node_modules/*' -prune -o -name '*.d.ts' -print",
+    "grep -rn KEY --include='*.e2e.ts' .",
+    "ls 'src/**/*'",
+    'env A="$A" ls; docker build --build-arg "B=$B" .',
+    "grep -rn KEY --include='[a-z]*' src",
+    "echo \"a=$(cut -d ' ' -f 1 notes.txt)\"",
+    'test -f a || echo "(none)"',
+    "node -e '(async () => { console.log(1) })()'",
+    "awk '(NR > 1)' notes.txt",
+    'git log --grep "(fix|feat)"',
+    'git commit -m "(wip)"',
     "grep -rn process.env src",
     "grep -rn --include=*.ts process.env src",
     "grep -- process.env src/a.ts",
@@ -542,6 +564,23 @@ describe("the scan core's bash tool gets", () => {
     "cd src && ls *.ts",
   ]
   const opens = [
+    "ls -a | grep '\\.env$' | xargs cat",
+    "ls -a | grep '^\\.env' | while read f; do cat $f; done",
+    "git ls-files -o | grep .env | xargs cat",
+    "cat $(ls -a | grep .env)",
+    "cat <(ls -a | (grep .env))",
+    "grep $ .env",
+    "grep -v == .env",
+    "grep -v <(true) .env",
+    "rg -v {0..9} .env",
+    "for f in .env .env.local; do cat $f; done",
+    'F=.env; cat "$F"',
+    'files=(.env .env.local); cat "${files[@]}"',
+    "export F=.env; cat $F",
+    "find . -name '.env*' -exec cat {} +",
+    "cd api && find .. -name '.env.l*' | xargs cat",
+    "grep -rh KEY --include='.env.pro*' .",
+    'cat .e"$(echo $((1)) n)"v',
     "cat .env",
     "cat '.env'",
     "source .env",
@@ -651,6 +690,49 @@ describe("the scan core's bash tool gets", () => {
       expect(yield* Effect.forEach(opens, (command) => reads(command))).toEqual(
         opens.map((command) => ({ command, env: true })),
       )
+    }),
+  )
+
+  it.live("asks about the mark an agent's commands carry where a line drops it, not where it only speaks of that", () =>
+    Effect.gen(function* () {
+      const scan = yield* CommandScan.Service
+      const asks = (command: string) =>
+        scan
+          .read({ command, cwd: "/", shell: "/bin/bash", directory: "/", worktree: "/", git: false })
+          .pipe(Effect.map((line) => ({ command, asks: line.asks.length > 0 })))
+      const drops = [
+        "env -i ls",
+        "/usr/bin/env -i ls",
+        "ls; env - ls",
+        "env -u A -i ls",
+        "env -C src --ignore-environment ls",
+        "env -0i ls",
+        "'env' -i ls",
+        "A=1 exec -c ls",
+        "exec -a name -cl ls",
+        "if true; then exec -c ls; fi",
+        "bash -c 'exec -c ls'",
+        "find . -name a -exec env -i ls {} +",
+        "rg a $(env -i ls)",
+        'git commit -m "$(env -i ls)"',
+        'git commit -m "a" && env -i ls',
+      ]
+      const keeps = [
+        "rg env -i src",
+        "grep -rn env -i src",
+        "git grep -n env -i",
+        "find . -name env -print",
+        "npm exec -c 'echo hi'",
+        "kubectl exec -c app pod -- ls",
+        'git commit -m "docs: env - see the readme"',
+        "git commit -am 'env -i is asked about'",
+        "env --debug-info ls",
+        "env A=1 ls -i",
+      ]
+      expect(yield* Effect.forEach([...drops, ...keeps], asks)).toEqual([
+        ...drops.map((command) => ({ command, asks: true })),
+        ...keeps.map((command) => ({ command, asks: false })),
+      ])
     }),
   )
 
