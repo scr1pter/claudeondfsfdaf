@@ -842,13 +842,7 @@ function handed(
   }
   if (!found.input || kind !== "bash") return
   const input = inputOf(node)
-  if (input?.type === "herestring_redirect")
-    return line(bashWord(marked(input.lastNamedChild?.text ?? "", kind, variables)))
-  if (input) {
-    const body = input.descendantsOfType("heredoc_body").find((item) => item !== null)?.text ?? ""
-    const start = input.descendantsOfType("heredoc_start").find((item) => item !== null)?.text ?? ""
-    return line(/['"\\]/.test(start) ? body : bashWord(marked(`"${body.replaceAll('"', '\\"')}"`, kind, variables)))
-  }
+  if (input) return line(textOf(input, (word) => bashWord(marked(word, kind, variables))))
   // What another command prints (`curl ... | sh`, `sh <(curl ...)`).
   const printed = behind(node) || node.children.some((child) => child?.type === "process_substitution")
   return printed ? { ...line(""), open: true } : undefined
@@ -864,6 +858,26 @@ function inputOf(node: Node): Node | undefined {
     return parent.children.findLast((child) => child !== null && kinds.includes(child.type)) ?? undefined
   if (!["list", "pipeline", "negated_command"].includes(parent.type) || parent.lastNamedChild?.id !== node.id) return
   return inputOf(parent)
+}
+
+// What a program gets of such a text. `read`: what a word of the line comes to.
+function textOf(input: Node, read: (word: string) => string) {
+  if (input.type === "herestring_redirect") return read(input.lastNamedChild?.text ?? "")
+  const body = input.descendantsOfType("heredoc_body").find((item) => item !== null)?.text ?? ""
+  const start = input.descendantsOfType("heredoc_start").find((item) => item !== null)?.text ?? ""
+  return /['"\\]/.test(start) ? body : read(`"${body.replaceAll('"', '\\"')}"`)
+}
+
+// The text a line gives a command, as far as the line has it: in PowerShell the strings before it in its pipeline.
+function codeInput(node: Node, ps: boolean) {
+  const input = ps ? undefined : inputOf(node)
+  if (input) return textOf(input, bashWord)
+  const before = ps && node.parent?.type === "pipeline_chain" ? node.previousNamedSibling : null
+  if (!before || before.type === "command") return ""
+  return before
+    .descendantsOfType("string_literal")
+    .flatMap((item) => (item ? [psCode(item.text)] : []))
+    .join("\n")
 }
 
 // The command a redirect belongs to: the last one of what the grammar attaches it to (see redirectsOf).
@@ -1286,10 +1300,22 @@ const RUNS_CODE = /^(?:.*[\\/])?(?:bun|deno|node|perl|php|py|python[\d.]*|ruby)(
 function coded(words: readonly string[]) {
   return words
     .filter((_, index) => /^(?:-[a-zA-Z]*[ecErp]|--eval|--print|eval)$/.test(words[index - 1]))
-    .flatMap((code) => [...code.matchAll(/(["'`])((?:\\[\s\S]|(?!\1)[^\\])*)\1/g)].map((match) => match[2]))
+    .flatMap(quoted)
+}
+function quoted(code: string) {
+  return [...code.matchAll(/(["'`])((?:\\[\s\S]|(?!\1)[^\\])*)\1/g)]
+    .map((match) => match[2])
     .filter(
       (text) => /^[^\s'"$`\\]*[a-z]{2}[^\s'"$`\\]*$/i.test(text) && !/\b(?:process|import\.meta)\.env\b/.test(text),
     )
+}
+// The same for code of many lines that a program gets as its input. A string ends on its line there, as the sign in
+// `# don't` begins none, and one between three quotes that goes on for lines is text.
+function quotedLines(code: string) {
+  return code
+    .replace(/("""|''')[\s\S]*?\1/g, (text) => (text.includes("\n") ? "" : text))
+    .split("\n")
+    .flatMap(quoted)
 }
 
 // The words a bash line gives its variables, which any command of it may open. One set for a single command
@@ -4548,7 +4574,10 @@ const scanner = Effect.gen(function* () {
       // Windows PowerShell hands on a double quote only behind a backslash.
       const code = (word: string) => (ps ? psCode(word).replaceAll('\\"', '"') : bashWord(word))
       yield* Effect.forEach(
-        new Set(codes.flatMap((run) => coded(run.map(code)))),
+        new Set([
+          ...codes.flatMap((run) => coded(run.map(code))),
+          ...(codes.length > 0 ? quotedLines(codeInput(item.node, ps)) : []),
+        ]),
         // To cmd a single quote is a letter.
         (text) => askedWord(shellKind === "cmd" ? text : `'${text}'`, item.node),
       )

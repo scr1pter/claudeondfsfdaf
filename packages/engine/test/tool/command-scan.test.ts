@@ -1051,6 +1051,8 @@ describe("the scan core's bash tool gets", () => {
             'python -c "print(open(`".env`").read())"',
             "python -c @'\nprint(open('.env').read())\n'@",
             "& python.exe -c \"print(open('.env').read())\"",
+            "@'\n# don't show it\nprint(open('.env').read())\n'@ | python",
+            "\"print(open('.env').read())\" | python",
           ],
           powershell: ["python -c 'print(open(\\\".env\\\").read())'"],
           cmd: [
@@ -1109,6 +1111,8 @@ describe("the scan core's bash tool gets", () => {
                       "Get-Content ${C:.env.example}",
                       "node a.js $script:event.key",
                       "Get-Item Env:PATH",
+                      "@'\nprint('Copy .env to .env.local')\n'@ | python",
+                      "@'\nThe keys are in '.env'.\n'@ | Set-Content README.md",
                     ]),
               ]),
         ]
@@ -1373,6 +1377,34 @@ describe("the scan core's bash tool gets", () => {
           "bun -p 'JSON.parse(await Bun.file(`${process.cwd()}/.env`).text()).key'",
         ],
         quiet: ["bun -p 'process.env.HOME'", "node -p '(a => a.b).key'"],
+      },
+    ],
+    [
+      "code that a program gets as its input",
+      {
+        asks: [
+          "python3 - <<'EOF'\nprint(open('.env').read())\nEOF",
+          'python3 <<EOF\nprint(open(".env").read())\nEOF',
+          "python3 - <<'EOF'\n# don't show it\nfrom pathlib import Path\nprint(Path('.env').read_text())\nEOF",
+          "python3 - <<'EOF'\nopen('.env', 'w').write('A=1')\nEOF",
+          "python3 - a b <<'EOF' | head -5\nprint(open('.env').read())\nEOF",
+          "cd src && python3 - <<'EOF' > out.txt\nprint(open('../.env').read())\nEOF",
+          "timeout 5 python3 - <<'EOF'\nprint(open('certs/server.key').read())\nEOF",
+          "node <<'EOF'\nconsole.log(require('fs').readFileSync('.env', 'utf8'))\nEOF",
+          "node --input-type=module - <<'EOF'\nimport fs from 'node:fs'\nconsole.log(fs.readFileSync(`.env`, 'utf8'))\nEOF",
+          "ruby <<'EOF'\nputs File.read('.env')\nEOF",
+          "python3 <<< \"print(open('.env').read())\"",
+          'node <<< \'console.log(require("fs").readFileSync(".env", "utf8"))\'',
+        ],
+        quiet: [
+          "python3 - <<'EOF'\nimport os\nprint(os.environ['HOME'], os.environ.get('PORT'))\nEOF",
+          "python3 - <<'EOF'\nprint(\"Copy .env to .env.local\")\nEOF",
+          "python3 - <<'EOF'\n# it's read from .env\nprint(open('notes.txt').read())\nEOF",
+          "python3 - <<'EOF'\nopen('README.md', 'w').write(\"\"\"\nCopy `.env.example` to `.env`.\n\"\"\")\nEOF",
+          "node <<'EOF'\nconsole.log(process.env.HOME, 'process.env')\nEOF",
+          "python3 <<< 'print(\"Copy .env to .env.local\")'",
+          "cat > README.md <<'EOF'\nThe keys are in '.env'.\nEOF",
+        ],
       },
     ],
     [
