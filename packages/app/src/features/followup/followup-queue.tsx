@@ -72,6 +72,7 @@ import {
   type FollowupLocks,
   type FollowupStore,
 } from "./followup-store"
+import type { UnreadQueue } from "./unread"
 
 /*
  * The follow-up queue's drainer (5.I.1). One drainer per server and window. With Web Locks, the window holding
@@ -503,19 +504,23 @@ function createFollowups() {
       refusalToast(result.refused, language.t)
       return result.refused
     },
-    /** Holds what a stopped run had not read in front of the queue. False when it does not fit or cannot be stored. */
-    async putBack(server: string, session: string, drafts: readonly FollowupDraft[]) {
-      const items = drafts.map((draft) => queuedItem(draft))
-      return store
-        .update(server, session, (current, context) => {
-          const result = putBack(current, items, context.total, Date.now())
-          return "refused" in result ? KEEP : result.queue
-        })
-        .then(
-          (queue) => !!queue?.items.some((item) => item.id === items[0]?.id),
-          () => false,
-        )
-    },
+    /** Holds what a stopped run had not read in front of the queue, unless it does not fit or cannot be stored. */
+    unread: (server: string, session: string): UnreadQueue => ({
+      keep(drafts) {
+        const items = drafts.map((draft) => queuedItem(draft))
+        return store
+          .update(server, session, (current, context) => {
+            const result = putBack(current, items, context.total, Date.now())
+            return "refused" in result ? KEEP : result.queue
+          })
+          .then(
+            (queue) =>
+              queue?.items.some((item) => item.id === items[0]?.id) ? items.map((item) => item.id) : undefined,
+            () => undefined,
+          )
+      },
+      drop: (id) => store.update(server, session, (current) => remove(current, id)).catch(() => undefined),
+    }),
     remove: (server: string, session: string, id: string) =>
       store.update(server, session, (current) => remove(current, id)).catch(() => undefined),
     /** `working`: a run is going on, which is what stops. */

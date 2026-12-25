@@ -95,6 +95,9 @@ const toasts: Array<{
 // The desktop's computer platform and what the destination engine reports about it.
 let platformComputer: Computer.ComputerPlatform | undefined
 let abortError: Error | undefined
+// What a stop request waits for, and what the engine answers when the conversation is read then.
+let abortGate: Promise<void> | undefined
+let conversation: unknown[] = []
 const capable = { backgroundSubagents: false, computer: { available: true, protocol: 1 } }
 let capabilities: () => Promise<unknown> = async () => ({ data: capable })
 const capabilityCalls: string[] = []
@@ -191,9 +194,12 @@ const clientFor = (directory: string) => {
       },
       abort: async (input: { sessionID: string }) => {
         stops.push({ route: "session.abort", input })
+        await abortGate
         if (abortError) throw abortError
         return { data: true }
       },
+      messages: async () => ({ data: conversation }),
+      deleteMessage: async () => ({ data: true }),
     },
     experimental: {
       capabilities: {
@@ -469,6 +475,8 @@ beforeEach(() => {
   toasts.length = 0
   platformComputer = undefined
   abortError = undefined
+  abortGate = undefined
+  conversation = []
   capabilities = async () => ({ data: capable })
   capabilityCalls.length = 0
   commands = []
@@ -5079,9 +5087,11 @@ describe("the abort scope", () => {
     sessionStop?: boolean
     aborted?: string[]
     plan?: { waiting: () => boolean; close: () => Promise<boolean> }
+    unread?: Parameters<typeof createPromptSubmit>[0]["unread"]
   }) =>
     createPromptSubmit({
       plan: input.plan,
+      unread: input.unread,
       prompt,
       info: () => ({ id: "session-1" }),
       imageAttachments: () => [],
@@ -5141,6 +5151,49 @@ describe("the abort scope", () => {
       ["error", "prompt.toast.stopFailed.title", "prompt.toast.stopFailed.description"],
     ])
   })
+
+  for (const scope of ["turn", "all"] as const)
+    test(`Stop (${scope}) takes back what was sent before it, never what was sent while the engine was asked`, async () => {
+      const { noteSent } = await import("@/features/followup/unread")
+      params = { id: "session-1" }
+      const draft = (text: string) => ({
+        sessionID: "session-1",
+        sessionDirectory: "/repo/main",
+        prompt: typed(text),
+        context: [],
+        agent: "build",
+        model: { providerID: "p", modelID: "m" },
+      })
+      const user = (id: string) => ({ info: { id, role: "user" }, parts: [{}] })
+      conversation = [user("msg_1"), user("msg_2")]
+      const kept: string[] = []
+      const unread = () => ({
+        keep: async (drafts: { prompt: Prompt }[]) => {
+          const words = drafts.flatMap((item) => item.prompt.map((part) => ("content" in part ? part.content : "")))
+          kept.push(...words)
+          return words
+        },
+        drop: async () => undefined,
+      })
+      const gate = Promise.withResolvers<void>()
+      noteSent(draft("the turn itself"), "msg_0", false)
+      noteSent(draft("before"), "msg_1", true)
+
+      // A Stop that did not get through leaves the turn as it is, to be stopped again.
+      abortError = new Error("Failed to fetch")
+      await stopper({ scope, unread, sessionStop: false }).abort()
+      await new Promise((resolve) => setTimeout(resolve, 5))
+      expect(kept).toEqual([])
+      abortError = undefined
+
+      abortGate = gate.promise
+      const stopping = stopper({ scope, unread, sessionStop: false }).abort()
+      noteSent(draft("after"), "msg_2", true)
+      gate.resolve()
+      await stopping
+      await new Promise((resolve) => setTimeout(resolve, 5))
+      expect(kept).toEqual(["before"])
+    })
 
   test("a Stop that the engine did not hear is not called stopped where helpers work", async () => {
     params = { id: "session-1" }

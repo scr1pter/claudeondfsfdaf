@@ -127,6 +127,18 @@ for (const on of [true, false]) {
     expect(JSON.stringify(sent().at(-1)!.body)).toContain("and then this")
   })
 
+  test(`${design}: Stop including helpers from the palette puts it above the box as well`, async ({ page }) => {
+    const { steer, removed } = await busy(page, on)
+    await steer("and then this")
+    await page.keyboard.press("ControlOrMeta+Shift+P")
+    await page.getByRole("dialog").getByRole("textbox").first().fill("Stop including helpers")
+    await page.getByRole("dialog").getByText("Stop including helpers", { exact: true }).first().click()
+    await expect(row(page)).toHaveCount(1)
+    await expect(row(page).first()).toContainText("and then this")
+    await expect.poll(() => removed.length).toBe(2)
+    await expect(chat(page, "and then this")).toHaveCount(0)
+  })
+
   test(`${design}: what the agent had read before the Stop stays in the conversation`, async ({ page }) => {
     const { steer, stop, removed } = await busy(page, on, (text) => text === "and then this")
     await steer("and then this")

@@ -168,6 +168,7 @@ import { ImagePreview } from "@vectordevai/ui/image-preview"
 import type { ReferenceInfo } from "@vectordevai/sdk/v2/client"
 import { modelVariantDescription, modelVariantLabel, visibleModelVariants } from "@/context/model-variant"
 import { pickerModelName } from "@/utils/provider-brand"
+import type { UnreadQueue } from "@/features/followup/unread"
 import { stopSignal, stopWaits } from "@/utils/stop-signal"
 import { freeModelTrainingLabel } from "@vectordevai/core/free-model-choice"
 import { detectParallelIntent } from "@/features/delegation/delegation"
@@ -311,7 +312,7 @@ export interface PromptInputProps {
   onQueue?: (draft: FollowupDraft) => boolean | void
   onAbort?: () => void
   /** Keeps the messages a stopped run had not read. */
-  unread?: (sessionID: string) => (drafts: FollowupDraft[]) => Promise<boolean>
+  unread?: (sessionID: string) => UnreadQueue
   onSubmit?: () => void
   toolbar?: JSX.Element
   /** Signature: the chips row's where group (host, project, branch). Left out, the composer shows its own. */
@@ -2510,7 +2511,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       },
       plan,
       onAbort: props.onAbort,
-      unread: (sessionID) => props.unread?.(sessionID) ?? (() => Promise.resolve(false)),
+      unread: (sessionID) => props.unread?.(sessionID),
       onSubmit: () => {
         tellHands()
         props.onSubmit?.()
