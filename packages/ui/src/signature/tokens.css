@@ -5,14 +5,14 @@
  * FRAME 1.2-1.3, but for the sidebar: the boards stand on a purple wallpaper
  * that shows through it. The app stands on any wallpaper or none, so the
  * sidebar has some of that purple of its own. All that stands beside it is
- * the boards' plain, solid dark (the owner, 2026-12-25).
+ * one solid dark with a trace of it (the owner, 2026-12-25).
  * Portals escape containers, so this block sits on <html>.
  * Glass: default is the Translucent-on set (glass 50). Set
  * html[data-vxs-glass="off"] for the solid set.
  */
 html[data-shell="signature"] {
   /* Surfaces */
-  --vxs-main: #161519;
+  --vxs-main: #1d1a21;
   --vxs-sidebar: #211e2b;
   --vxs-sidebar-tint-vibrancy: rgba(33, 30, 43, 0.86);
   --vxs-sidebar-tint-mica: rgba(33, 30, 43, 0.84);
@@ -31,15 +31,15 @@ html[data-shell="signature"] {
   --vxs-hairline-strong: rgba(255, 255, 255, 0.12);
   /* Under a coloured fill: a meter, a ring, a day without use. High contrast leaves it dark, or the fill would drown. */
   --vxs-track: rgba(255, 255, 255, 0.12);
-  --vxs-raised: #27262c;
+  --vxs-raised: #2b2831;
   --vxs-raised-border: rgba(255, 255, 255, 0.08);
   --vxs-raised-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.045);
   --vxs-shadow-composer: 0 8px 24px rgba(0, 0, 0, 0.22);
-  --vxs-menu: #2a292f;
+  --vxs-menu: #2e2b34;
   --vxs-menu-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 0 0 0.5px rgba(255, 255, 255, 0.08), 0 2px 6px rgba(0, 0, 0, 0.3),
     0 14px 36px rgba(0, 0, 0, 0.45);
-  --vxs-tooltip-bg: #35343b;
+  --vxs-tooltip-bg: #393640;
   --vxs-tooltip-text: #ecebef;
   --vxs-tooltip-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
   --vxs-live-fill: rgba(255, 255, 255, 0.03);

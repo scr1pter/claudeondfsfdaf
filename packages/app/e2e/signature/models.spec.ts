@@ -1112,11 +1112,14 @@ for (const { repository, speed } of [
     await apart()
   })
 
-test("flag on: a short model name is 72 px wide, and the chips fit their row at every width", async ({ page }) => {
+test("flag on: a short model name is never cut, and the chips fit their row at every width", async ({ page }) => {
   await open(page, { account: "free" }, { sidebar: 383 })
   const row = page.locator('[data-component="vxs-chip-row"]')
   const label = chipOf(page).locator('[data-slot="label"]')
-  await expect.poll(() => label.evaluate((el) => el.getBoundingClientRect().width)).toBe(72)
+  await expect(row).toHaveAttribute("data-step", "0")
+  const whole = await label.evaluate((el) => el.getBoundingClientRect().width)
+  // Under the 72 px that a longer name keeps when it is cut.
+  expect(whole).toBeLessThan(72)
   const steps = new Set<number>()
   for (let width = 900; width >= 760; width -= 10) {
     await page.setViewportSize({ width, height: 900 })
@@ -1137,7 +1140,7 @@ test("flag on: a short model name is 72 px wide, and the chips fit their row at 
       expect(drawn, `at ${width} px`).toEqual({
         window: width,
         step: drawn.step,
-        name: drawn.step < 4 ? 72 : undefined,
+        name: drawn.step < 4 ? whole : undefined,
         cut: [],
       })
       steps.add(drawn.step)

@@ -20,7 +20,7 @@ import "@vectordevai/ui/signature/styles"
 
 document.documentElement.dataset.shell = "signature"
 document.documentElement.dataset.vxsGlass = "off"
-document.body.style.cssText = "margin:0;background:#161519;color:#ecebef"
+document.body.style.cssText = "margin:0;background:#1d1a21;color:#ecebef"
 
 const Group = (props: { title: string; children: JSX.Element }) => (
   <section style={{ display: "flex", "align-items": "center", gap: "16px", padding: "10px 20px", "flex-wrap": "wrap" }}>

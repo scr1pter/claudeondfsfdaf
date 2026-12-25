@@ -988,7 +988,7 @@ html[data-shell="signature"] [data-vxs-browser-film] {
   bottom: 0;
   display: flex;
   flex-direction: column;
-  background: rgba(22, 21, 25, 0.96);
+  background: rgba(29, 26, 33, 0.96);
   font-family:
     -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
   color: var(--vxs-text);

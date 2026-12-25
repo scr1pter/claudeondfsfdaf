@@ -245,7 +245,7 @@ describe("the switch at run time", () => {
       const { materials, open, taken } = setup(input)
       const { win } = open()
       materials.set(win, on)
-      expect(taken()).toEqual([["color", "#161519"], ["titlebar"], ["send", "window-material", "solid"]])
+      expect(taken()).toEqual([["color", "#1d1a21"], ["titlebar"], ["send", "window-material", "solid"]])
     }
   })
 
@@ -255,7 +255,7 @@ describe("the switch at run time", () => {
     materials.set(win, solid)
     expect(taken()).toEqual([
       ["vibrancy", null],
-      ["color", "#161519"],
+      ["color", "#1d1a21"],
       ["send", "window-material", "solid"],
     ])
     expect(store.value).toEqual(solid)
@@ -363,7 +363,7 @@ describe("a window that opens with the stored choice", () => {
     light.system.dark = false
     expect(light.open().look.options).toEqual({ backgroundColor: "#FFFFFF" })
     expect(setup({ stored: solid }).open().look.options).toEqual({
-      backgroundColor: "#161519",
+      backgroundColor: "#1d1a21",
       trafficLightPosition: { x: 16, y: 18 },
     })
   })
@@ -376,7 +376,7 @@ describe("a window that opens with the stored choice", () => {
     jest.advanceTimersByTime(1)
     const gone = [
       ["vibrancy", null],
-      ["color", "#161519"],
+      ["color", "#1d1a21"],
       ["send", "window-material", "solid"],
     ]
     expect(taken()).toEqual(gone)
@@ -399,7 +399,7 @@ describe("the system", () => {
       materials.refreshAll()
       expect(taken()).toEqual([
         ["vibrancy", null],
-        ["color", "#161519"],
+        ["color", "#1d1a21"],
         ["send", "window-material", "solid"],
       ])
       system[key] = false
@@ -427,8 +427,8 @@ describe("the system", () => {
     expect(taken()).toContainEqual(["color", "#FFFFFF"])
     system.dark = true
     materials.refreshAll()
-    expect(taken()).toEqual([["color", "#161519"]])
-    expect(materials.background(win)).toBe("#161519")
+    expect(taken()).toEqual([["color", "#1d1a21"]])
+    expect(materials.background(win)).toBe("#1d1a21")
   })
 })
 
@@ -444,7 +444,7 @@ describe("a native view in the window", () => {
     setNativeView(view, win)
     expect(taken()).toEqual([
       ["vibrancy", null],
-      ["color", "#161519"],
+      ["color", "#1d1a21"],
       ["send", "window-material", "solid"],
     ])
     setNativeView(view, undefined)
@@ -511,12 +511,12 @@ describe("a native view in the window", () => {
     materials.set(second.win, on)
     taken()
     setNativeView(view, first.win)
-    expect(materials.background(first.win)).toBe("#161519")
+    expect(materials.background(first.win)).toBe("#1d1a21")
     expect(materials.background(second.win)).toBe("#00000000")
     setNativeView(view, second.win)
     jest.advanceTimersByTime(200)
     expect(materials.background(first.win)).toBe("#00000000")
-    expect(materials.background(second.win)).toBe("#161519")
+    expect(materials.background(second.win)).toBe("#1d1a21")
     setNativeView(view, undefined)
   })
 
@@ -525,7 +525,7 @@ describe("a native view in the window", () => {
     const { win } = open()
     setNativeView(view, win)
     materials.set(win, on)
-    expect(materials.background(win)).toBe("#161519")
+    expect(materials.background(win)).toBe("#1d1a21")
     setNativeView(view, undefined)
     const windows = setup({ platform: "win32", stored: on })
     const pc = windows.open()
@@ -541,7 +541,7 @@ describe("a native view in the window", () => {
 describe("a page that goes", () => {
   const gone = [
     ["vibrancy", null],
-    ["color", "#161519"],
+    ["color", "#1d1a21"],
   ]
 
   test("a crash is solid at once, says nothing to the dead page, and the next page brings it back", () => {

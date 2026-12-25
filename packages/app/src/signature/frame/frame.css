@@ -37,7 +37,7 @@ html[data-shell="signature"] [data-vxs-stage] {
   background: var(--vxs-main) !important;
 }
 
-/* Today's light that follows the pointer would tint the plain dark the boards draw. */
+/* Beside the sidebar everything is one solid colour, as on the boards: no light that follows the pointer. */
 html[data-shell="signature"] [data-vector-pointer-glow] {
   display: none;
 }

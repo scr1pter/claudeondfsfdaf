@@ -63,7 +63,7 @@ test.describe("signature overlays", () => {
       "padding-top",
       "color",
     ])
-    expectColor(s["background-color"], "rgb(42, 41, 47)")
+    expectColor(s["background-color"], "rgb(46, 43, 52)")
     expect(s["border-top-left-radius"]).toBe("10px")
     expect(s["border-top-width"]).toBe("1px")
     expectColor(s["border-top-color"], "rgba(255, 255, 255, 0.08)")
@@ -172,7 +172,7 @@ test.describe("signature overlays", () => {
       "border-top-color",
       "max-height",
     ])
-    expectColor(s["background-color"], "rgb(22, 21, 25)")
+    expectColor(s["background-color"], "rgb(29, 26, 33)")
     expect(s["border-top-left-radius"]).toBe("12px")
     expectColor(s["border-top-color"], "rgba(255, 255, 255, 0.08)")
     const title = page.locator('[data-vxs="dialog-header"] [data-part="title"]')
@@ -231,7 +231,7 @@ test.describe("signature overlays", () => {
       "padding-left",
       "width",
     ])
-    expectColor(s["background-color"], "rgb(42, 41, 47)")
+    expectColor(s["background-color"], "rgb(46, 43, 52)")
     expect(s["border-top-left-radius"]).toBe("10px")
     expect(s["width"]).toBe("400px")
     expect(await card.evaluate((el) => getComputedStyle(el.closest("[data-vxs=toast-region]")!).zIndex)).toBe("60")
@@ -408,7 +408,7 @@ test.describe("signature overlays", () => {
     expect(dock["border-top-left-radius"]).toBe("12px")
     expectColor(dock["border-top-color"], "rgba(255, 255, 255, 0.12)")
     const raised = await radius("card-raised")
-    expectColor(raised["background-color"], "rgb(39, 38, 44)")
+    expectColor(raised["background-color"], "rgb(43, 40, 49)")
     expectColor(raised["border-top-color"], "rgba(255, 255, 255, 0.08)")
     expect(raised["box-shadow"]).toMatch(/rgba\(255, 255, 255, 0.04[3-5]\)/)
     const line = await box(page, '[data-testid="empty-line"] [data-vxs="empty"]')
@@ -432,7 +432,7 @@ test.describe("signature overlays", () => {
       "z-index",
       "padding-left",
     ])
-    expectColor(s["background-color"], "rgb(42, 41, 47)")
+    expectColor(s["background-color"], "rgb(46, 43, 52)")
     expect(s["border-top-left-radius"]).toBe("10px")
     expect(s["padding-left"]).toBe("4px")
     const b = await box(page, '[data-vxs="popover"]')

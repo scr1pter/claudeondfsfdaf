@@ -125,17 +125,17 @@ describe("token table (FRAME 1.2)", () => {
     return m?.[1]?.replace(/\s+/g, " ").trim()
   }
   const table: Record<string, string> = {
-    "--vxs-main": "#161519",
+    "--vxs-main": "#1d1a21",
     "--vxs-sidebar": "#211e2b",
     "--vxs-sidebar-fill": "rgba(33, 30, 43, 0.86)",
     "--vxs-edge": "rgba(255, 255, 255, 0.08)",
     "--vxs-hairline": "rgba(255, 255, 255, 0.07)",
     "--vxs-hairline-strong": "rgba(255, 255, 255, 0.12)",
-    "--vxs-raised": "#27262c",
+    "--vxs-raised": "#2b2831",
     "--vxs-raised-border": "rgba(255, 255, 255, 0.08)",
     "--vxs-raised-highlight": "inset 0 1px 0 rgba(255, 255, 255, 0.045)",
     "--vxs-shadow-composer": "0 8px 24px rgba(0, 0, 0, 0.22)",
-    "--vxs-menu": "#2a292f",
+    "--vxs-menu": "#2e2b34",
     "--vxs-live-fill": "rgba(255, 255, 255, 0.03)",
     "--vxs-live-border": "rgba(255, 255, 255, 0.07)",
     "--vxs-row-hover": "rgba(255, 255, 255, 0.045)",
