@@ -137,7 +137,8 @@ export const settingsCatalogue = [
     group: agents,
     order: 220,
     glyph: "hands",
-    keywords: "hands computer use my computer desktop control screen recording screenshots mouse allowed blocked apps",
+    keywords:
+      "hands computer use my computer desktop control screen recording screenshots mouse allowed blocked apps keep my screen from models that may train on it training",
   },
   {
     id: "providers",
