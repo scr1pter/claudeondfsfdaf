@@ -65,54 +65,47 @@ jobs:
         shell: powershell
         run: Add-Type -TypeDefinition 'public static class VectorCompilerWarmup { public static int Run() { return 0; } }' -ReferencedAssemblies System.Web.Extensions
 
-      - name: List what a line that names another computer looks for
+      - name: List what each tool looks for on another computer
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        timeout-minutes: 12
+        timeout-minutes: 15
         working-directory: packages/engine
         run: |
-          cat > soft-shell.mjs <<'JS'
+          cat > soft.mjs <<'JS'
           import { readFileSync, writeFileSync } from "node:fs"
-          const text = readFileSync("test/tool/shell.test.ts", "utf8")
-          const first = 'import { describe, expect, mock, spyOn, test } from "bun:test"'
-          if (!text.includes(first)) throw new Error("The import changed.")
-          const soft = `import { describe, expect as hard, mock, spyOn, test } from "bun:test"
-          const expect = (value: any): any => new Proxy({}, { get: (_, name) => (...args: any[]) => {
-            try { (hard(value) as any)[name](...args) } catch { console.log("SOFT " + String(name) + " GOT " + JSON.stringify(value)?.slice(0, 900) + " WANT " + JSON.stringify(args)) }
-          } })`
-          writeFileSync("test/tool/zz-soft-shell.test.ts", text.replace(first, () => soft))
-          JS
-          node soft-shell.mjs
-          cat > link.mjs <<'JS'
-          import { lstatSync, readlinkSync, symlinkSync, unlinkSync, mkdirSync, rmSync } from "node:fs"
           import path from "node:path"
-          mkdirSync("zz-links")
-          for (const [name, to, type] of [
-            ["share-dir", "\\\\made-up-host\\share\\folder", "dir"],
-            ["share-slashes", "//made-up-host/share/folder", "dir"],
-            ["share-file", "\\\\made-up-host\\share\\a.txt", "file"],
-            ["local-junction", path.resolve("src"), "junction"],
-            ["local-dir", path.resolve("src"), "dir"],
-            ["relative-dir", "..\\src", "dir"],
-          ]) {
-            const file = path.resolve("zz-links", name)
-            const say = (what, get) => { try { console.log("LINK", process.versions.bun ? "bun" : "node", name, what, JSON.stringify(get())) } catch (error) { console.log("LINK", process.versions.bun ? "bun" : "node", name, what, "threw", error?.code, error?.message) } }
-            say("made", () => symlinkSync(to, file, type))
-            say("link", () => lstatSync(file).isSymbolicLink())
-            say("leads to", () => readlinkSync(file))
-            say("gone", () => unlinkSync(file))
+          for (const file of process.argv.slice(2)) {
+            const text = readFileSync(file, "utf8")
+            const first = /^import \{([^}]*)\bexpect\b([^}]*)\} from "bun:test"$/m
+            if (!first.test(text)) throw new Error("The import changed: " + file)
+            const soft = (_, before, after) => `import {${before}expect as hard${after}} from "bun:test"
+          const expect = Object.assign((value: any): any => new Proxy({}, { get: (_, name) => (...args: any[]) => {
+            try { (hard(value) as any)[name](...args) } catch { console.log("SOFT " + String(name) + " GOT " + JSON.stringify(value)?.slice(0, 900) + " WANT " + JSON.stringify(args)) }
+          } }), { stringMatching: hard.stringMatching, stringContaining: hard.stringContaining, objectContaining: hard.objectContaining, any: hard.any })`
+            writeFileSync(path.join(path.dirname(file), "zz-soft-" + path.basename(file)), text.replace(first, soft))
           }
-          rmSync("zz-links", { recursive: true })
           JS
-          bun link.mjs
-          node link.mjs
-          rm link.mjs
-          VECTOR_GIT_BASH_PATH='C:\Program Files\Git\bin\bash.exe' GITHUB_ACTIONS=false bun test --preload=./script/windows-holder-ci.ts --timeout 240000 ./test/tool/zz-soft-shell.test.ts -t "names another computer"
-          rm soft-shell.mjs test/tool/zz-soft-shell.test.ts
+          node soft.mjs test/tool/shell.test.ts test/tool/elsewhere.test.ts test/session/prompt.test.ts ../core/test/tool-elsewhere.test.ts
+          VECTOR_GIT_BASH_PATH='C:\Program Files\Git\bin\bash.exe' GITHUB_ACTIONS=false bun test --preload=./script/windows-holder-ci.ts --timeout 240000 ./test/tool/zz-soft-shell.test.ts ./test/tool/zz-soft-elsewhere.test.ts ./test/session/zz-soft-prompt.test.ts -t "another computer" || true
+          (cd ../core && GITHUB_ACTIONS=false bun test --timeout 240000 ./test/zz-soft-tool-elsewhere.test.ts) || true
+          rm soft.mjs test/tool/zz-soft-*.ts test/session/zz-soft-*.ts ../core/test/zz-soft-*.ts
         env: &holder
           VECTOR_WINDOWS_HOLDER_BUILD_RUN: ${{ steps.build.outputs.build_run_id }}
           VECTOR_WINDOWS_HOLDER_REVISION: ${{ steps.build.outputs.source_revision }}
           VECTOR_WINDOWS_HOLDER_MANIFEST_SHA256: ${{ steps.build.outputs.manifest_digest }}
           VECTOR_EXPERIMENTAL_DISABLE_FILEWATCHER: "true"
+
+      - name: Run core's file tools
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 10
+        working-directory: packages/core
+        run: GITHUB_ACTIONS=false bun test --timeout 30000 ./test/network-path.test.ts ./test/tool-elsewhere.test.ts ./test/tool-folder-rules.test.ts ./test/location-mutation.test.ts ./test/tool-read.test.ts ./test/tool-write.test.ts ./test/tool-edit.test.ts ./test/tool-apply-patch.test.ts ./test/tool-glob.test.ts ./test/tool-grep.test.ts ./test/tool-bash.test.ts
+
+      - name: Run the engine's file tools
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 15
+        working-directory: packages/engine
+        run: GITHUB_ACTIONS=false bun test --preload=./script/windows-holder-ci.ts --timeout 30000 ./test/tool/elsewhere.test.ts ./test/tool/external-directory.test.ts ./test/tool/external-directory-symlink.test.ts ./test/tool/read.test.ts ./test/tool/write.test.ts ./test/tool/edit.test.ts ./test/tool/apply_patch.test.ts ./test/tool/glob.test.ts ./test/tool/grep.test.ts ./test/tool/lsp.test.ts ./test/tool/memory-documents.test.ts ./test/session/prompt.test.ts -t "another computer|tool|attachment|file part"
+        env: *holder
 
       - name: Run the scan and permission tests
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
@@ -127,25 +120,4 @@ jobs:
         timeout-minutes: 30
         working-directory: packages/engine
         run: VECTOR_GIT_BASH_PATH='C:\Program Files\Git\bin\bash.exe' GITHUB_ACTIONS=false bun test --preload=./script/windows-holder-ci.ts --timeout 30000 ./test/tool/shell.test.ts
-        env: *holder
-
-      - name: List every difference in the scan tests
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        timeout-minutes: 10
-        working-directory: packages/engine
-        run: |
-          cat > soft.mjs <<'JS'
-          import { readFileSync, writeFileSync } from "node:fs"
-          const text = readFileSync("test/tool/command-scan.test.ts", "utf8")
-          const first = 'import { describe, expect, spyOn } from "bun:test"'
-          if (!text.includes(first)) throw new Error("The import changed.")
-          const soft = `import { describe, expect as hard, spyOn } from "bun:test"
-          const expect = (value: any): any => new Proxy({}, { get: (_, name) => (...args: any[]) => {
-            try { (hard(value) as any)[name](...args) } catch { console.log("SOFT " + String(name) + " GOT " + JSON.stringify(value) + " WANT " + JSON.stringify(args)) }
-          } })`
-          writeFileSync("test/tool/zz-soft.test.ts", text.replace(first, () => soft))
-          JS
-          node soft.mjs
-          GITHUB_ACTIONS=false bun test --preload=./script/windows-holder-ci.ts --timeout 30000 ./test/tool/zz-soft.test.ts
-          rm soft.mjs test/tool/zz-soft.test.ts
         env: *holder
