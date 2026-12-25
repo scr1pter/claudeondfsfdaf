@@ -185,6 +185,15 @@ test("a menu opened again while it closes has the keyboard", async ({ page }) =>
   await expect(menu.getByRole("menuitem").last()).toBeFocused()
 })
 
+test("a letter finds its row after the Space that opened the menu was held down", async ({ page }) => {
+  await start(page, runsScenario({}))
+  await add(page).focus()
+  for (const _ of [1, 2, 3, 4]) await page.keyboard.down("Space")
+  await page.keyboard.up("Space")
+  await page.keyboard.press("c")
+  await expect(page.getByRole("menu").getByRole("menuitem", { name: /^Clone from GitHub/ })).toBeFocused()
+})
+
 for (const by of ["Enter", "click"] as const)
   test(`a row that has the focus while its menu still opens, by ${by}, is the one a key acts on`, async ({ page }) => {
     await start(page, runsScenario({}))
