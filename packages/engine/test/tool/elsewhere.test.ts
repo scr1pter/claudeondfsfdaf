@@ -1,3 +1,4 @@
+import { existsSync } from "fs"
 import fs from "fs/promises"
 import path from "path"
 import { describe, expect } from "bun:test"
@@ -256,6 +257,35 @@ describe("a file on another computer", () => {
           expect({ tool, file, pattern, exit: exit._tag }).toEqual({ tool, file, pattern, exit: "Failure" })
         }
       expect((yield* run("read", "link/a.txt", context([], [allow])))._tag).toBe("Success")
+    }),
+  )
+
+  it.instance("is held to a rule for a drive that stands for a folder, and to one for the folder", () =>
+    Effect.gen(function* () {
+      if (process.platform !== "win32") return
+      const outside = yield* tmpdirScoped()
+      yield* Effect.promise(() => Bun.write(path.join(outside, "docs/a.txt"), "Words\n"))
+      const drive = yield* Effect.acquireRelease(
+        Effect.sync(() => {
+          const free = [..."QRSTUVW"].map((letter) => `${letter}:`).find((name) => !existsSync(`${name}\\`))
+          expect(Bun.spawnSync(["subst", free!, outside]).exitCode).toBe(0)
+          return free!
+        }),
+        (name) => Effect.sync(() => Bun.spawnSync(["subst", name, "/D"])),
+      )
+      for (const tool of ["read", "grep"] as const)
+        for (const file of [`${drive}\\docs\\a.txt`, `${drive}\\docs`]) {
+          for (const pattern of [`${drive}/*`, `${drive}\\docs\\*`, `${outside}\\docs\\*`]) {
+            const exit = yield* run(tool, file, context([], [allow, rule("deny", pattern)]))
+            expect({ tool, file, pattern, exit: exit._tag }).toEqual({ tool, file, pattern, exit: "Failure" })
+          }
+          const only = [allow, rule("deny", "*"), { ...rule("deny", `${outside}\\docs\\*`), action: "allow" as const }]
+          expect({ tool, file, exit: (yield* run(tool, file, context([], only)))._tag }).toEqual({
+            tool,
+            file,
+            exit: "Success",
+          })
+        }
     }),
   )
 

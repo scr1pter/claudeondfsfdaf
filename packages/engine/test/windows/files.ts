@@ -20,6 +20,7 @@ asWindows({
   links: {
     [`${project}\\data`]: "\\\\srv\\share\\docs",
     [`${project}\\link`]: "D:\\private",
+    "Z:\\": "\\\\srv\\share",
     [`${project}\\AGENTS.md`]: "\\\\srv\\share\\AGENTS.md",
     [`${project}\\.vector\\RULES.md`]: "\\\\srv\\share\\RULES.md",
     [`${project}\\src\\AGENTS.md`]: "\\\\srv\\share\\AGENTS.md",
@@ -181,6 +182,21 @@ test("a rule for a link's own name holds on this computer too", async () => {
   expect(asked).toHaveLength(1)
   expect(await open(ctx, file, "file")).toBe("opened")
   expect(asked).toHaveLength(1)
+})
+
+test("a rule for a mapped drive holds, and one for the folder it stands for", async () => {
+  for (const [rules, is] of [
+    [{ "*": "allow", "Z:/docs/*": "deny" }, "refused"],
+    [{ "*": "allow", "Z:/*": "deny" }, "refused"],
+    [{ "*": "allow", "//srv/share/docs/*": "deny" }, "refused"],
+    [{ "*": "deny", "//srv/share/docs/*": "allow" }, "opened"],
+    [{ "*": "allow" }, "opened"],
+  ] as [Rules, string][])
+    for (const [target, kind] of [
+      ["Z:\\docs\\a.txt", "file"],
+      ["Z:\\docs", "directory"],
+    ] as const)
+      expect({ rules, target, is: await open(conversation(rules).ctx, target, kind) }).toEqual({ rules, target, is })
 })
 
 test("a search through a link leaves out a folder that a rule denies by either name", async () => {

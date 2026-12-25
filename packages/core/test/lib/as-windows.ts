@@ -13,7 +13,7 @@ import { ChildProcessSpawner } from "effect/unstable/process/ChildProcessSpawner
 const win = nodePath.win32
 const native = /^(?:[a-z]:|[\\/]{2})/i
 
-/** `files` are the files there are, each by its whole name, and `links` what leads elsewhere. */
+/** `files` are the files there are, each by its whole name, and `links` what leads elsewhere, a drive (`Z:\`) too. */
 export type Disk = {
   readonly cwd: string
   readonly files: readonly string[]
@@ -72,6 +72,8 @@ export function asWindows(disk: Disk) {
   const lands = (file: string, last: boolean, left = 40): string => {
     const whole = win.resolve(file.replace(/^\\\\\?\\UNC\\/i, "\\\\").replace(/^\\\\\?\\/, ""))
     const above = win.dirname(whole)
+    const drive = above === whole ? entries.get(whole.toLowerCase()) : undefined
+    if (drive?.to && !last) return drive.to
     if (above === whole || left === 0) return whole
     const at = win.join(lands(above, false, left - 1), win.basename(whole))
     const entry = entries.get(at.toLowerCase())
