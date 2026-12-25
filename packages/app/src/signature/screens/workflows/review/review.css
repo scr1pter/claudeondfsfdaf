@@ -19,6 +19,8 @@ html[data-shell="signature"] .vxs-rv-frame[data-kind="dialog"] {
 }
 
 html[data-shell="signature"] [data-vxs-review] {
+  /* The header under it drags the window, whatever lies over it. */
+  app-region: no-drag;
   pointer-events: auto;
   max-width: 100%;
   display: flex;

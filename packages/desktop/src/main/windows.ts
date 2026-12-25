@@ -13,6 +13,7 @@ import {
   nativeImage,
   nativeTheme,
   protocol,
+  screen,
   type Session,
   type WebContents,
 } from "electron"
@@ -28,6 +29,7 @@ import { ALONGSIDE_KEY, PINCH_ZOOM_ENABLED_KEY, WINDOW_DESIGN_KEY, WINDOW_IDS_KE
 import { readAlongside, reopenedBounds, type AlongsideStore } from "./alongside"
 import { createUnresponsiveSampler } from "./unresponsive"
 import { createWindowMaterials, readDesign } from "./window-material"
+import { openingBounds, openingSize } from "./window-size"
 import { createWindowRegistry } from "./window-registry"
 import { allowsRendererPermission, allowsRendererPermissionRequest } from "./renderer-permissions"
 import { isComputerOverlay, shouldEmitWindowAllClosed } from "./computer-overlay-registry"
@@ -177,7 +179,8 @@ function overlay(theme: Partial<TitlebarTheme> = {}, zoom = 1, signature = false
     return {
       color: "#00000000",
       symbolColor: mode === "dark" ? "#ECEBEF" : "#1C1B21",
-      height: Math.max(signatureTitlebarHeight, Math.round(signatureTitlebarHeight * zoom)),
+      // As high as the header they stand in at every size, so they never cover the row below it.
+      height: Math.round(signatureTitlebarHeight * zoom),
     }
   return {
     color: "#00000000",
@@ -275,10 +278,11 @@ export function setDockIcon() {
 }
 
 export function createMainWindow(id: string = randomUUID()) {
+  const size = openingSize(screen.getPrimaryDisplay().workArea)
   const state = windowState({
     file: windowStateFile(id),
-    defaultWidth: 1280,
-    defaultHeight: 800,
+    defaultWidth: size.width,
+    defaultHeight: size.height,
   })
 
   const before = reopenedBounds(
@@ -286,7 +290,7 @@ export function createMainWindow(id: string = randomUUID()) {
     { x: state.x, y: state.y, width: state.width, height: state.height },
     alongsideStore,
   )
-  const bounds = before ?? state
+  const bounds = before ?? openingBounds(state, (saved) => screen.getDisplayMatching(saved).workArea)
   const mode = tone()
   const look = materials.opening()
   const win = new BrowserWindow({

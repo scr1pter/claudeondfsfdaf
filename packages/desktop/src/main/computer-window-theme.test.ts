@@ -30,6 +30,7 @@ mock.module("electron", () => ({
   nativeImage: {},
   nativeTheme: { shouldUseDarkColors: false },
   protocol: { registerSchemesAsPrivileged() {} },
+  screen: {},
 }))
 mock.module("electron-window-state", () => ({ default() {} }))
 mock.module("./logging", () => ({ exportDebugLogs() {}, write() {} }))

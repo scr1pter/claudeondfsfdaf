@@ -16,12 +16,15 @@ html[data-shell="signature"] [data-vxs-session-tabs] {
   padding: 4px 8px;
   overflow-x: auto;
   border-bottom: 1px solid var(--vxs-hairline);
+  /* The window's first row: what no tab takes moves the window. */
+  app-region: drag;
 }
 
 html[data-shell="signature"] [data-vxs-session-tabs] [data-part="tab"] {
   display: flex;
   flex: 0 1 200px;
   min-width: 96px;
+  app-region: no-drag;
   align-items: center;
   border-radius: 7px;
   color: var(--vxs-text-2);

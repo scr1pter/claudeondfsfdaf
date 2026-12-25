@@ -50,6 +50,8 @@ html[data-shell="signature"] .vxs-launcher :is(input, textarea)[data-part="field
 
 /* ---- Drawer ---- */
 html[data-shell="signature"] .vxs-runs {
+  /* The header under it drags the window, whatever lies over it. */
+  app-region: no-drag;
   position: fixed;
   z-index: 70;
   top: 0;

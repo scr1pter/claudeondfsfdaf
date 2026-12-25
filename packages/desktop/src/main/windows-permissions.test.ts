@@ -65,6 +65,10 @@ mock.module("electron", () => ({
   net: {},
   nativeImage: {},
   nativeTheme: { shouldUseDarkColors: false },
+  screen: {
+    getPrimaryDisplay: () => ({ workArea: { x: 0, y: 0, width: 1920, height: 1040 } }),
+    getDisplayMatching: () => ({ workArea: { x: 0, y: 0, width: 1920, height: 1040 } }),
+  },
   protocol: {
     registerSchemesAsPrivileged: (list: typeof schemes) => schemes.push(...list),
     isProtocolHandled: () => true,
