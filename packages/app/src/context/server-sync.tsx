@@ -692,6 +692,15 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
     )
   }
 
+  /** Reads the model lists again, or one project's alone. */
+  const refreshProviders = (directory?: string) =>
+    queryClient.invalidateQueries({
+      predicate: (query) =>
+        query.queryKey[0] === serverSDK.scope &&
+        query.queryKey[2] === "providers" &&
+        (!directory || query.queryKey[1] === directoryKey(directory)),
+    })
+
   const unsub = serverSDK.event.listen((e) => {
     const directory = e.name
     const key = directoryKey(directory)
@@ -748,11 +757,12 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
           }
           if (away.has(directoryKey(directory))) continue
           if (!reconnected && resting(directory)) {
-            // What began there before the first connection was told by no event.
+            // What began there before the first connection was told by no event. Its list is asked for only if it failed.
             if (event.type === "server.connected") {
               activityRead.delete(directoryKey(directory))
-              void loadActivity(directory)
+              void loadSessions(directory).then(() => loadActivity(directory))
             }
+            if (event.type === "global.disposed") void refreshProviders(directory)
             continue
           }
           queue.push(directory)
@@ -790,7 +800,9 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
       store,
       setStore,
       push: (folder) => {
-        if (!resting(folder)) queue.push(folder)
+        if (!resting(folder)) return queue.push(folder)
+        // Its models can be others now, and are asked for only where something reads them.
+        void refreshProviders(folder)
       },
       retainedLimit: sessionMeta.get(key)?.limit,
       sessionContent: false,
@@ -972,14 +984,7 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
     // here, and reopening Settings showed whatever it read the first time.
     globalConfig: () => configQuery.data,
     globalConfigFailed: () => configQuery.isError,
-    /** Reads the model lists again, or one project's alone. */
-    refreshProviders: (directory?: string) =>
-      queryClient.invalidateQueries({
-        predicate: (query) =>
-          query.queryKey[0] === serverSDK.scope &&
-          query.queryKey[2] === "providers" &&
-          (!directory || query.queryKey[1] === directoryKey(directory)),
-      }),
+    refreshProviders,
     /** Resolves once the project's store holds its own model list, or that list could not be read. */
     providersSettled: (directory: string) => settled(directory, (store) => store.provider_ready),
     /** The same for the project's agents. */

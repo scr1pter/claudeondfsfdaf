@@ -436,6 +436,59 @@ test("a first connection that comes late starts no folder that only has rows, an
   expect(asked("/idle").sort()).toEqual(["/permission", "/question", "/session/status"])
 })
 
+test("a list that failed before the first connection is read once the connection is there", async () => {
+  localStorage.setItem("vector.signature.v1", "1")
+  const from = engine([session("ses_repo", "/repo"), session("ses_tree", "/tree")])
+  from.state.broken.push("/tree")
+  const sync = await mount(from, { silent: true })
+  hold(sync, ["/repo", "/tree"])
+  solid.createRoot((dispose) => {
+    cleanups.unshift(dispose)
+    solid.createMemo(() => sync.child("/repo"))
+  })
+  await Promise.all(["/repo", "/tree"].map((directory) => sync.project.watch(directory)))
+  expect(count(sync, "/tree")).toBe(0)
+  await Bun.sleep(1_600)
+  from.state.broken.length = 0
+  from.asked.length = 0
+  from.connected()
+  await Bun.sleep(500)
+  expect(count(sync, "/tree")).toBe(1)
+  const asked = from.asked.filter((url) => url.searchParams.get("directory") === "/tree").map((url) => url.pathname)
+  expect([...new Set(asked)].sort()).toEqual(["/permission", "/question", "/session", "/session/status"])
+})
+
+test("a provider that was disconnected leaves the models of a folder that only has rows", async () => {
+  localStorage.setItem("vector.signature.v1", "1")
+  const from = engine([session("ses_repo", "/repo"), session("ses_idle", "/idle")])
+  const provider = { id: "openai", name: "OpenAI", source: "api", env: [], options: {}, models: {} }
+  const offers = { all: [provider], connected: ["openai"], default: {} }
+  from.state.answers["/provider"] = () => Response.json(offers)
+  const sync = await mount(from)
+  hold(sync, ["/repo", "/idle"])
+  solid.createRoot((dispose) => {
+    cleanups.unshift(dispose)
+    solid.createMemo(() => sync.child("/repo"))
+    // As Automations reads them, which starts no folder.
+    solid.createMemo(() => sync.child("/idle", { bootstrap: false })[0].provider)
+  })
+  await Promise.all(["/repo", "/idle"].map((directory) => sync.project.watch(directory)))
+  const connected = () => sync.child("/idle", { bootstrap: false })[0].provider.connected
+  await until(() => connected().length === 1)
+  await Bun.sleep(1_600)
+  offers.all = []
+  offers.connected = []
+  from.asked.length = 0
+  for (const directory of ["/repo", "/idle"])
+    from.emit(directory, { type: "server.instance.disposed", properties: { directory } })
+  from.emit("global", { type: "global.disposed", properties: {} })
+  await Bun.sleep(500)
+  expect(connected()).toEqual([])
+  expect(
+    from.asked.filter((url) => url.pathname === "/agent" && url.searchParams.get("directory") === "/idle"),
+  ).toEqual([])
+})
+
 async function until(check: () => boolean) {
   const deadline = Date.now() + 2_000
   while (!check() && Date.now() < deadline) await Bun.sleep(5)
