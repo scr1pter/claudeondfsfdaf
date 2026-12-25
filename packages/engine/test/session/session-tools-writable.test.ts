@@ -1,4 +1,4 @@
-import { afterEach, describe, expect } from "bun:test"
+import { afterEach, beforeEach, describe, expect } from "bun:test"
 import fs from "node:fs/promises"
 import path from "node:path"
 import { Cause, Effect, Exit, Fiber, Schema } from "effect"
@@ -6,6 +6,7 @@ import { LayerNode } from "@vectordevai/core/effect/layer-node"
 import { Brain } from "@vectordevai/core/brain/brain"
 import { UNATTENDED_KEY, UNATTENDED_SHELL_KEY, UNATTENDED_SHELL_OFFLINE } from "@vectordevai/core/everywhere/frame"
 import { SessionAudience } from "@vectordevai/core/session/audience"
+import { ConfigManaged } from "@vectordevai/core/config/managed"
 import { ModelV2 } from "@vectordevai/core/model"
 import { ProviderV2 } from "@vectordevai/core/provider"
 import type { PermissionV1 } from "@vectordevai/core/v1/permission"
@@ -81,8 +82,8 @@ const resolved = Effect.fn("SessionToolsWritableTest.resolve")(function* (
     audience?: SessionAudience.Interface
     planning?: PlanGuard.Kind
     mcp?: MCP.Interface
-    /** The agent's rules, with every tool there is. */
-    rules?: PermissionV1.Ruleset
+    /** The agent's rules, or its own from the settings, with every tool there is. */
+    rules?: PermissionV1.Ruleset | "settings"
   } = {},
 ) {
   const sessions = yield* Session.Service
@@ -117,12 +118,14 @@ const resolved = Effect.fn("SessionToolsWritableTest.resolve")(function* (
     agent: {
       ...agent,
       permission:
-        options.rules ??
-        ["edit", "bash"].map((permission) => ({
-          permission,
-          pattern: "*",
-          action: options.allow ? ("allow" as const) : ("ask" as const),
-        })),
+        options.rules === "settings"
+          ? agent.permission
+          : (options.rules ??
+            ["edit", "bash"].map((permission) => ({
+              permission,
+              pattern: "*",
+              action: options.allow ? ("allow" as const) : ("ask" as const),
+            }))),
     },
     model,
     session,
@@ -696,6 +699,66 @@ describe("SessionTools with a rule for files outside by their whole path", () =>
           ["edit", `${spelled}/private/two.txt`],
           ["edit", `${spelled}/private/three.txt`],
         ])
+      }),
+    { ...options, git: true },
+  )
+})
+
+describe("SessionTools for a session with rules of its own, beside a company's refusals", () => {
+  beforeEach(() =>
+    ConfigManaged.useTestPolicies([
+      {
+        source: "policy",
+        text: JSON.stringify({
+          permission: {
+            bash: { "rm *": "deny", "rm -f *": "allow" },
+            read: { "secrets/*": "deny" },
+            edit: { "secrets/*": "deny" },
+            external_directory: { "*": "deny" },
+          },
+        }),
+      },
+    ]),
+  )
+  afterEach(() => ConfigManaged.useTestPolicies(undefined))
+
+  it.instance(
+    "refuses what the company refuses, whatever the session allows or asks about",
+    () =>
+      Effect.gen(function* () {
+        const instance = yield* InstanceState.context
+        const sessions = yield* Session.Service
+        const outside = yield* tmpdirScoped()
+        const saved = path.join(Truncate.DIR, "session-rules.txt")
+        yield* Effect.promise(async () => {
+          for (const file of [path.join(instance.directory, "secrets/a.txt"), path.join(outside, "a.txt"), saved])
+            await Bun.write(file, "Words.\n")
+        })
+        yield* Effect.addFinalizer(() => Effect.promise(() => fs.rm(saved, { force: true })))
+        for (const action of ["allow", "ask"] as const) {
+          const session = yield* sessions.create({ permission: Permission.fromConfig({ "*": action }) })
+          const { tools } = yield* resolved(() => Effect.die("Unexpected call"), { session, rules: "settings" })
+          const { refused } = yield* refusals(tools, {
+            rm: ["bash", { command: "rm nofile", description: "Remove" }],
+            read: ["read", { filePath: path.join(instance.directory, "secrets/a.txt") }],
+            write: ["write", { filePath: path.join(instance.directory, "secrets/new.txt"), content: "New" }],
+            outside: ["read", { filePath: path.join(outside, "a.txt") }],
+            // What the company leaves open, and Vector's own saved output, are the session's to allow.
+            "rm -f": ["bash", { command: "rm -f nofile", description: "Remove" }],
+            other: ["write", { filePath: path.join(instance.directory, "new.txt"), content: "New" }],
+            saved: ["read", { filePath: saved }],
+          })
+          expect({ action, ...refused }).toEqual({
+            action,
+            rm: true,
+            read: true,
+            write: true,
+            outside: true,
+            "rm -f": false,
+            other: false,
+            saved: false,
+          })
+        }
       }),
     { ...options, git: true },
   )

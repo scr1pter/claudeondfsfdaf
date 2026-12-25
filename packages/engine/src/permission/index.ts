@@ -446,6 +446,37 @@ export function merge(...rulesets: PermissionV1.Ruleset[]): PermissionV1.Rule[] 
   return rulesets.flat()
 }
 
+// What a company says beside an agent's rules, by a rule that stands in that agent's list alone.
+const companies = new WeakMap<PermissionV1.Rule, PermissionV1.Ruleset>()
+
+/** An agent's rules, held in `company` already, which `joined` holds in it behind a session's own rules as well. */
+export function keep(rules: PermissionV1.Ruleset, company: PermissionV1.Ruleset): PermissionV1.Rule[] {
+  const last = rules.at(-1)
+  if (!last || company.every((rule) => rule.action !== "deny")) return merge(rules)
+  const mark = { ...last }
+  companies.set(mark, company)
+  return [...rules.slice(0, -1), mark]
+}
+
+/** The rules of a session: its agent's, then its own, none of which lifts what the company refuses (`keep`). */
+export function joined(rules: PermissionV1.Ruleset, session: PermissionV1.Ruleset = []): PermissionV1.Rule[] {
+  const own = session.filter((rule) => rule.action !== "deny")
+  const mark = own.length > 0 ? rules.findLast((rule) => companies.has(rule)) : undefined
+  const company = mark ? companies.get(mark)! : []
+  const refused = company.flatMap((rule) =>
+    rule.action === "deny" ? reach(rule).map((pattern) => ({ rule, pattern: holdbackSpelling(pattern) })) : [],
+  )
+  const sharing = Wildcard.sharing(refused.map((item) => item.pattern))
+  const lifts = own.some((rule) =>
+    sharing(holdbackSpelling(rule.pattern)).some(
+      (at) =>
+        Wildcard.overlap(refused[at]!.rule.permission, rule.permission)?.length !== 0 &&
+        Wildcard.overlap(refused[at]!.pattern, holdbackSpelling(rule.pattern))?.length !== 0,
+    ),
+  )
+  return lifts ? hold(merge(rules, session), company) : merge(rules, session)
+}
+
 /**
  * An agent's rules with what a company denies after them, so no rule of theirs lifts it. What the company leaves out of
  * a deny again is decided by the agent's rules, as it was: they are repeated there for that part alone.

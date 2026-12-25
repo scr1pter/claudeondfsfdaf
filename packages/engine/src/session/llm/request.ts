@@ -418,7 +418,7 @@ export const prepare = Effect.fn("LLMRequestPrep.prepare")(function* (input: Pre
 export function resolveTools(input: Pick<PrepareInput, "tools" | "agent" | "permission" | "user">) {
   const disabled = Permission.disabled(
     Object.keys(input.tools),
-    Permission.merge(input.agent.permission, input.permission ?? []),
+    Permission.joined(input.agent.permission, input.permission),
   )
   // A request with an output schema is answered only through StructuredOutput, which acts on nothing. The runtime adds
   // it, so no agent's rules take it away: a read-only agent denies every tool it does not list and could not answer.

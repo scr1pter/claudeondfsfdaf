@@ -1608,8 +1608,11 @@ const layer = Layer.effect(
         return yield* new Error({ code: "invalid", message: SessionFork.TURNED_OFF })
       if (
         record.fork &&
-        Permission.evaluate("task", "fork", (yield* agents.get(record.agent))?.permission ?? [], root.permission ?? [])
-          .action === "deny"
+        Permission.evaluate(
+          "task",
+          "fork",
+          Permission.joined((yield* agents.get(record.agent))?.permission ?? [], root.permission),
+        ).action === "deny"
       )
         return yield* new Error({ code: "forbidden", message: SessionFork.denied(record.agent) })
       if (Option.isNone(yield* sessions.findMessage(session.id, SessionTaskSize.real).pipe(Effect.orDie)))

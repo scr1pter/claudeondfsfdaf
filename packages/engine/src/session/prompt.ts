@@ -1210,7 +1210,7 @@ const layer = Layer.effect(
             .ask({
               ...req,
               sessionID,
-              ruleset: Permission.merge(taskAgent.permission, session.permission ?? []),
+              ruleset: Permission.joined(taskAgent.permission, session.permission),
             })
             .pipe(Effect.orDie),
       }).pipe(
@@ -1405,7 +1405,7 @@ const layer = Layer.effect(
               .ask({
                 ...req,
                 sessionID,
-                ruleset: Permission.merge(input.judge.permission, input.session.permission ?? []),
+                ruleset: Permission.joined(input.judge.permission, input.session.permission),
               })
               .pipe(Effect.orDie),
         })
@@ -1511,7 +1511,7 @@ const layer = Layer.effect(
       const judge = yield* agents.get("judge")
       const parent = yield* agents.get("build")
       if (!judge || judge.mode === "primary" || !parent) return "done" as const
-      if (Permission.evaluate("task", "judge", parent.permission, input.session.permission ?? []).action === "deny")
+      if (Permission.evaluate("task", "judge", Permission.joined(parent.permission, input.session.permission)).action === "deny")
         return "done" as const
 
       const round = input.rounds + 1
@@ -1694,7 +1694,7 @@ const layer = Layer.effect(
       const lead = yield* agents.get(ResearchRun.LEAD)
       if (!judge || judge.mode === "primary" || !lead) return "done" as const
       if (
-        Permission.evaluate("task", ResearchRun.JUDGE, lead.permission, input.session.permission ?? []).action ===
+        Permission.evaluate("task", ResearchRun.JUDGE, Permission.joined(lead.permission, input.session.permission)).action ===
         "deny"
       )
         return "done" as const
@@ -1715,7 +1715,7 @@ const layer = Layer.effect(
         metadata: () => Effect.void,
         ask: (req) =>
           permission
-            .ask({ ...req, sessionID, ruleset: Permission.merge(lead.permission, input.session.permission ?? []) })
+            .ask({ ...req, sessionID, ruleset: Permission.joined(lead.permission, input.session.permission) })
             .pipe(Effect.orDie),
       } satisfies Tool.Context
       const found = yield* researchRun.current(scope)
@@ -2355,7 +2355,7 @@ const layer = Layer.effect(
             request: Parameters<Tool.Context["ask"]>[0],
             link?: ReturnType<typeof heldLink>,
           ) => {
-            const ruleset = Permission.merge(ag.permission, current.permission ?? [])
+            const ruleset = Permission.joined(ag.permission, current.permission)
             return permission
               .ask({
                 ...request,
@@ -3017,7 +3017,7 @@ const layer = Layer.effect(
       // agent may read it, under every name it may have had, without asking.
       const place = yield* InstanceState.context
       const reader = input.agent ? yield* agents.get(input.agent) : yield* agents.defaultInfo()
-      const own = reader ? Permission.merge(reader.permission, session.permission ?? []) : []
+      const own = reader ? Permission.joined(reader.permission, session.permission) : []
       const held = PlanGuard.held(session.permission)
       const rules = held || reader?.name === "plan" ? PlanGuard.rules(held ? "helper" : "plan", own) : own
       const recovered = human
@@ -3905,7 +3905,7 @@ const layer = Layer.effect(
           ? {
               ...configured,
               permission: [
-                ...PlanGuard.rules(planning, Permission.merge(configured.permission, live.permission ?? [])),
+                ...PlanGuard.rules(planning, Permission.joined(configured.permission, live.permission)),
               ],
             }
           : configured
@@ -5811,7 +5811,7 @@ const layer = Layer.effect(
         ? prepared.shellCommands.map((command) => PlanShell.refusal({ command }, instance, shell)).find(Boolean)
         : undefined
       if (changes) return yield* refusePlan(input.sessionID, `/${input.command} was not sent. ${changes}`)
-      const merged = Permission.merge(agent.permission, currentSession.permission ?? [])
+      const merged = Permission.joined(agent.permission, currentSession.permission)
       const ruleset = planning ? PlanGuard.rules(planning, merged) : merged
       const snippetRuleset =
         cmd.source === "command"

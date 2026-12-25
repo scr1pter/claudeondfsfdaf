@@ -157,7 +157,7 @@ const layer = Layer.effect(
         yield* prompts.admit(sessionID)
         const agent = yield* agents.defaultInfo()
         if (!agent) return yield* new Error({ code: "invalid", message: "The conversation's agent is unavailable." })
-        const ruleset = Permission.merge(agent.permission, parent.permission ?? [])
+        const ruleset = Permission.joined(agent.permission, parent.permission)
         const disabled = Permission.disabled(["task", "workflow"], ruleset)
         if (disabled.has("task") || disabled.has("workflow"))
           return yield* new Error({

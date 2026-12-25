@@ -97,8 +97,8 @@ export function subagentAvailability(input: {
   /** True in a subagent's own session, that is, one with a parent session. */
   nested?: boolean
 }): SubagentAvailability {
-  const denied = (name: string) =>
-    Permission.evaluate("task", name, input.permission, input.session ?? []).action === "deny"
+  const rules = Permission.joined(input.permission, input.session)
+  const denied = (name: string) => Permission.evaluate("task", name, rules).action === "deny"
   const permitted = input.agents
     .filter((agent) => agent.mode !== "primary" && agent.name !== GENERAL_SUBAGENT && !denied(agent.name))
     .map((agent) => agent.name)
@@ -440,7 +440,7 @@ const layer = Layer.effect(
         permission?: PermissionV1.Ruleset,
         internal?: string,
       ) {
-        const ruleset = Permission.merge(agent.permission, permission ?? [])
+        const ruleset = Permission.joined(agent.permission, permission)
         const listed = yield* MCP.modelCatalog(
           mcp,
           ReviewMcp.restrictsModel(internal) || (yield* ReviewMcp.blocked),

@@ -79,9 +79,7 @@ export function taskOffered(
   agent: PermissionV1.Ruleset,
   session: PermissionV1.Ruleset | undefined,
 ) {
-  return (
-    Object.hasOwn(tools, "task") && !Permission.disabled(["task"], Permission.merge(agent, session ?? [])).has("task")
-  )
+  return Object.hasOwn(tools, "task") && !Permission.disabled(["task"], Permission.joined(agent, session)).has("task")
 }
 
 /** Provider-facing definition shared with first-turn review sizing. */
@@ -207,7 +205,7 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
   const unasked = input.planning !== undefined && !input.approved
   const manual = () =>
     unasked ? Effect.succeed(false) : Manual.mode(sessions, input.session).pipe(Effect.map((mode) => mode === "manual"))
-  const written = Permission.merge(input.agent.permission, input.session.permission ?? [])
+  const written = Permission.joined(input.agent.permission, input.session.permission)
   const named = (request: Pick<PermissionV1.Request, "permission" | "patterns">) => [
     ...new Set([...request.patterns, ...wholePaths(instance, request, written)]),
   ]

@@ -2454,6 +2454,31 @@ test("hold - a company's long list with questions in it stays as long as it is, 
   ).toEqual(["ask", "ask", "ask", "allow", "allow", "deny", "ask", "allow", "deny"])
 })
 
+test("joined - a session's own rules lift what its agent refuses, and nothing the company refuses", () => {
+  const company = Permission.fromConfig({
+    bash: { "git push*": "deny", "git push --dry-run*": "allow" },
+    external_directory: { "/work/private": "deny" },
+  })
+  const own = Permission.fromConfig({ "*": "allow", bash: { "npm *": "deny" } })
+  const agent = Permission.keep(Permission.hold(Permission.merge(own, company), company), company)
+  const answers = (session?: Parameters<typeof Permission.fromConfig>[0]) => {
+    const rules = Permission.joined(agent, session && Permission.fromConfig(session))
+    return [
+      ["bash", "git push x"],
+      ["bash", "git push --dry-run"],
+      ["bash", "npm i"],
+      ["external_directory", "/work/private/*"],
+      ["external_directory", "/work/open/*"],
+    ].map(([permission, pattern]) => Permission.evaluate(permission!, pattern!, rules).action)
+  }
+  expect(answers()).toEqual(["deny", "allow", "deny", "deny", "allow"])
+  expect(answers({ "*": "allow" })).toEqual(["deny", "allow", "allow", "deny", "allow"])
+  expect(answers({ "*": "ask" })).toEqual(["deny", "ask", "ask", "deny", "ask"])
+  expect(answers({ bash: "allow" })).toEqual(["deny", "allow", "allow", "deny", "allow"])
+  expect(answers({ external_directory: { "/work/*": "allow" } })).toEqual(["deny", "allow", "deny", "deny", "allow"])
+  expect(answers({ "*": "allow", bash: { "git *": "deny" } })).toEqual(["deny", "deny", "allow", "deny", "allow"])
+})
+
 test("hold - an agent's rules for a folder with capitals stay where a company asks for it in small letters", () => {
   const company = Permission.fromConfig({ read: { "*.key": "deny", "notes/*": "ask" } })
   const own = { "Notes/Private/*": "deny", "Notes/Public/*": "allow", "Notes/Public/*.txt": "deny" } as const
