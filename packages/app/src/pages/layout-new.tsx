@@ -190,7 +190,7 @@ import {
 } from "./layout-collaboration"
 import { noteAgentFolders } from "@/signature/data/agent-folders"
 import { agentRecord, noteAgentRecords, setAgentRecords, spaced } from "@/signature/data/agent-records"
-import { LAUNCH_ONLY, launchOnly } from "@/signature/data/session-title"
+import { LAUNCH_ONLY, launchOnly, unused } from "@/signature/data/session-title"
 import {
   editorWorkspacePreparation,
   holdLaunch,
@@ -1528,7 +1528,8 @@ export default function NewLayout(props: ParentProps) {
         (lineage) => lineage.session,
         () => undefined,
       )
-    if (!made && !(session && launchOnly(session))) return
+    // What a person wrote in it or named it since stays. Only one that cannot be read is known by its launch alone.
+    if (!(session ? launchOnly(session) || (made && unused(session)) : made)) return
     await agentEngine()
       .sdk.createClient({ directory: scope.sourcePath, throwOnError: true })
       .session.update({
