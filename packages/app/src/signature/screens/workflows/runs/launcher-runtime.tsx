@@ -66,6 +66,10 @@ export function LauncherRuntime(props: { mount: HTMLElement | undefined; onInsta
   const host = () => !runtime.form().compare.get() && Boolean(runtime.chosen())
   const model = useLauncherModel()
   const name = () => model.current()?.name ?? t("vxs.launcher.model.none")
+  const state = () => {
+    if (runtime.form().off()) return "vxs.launcher.runtime.off"
+    return runtime.form().providerReady() ? "vxs.launcher.runtime.ready" : "vxs.launcher.runtime.noProvider"
+  }
   const hostLine = () => {
     const row = runtime.chosen()
     const own = t("vxs.launcher.model", {
@@ -107,8 +111,8 @@ export function LauncherRuntime(props: { mount: HTMLElement | undefined; onInsta
           >
             <RadioMark on={vector()} />
             <span data-part="name">Vector</span>
-            <span data-part="ready" data-on={runtime.form().providerReady() ? "" : undefined}>
-              {t(runtime.form().providerReady() ? "vxs.launcher.runtime.ready" : "vxs.launcher.runtime.noProvider")}
+            <span data-part="ready" data-on={runtime.form().providerReady() && !runtime.form().off() ? "" : undefined}>
+              {t(state())}
             </span>
           </button>
           <LauncherModel

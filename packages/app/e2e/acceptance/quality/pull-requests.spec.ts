@@ -325,6 +325,8 @@ test("merge asks to confirm with the chosen strategy, and New pull request creat
   await expect(panel.getByRole("button", { name: "Merge…" })).toBeVisible()
   expect(calls(await bridge.calls(), "merge")).toEqual([])
   await panel.getByRole("button", { name: "Merge…" }).click()
+  // In its first 0.4 seconds the new design takes a press for the second half of the one before.
+  if (design) await page.waitForTimeout(450)
   await panel.getByRole("button", { name: "Confirm rebase merge" }).click()
   // Today's panel goes back to the list; the new design stays on the page, which says how it was merged.
   await expect(panel.getByText(design ? "Rebased onto main and merged" : "Select a pull request")).toBeVisible()

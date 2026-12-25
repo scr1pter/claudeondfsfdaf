@@ -90,9 +90,12 @@ export function hostLocallyRefusal(connection: { local: boolean; username?: stri
 export const HOST_LOCALLY_ELSEWHERE =
   "Coding agents from Host locally run only on this computer, for the person using it. Vector is connected to a server elsewhere, so they are off here."
 
-/** Why zero data retention keeps these agents off: it is on, or Vector cannot read whether it is. */
+/** Why zero data retention keeps these agents off: it is on, the conversation they would work for began under it, or
+    Vector cannot read whether it is on. */
 export const HOST_LOCALLY_ZDR = {
   on: "Coding agents from Host locally do not start while zero data retention is on. They would send your prompt and files to their own providers, and Vector can't check an agreement for that.",
+  started:
+    "Coding agents from Host locally do not start from a conversation that began under zero data retention. They would send your prompt and files to their own providers, and Vector can't check an agreement for that.",
   unread:
     "Coding agents from Host locally do not start until Vector can read whether zero data retention is on. Try again, or restart Vector.",
 }
@@ -100,8 +103,9 @@ export const HOST_LOCALLY_ZDR = {
 /** Zero data retention's reason to keep these agents off, from what the engine answered (useZdrStatus), or undefined
     when it has none. Desktop asks the engine again before every start and sign-in; this only says so before anyone
     tries. */
-export function hostLocallyZdr(zdr: { enabled: boolean | undefined; failed: boolean }) {
+export function hostLocallyZdr(zdr: { enabled: boolean | undefined; failed: boolean; started?: boolean }) {
   if (zdr.enabled) return HOST_LOCALLY_ZDR.on
+  if (zdr.started) return HOST_LOCALLY_ZDR.started
   if (zdr.enabled === undefined && zdr.failed) return HOST_LOCALLY_ZDR.unread
   return undefined
 }

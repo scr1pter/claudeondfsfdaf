@@ -145,6 +145,8 @@ export type LauncherForm = {
   /** Agents at work once this launch starts, and this computer's cores (0 when unknown). */
   total: Accessor<number>
   cores: Accessor<number>
+  /** Why nothing starts for the session on screen, whatever is chosen. */
+  off: Accessor<string | undefined>
   /** The form can be sent. */
   canLaunch: Accessor<boolean>
   launch(): Promise<void>
@@ -316,6 +318,7 @@ const empty: ShellBridge = {
     links: field<string[]>([]),
     total: () => 0,
     cores: () => 0,
+    off: () => undefined,
     canLaunch: () => false,
     launch: idle,
   },

@@ -118,6 +118,12 @@ export function createInspect(browser: BrowserController) {
   // ---- Picking ----
   // Each start, stop and change of picking is a turn: what an earlier one was waiting for no longer counts.
   let turn = 0
+  /**
+   * The turn whose pick was asked of the desktop. It says that a pick has stopped before it answers the ask to stop it,
+   * so once that answer is here, a "stopped" is of the pick asked for next.
+   */
+  let begun = -1
+  let stopping: Promise<unknown> | undefined
   const pickable = () =>
     (available || !!picker) &&
     browser.desktop &&
@@ -132,7 +138,7 @@ export function createInspect(browser: BrowserController) {
     })
   const stopAiming = () => {
     if (pick.aiming)
-      void picker?.previewInspect({ contextId: browser.contextId, command: "stopPick" }).catch(() => undefined)
+      stopping = picker?.previewInspect({ contextId: browser.contextId, command: "stopPick" }).catch(() => undefined)
     setPick("aiming", false)
   }
   const leave = () => {
@@ -170,7 +176,9 @@ export function createInspect(browser: BrowserController) {
       browser.cover("pick", false)
     })
     await painted()
+    await stopping
     if (mine !== turn) return
+    begun = mine
     const answer = await picker
       .previewInspect({ contextId: browser.contextId, command: "pick", root: sdk().directory })
       .catch(() => ({ ok: false as const, reason: "failed" as const }))
@@ -256,7 +264,7 @@ export function createInspect(browser: BrowserController) {
     const stop = picker?.onPreviewInspect((event) => {
       if (event.contextId !== browser.contextId || !pick.aiming) return
       if (event.type === "picked") return picked(event.picked, event.more)
-      if (event.type !== "stopped" || event.reason === "picked") return
+      if (event.type !== "stopped" || event.reason === "picked" || begun !== turn) return
       // They made the tab private themselves: picking is over, and nothing went wrong.
       if (event.reason !== "user" && event.reason !== "private") refused(event.reason)
       leave()
