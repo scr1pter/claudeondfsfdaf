@@ -54,6 +54,7 @@ import {
   heldLink,
   readPatterns,
   readsUnasked,
+  wholePaths,
 } from "@/tool/external-directory"
 import type { Tool } from "@/tool/tool"
 import { ReviewMcp } from "@/review/mcp"
@@ -2353,15 +2354,18 @@ const layer = Layer.effect(
           const askRead = (
             request: Parameters<Tool.Context["ask"]>[0],
             link?: ReturnType<typeof heldLink>,
-          ) =>
-            permission
+          ) => {
+            const ruleset = Permission.merge(ag.permission, current.permission ?? [])
+            return permission
               .ask({
                 ...request,
+                patterns: [...request.patterns, ...wholePaths(instance, request, ruleset)],
                 metadata: { ...request.metadata, ...(link ? { link } : {}) },
                 sessionID: input.sessionID,
                 ruleset,
               })
               .pipe(Effect.orDie)
+          }
           switch (url.protocol) {
             case "data:":
               if (part.mime === "text/plain") {

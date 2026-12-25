@@ -219,8 +219,10 @@ export function heldLink(worktree: string, target: string) {
 export function readsUnasked(rules: PermissionV1.Ruleset, ins: InstanceContext, target: string) {
   const allowed = (permission: string, pattern: string) =>
     Permission.evaluate(permission, pattern, rules).action === "allow"
+  const patterns = readPatterns(ins.worktree, target)
   return (
-    readPatterns(ins.worktree, target).every((pattern) => allowed("read", pattern)) &&
+    patterns.every((pattern) => allowed("read", pattern)) &&
+    wholePaths(ins, { permission: "read", patterns }, rules).length === 0 &&
     (contained(FSUtil.realpath(target), ins) || allowed("external_directory", asGlob(path.dirname(target))))
   )
 }
@@ -239,6 +241,32 @@ export const editPatterns = Effect.fn("Tool.editPatterns")(function* (
   if (patterns.length === 1 || containsPath(target, ins) || contained(FSUtil.realpath(target), ins)) return patterns
   return ctx.manual && (yield* ctx.manual()) ? patterns : patterns.slice(0, 1)
 })
+
+/**
+ * A file outside the project is asked about by the way to it (`../../work/a`), and a rule may have its whole path
+ * (`~/work/a`). Of those files the whole paths, by any name, that such a rule refuses or asks about. It counts like any
+ * other: not where a later rule fits the way to the file.
+ */
+export function wholePaths(
+  ins: InstanceContext,
+  request: Pick<PermissionV1.Request, "permission" | "patterns">,
+  rules: PermissionV1.Ruleset,
+) {
+  if (request.permission !== "read" && request.permission !== "edit") return []
+  const whole = rules.filter((rule) => path.isAbsolute(rule.pattern))
+  if (whole.every((rule) => rule.action === "allow")) return []
+  return request.patterns.flatMap((pattern) => {
+    const file = path.resolve(ins.worktree, pattern)
+    if (containsPath(file, ins)) return []
+    const at = rules.lastIndexOf(Permission.evaluate(request.permission, pattern, rules))
+    return [...new Set([file, FSUtil.realpath(file)])]
+      .map((name) => name.replaceAll("\\", "/"))
+      .filter((name) => {
+        const rule = Permission.evaluate(request.permission, name, whole)
+        return rule.action !== "allow" && rules.lastIndexOf(rule) > at
+      })
+  })
+}
 
 /** Restricted review listings expose only resources without an explicit read denial. */
 export function filterReadListing<T>(
