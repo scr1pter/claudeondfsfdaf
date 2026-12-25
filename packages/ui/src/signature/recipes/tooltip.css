@@ -18,7 +18,8 @@ html[data-shell="signature"] [data-component="vxs-tooltip"] {
   box-shadow: var(--vxs-tooltip-shadow);
   color: var(--vxs-tooltip-text);
   font: 400 12px/16px var(--vxs-font-ui);
-  pointer-events: none;
+  /* What it lies over takes the press. Kobalte writes "auto" on it when a menu closes over its control. */
+  pointer-events: none !important;
 }
 
 html[data-shell="signature"] [data-component="vxs-tooltip"][data-expanded] {
