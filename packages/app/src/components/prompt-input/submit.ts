@@ -231,6 +231,9 @@ const SYNTHETIC_SLOTS = 2
 
 // Messages on screen whose words have not gone to the engine yet.
 const echoes = new Set<string>()
+// Settles once every message on its way out of a conversation has left or was taken back. The engine answers messages in
+// the order of their ids: one that came after a younger one had been answered would never be.
+const leaving = new Map<string, Promise<unknown>>()
 /**
  * Whether a message on screen still waits to go out, for its worktree or its file map. The engine has not heard of it:
  * once its conversation is stopped, it goes back by itself to where it was sent from, so there is nothing to undo.
@@ -437,6 +440,11 @@ export async function sendFollowupDraft(input: FollowupSendInput) {
     setBusy()
     add()
   })
+  const earlier = leaving.get(input.draft.sessionID)
+  const left = Promise.withResolvers<void>()
+  // One that was stopped does not go any more, whatever it still waits for.
+  const all = Promise.all([earlier, Promise.race([left.promise, ...(input.stop ? [stopped(input.stop)] : [])])])
+  leaving.set(input.draft.sessionID, all)
 
   try {
     if (!(await wait())) {
@@ -463,7 +471,9 @@ export async function sendFollowupDraft(input: FollowupSendInput) {
       configured: input.sync.data.config.budget?.run,
       policy: await cachedSpendPolicy(),
     })
-    if (input.stop?.aborted || (mapping && input.leave && !(await input.leave()))) {
+    // Words that need no file map would overtake a first message that still waits for its own.
+    if (earlier) await Promise.race([earlier, ...(input.stop ? [stopped(input.stop)] : [])])
+    if (input.stop?.aborted || ((mapping || earlier) && input.leave && !(await input.leave()))) {
       takeBack()
       return false
     }
@@ -490,6 +500,11 @@ export async function sendFollowupDraft(input: FollowupSendInput) {
     forgetSent(input.draft.sessionID, messageID)
     takeBack()
     throw err
+  } finally {
+    left.resolve()
+    void all.then(() => {
+      if (leaving.get(input.draft.sessionID) === all) leaving.delete(input.draft.sessionID)
+    })
   }
 }
 

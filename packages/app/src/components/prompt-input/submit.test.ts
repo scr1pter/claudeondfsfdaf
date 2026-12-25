@@ -1,4 +1,4 @@
-import { beforeAll, beforeEach, describe, expect, mock, test } from "bun:test"
+import { afterEach, beforeAll, beforeEach, describe, expect, mock, test } from "bun:test"
 import { createRoot } from "solid-js"
 import type { Computer } from "@vectordevai/schema/computer"
 import { Hands } from "@vectordevai/schema/hands"
@@ -495,6 +495,13 @@ beforeEach(() => {
   promptError = undefined
   shellError = undefined
   for (const key of Object.keys(storedSessions)) delete storedSessions[key]
+})
+
+// The folder of a session made here is never ready, so its first message waits until the conversation is stopped.
+afterEach(async () => {
+  const { stopWaits } = await import("@/utils/stop-signal")
+  stopWaits("session-1")
+  await new Promise((resolve) => setTimeout(resolve, 0))
 })
 
 describe("prompt submit worktree selection", () => {
@@ -3800,6 +3807,54 @@ describe("the first send of a draft", () => {
       expect(box.text()).toBe("")
       expect(new Set(history)).toEqual(new Set(["shell"]))
       expect(toasts).toEqual([{ ...kept, description: "vxs.unsent.history" }])
+    })
+
+    test("words that need no file map wait for a first message that still waits for its own", async () => {
+      const map = Promise.withResolvers<undefined>()
+      window.api = { prepareAgentTask: () => map.promise } as never
+      try {
+        const box = written("rewrite the parser so that it keeps the comments")
+        const submit = composer({ ...here, prompt: box })
+        await submit.handleSubmit(enter)
+        await until(() => optimistic.length === 1)
+        box.set(typed("thanks!"))
+        await submit.handleSubmit(enter)
+        await until(() => optimistic.length === 2)
+        await later()
+        expect(gone()).toBe(0)
+        map.resolve(undefined)
+        await until(() => gone() === 2)
+        const ids = sentPrompts.map((item) => (item.input as unknown as { messageID: string }).messageID)
+        expect(sentPrompts.map((item) => item.input.parts?.[0])).toMatchObject([
+          { text: "rewrite the parser so that it keeps the comments" },
+          { text: "thanks!" },
+        ])
+        expect(ids).toEqual(ids.toSorted())
+      } finally {
+        delete window.api
+      }
+    })
+
+    test("both come back once they are stopped, and the next message waits for neither", async () => {
+      window.api = { prepareAgentTask: () => new Promise(() => undefined) } as never
+      try {
+        const box = written("rewrite the parser so that it keeps the comments")
+        const submit = composer({ ...here, prompt: box })
+        await submit.handleSubmit(enter)
+        await until(() => optimistic.length === 1)
+        box.set(typed("thanks!"))
+        await submit.handleSubmit(enter)
+        await until(() => optimistic.length === 2)
+        await submit.abort()
+        await until(() => box.text().includes("rewrite the parser") && box.text().includes("thanks!"))
+        expect(gone()).toBe(0)
+        box.set(typed("hello"))
+        await submit.handleSubmit(enter)
+        await until(() => gone() === 1)
+        expect(sentPrompts[0]?.input.parts?.[0]).toMatchObject({ text: "hello" })
+      } finally {
+        delete window.api
+      }
     })
 
     test("a message whose words left the box already comes back into it at once, so an undo has nothing to do", async () => {
