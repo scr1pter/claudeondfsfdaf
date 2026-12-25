@@ -375,6 +375,24 @@ describe("a model whose window Vector's own instructions and tools almost fill",
   )
 
   it.instance(
+    "a message that a summary is written ahead of is what is to be answered, not the work before it",
+    () =>
+      Effect.gen(function* () {
+        const test = yield* setup()
+        yield* test.send(work(1))
+        yield* test.send(work(2, 20_000))
+        const { sent } = yield* test.send("What does the parser in src/a.ts return for an empty file?")
+        expect(sent.map((item) => item.summary)).toEqual([true, false])
+        const last = (JSON.parse(sent[1]!.text) as Json[]).slice(-2).map((message) => JSON.stringify(message.content))
+        expect(last[0]).toContain("return for an empty file?")
+        expect(last[1]).toContain("has not been answered yet")
+        expect(last[1]).not.toContain("Continue if you have next steps")
+      }),
+    { git: true },
+    60_000,
+  )
+
+  it.instance(
     "a reserve set far too high does not have every answer summarised",
     () =>
       Effect.gen(function* () {
