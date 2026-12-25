@@ -1,0 +1,106 @@
+# Temporary: the shell, file tool, session and permission tests alone on GitHub's Windows machine. It is taken out again and joined nowhere.
+name: Windows shell tests (temporary)
+
+on:
+  push:
+    branches: [windows-shells]
+    paths: [.github/workflows/trace-windows-shells.yml]
+
+permissions:
+  contents: read
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
+
+jobs:
+  # The name windows-holder-ci.ts knows the test job by.
+  engine-windows:
+    runs-on: windows-2025
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "24"
+
+      # The compiler's environment stays in this step, so the tests run without it, as they do in test.yml.
+      - name: Compile the holder and pin its manifest
+        id: build
+        timeout-minutes: 10
+        shell: cmd
+        env:
+          VECTOR_WINDOWS_HOLDER_PRODUCER: "1"
+          VECTOR_WINDOWS_HOLDER_SOURCE_REVISION: ${{ github.sha }}
+          VECTOR_WINDOWS_HOLDER_TARGETS: x64
+        run: |
+          for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvars64.bat"
+          node packages/engine/script/build-windows-holder-bundle.mjs
+
+      - name: Setup Bun
+        uses: ./.github/actions/setup-bun
+
+      - name: Install ripgrep
+        timeout-minutes: 5
+        uses: ./.github/actions/install-ripgrep-windows
+
+      - name: Configure git identity
+        run: |
+          git config --global user.email "bot@vectordev.ai"
+          git config --global user.name "Vector"
+
+      - name: Build Engine test dependencies
+        timeout-minutes: 20
+        run: GITHUB_ACTIONS=false bun turbo run build --filter='@vectordevai/engine^...' --log-order=stream
+
+      - name: Warm Windows PowerShell's C# compiler
+        timeout-minutes: 5
+        shell: powershell
+        run: Add-Type -TypeDefinition 'public static class VectorCompilerWarmup { public static int Run() { return 0; } }' -ReferencedAssemblies System.Web.Extensions
+
+      - name: Run the scan and permission tests
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 15
+        working-directory: packages/engine
+        run: GITHUB_ACTIONS=false bun test --preload=./script/windows-holder-ci.ts --timeout 30000 ./test/tool/command-scan.test.ts ./test/tool/network-word.test.ts ./test/tool/as-windows.test.ts ./test/tool/terminal.test.ts ./test/permission/next.test.ts
+        env: &holder
+          VECTOR_WINDOWS_HOLDER_BUILD_RUN: ${{ steps.build.outputs.build_run_id }}
+          VECTOR_WINDOWS_HOLDER_REVISION: ${{ steps.build.outputs.source_revision }}
+          VECTOR_WINDOWS_HOLDER_MANIFEST_SHA256: ${{ steps.build.outputs.manifest_digest }}
+          VECTOR_EXPERIMENTAL_DISABLE_FILEWATCHER: "true"
+
+      - name: Run core's file tools and settings
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 15
+        working-directory: packages/core
+        run: GITHUB_ACTIONS=false bun test --timeout 30000 ./test/network-path.test.ts ./test/as-windows.test.ts ./test/tool-elsewhere.test.ts ./test/tool-folder-rules.test.ts ./test/location-mutation.test.ts ./test/permission.test.ts ./test/instruction-context.test.ts ./test/filesystem ./test/tool-read.test.ts ./test/tool-write.test.ts ./test/tool-edit.test.ts ./test/tool-apply-patch.test.ts ./test/tool-glob.test.ts ./test/tool-grep.test.ts ./test/tool-bash.test.ts ./test/git.test.ts ./test/project.test.ts ./test/config
+
+      - name: Run the engine's file tools and settings
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 35
+        working-directory: packages/engine
+        run: GITHUB_ACTIONS=false bun test --preload=./script/windows-holder-ci.ts --timeout 30000 ./test/tool/elsewhere.test.ts ./test/tool/external-directory.test.ts ./test/tool/external-directory-symlink.test.ts ./test/tool/read.test.ts ./test/tool/write.test.ts ./test/tool/edit.test.ts ./test/tool/apply_patch.test.ts ./test/tool/glob.test.ts ./test/tool/grep.test.ts ./test/tool/lsp.test.ts ./test/tool/memory-documents.test.ts ./test/tool/task.test.ts ./test/tool/shell-writes.test.ts ./test/tool/folder-rules.test.ts ./test/tool/holdback-tools.test.ts ./test/session/instruction.test.ts ./test/config ./test/skill
+        env: *holder
+
+      - name: Run the session tests
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 25
+        working-directory: packages/engine
+        run: GITHUB_ACTIONS=false bun test --preload=./script/windows-holder-ci.ts --timeout 30000 ./test/session/prompt.test.ts
+        env: *holder
+
+      # Git's own bash runs this step, and with its PATH Vector does not find Git Bash, so its place is named.
+      - name: Run the shell tests, in Git Bash as well
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 30
+        working-directory: packages/engine
+        run: VECTOR_GIT_BASH_PATH='C:\Program Files\Git\bin\bash.exe' GITHUB_ACTIONS=false bun test --preload=./script/windows-holder-ci.ts --timeout 30000 ./test/tool/shell.test.ts
+        env: *holder
+# Taken out once this branch is joined.
