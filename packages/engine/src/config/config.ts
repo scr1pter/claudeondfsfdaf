@@ -683,6 +683,7 @@ type State = {
   trustInputs: readonly string[]
   trustInputWorkspace: string
   trusted: boolean
+  approval: string | undefined
   trustedSnapshot: WorkspaceTrust.TrustedSnapshot | undefined
   ceiling: PermissionCeiling | undefined
   company: PermissionCeiling
@@ -712,6 +713,7 @@ export type Settled = Pick<
   | "trustInputs"
   | "trustInputWorkspace"
   | "trusted"
+  | "approval"
   | "ceiling"
   | "company"
   | "research"
@@ -2518,6 +2520,7 @@ const layer = Layer.effect(
             ? existingTrustSnapshot
             : yield* Effect.promise(captureTrustSnapshot)
         const storedTrust = yield* Effect.promise(() => WorkspaceTrust.status(Global.Path.state, trustSnapshot))
+        const approval = yield* Effect.promise(() => WorkspaceTrust.approvalID(Global.Path.state, trustSnapshot))
         const trusted = !Flag.VECTOR_PURE && storedTrust.trusted
         if (!trusted && !Flag.VECTOR_PURE && WorkspaceTrust.hasInputs(trustSnapshot)) {
           yield* Effect.logWarning("ignoring project config until the workspace is trusted", {
@@ -3014,6 +3017,7 @@ const layer = Layer.effect(
           trustInputs,
           trustInputWorkspace: trustWorkspace,
           trusted,
+          approval,
           trustedSnapshot,
           ceiling:
             trusted && projectGrants

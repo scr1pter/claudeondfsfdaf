@@ -190,7 +190,15 @@ describe.skipIf(process.platform === "win32")("vector serve started by the deskt
               "cat ~/shared/b.txt",
             ]),
           ).toEqual({
-            told: [refused(`external_directory "${path.join(home, "private")}"`), "completed"],
+            // Where another rule names every folder, the one that was opened is named beside the rule's own.
+            told: [
+              refused(
+                `external_directory ${[path.join(home, "private"), ...(index ? [path.join(home, "private", "*")] : [])]
+                  .map((name) => `"${name}"`)
+                  .join(", ")}`,
+              ),
+              "completed",
+            ],
             files: ["notes.txt"],
           })
         // So does one that a wildcard leads to, however wide the rule that allows the rest.
