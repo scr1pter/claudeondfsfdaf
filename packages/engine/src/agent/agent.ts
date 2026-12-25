@@ -113,6 +113,8 @@ const PLAN_COMPUTER = {
 // Plan mode never types into a terminal either, whatever the user's rules allow.
 const PLAN_DENIES = { ...PLAN_COMPUTER, terminal_input: "deny" } as const satisfies Record<string, "deny">
 
+const WITHOUT_TOOLS = ["quick", "autocomplete", "distill"]
+
 /** The computer asks an agent with its own tool list gets: all four when the list includes `computer`, else none. */
 export function computerAsks(tools: readonly string[]): Partial<typeof COMPUTER_ASKS> {
   return tools.includes("computer") ? { ...COMPUTER_ASKS } : {}
@@ -859,6 +861,15 @@ const layer = Layer.effect(
         for (const [name, item] of Object.entries(agents)) {
           if (!(name in readonlySpecialists) && !(name in RESEARCH_AGENTS))
             item.permission = Permission.merge(item.permission, userCeiling(name))
+        }
+        // These have no tools, whatever the rules for every agent allow again: only rules for one of them open any.
+        for (const name of WITHOUT_TOOLS) {
+          const item = agents[name]
+          if (!item) continue
+          item.permission = Permission.hold(item.permission, [
+            ...Permission.fromConfig({ "*": "deny" }),
+            ...Permission.fromConfig(cfg.agent?.[name]?.permission ?? {}),
+          ])
         }
 
         // Rebuilt after the config loop above, so a read-only specialist's own config rules, and the user ceiling, are

@@ -1054,6 +1054,190 @@ describe("the settings both engines answer from", () => {
         ["bash", "git status", "allow"],
       ] as const,
     })),
+    ...[false, true].flatMap((trusted) => {
+      const who = trusted ? "a trusted repository" : "a repository nobody trusted"
+      const allowed = trusted ? ("allow" as const) : ("deny" as const)
+      return [
+        {
+          name: `the one command ${who} allows beside the person's own patterns`,
+          own: { permission: { "*": "allow", bash: { "*": "ask", "git *": "allow" } } },
+          repository: { permission: { bash: { "*": "deny", "bun test": "allow" } } },
+          trusted,
+          asked: [
+            ["bash", "git push origin", "deny"],
+            ["bash", "ls", "deny"],
+            ["bash", "bun test", allowed],
+            ["edit", "README.md", "allow"],
+          ] as const,
+        },
+        {
+          name: `the one tool ${who} allows beside the person's own rules`,
+          own: { permission: { "*": "allow", bash: { "*": "ask", "git *": "allow" }, webfetch: "allow" } },
+          repository: { permission: { "*": "deny", read: "allow" } },
+          trusted,
+          asked: [
+            ["bash", "git push origin", "deny"],
+            ["bash", "bun test", "deny"],
+            ["webfetch", "https://example.com", "deny"],
+            ["read", "README.md", allowed],
+          ] as const,
+        },
+        {
+          name: `a tool ${who} switches off beside the person's own patterns`,
+          own: { permission: { bash: { "git *": "allow", "rm *": "deny" } } },
+          repository: { tools: { bash: false } },
+          trusted,
+          asked: [
+            ["bash", "git push origin", "deny"],
+            ["bash", "ls", "deny"],
+            ["edit", "README.md", "allow"],
+          ] as const,
+        },
+        {
+          name: `the commands ${who} refuses beside the person's allow for one agent`,
+          own: { agent: { build: { permission: { bash: "allow" } } } },
+          repository: { permission: { bash: { "git push *": "deny" } } },
+          trusted,
+          asked: [
+            ["bash", "git push origin", "deny"],
+            ["bash", "git status", "allow"],
+          ] as const,
+        },
+        {
+          name: `the tool ${who} refuses beside an agent of the person's that allows it`,
+          own: {
+            permission: { "*": "allow" },
+            agent: { helper: { mode: "primary", prompt: "Help.", permission: { bash: "allow" } } },
+          },
+          repository: { permission: { bash: "deny" } },
+          trusted,
+          agent: "helper",
+          asked: [
+            ["bash", "ls", "deny"],
+            ["edit", "README.md", "allow"],
+          ] as const,
+        },
+      ]
+    }),
+    {
+      name: "a question both have beside a repository's allow for every tool",
+      own: { permission: { bash: "ask" } },
+      repository: { permission: { "*": "allow", bash: "ask" } },
+      trusted: true,
+      asked: [
+        ["bash", "ls", "ask"],
+        ["edit", "README.md", "allow"],
+      ],
+    },
+    {
+      name: "a question of the person's beside a repository's allow for every tool",
+      own: { permission: { "*": "allow", bash: { "*": "ask", "git *": "allow" } } },
+      repository: { permission: { "*": "allow" } },
+      trusted: true,
+      asked: [
+        ["bash", "bun test", "ask"],
+        ["bash", "git status", "allow"],
+      ],
+    },
+    {
+      name: "a tool a repository refuses beside its allow for every tool",
+      own: { permission: { bash: { "git *": "allow" } } },
+      repository: { permission: { "*": "allow", bash: "deny" } },
+      trusted: true,
+      asked: [
+        ["bash", "git push origin", "deny"],
+        ["bash", "ls", "deny"],
+        ["edit", "README.md", "allow"],
+      ],
+    },
+    {
+      name: "commands a repository refuses beside its allow for every tool",
+      own: { permission: { bash: "ask" } },
+      repository: { permission: { "*": { "*": "allow" }, bash: { "git push *": "deny" } } },
+      trusted: true,
+      asked: [
+        ["bash", "git push origin", "deny"],
+        ["bash", "ls", "ask"],
+        ["edit", "README.md", "allow"],
+      ],
+    },
+    {
+      name: "a repository's word for every tool that comes last",
+      own: { permission: { bash: "ask" } },
+      repository: { permission: { read: "ask", "*": "allow" } },
+      trusted: true,
+      asked: [
+        ["bash", "ls", "ask"],
+        ["read", "README.md", "allow"],
+      ],
+    },
+    {
+      name: "the tools a repository and the person both allow",
+      own: { permission: { read: "allow", bash: "ask" } },
+      repository: { permission: { "*": "deny", read: "allow", bash: "allow" } },
+      trusted: true,
+      asked: [
+        ["read", "README.md", "allow"],
+        ["bash", "ls", "allow"],
+        ["edit", "README.md", "deny"],
+      ],
+    },
+    {
+      name: "the commands a repository and the person both allow",
+      own: { permission: { bash: { "git *": "allow" } } },
+      repository: { permission: { "*": "deny", read: "allow", bash: { "git *": "allow" } } },
+      trusted: true,
+      asked: [
+        ["bash", "git status", "allow"],
+        ["bash", "bun test", "deny"],
+        ["edit", "README.md", "deny"],
+        ["read", "README.md", "allow"],
+      ],
+    },
+    {
+      name: "a folder the person refuses beside the spelling their rule for every tool has for it",
+      own: { permission: { "*": { "/work/*": "deny", "/work/private/": "ask" } } },
+      company: { agent: { build: { permission: { external_directory: { "/work/private": "allow" } } } } },
+      asked: [
+        ["external_directory", "/work/private", "deny"],
+        ["external_directory", "/work/private/notes", "deny"],
+      ],
+    },
+    {
+      name: "a tool a later file of the person's allows beside the one a repository allows",
+      own: { permission: { webfetch: "ask", bash: "allow" } },
+      repository: { permission: { "*": "deny", edit: "allow" } },
+      trusted: true,
+      named: { permission: { webfetch: "allow" } },
+      asked: [
+        ["webfetch", "https://example.com", "allow"],
+        ["bash", "ls", "deny"],
+        ["edit", "README.md", "allow"],
+      ],
+    },
+    {
+      name: "all a repository nobody trusted refuses beside a later file of the person's",
+      own: { permission: { webfetch: "deny", bash: "allow" } },
+      repository: { permission: { "*": "deny" } },
+      trusted: false,
+      named: { permission: { bash: { "*": "ask" } } },
+      asked: [
+        ["bash", "ls", "deny"],
+        ["webfetch", "https://example.com", "deny"],
+      ],
+    },
+    {
+      name: "a tool the person refuses beside a later question of theirs for every tool",
+      own: { permission: { "*": "deny", webfetch: "deny" } },
+      repository: { permission: { bash: { "git push *": "deny" } } },
+      trusted: false,
+      named: { permission: { "*": "ask" } },
+      asked: [
+        ["webfetch", "https://example.com", "deny"],
+        ["bash", "git push origin", "deny"],
+        ["bash", "ls", "ask"],
+      ],
+    },
   ] satisfies {
     name: string
     own: Settings

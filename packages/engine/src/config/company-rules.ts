@@ -57,14 +57,11 @@ export function later(rules: Rules, next: Rules): Rules {
  */
 export function ceiling(rules: Rules, company: Rules, before: Rules = {}): Rules {
   if (Object.keys(company).length === 0) return rules
+  const own = finder([before, rules].flatMap(itemsOf))
+  const theirs = finder(itemsOf(company).filter((item) => item.action !== "deny"))
   return object(
-    entries([before, rules], company, (own, theirs, tool) =>
-      refused(
-        own,
-        theirs.filter((item) => item.action !== "deny"),
-        tool,
-        { all: Object.keys(before).length > 0 },
-      ),
+    entries([before, rules, company], (tool) =>
+      refused(own(tool), theirs(tool), tool, { all: Object.keys(before).length > 0 }),
     ),
   )
 }
@@ -73,28 +70,28 @@ export function ceiling(rules: Rules, company: Rules, before: Rules = {}): Rules
 type Owner = { rules: Rules[]; later?: Rules[] }
 
 /**
- * The last of the rules, which are given in the order they count, with what each owner refuses behind it wherever a rule
- * after the first ones allows or asks. What an owner excepts from its own refusals is answered as it was before.
+ * The last of the rules, which are given in the order they count, with what each owner refuses behind it wherever one of
+ * them allows or asks. What an owner excepts from its own refusals is answered as it was before. Of `named`, where it is
+ * given, only the tools have an entry.
  */
-export function held(rules: Rules[], owners: Owner[]): Rules {
-  const [first, ...after] = rules.map(listed)
-  const others = owners.map((owner) => [
-    ...owner.rules.flatMap(listed),
-    ...(owner.later ?? []).flatMap(listed).filter((item) => item.action !== "deny"),
-  ])
+export function held(rules: Rules[], owners: Owner[], named?: Rules): Rules {
+  const lists = rules.map(listed)
+  const last = lists.at(-1)!
+  const others = owners.map((owner) => ({ rules: owner.rules.map(listed), later: (owner.later ?? []).map(listed) }))
+  const refuses = others.flatMap((owner) => owner.rules.flatMap((list) => list.refuses))
   // Files have an entry in any case, since a refusal means them in more than one spelling.
   const all = [...rules, ...owners.flatMap((owner) => [...owner.rules, ...(owner.later ?? [])]), { read: {} }]
   return object(
-    entries(all, {}, (_own, _theirs, tool) => {
-      const named = (items: Item[]) => items.filter((item) => Wildcard.covers(item.tool, tool))
-      return others.reduce(
-        (done, owner) => {
-          const later = [...after.slice(0, -1).flatMap(named), ...done]
-          const lifts = later.filter((item) => item.action !== "deny")
-          const before = lasting([...named(first!), ...later])
-          const again = where(named(owner), lifts, tool).flatMap((own) =>
-            refused(own, before, tool, { answered: true }),
-          )
+    entries(
+      all,
+      (tool) => {
+        const earlier = lists.slice(0, -1).flatMap((list) => list.about(tool))
+        return others.reduce((done, owner) => {
+          const own = owner.rules.flatMap((list) => list.about(tool))
+          if (own.every((item) => item.action !== "deny")) return done
+          const except = owner.later.flatMap((list) => list.about(tool)).filter((item) => item.action !== "deny")
+          const before = lasting([...earlier, ...done])
+          const again = refused([...own, ...except], before, tool, { answered: true })
           // A question about files means them in any case, so what is refused of them with capitals stands behind it.
           const asked = tool === "read" ? again.filter((item) => item.action === "ask") : []
           const hidden = asked.length === 0 ? [] : [...unlifted(before, tool)]
@@ -105,28 +102,58 @@ export function held(rules: Rules[], owners: Owner[]): Rules {
               asked.some((item) => Wildcard.covers(folded(item.pattern), folded(rule.pattern))),
             ),
           ]
-        },
-        named(after.at(-1)!),
-      )
-    }),
+        }, last.about(tool))
+      },
+      [[...Object.keys(rules.at(-1)!), ...refuses], ...(named ? [Object.keys(named)] : [])],
+    ),
   )
 }
 
-// The rules one by one, their folders spelled as they are asked about.
-const listed = (rules: Rules): Item[] =>
-  Permission.fromConfig(rules).map((rule) => ({ tool: rule.permission, pattern: rule.pattern, action: rule.action }))
+type List = { about: (tool: string) => Item[]; refuses: string[] }
 
-// The rules for what each of the others names as well. Beside many others and for files they stay whole.
-function where(own: Item[], others: Item[], tool: string) {
-  if (others.length === 0 || own.every((item) => item.action !== "deny")) return []
-  if (others.length > 50 || tool === "read") return [own]
-  return others.map((other) =>
-    own.flatMap((item) =>
-      reach(item, tool).flatMap((pattern) =>
-        (Wildcard.overlap(pattern, other.pattern) ?? [pattern]).map((part) => ({ ...item, pattern: part })),
-      ),
-    ),
+// The rules one by one, their folders spelled as they are asked about. Agents share most of them, so each owner's are
+// listed once.
+function listed(rules: Rules): List {
+  const known = LISTS.get(rules)
+  if (known) return known
+  const items = Permission.fromConfig(rules).map((rule) => ({
+    tool: rule.permission,
+    pattern: rule.pattern,
+    action: rule.action,
+  }))
+  const about = finder(items)
+  const list = {
+    about: (tool: string) =>
+      tool === "external_directory" ? about(tool).filter((item) => !fitsNone(item)) : about(tool),
+    refuses: [...new Set(items.filter((item) => item.action === "deny").map((item) => item.tool))],
+  }
+  LISTS.set(rules, list)
+  return list
+}
+
+// Folders are asked about in one spelling, in which only their own rules are read. So one for more tools that allows
+// `/work/private/` or asks there fits none, and would behind theirs.
+const fitsNone = (item: Item) =>
+  item.action !== "deny" &&
+  item.tool !== "external_directory" &&
+  Permission.fromConfig({ external_directory: { [item.pattern]: item.action } })[0]!.pattern !== item.pattern
+
+const LISTS = new WeakMap<Rules, List>()
+
+// Finds what some rules say about a tool, in their order: those for it and those for more tools.
+function finder(items: Item[]) {
+  const tools = Map.groupBy(
+    items.map((item, at) => ({ item, at })),
+    ({ item }) => Wildcard.spelled(item.tool),
   )
+  const wide = [...tools.keys()].filter(wild)
+  return (tool: string) => {
+    const own = Wildcard.spelled(tool)
+    return [own, ...wide.filter((name) => name !== own && Wildcard.covers(name, own))]
+      .flatMap((name) => tools.get(name) ?? [])
+      .toSorted((one, other) => one.at - other.at)
+      .map(({ item }) => item)
+  }
 }
 
 type Join = (own: Item[], theirs: Item[], tool: string) => Item[]
@@ -134,60 +161,73 @@ type Join = (own: Item[], theirs: Item[], tool: string) => Item[]
 function combined(rules: Rules, next: Rules, join: Join): Rules {
   if (Object.keys(next).length === 0) return rules
   if (Object.keys(rules).length === 0) return next
+  const own = finder(itemsOf(rules))
+  const theirs = finder(itemsOf(next))
   return words(
-    entries([rules], next, (own, theirs, tool) => (theirs.length === 0 ? own : join(own, theirs, tool))),
-    next,
+    entries([rules, next], (tool) => {
+      const said = theirs(tool)
+      return said.length === 0 ? own(tool) : join(own(tool), said, tool)
+    }),
+    theirs,
   )
 }
 
 type Entry = { tool: string; items: Item[]; wider: Item[] }
 
 // Each tool either side names has an entry with all that both say about it, also in their rules for more tools, and it
-// stands behind the entries for more tools: so the last rule that fits is one of its own.
-function entries(rules: Rules[], next: Rules, join: Join) {
-  const tools = common([...new Set([...rules, next].flatMap((item) => Object.keys(item)))])
-  return sortBy(tools, (tool) => tools.filter((name) => Wildcard.covers(name, tool)).length).reduce<Entry[]>(
-    (done, tool) => [
-      ...done,
-      {
-        tool,
-        items: lasting(
-          join(
-            rules.flatMap((item) => about(item, tool)),
-            about(next, tool),
-            tool,
-          ),
-        ),
-        wider: done.findLast((entry) => Wildcard.covers(entry.tool, tool))?.items ?? [],
-      },
-    ],
-    [],
-  )
+// stands behind the entries for more tools: so the last rule that fits is one of its own. Where lists of names are given,
+// only the tools that one of each list has do.
+function entries(rules: Rules[], join: (tool: string) => Item[], named: string[][] = []) {
+  const names = named.map(among)
+  const tools = common(
+    [...new Set(rules.flatMap((item) => Object.keys(item)))].filter((tool) => names.every((name) => name.share(tool))),
+  ).filter((tool) => names.every((name) => name.cover(tool)))
+  const covering = tools.filter(wild)
+  const order = sortBy(tools, (tool) => covering.filter((name) => name !== tool && Wildcard.covers(name, tool)).length)
+  const wide = order.filter(wild)
+  const done = order.reduce((done, tool) => {
+    const wider = wide.findLast((name) => done.has(name) && Wildcard.covers(name, tool))
+    return done.set(tool, { tool, items: lasting(join(tool)), wider: done.get(wider ?? "")?.items ?? [] })
+  }, new Map<string, Entry>())
+  return [...done.values()]
+}
+
+const wild = (name: string) => /[*?]/.test(name)
+
+// Whether some names have a tool among them, or share some of its with it. A name without a wildcard is one tool.
+function among(list: string[]) {
+  const names = new Set(list)
+  const wide = [...names].filter(wild)
+  return {
+    cover: (tool: string) => names.has(tool) || wide.some((name) => Wildcard.covers(name, tool)),
+    share: (tool: string) =>
+      names.has(tool) || (wild(tool) ? [...names] : wide).some((name) => Wildcard.overlap(name, tool)?.length !== 0),
+  }
 }
 
 // Two rules such as "mcp_*" and "*_delete" both name some tools: those have an entry too.
 function common(tools: string[]): string[] {
-  const found = tools
+  const wide = tools.filter(wild)
+  if (wide.length > 200) return tools
+  const found = wide
     .flatMap((one, at) =>
-      tools
+      wide
         .slice(at + 1)
         .flatMap((other) =>
           Wildcard.covers(one, other) || Wildcard.covers(other, one) ? [] : (Wildcard.overlap(one, other) ?? []),
         ),
     )
     .filter((tool) => !tools.includes(tool))
-  return found.length === 0 || tools.length > 200 ? tools : common([...new Set([...tools, ...found])])
+  return found.length === 0 ? tools : common([...new Set([...tools, ...found])])
 }
 
-const about = (rules: Rules, tool: string): Item[] =>
-  Object.entries(rules).flatMap(([name, rule]) =>
-    Wildcard.covers(name, tool)
-      ? Object.entries(typeof rule === "string" ? { "*": rule } : rule).map(([pattern, action]) => ({
-          tool: name,
-          pattern,
-          action,
-        }))
-      : [],
+const itemsOf = (rules: Rules): Item[] =>
+  Object.entries(rules).flatMap(([tool, rule]) =>
+    Object.entries(typeof rule === "string" ? { "*": rule } : rule).map(([pattern, action]) => ({
+      tool,
+      pattern,
+      action,
+    })),
   )
 
 // The last rule that fits counts: of a pattern named twice the last one, and none before the last "*".
@@ -218,7 +258,7 @@ const WORDS = ["todowrite", "question", "webfetch", "websearch", "doom_loop"]
 
 // One word says it where the rest is what a rule for more tools says: it stands before that one then, or is not needed.
 // Else the strictest word is taken. What a company refuses holds without it (Permission.hold).
-function words(all: Entry[], company: Rules): Rules {
+function words(all: Entry[], company: (tool: string) => Item[]): Rules {
   const kept = all.map((entry) => {
     const [word, ...rest] = entry.items
     if (!WORDS.includes(entry.tool) || rest.length === 0) return { entry, first: false }
@@ -233,7 +273,7 @@ function words(all: Entry[], company: Rules): Rules {
       entry.wider.every((item) => said.has(item.pattern) || RANK[item.action] >= RANK[word!.action])
     )
       return { entry: { ...entry, items: [word!] }, first: true }
-    const refused = [...unlifted(about(company, entry.tool), entry.tool)]
+    const refused = [...unlifted(company(entry.tool), entry.tool)]
     const held = entry.items.filter(
       (item) =>
         item.pattern === "*" ||

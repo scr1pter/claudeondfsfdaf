@@ -271,6 +271,26 @@ function inOrder<T extends Record<string, unknown>>(rules: T, outside: Record<st
   ) as T
 }
 
+// A trusted repository's word for more tools, such as "*", stands before the person's rules for some of them, as it does
+// where they have a word for all of those too: behind them it would lift what they ask about, or refuse what both allow.
+// What the repository refuses holds all the same (ConfigCompanyRules.held). One that asks stays where it is.
+function widerFirst(rules: ConfigPermissionV1.Info, outside: ConfigPermissionV1.Info): ConfigPermissionV1.Info {
+  const own = (name: string) => Object.hasOwn(outside, name)
+  const names = Object.keys(rules).reduce<string[]>((done, name) => {
+    const rule = rules[name]!
+    const word = typeof rule === "string" ? rule : Object.keys(rule).length === 1 ? rule["*"] : undefined
+    const at = done.findIndex((other) => own(other) && Wildcard.covers(name, other))
+    if (own(name) || at === -1 || (word !== "allow" && word !== "deny")) return [...done, name]
+    // Its own order stays: what it says of some of these tools before that word goes with it.
+    const behind = done.slice(at).filter((other) => !own(other))
+    if (behind.some((other) => !Wildcard.covers(name, other) && Wildcard.overlap(name, other)?.length !== 0))
+      return [...done, name]
+    const first = behind.filter((other) => rules[other] !== "allow" && Wildcard.covers(name, other))
+    return [...done.slice(0, at), ...first, name, ...done.slice(at).filter((other) => !first.includes(other))]
+  }, [])
+  return Object.fromEntries(names.map((name) => [name, rules[name]!]))
+}
+
 function normalizeLoadedConfig(data: unknown) {
   if (!isRecord(data)) return data
   const copy = { ...data }
@@ -3063,9 +3083,12 @@ const layer = Layer.effect(
           agentsWithModes(userPermissions, personRules, userPermissions),
           (agent) => agent?.permission ?? {},
         )
+        // An untrusted repository only refuses, and its words stay behind.
+        const placed = (rules: ConfigPermissionV1.Info, outside: ConfigPermissionV1.Info) =>
+          trusted ? widerFirst(inOrder(rules, outside), outside) : inOrder(rules, outside)
         result.agent = mapValues(agentsWithModes(result, personRules, userPermissions), (agent, name) =>
           agent?.permission
-            ? { ...agent, permission: holdMode(inOrder(agent.permission, outsideAgents[name] ?? {}), result, name) }
+            ? { ...agent, permission: holdMode(placed(agent.permission, outsideAgents[name] ?? {}), result, name) }
             : agent,
         ) as Info["agent"]
 
@@ -3084,7 +3107,7 @@ const layer = Layer.effect(
 
         const outsidePermission = permissionWithTools(userPermissions, personRules, userPermissions)
         if (result.tools || result.permission)
-          result.permission = inOrder(permissionWithTools(result, personRules, userPermissions), outsidePermission)
+          result.permission = placed(permissionWithTools(result, personRules, userPermissions), outsidePermission)
 
         // The company's rules go over all others once those stand, for every agent and for one.
         const alone = rulesAlone(companyRules, {})
@@ -3104,7 +3127,8 @@ const layer = Layer.effect(
         // rules from their first refusal on. And over any later rule what the repository and the person refuse.
         const ceiling = () => {
           const grants = trusted && projectGrants
-          if (!grants && Object.keys(company.agent).length === 0) return
+          const single = Object.keys(company.agent).length > 0
+          if (!grants && !single && Object.keys(repositoryRules).length === 0) return
           const permission = result.permission ?? {}
           const every = grants ? ConfigCompanyRules.ceiling(fromRefusal(outsidePermission), company.permission) : {}
           const first = Object.keys(every).length === 0
@@ -3122,18 +3146,20 @@ const layer = Layer.effect(
               owner.permission,
               ...(name === undefined ? [] : [owner.agent[name] ?? {}]),
             ]
-            // The person's rules from their first refusal on have what they refuse.
-            return [...(grants ? [] : [{ rules: of(person) }]), { rules: of(repository), later: of(later) }]
+            // The person's rules from their first refusal on have what they refuse. Else only a company's for one agent
+            // could lift it.
+            return [...(grants || !single ? [] : [{ rules: of(person) }]), { rules: of(repository), later: of(later) }]
           }
           return {
             permission: ConfigCompanyRules.held([permission, every], owners()),
             agent: pickBy(
-              mapValues(result.agent ?? {}, (agent, name) =>
-                ConfigCompanyRules.held(
-                  [permission, agent?.permission ?? {}, every, grants ? again(outsideAgents[name] ?? {}, name) : {}],
-                  owners(name),
-                ),
-              ),
+              mapValues(result.agent ?? {}, (agent, name) => {
+                // One without rules of its own is held by those for every agent.
+                const own = agent?.permission ?? {}
+                if (Object.keys(own).length === 0) return {}
+                const back = grants ? again(outsideAgents[name] ?? {}, name) : {}
+                return ConfigCompanyRules.held([permission, own, every, back], owners(name), own)
+              }),
               (rules) => Object.keys(rules).length > 0,
             ),
           }

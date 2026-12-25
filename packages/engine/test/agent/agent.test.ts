@@ -1185,6 +1185,57 @@ it.instance(
 )
 
 it.instance(
+  "an agent without tools has none, whatever the rules for every agent allow",
+  () =>
+    Effect.gen(function* () {
+      const config = yield* Config.Service
+      const dir = yield* Effect.acquireRelease(
+        Effect.promise(() => fs.mkdtemp(path.join(os.tmpdir(), "vector-global-"))),
+        (dir) => Effect.promise(() => fs.rm(dir, { recursive: true, force: true })),
+      )
+      yield* Effect.promise(() =>
+        Bun.write(
+          path.join(dir, "vector.json"),
+          JSON.stringify({
+            permission: { bash: { "*": "deny", "git status*": "allow" } },
+            agent: { quick: { permission: { websearch: "allow" } } },
+          }),
+        ),
+      )
+      const previous = Global.Path.config
+      yield* Effect.acquireRelease(
+        Effect.sync(() => {
+          ;(Global.Path as { config: string }).config = dir
+        }).pipe(Effect.andThen(config.invalidate())),
+        () =>
+          Effect.sync(() => {
+            ;(Global.Path as { config: string }).config = previous
+          }).pipe(Effect.andThen(config.invalidate())),
+      )
+
+      const asked = [
+        ["bash", "git status"],
+        ["edit", "src/index.ts"],
+        ["edit", "docs/index.md"],
+        ["webfetch", "https://example.com"],
+        ["websearch", "query"],
+      ] as const
+      const answers = Effect.fnUntraced(function* (name: string) {
+        const agent = yield* load((svc) => svc.get(name))
+        return asked.map(([permission, pattern]) => Permission.evaluate(permission, pattern, agent!.permission).action)
+      })
+      expect(yield* answers("build")).toEqual(["allow", "deny", "allow", "allow", "ask"])
+      expect(yield* answers("quick")).toEqual(["deny", "deny", "deny", "deny", "allow"])
+      expect(yield* answers("autocomplete")).toEqual(["deny", "deny", "deny", "deny", "deny"])
+      expect(yield* answers("distill")).toEqual(["deny", "deny", "deny", "deny", "deny"])
+    }),
+  {
+    trusted: true,
+    config: { permission: { webfetch: "allow", edit: { "*": "deny", "docs/*": "allow" } } },
+  },
+)
+
+it.instance(
   "a user-global deny keeps its own exceptions when the project adds no permissions",
   () =>
     Effect.gen(function* () {
