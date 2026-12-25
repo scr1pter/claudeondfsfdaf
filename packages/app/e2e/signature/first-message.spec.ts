@@ -322,14 +322,16 @@ for (const on of [true, false]) {
     await expect(page).toHaveURL(/\/session\/ses_new$/)
     await expect(box(page)).toHaveText(TEXT)
     const send = page.locator('[data-action="prompt-submit"]')
-    // The same words are the same message, which is on its way.
+    // The same words are the same message, which is on its way. An Enter that comes less than 700 ms after the app gave the
+    // box its focus is taken for a second press of the button before, and does nothing at all.
+    await page.waitForTimeout(800)
     await box(page).click()
     await page.keyboard.press("Enter")
     if (on) await send.click()
     if (!on) await page.keyboard.press("Escape")
     await expect(page.getByText("Your message was not sent", { exact: true })).toBeVisible()
     last.answer()
-    await page.waitForTimeout(500)
+    await page.waitForTimeout(800)
     expect(sent).toEqual([])
     await expect(box(page)).toHaveText(TEXT)
     await box(page).click()

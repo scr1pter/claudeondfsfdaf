@@ -196,7 +196,9 @@ for (const on of [true, false])
     await page.keyboard.type("Check the evidence dates")
     await page.keyboard.press("Enter")
     await asked.promise
-    await expect(send).toHaveAttribute("aria-busy", "true")
+    // Until it goes it can be stopped; today's design says that Send is busy.
+    if (on) await expect(send).toHaveAttribute("aria-label", "Stop")
+    if (!on) await expect(send).toHaveAttribute("aria-busy", "true")
     await page.keyboard.press("Enter")
     await page.keyboard.type(", but change nothing")
     gate.resolve()
@@ -664,13 +666,15 @@ for (const on of [true, false])
         await expect(send).toBeEnabled()
         return expect(sent).toHaveLength(0)
       }
-      await expect(send).toHaveAttribute("aria-busy", "true")
+      if (on) await expect(send).toHaveAttribute("aria-label", "Stop")
+      if (!on) await expect(send).toHaveAttribute("aria-busy", "true")
       await expect(editor).toHaveText("What is wrong here?")
       if (end === "changed") {
         await page.keyboard.press("End")
         await page.keyboard.type(" And there?")
         await expect(kept).toBeVisible()
         await expect(send).not.toHaveAttribute("aria-busy")
+        await expect(send).toHaveAttribute("aria-label", "Send")
       }
       expect(sent).toHaveLength(0)
       await page.evaluate(() => (window as unknown as { pictureRead: () => void }).pictureRead())
