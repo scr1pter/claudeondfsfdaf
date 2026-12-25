@@ -9,6 +9,7 @@
 // saved settings itself, as e2e/signature does with signature/flag.ts, keeps what it wrote.
 
 import { test as base, type BrowserContext } from "@playwright/test"
+import { signatureByDefault } from "../../src/signature/default.js"
 import { ONBOARDING_KEY, SETTINGS_KEY, SIGNATURE_MIRROR_KEY } from "../signature/flag"
 
 export * from "@playwright/test"
@@ -16,8 +17,8 @@ export * from "@playwright/test"
 export type Design = "new" | "old"
 
 type DesignOptions = {
-  /** The design pages open in. Undefined leaves the app's own default. */
-  design: Design | undefined
+  /** The design pages open in. Without the variable or a pin it is the one the app ships with. */
+  design: Design
 }
 
 export const test = base.extend<DesignOptions>({
@@ -29,14 +30,13 @@ export const test = base.extend<DesignOptions>({
 })
 
 /**
- * Makes the app read `design` as its default; undefined changes nothing. Only a context a spec opens itself with
- * `browser.newContext()` needs this; the ones Playwright opens have it already.
+ * Makes the app read `design` as its default. Only a context a spec opens itself with `browser.newContext()` needs this;
+ * the ones Playwright opens have it already.
  *
  * It answers the read instead of writing an entry first, because most specs save their own `settings.v3` before the
  * page loads and that would replace whatever was written here.
  */
-export async function openIn(context: BrowserContext, design: Design | undefined) {
-  if (!design) return
+export async function openIn(context: BrowserContext, design: Design) {
   await context.addInitScript(
     ({ settingsKey, mirrorKey, onboardingKey, on }) => {
       const read = Storage.prototype.getItem
@@ -74,9 +74,9 @@ export async function openIn(context: BrowserContext, design: Design | undefined
   )
 }
 
-function designFromEnvironment(): Design | undefined {
+function designFromEnvironment(): Design {
   const value = process.env.VECTOR_E2E_DESIGN
-  if (!value) return undefined
+  if (!value) return signatureByDefault ? "new" : "old"
   if (value === "new" || value === "old") return value
   throw new Error(`VECTOR_E2E_DESIGN is "${value}". Use "new", "old", or leave it out.`)
 }

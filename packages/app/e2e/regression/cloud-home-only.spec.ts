@@ -48,6 +48,16 @@ test.describe("the old design", () => {
 test.describe("the new design", () => {
   test.use({ design: "new" })
 
+  // A window of the desktop app opens where it was last, which was the console for some when they updated.
+  for (const address of ["/cloud", `/cloud?project=${encodeURIComponent(directory)}&section=connections`])
+    test(`${address} opens the start instead of the console`, async ({ page }) => {
+      await setup(page)
+      await page.goto(address)
+      await expect(page).toHaveURL(/\/new-session\?/)
+      await expect(page.locator('[data-component="prompt-input"]').filter({ visible: true })).toBeVisible()
+      await expect(page.locator("[data-vector-cloud-home]")).toHaveCount(0)
+    })
+
   // The console behind the button is not part of the new design, so nothing in the window may lead to it.
   test("the new session that took Home's place offers no Vector Cloud, nor does the More menu", async ({ page }) => {
     await setup(page)
@@ -63,32 +73,27 @@ test.describe("the new design", () => {
 
 // The two pushes and Publish run in this computer's folders. `build-box.test` is a second server with a repository at the
 // same path, answered here and never reached.
-for (const design of ["old", "new"] as const) {
-  test.describe(`Vector Cloud in the ${design} design`, () => {
-    test.use({ design })
+test.describe("Vector Cloud in the old design", () => {
+  test.use({ design: "old" })
 
-    test("a repository of another server is neither pushed nor published from this computer's folder", async ({
-      page,
-    }) => {
-      await openCloud(page, "https://build-box.test:4096")
-      expect(await sendAll(page)).toEqual([])
-      const reason = "This repository is on build-box.test:4096. Choose one on this computer."
-      await expect(page.getByText(reason, { exact: true })).toBeVisible()
-      await page.locator('[data-section="connections"]').click()
-      for (const host of ["GitHub", "GitLab"]) {
-        await expect(page.getByRole("button", { name: `Push to ${host}`, exact: true })).toHaveAttribute(
-          "title",
-          reason,
-        )
-      }
-    })
-
-    test("a repository of this computer is pushed and published", async ({ page }) => {
-      await openCloud(page)
-      expect(await sendAll(page)).toEqual([`github ${directory}`, `gitlab ${directory}`, `publish ${directory}`])
-    })
+  test("a repository of another server is neither pushed nor published from this computer's folder", async ({
+    page,
+  }) => {
+    await openCloud(page, "https://build-box.test:4096")
+    expect(await sendAll(page)).toEqual([])
+    const reason = "This repository is on build-box.test:4096. Choose one on this computer."
+    await expect(page.getByText(reason, { exact: true })).toBeVisible()
+    await page.locator('[data-section="connections"]').click()
+    for (const host of ["GitHub", "GitLab"]) {
+      await expect(page.getByRole("button", { name: `Push to ${host}`, exact: true })).toHaveAttribute("title", reason)
+    }
   })
-}
+
+  test("a repository of this computer is pushed and published", async ({ page }) => {
+    await openCloud(page)
+    expect(await sendAll(page)).toEqual([`github ${directory}`, `gitlab ${directory}`, `publish ${directory}`])
+  })
+})
 
 test("the task's preview has no Publish", async ({ page }, testInfo) => {
   await setup(page)
@@ -177,10 +182,6 @@ async function openCloud(page: Page, server?: string) {
       )
     },
     { directory, server },
-  )
-  // The new design asks the engine whether the commit message repeats what Vector knows about the owner.
-  await page.route(/\/memory\/posting-check(?:\?|$)/, (route) =>
-    route.fulfill({ json: { status: "clean", dropped: [] }, headers: { "access-control-allow-origin": "*" } }),
   )
   await page.goto("/cloud")
   await page

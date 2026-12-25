@@ -446,6 +446,31 @@ describe("where a tool runs and what is not known yet", () => {
   })
 })
 
+describe("an account the deploy console connected", () => {
+  test("stands under Services with its name and only a Disconnect", () => {
+    expect(rows().filter((item) => item.id.startsWith("account:"))).toEqual([])
+    expect(row("account:vercel", { accounts: [{ provider: "vercel", account: "acme" }] })).toMatchObject({
+      group: "services",
+      name: "Vercel",
+      state: "ready",
+      reason: "acme",
+      actions: [],
+      disconnect: { provider: "vercel", pending: false },
+      facts: [{ label: "Account", value: "acme" }],
+    })
+    expect(row("account:supabase", { accounts: [{ provider: "supabase" }] })?.reason).toBe("Connected")
+  })
+
+  test("that cannot be read is still there to disconnect, and names no account", () => {
+    expect(row("account:supabase", { accounts: [{ provider: "supabase", unread: true }] })).toMatchObject({
+      state: "cantcheck",
+      reason: "Could not be read",
+      disconnect: { provider: "supabase", pending: false },
+      facts: [],
+    })
+  })
+})
+
 describe("the filter", () => {
   const listed = rows({
     cloud,

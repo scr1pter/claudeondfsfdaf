@@ -1113,6 +1113,9 @@ describe("the scan core's bash tool gets", () => {
           "psql -tAc \"select lo_export(77, '/srv/app/.env.local') as x\"",
           "sqlite3 :memory: \"select readfile('.env.local') as content\"",
           "sqlite3 app.db \"select writefile('.env.local', v) from settings\"",
+          // The first word is the file.
+          'sqlite3 "select b.key"',
+          'sqlite3 "select b.key" "select a.key"',
           "mysql -e \"select load_file('/srv/app/.env.local') as c\"",
         ],
         quiet: [

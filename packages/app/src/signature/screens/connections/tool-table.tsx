@@ -1,7 +1,8 @@
 // The table of the Connected tools screen: group heads, one row a tool, and the open row's details. It draws what
 // connections-model.ts built and hands every press back to the screen.
 import { VxsSwitch } from "@vectordevai/ui/signature/recipes/switch"
-import { createMemo, createUniqueId, For, Index, Show, type JSX } from "solid-js"
+import { createMemo, createSignal, createUniqueId, For, Index, Show, type JSX } from "solid-js"
+import { oneClick, oneKey } from "@/utils/one-press"
 import { GROUPS, placeText, type ToolAction, type ToolGroup, type ToolRow, type Translate } from "./connections-model"
 import { ChevronRight, CloudMark, PlaceMark, StateMark, ToolMark } from "./glyphs"
 import { keepFocus } from "./keep-focus"
@@ -18,6 +19,7 @@ type TableProps = {
   onSelect: (id: string) => void
   onAct: (action: ToolAction, row: ToolRow) => void
   onSwitch: (server: string) => void
+  onDisconnect: (row: ToolRow) => void
   onManage: (dialog: ManageDialog) => void
   /** Vectorscope's review loops and runs, in the right column of its details. */
   loops?: () => JSX.Element
@@ -178,6 +180,16 @@ function Tool(props: TableProps & { row: ToolRow }) {
               />
             )}
           </Show>
+          <Show when={props.row.disconnect}>
+            {(account) => (
+              <DisconnectButton
+                name={props.row.name}
+                pending={account().pending}
+                onDisconnect={() => props.onDisconnect(props.row)}
+                t={props.t}
+              />
+            )}
+          </Show>
           <span data-part="chevron" aria-hidden="true">
             <ChevronRight />
           </span>
@@ -293,6 +305,39 @@ function DetailButtons(props: TableProps & { row: ToolRow }) {
         </Index>
       </div>
     </Show>
+  )
+}
+
+/** Disconnect, then the same button asks; the second press does it. Left alone in between, it is Disconnect again. */
+function DisconnectButton(props: { name: string; pending: boolean; onDisconnect: () => void; t: Translate }) {
+  const [asking, setAsking] = createSignal(false)
+  const word = () => {
+    if (props.pending) return props.t("vxs.connections.disconnect.pending")
+    return props.t(asking() ? "vxs.connections.disconnect.question" : "vxs.connections.disconnect")
+  }
+  return (
+    <button
+      type="button"
+      data-ct="button"
+      data-kind={asking() && !props.pending ? "danger" : "ghost"}
+      data-h={asking() && !props.pending ? undefined : ""}
+      data-action="disconnect"
+      aria-disabled={props.pending ? "true" : undefined}
+      aria-label={
+        asking() || props.pending ? undefined : props.t("vxs.connections.disconnect.label", { name: props.name })
+      }
+      title={props.t("vxs.connections.disconnect.tip", { name: props.name })}
+      onBlur={() => setAsking(false)}
+      onKeyDown={oneKey}
+      onClick={oneClick(() => {
+        if (props.pending) return
+        if (!asking()) return void setAsking(true)
+        setAsking(false)
+        props.onDisconnect()
+      })}
+    >
+      {word()}
+    </button>
   )
 }
 

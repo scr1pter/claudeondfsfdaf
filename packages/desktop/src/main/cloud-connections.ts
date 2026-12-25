@@ -449,7 +449,8 @@ export async function disconnectCloudProvider(
   cancelFlow(provider, new Error(`${connectionLabel(provider)} connection was cancelled.`))
   const connection = storedConnection(provider)
   const label = connectionLabel(provider)
-  const revoked = connection ? await revokeConnection(connection, request) : undefined
+  // A credential this device can no longer decrypt cannot be revoked with, and must not keep the connection here for ever.
+  const revoked = connection ? await revokeConnection(connection, request).catch(() => false) : undefined
   const records = readConnections().filter((item) => item.provider !== provider)
   writeConnections(records)
   await removeStoreFileIfEmpty(CONNECTION_STORE)
@@ -518,7 +519,7 @@ async function accessToken(
   request: CloudFetch = cloudFetch,
 ): Promise<{ token: string; record: StoredConnection }> {
   let record = storedConnection(provider)
-  if (!record) throw new Error(`Connect ${connectionLabel(provider)} in Vector Cloud first.`)
+  if (!record) throw new Error(`${connectionLabel(provider)} is not connected.`)
   if (
     provider === "supabase" &&
     record.refreshToken &&
@@ -540,10 +541,10 @@ async function accessToken(
     ).catch(() => {
       // Broker diagnostics can echo a rejected credential. Keep it out of
       // agent reports and retain the old record when renewal fails.
-      throw new Error("Supabase could not renew its connection. Reconnect Supabase in Vector Cloud.")
+      throw new Error("Supabase could not renew its connection.")
     })
     if (typeof refreshed.accessToken !== "string" || !refreshed.accessToken.trim()) {
-      throw new Error("Supabase did not return a renewed access token. Reconnect Supabase in Vector Cloud.")
+      throw new Error("Supabase did not return a renewed access token.")
     }
     record = {
       ...record,
@@ -583,7 +584,7 @@ export async function getCloudProviderRuntimeAuth(
 // installed on.
 export function setCloudProviderDefaultTeam(provider: Exclude<CloudProviderId, "supabase">, teamId?: string): void {
   const record = storedConnection(provider)
-  if (!record) throw new Error(`Connect ${connectionLabel(provider)} in Vector Cloud first.`)
+  if (!record) throw new Error(`${connectionLabel(provider)} is not connected.`)
   if (record.configurationId && record.teamId !== teamId) {
     throw new Error(
       `This ${connectionLabel(provider)} sign-in is installed on one ${record.teamId ? "team" : "personal account"} only. To use another, disconnect and sign in again choosing it on Vercel's install screen, or connect with an access token.`,

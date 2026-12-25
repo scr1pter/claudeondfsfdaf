@@ -99,7 +99,7 @@ const supabaseUrl = ${read(names.url)}
 const supabaseKey = ${read(names.key)}
 
 if (!supabaseUrl || !supabaseKey) {
-  throw new Error("Supabase is not configured: set ${names.url} and ${names.key} in Vector Cloud.")
+  throw new Error("Supabase is not configured: ${names.url} and ${names.key} are not set.")
 }
 
 export const supabase = createClient(supabaseUrl, supabaseKey)
