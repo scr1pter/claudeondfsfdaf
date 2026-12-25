@@ -9,6 +9,9 @@ import * as OpenAIResponses from "@vectordevai/llm/protocols/openai-responses"
 import { Auth, type AnyRoute } from "@vectordevai/llm/route"
 import { Context, Effect, Layer, Option, Schema, Stream } from "effect"
 import { produce } from "immer"
+import { AgentV2 } from "../../agent"
+import { AgentApi } from "../../agent-api"
+import { Config } from "../../config"
 import { FreeModels } from "../../free-models"
 import { FreeModelGuests } from "../../free-model-guests"
 import { freeModelMayTrain } from "../../free-model-choice"
@@ -21,7 +24,7 @@ import {
 import { ModelPlans } from "../../model-plans"
 import { freeModelRoute } from "./free-model-route"
 import { modelPlanRoute } from "./model-plan-route"
-import { Catalog } from "../../catalog"
+import { carriesKey, Catalog } from "../../catalog"
 import { Credential } from "../../credential"
 import { Integration } from "../../integration"
 import { ModelV2 } from "../../model"
@@ -112,7 +115,28 @@ export class OffInLocalError extends Schema.TaggedErrorClass<OffInLocalError>()(
   }
 }
 
+/** The key a person saved now is for an address other than the one these settings send it to. */
+export class SettingsChangedError extends Schema.TaggedErrorClass<SettingsChangedError>()(
+  "SessionRunnerModel.SettingsChangedError",
+  {
+    providerID: ProviderV2.ID,
+    name: Schema.String,
+  },
+) {
+  override get message() {
+    return `The settings of ${this.name} changed while this agent was working, so it stopped before using the new key. Send your message again to go on with the new settings.`
+  }
+}
+
+/** The settings cannot be read as they are now. The message says where and never quotes them. */
+export class SettingsInvalidError extends Schema.TaggedErrorClass<SettingsInvalidError>()(
+  "SessionRunnerModel.SettingsInvalidError",
+  { message: Schema.String },
+) {}
+
 export type Error =
+  | SettingsChangedError
+  | SettingsInvalidError
   | ModelNotSelectedError
   | ModelUnavailableError
   | VariantUnavailableError
@@ -122,7 +146,8 @@ export type Error =
   | Integration.AuthorizationError
 
 export interface Interface {
-  readonly resolve: (session: SessionSchema.Info) => Effect.Effect<Model, Error>
+  /** `agent` answers the turn. Without it the session's own does, else the default one. */
+  readonly resolve: (session: SessionSchema.Info, agent?: AgentV2.Info) => Effect.Effect<Model, Error>
 }
 
 export class Service extends Context.Service<Service, Interface>()("@vector/v2/SessionRunnerModel") {}
@@ -394,6 +419,25 @@ const withVariant = (
   )
 }
 
+const accountNames = Object.values(AgentApi.ACCOUNT_VALUES)
+
+// An account value comes from what was saved with the key and from the environment, in the order the other engine's
+// provider loaders read them: Azure's comes from the settings, then the key, then the environment, Cloudflare's from
+// the environment first. No other name is filled in, so an address cannot ask for anything else in the environment.
+const withAccount = (
+  url: string,
+  settings: Readonly<Record<string, unknown>> | undefined,
+  metadata: Readonly<Record<string, unknown>> | undefined,
+) =>
+  Object.entries(AgentApi.ACCOUNT_VALUES).reduce((result, [name, field]) => {
+    const value = (
+      name === "AZURE_RESOURCE_NAME"
+        ? [settings?.[field], metadata?.[field], process.env[name]]
+        : [process.env[name], metadata?.[field]]
+    ).find((item) => typeof item === "string" && item.trim() !== "")
+    return typeof value === "string" ? result.replaceAll(`\${${name}}`, encodeURIComponent(value)) : result
+  }, url)
+
 const apiName = (model: ModelV2.Info) =>
   model.api.type === "aisdk" ? `${model.api.type}:${model.api.package}` : model.api.type
 
@@ -404,11 +448,15 @@ export const fromCatalogModel = (
   mayTrain: Effect.Effect<boolean> = Effect.succeed(false),
   slots?: Slots,
 ): Effect.Effect<Model, UnsupportedApiError | UnsafeEndpointError> => {
+  const metadata = credential?.type === "key" ? credential.metadata : undefined
   const resolved =
-    credential?.type !== "key" || credential.metadata === undefined
+    metadata === undefined && !model.api.url?.includes("${") && !accountNames.some((name) => name in model.request.body)
       ? model
       : produce(model, (draft) => {
-          Object.assign(draft.request.body, credential.metadata)
+          if (draft.api.url) draft.api.url = withAccount(draft.api.url, model.api.settings, metadata)
+          Object.assign(draft.request.body, metadata)
+          // These say which address is asked, and an API that does not know them refuses them in a request.
+          for (const name of accountNames) delete draft.request.body[name]
         })
   const key = apiKey(resolved, credential)
   const settled = (built: Model) => {
@@ -416,7 +464,7 @@ export const fromCatalogModel = (
     if (resolved.freeModel && resolved.freeModel.dataPolicy !== "no-training") withheldScreenshots.add(built)
     return withPricing(built, resolved.cost)
   }
-  if (resolved.api.url && !WorkspaceTrust.userRemoteUrlAllowed(resolved.api.url)) {
+  if (resolved.api.url && (resolved.api.url.includes("${") || !WorkspaceTrust.userRemoteUrlAllowed(resolved.api.url))) {
     return Effect.fail(
       new UnsafeEndpointError({ providerID: resolved.providerID, modelID: resolved.id, url: resolved.api.url }),
     )
@@ -458,7 +506,7 @@ export const fromCatalogModel = (
 }
 
 export const resolve = (
-  session: SessionSchema.Info,
+  session: Pick<SessionSchema.Info, "model" | "parentID">,
   model: ModelV2.Info,
   credential?: Credential.Value,
   mayTrain?: Effect.Effect<boolean>,
@@ -480,10 +528,7 @@ export const resolve = (
 export const supported = (model: ModelV2.Info) =>
   model.providerID === ModelPlans.PROVIDER_ID ||
   requiresFreeRoute(model) ||
-  (model.api.type === "aisdk" &&
-    (model.api.package === "@ai-sdk/openai" ||
-      model.api.package === "@ai-sdk/anthropic" ||
-      (model.api.package === "@ai-sdk/openai-compatible" && model.api.url !== undefined)))
+  (model.api.type === "aisdk" && AgentApi.callable(model.api))
 
 // A free OpenRouter model configured under another name, or under a provider of another name pointed at openrouter.ai,
 // is judged by the API ID it sends, so it takes the free route too, which refuses a model it has not reviewed.
@@ -568,9 +613,13 @@ export const locationLayer = Layer.effect(
     const slots = Option.getOrUndefined(yield* Effect.serviceOption(ModelSlots.Service))
     // Optional for the same reason; the HTTP client model calls go through checks the pin again either way.
     const holds = Option.getOrUndefined(yield* Effect.serviceOption(LocalProbe.HoldsService))
+    const agents = Option.getOrUndefined(yield* Effect.serviceOption(AgentV2.Service))
+    const config = Option.getOrUndefined(yield* Effect.serviceOption(Config.Service))
     return Service.of({
-      resolve: Effect.fn("SessionRunnerModel.resolve")(function* (session) {
-        const selected = yield* select(catalog, session)
+      resolve: Effect.fn("SessionRunnerModel.resolve")(function* (session, agent) {
+        if (config?.problem) return yield* new SettingsInvalidError({ message: config.problem })
+        const answers = agent ?? (yield* agents?.select(session.agent) ?? Effect.succeed(undefined))?.info
+        const selected = yield* select(catalog, session, answers)
         yield* allowedInLocal(selected, holds)
         if (selected.providerID === ModelPlans.PROVIDER_ID)
           return withPricing(modelPlanRoute(selected, modelPlans, freeCredentials), selected.cost)
@@ -582,13 +631,28 @@ export const locationLayer = Layer.effect(
             selected.freeModel,
           )
         const provider = yield* catalog.provider.get(selected.providerID)
-        const connection = yield* integrations.connection.active(
-          provider?.integrationID ?? Integration.ID.make(selected.providerID),
-        )
+        const integrationID = provider?.integrationID ?? Integration.ID.make(selected.providerID)
+        const connection = yield* integrations.connection.active(integrationID)
+        const credential =
+          // A key in the settings wins over the one saved in the app, as on the other engine.
+          connection &&
+          !(connection.type === "credential" && Credential.isAppKey(connection.id) && carriesKey(selected))
+            ? yield* integrations.connection.resolve(connection)
+            : undefined
+        if (config?.current && connection?.type === "credential" && credential?.type === "key") {
+          const current = yield* config
+            .current({ providerID: selected.providerID, integrationID, key: credential.key })
+            .pipe(Effect.mapError((error) => new SettingsInvalidError({ message: error.message })))
+          if (!current)
+            return yield* new SettingsChangedError({
+              providerID: selected.providerID,
+              name: provider?.name || selected.providerID,
+            })
+        }
         return yield* resolve(
-          session,
+          { ...session, model: session.model ?? answers?.model },
           selected,
-          connection ? yield* integrations.connection.resolve(connection) : undefined,
+          credential,
           // Read as each request is sent. The owner's acceptance never covers a guest's input.
           guests
             .marked(session.id)
@@ -613,19 +677,24 @@ export const node = makeLocationNode({
     ModelPlans.node,
     ModelSlots.node,
     LocalProbe.holdsNode,
+    AgentV2.node,
+    Config.node,
   ],
 })
 
 /**
- * The catalog model a session's next turn runs on: the session's own, else the default, else an automatic choice.
- * Exported so a check made before a prompt is admitted, such as the server's guest check, judges the same model.
+ * The catalog model a session's next turn runs on: the session's own, else the answering agent's, else the default,
+ * else an automatic choice. Exported so a check made before a prompt is admitted, such as the server's guest check,
+ * judges the same model.
  */
 export const select = Effect.fn("SessionRunnerModel.select")(function* (
   catalog: Catalog.Interface,
   session: Pick<SessionSchema.Info, "id" | "model">,
+  agent?: Pick<AgentV2.Info, "model">,
 ) {
+  const chosen = session.model ?? agent?.model
   // Location plugins populate and filter the catalog asynchronously during layer startup.
-  const defaultModel = session.model
+  const defaultModel = chosen
     ? undefined
     : yield* catalog.model
         .default()
@@ -636,19 +705,19 @@ export const select = Effect.fn("SessionRunnerModel.select")(function* (
               : new ModelNotSelectedError({ sessionID: session.id }),
           ),
         )
-  const selected = session.model
+  const selected = chosen
     ? // A session on Vector's shared allowance stays there, even when the user's own OpenRouter account lists the
       // same model; only a free-model resume moves it to that account, by switching the session's model.
       (yield* catalog.model.available()).find(
-        (model) => model.id === session.model?.id && model.providerID === session.model.providerID,
+        (model) => model.id === chosen.id && model.providerID === chosen.providerID,
       )
     : defaultModel && supported(defaultModel)
       ? defaultModel
       : yield* catalog.model.available().pipe(Effect.map(automaticModel))
-  if (!selected && session.model)
+  if (!selected && chosen)
     return yield* new ModelUnavailableError({
-      providerID: session.model.providerID,
-      modelID: session.model.id,
+      providerID: chosen.providerID,
+      modelID: chosen.id,
     })
   if (!selected) return yield* new ModelNotSelectedError({ sessionID: session.id })
   return selected

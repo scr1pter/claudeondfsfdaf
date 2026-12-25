@@ -23,11 +23,13 @@ import { ConfigMCP } from "./config/mcp"
 import { ConfigPlugin } from "./config/plugin"
 import { ConfigProvider } from "./config/provider"
 import { ConfigReference } from "./config/reference"
+import { ConfigSettled } from "./config/settled"
 import { ConfigToolOutput } from "./config/tool-output"
 import { ConfigWatcher } from "./config/watcher"
 import { ConfigV1 } from "./v1/config/config"
 import { ConfigResearchV1 } from "./v1/config/research"
 import { ConfigMigrateV1 } from "./v1/config/migrate"
+import type { ConfigProviderV1 } from "./v1/config/provider"
 import { ConfigMigration } from "./config/migration"
 import { Flag } from "./flag/flag"
 import { EffectFlock } from "./util/effect-flock"
@@ -130,7 +132,16 @@ export class Document extends Schema.Class<Document>("Config.Document")({
   type: Schema.Literal("document"),
   path: Schema.String.pipe(Schema.optional),
   info: Info,
-}) {}
+  // The older settings' enabled_providers and disabled_providers, which these settings do not have. The app writes
+  // the second one when a provider is disconnected.
+  providers: Schema.Struct({
+    enabled: Schema.String.pipe(Schema.Array, Schema.optional),
+    disabled: Schema.String.pipe(Schema.Array, Schema.optional),
+  }).pipe(Schema.optional),
+}) {
+  /** The older settings' providers as written. ConfigProviderPlugin reads them with what the catalog knows. */
+  older?: Readonly<Record<string, ConfigProviderV1.Info>>
+}
 
 export class Directory extends Schema.Class<Directory>("Config.Directory")({
   type: Schema.Literal("directory"),
@@ -156,9 +167,20 @@ export interface Interface {
   /** Resolves approved project executable content to its private captured copy. */
   readonly executablePath?: (entry: Entry, input: string) => string
   readonly trust?: () => Effect.Effect<WorkspaceTrust.Status>
-  /** Whether this location runs the workspace's settings under an approval that was withdrawn since it loaded them. */
-  readonly revoked?: () => Effect.Effect<boolean>
+  /** Whether the workspace's approval was given or withdrawn since this location read the settings. */
+  readonly outdated?: () => Effect.Effect<boolean>
   readonly approve?: () => Effect.Effect<void>
+  /** The rules that hold again after everything else in an agent's permissions (ConfigSettled.Settings.ceiling). */
+  readonly ceiling?: (agent: string) => Permission.Ruleset
+  /** Whether a file read into prompts may be used (ConfigSettled.Interface.allowed). */
+  readonly allowed?: (file: string) => boolean
+  /**
+   * Whether a saved key may be sent where these settings send it: it was saved when they were read, or they say the
+   * same about that provider now. A person who moves a provider changes the address and then saves the new key.
+   */
+  readonly current?: ConfigSettled.Settings["current"]
+  /** Why no agent may work on these settings: a file of them cannot be read, or says something Vector does not take. */
+  readonly problem?: string
 }
 
 export class Service extends Context.Service<Service, Interface>()("@vector/v2/Config") {}
@@ -171,6 +193,27 @@ const layer = Layer.effect(
     const location = yield* Location.Service
     const policy = yield* Policy.Service
     const teams = yield* Teams.Service
+    const handover = Option.getOrUndefined(yield* Effect.serviceOption(ConfigSettled.Service))
+    const settled = yield* handover?.load(location).pipe(Effect.catch((error) => Effect.succeed(error))) ??
+      Effect.succeed(undefined)
+    if (settled instanceof ConfigSettled.InvalidError) return unusable(settled.message)
+    if (handover && settled) {
+      const documents = settledDocuments(settled)
+      if (!documents) return unusable("The settings in this folder cannot be used by an agent in its own workspace.")
+      yield* policy.load([...settled.policies], documents.merged.providers)
+      return Service.of({
+        entries: () => Effect.succeed([documents.merged, documents.project]),
+        scope: (entry) => (entry === documents.project ? "project" : "global"),
+        executable: () => true,
+        executablePath: (_entry, input) => input,
+        trust: () => Effect.promise(() => WorkspaceTrust.status(global.state, settled.trust)),
+        outdated: () => Effect.promise(() => outdated(global.state, settled.trust, settled.trusted)),
+        approve: () => Effect.promise(() => WorkspaceTrust.approve(global.state, settled.trust)),
+        ceiling: (agent) => ceiling(settled.ceiling, agent),
+        allowed: handover.allowed,
+        current: settled.current,
+      })
+    }
     const scopes = new WeakMap<Entry, Scope>()
     yield* ConfigMigration.discover({
       directory: location.directory,
@@ -180,9 +223,6 @@ const layer = Layer.effect(
       disableProject: Flag.VECTOR_DISABLE_PROJECT_CONFIG,
     }).pipe(Effect.orDie)
     const names = ["vector.json", "vector.jsonc"]
-    const decodeOptions = { errors: "all", onExcessProperty: "ignore", propertyOrder: "original" } as const
-    const decodeInfo = Schema.decodeUnknownOption(Info, decodeOptions)
-    const decodeV1Info = Schema.decodeUnknownOption(ConfigV1.Info, decodeOptions)
 
     const loadFile = Effect.fnUntraced(function* (
       filepath: string,
@@ -203,11 +243,14 @@ const layer = Layer.effect(
           : decodeInfo(input),
       )
       if (!info) return
-      return new Document({
+      const document = new Document({
         type: "document",
         path: filepath,
         info: trusted && workspace ? bindTrustedProjectExecutables(info, trusted, filepath, workspace) : info,
+        providers: providerLists(input),
       })
+      document.older = olderProviders(input)
+      return document
     })
 
     const loadDirectory = Effect.fnUntraced(function* (
@@ -225,12 +268,11 @@ const layer = Layer.effect(
       ]
     })
 
-    const globalDirectory = AbsolutePath.make(global.config)
-    // VECTOR_AGENT_CONFIG_DIR replaces the global folder, and it can name a folder of the project's under any spelling
+    // VECTOR_AGENT_CONFIG_DIR sets global.config, and it can name a folder of the project's under any spelling
     // (as written, through an alias of the workspace, or through a workspace link that points out), the opened folder
     // itself included: a repository's .envrc can set `VECTOR_AGENT_CONFIG_DIR=.`. Such a folder is the project's: it
-    // loads under project trust after the project's own .vector folders, and nothing loads as global in its place. Only
-    // the user's own config folders stay global wherever the location opens.
+    // loads under project trust after the project's own .vector folders, and not as global. The user's own config
+    // folders stay global wherever the location opens, so what the user denies there holds in every project.
     const fromEnvironment =
       Flag.VECTOR_AGENT_CONFIG_DIR !== undefined &&
       path.resolve(Flag.VECTOR_AGENT_CONFIG_DIR) === path.resolve(global.config)
@@ -244,17 +286,22 @@ const layer = Layer.effect(
               : [location.directory, location.project.directory],
             global.config,
           )
-    // The desktop app names a folder of its own there, beside the user's: a launched agent reads both, the app's last,
-    // as a chat does (ConfigPaths.directories in the engine). Without the user's, a provider they added was missing.
-    const globalDirectories =
-      fromEnvironment &&
-      Flag.VECTOR_CLIENT === "desktop" &&
-      path.resolve(Global.Path.config) !== path.resolve(global.config)
-        ? [AbsolutePath.make(Global.Path.config), globalDirectory]
-        : [globalDirectory]
-    const locationIsGlobal =
-      projectGlobal === undefined &&
-      globalDirectories.some((directory) => path.resolve(location.directory) === path.resolve(directory))
+    // Vector saves the user's settings in their own folder whatever VECTOR_AGENT_CONFIG_DIR names: the desktop always
+    // names its own, mostly empty one. So the user's folder loads first, then the .vector folder of their home, then
+    // the named one, all as global, as on the other engine.
+    const home = path.join(global.home, ".vector")
+    const globalDirectories = Array.from(
+      new Set(
+        [
+          fromEnvironment ? Global.Path.config : global.config,
+          ...((yield* fs.isDir(home)) ? [home] : []),
+          ...(fromEnvironment && !projectGlobal ? [global.config] : []),
+        ].map((directory) => path.resolve(directory)),
+      ),
+    ).map((directory) => AbsolutePath.make(directory))
+    const locationIsGlobal = globalDirectories.some(
+      (directory) => path.resolve(location.directory) === path.resolve(directory),
+    )
     // Read configuration once when this location opens. Later calls reuse these
     // values until the location is reopened.
     const discovered =
@@ -269,7 +316,9 @@ const layer = Layer.effect(
             .pipe(Effect.orDie)
     const projectDirectories = Array.from(
       new Set([
-        ...discovered.filter((item) => path.basename(item) === ".vector").toReversed(),
+        ...discovered
+          .filter((item) => path.basename(item) === ".vector" && path.resolve(item) !== path.resolve(home))
+          .toReversed(),
         // A folder that does not exist holds nothing, and has nothing for trust to capture.
         ...(projectGlobal && (yield* fs.isDir(projectGlobal)) ? [projectGlobal] : []),
       ]),
@@ -317,23 +366,19 @@ const layer = Layer.effect(
       Effect.orDie,
       Effect.map((configs) => configs.filter((config): config is Document => config !== undefined)),
     )
-    const supplementary = [
-      projectGlobal
-        ? []
-        : (yield* Effect.forEach(globalDirectories, (directory) => loadDirectory(directory)).pipe(Effect.orDie)).flat(),
-      ...(yield* Effect.forEach(projectDirectories, (directory) =>
-        loadDirectory(
-          directory,
-          trustSnapshot,
-          trustedSnapshot,
-          workspace,
-          trustedSnapshot ? AbsolutePath.make(WorkspaceTrust.materializedPath(trustedSnapshot, directory)) : directory,
-        ),
-      ).pipe(Effect.orDie)),
-    ]
-    for (const entry of supplementary[0] ?? []) scopes.set(entry, "global")
-    for (const entry of direct) scopes.set(entry, "project")
-    for (const group of supplementary.slice(1)) for (const entry of group) scopes.set(entry, "project")
+    const globals = yield* Effect.forEach(globalDirectories, (directory) => loadDirectory(directory)).pipe(Effect.orDie)
+    const supplementary = yield* Effect.forEach(projectDirectories, (directory) =>
+      loadDirectory(
+        directory,
+        trustSnapshot,
+        trustedSnapshot,
+        workspace,
+        trustedSnapshot ? AbsolutePath.make(WorkspaceTrust.materializedPath(trustedSnapshot, directory)) : directory,
+      ),
+    ).pipe(Effect.orDie)
+    const projectConfigs = [...direct, ...supplementary.flat()]
+    for (const entry of globals.flat()) scopes.set(entry, "global")
+    for (const entry of projectConfigs) scopes.set(entry, "project")
 
     const executable = (entry: Entry) => scopes.get(entry) !== "project" || trustedSnapshot !== undefined
     const executablePath = (entry: Entry, input: string) =>
@@ -358,23 +403,42 @@ const layer = Layer.effect(
       )
     // Team defaults have the same precedence as customer-hosted configuration:
     // personal and project settings remain authoritative on this machine.
-    const localConfigs = [...(supplementary[0] ?? []), ...direct, ...supplementary.slice(1).flat()]
-    const teamConfig = teamInfo ? new Document({ type: "document", info: teamInfo }) : undefined
+    const teamConfig = teamInfo
+      ? new Document({ type: "document", info: teamInfo, providers: providerLists(team.active?.config) })
+      : undefined
+    if (teamConfig) teamConfig.older = olderProviders(team.active?.config)
     if (teamConfig) scopes.set(teamConfig, "global")
-    const configs = [...(teamConfig ? [teamConfig] : []), ...localConfigs]
+    const configs = [...(teamConfig ? [teamConfig] : []), ...globals.flat(), ...projectConfigs]
     // Rules use the opposite order so a user-global rule can override a
-    // repository rule. Statement order inside each file stays unchanged.
-    yield* policy.load([
-      ...(teamInfo?.experimental?.policies ?? []),
-      ...localConfigs
-        .filter((config): config is Document => config.type === "document")
-        .toReversed()
-        .flatMap((config) => {
-          const statements = config.info.experimental?.policies ?? []
-          if (scopes.get(config) !== "project" || trustStatus.trusted) return statements
-          return statements.filter((statement) => statement.effect === "deny")
-        }),
-    ])
+    // repository rule. Statement order inside each file stays unchanged, and
+    // of the global folders the later one still wins.
+    yield* policy.load(
+      [
+        ...(teamInfo?.experimental?.policies ?? []),
+        ...[projectConfigs, ...globals]
+          .flatMap((group) => group.toReversed())
+          .filter((config): config is Document => config.type === "document")
+          .flatMap((config) => {
+            const statements = config.info.experimental?.policies ?? []
+            if (scopes.get(config) !== "project" || trustStatus.trusted) return statements
+            return statements.filter((statement) => statement.effect === "deny")
+          }),
+      ],
+      // As on the other engine: a later document's lists replace an earlier one's, and those of a project nobody
+      // trusted only leave out more.
+      configs.reduce<Policy.Providers>((base, entry) => {
+        const lists = entry.type === "document" ? entry.providers : undefined
+        if (!lists) return base
+        if (executable(entry))
+          return { enabled: lists.enabled ?? base.enabled, disabled: lists.disabled ?? base.disabled }
+        const allowed = base.enabled
+        return {
+          enabled:
+            allowed && lists.enabled ? lists.enabled.filter((id) => allowed.includes(id)) : (lists.enabled ?? allowed),
+          disabled: lists.disabled ? [...(base.disabled ?? []), ...lists.disabled] : base.disabled,
+        }
+      }, {}),
+    )
 
     return Service.of({
       entries: Effect.fn("Config.entries")(function* () {
@@ -386,9 +450,8 @@ const layer = Layer.effect(
       trust: Effect.fn("Config.trust")(function* () {
         return yield* Effect.promise(() => WorkspaceTrust.status(global.state, trustSnapshot))
       }),
-      revoked: Effect.fn("Config.revoked")(function* () {
-        if (trustedSnapshot === undefined) return false
-        return !(yield* Effect.promise(() => WorkspaceTrust.hasApproval(global.state, trustSnapshot)))
+      outdated: Effect.fn("Config.outdated")(function* () {
+        return yield* Effect.promise(() => outdated(global.state, trustSnapshot, trustedSnapshot !== undefined))
       }),
       approve: Effect.fn("Config.approve")(function* () {
         yield* Effect.promise(() => WorkspaceTrust.approve(global.state, trustSnapshot))
@@ -402,8 +465,81 @@ export const locationLayer = layer.pipe(Layer.provideMerge(Policy.locationLayer)
 export const node = makeLocationNode({
   service: Service,
   layer,
-  deps: [FSUtil.node, Global.node, Location.node, Policy.node, EffectFlock.node, Teams.node],
+  deps: [FSUtil.node, Global.node, Location.node, Policy.node, EffectFlock.node, Teams.node, ConfigSettled.node],
 })
+
+const decodeOptions = { errors: "all", onExcessProperty: "ignore", propertyOrder: "original" } as const
+const decodeInfo = Schema.decodeUnknownOption(Info, decodeOptions)
+const decodeV1Info = Schema.decodeUnknownOption(ConfigV1.Info, decodeOptions)
+
+// Whether an approval was withdrawn since these settings were read trusted, or given to them since they were not.
+async function outdated(state: string, trust: WorkspaceTrust.Snapshot, trusted: boolean) {
+  if (trusted) return !(await WorkspaceTrust.hasApproval(state, trust))
+  return !Flag.VECTOR_PURE && (await WorkspaceTrust.status(state, trust)).trusted
+}
+
+// A folder whose settings cannot be used still opens, for its files and terminals. An agent that went on there without
+// them would lose the person's denies, and send their key and words to a provider's own address instead of theirs.
+function unusable(problem: string) {
+  const denied = new Document({
+    type: "document",
+    info: new Info({ permissions: [{ action: "*", resource: "*", effect: "deny" }] }),
+  })
+  return Service.of({ entries: () => Effect.succeed([denied]), outdated: () => Effect.succeed(true), problem })
+}
+
+// What the other engine settled, as documents: everything merged, and the plugins a trusted repository names, which
+// have to name an exact version.
+function settledDocuments(settled: ConfigSettled.Settings) {
+  const plugins = (project: boolean) =>
+    settled.plugins
+      .filter((plugin) => plugin.project === project)
+      .map((plugin) => ({ package: plugin.package, options: plugin.options }))
+  const migrated = ConfigMigrateV1.migrate(settled.info)
+  const info = Option.getOrUndefined(
+    decodeInfo({
+      ...migrated,
+      permissions: settled.rules.every,
+      agents:
+        migrated.agents &&
+        Object.fromEntries(
+          Object.entries(migrated.agents).map(([name, agent]) => [
+            name,
+            { ...agent, permissions: settled.rules.agents[name] },
+          ]),
+        ),
+      plugins: plugins(false),
+    }),
+  )
+  const project = Option.getOrUndefined(decodeInfo({ plugins: plugins(true) }))
+  if (!info || !project) return
+  const merged = new Document({ type: "document", info, providers: providerLists(settled.info) })
+  merged.older = settled.info.provider
+  return { merged, project: new Document({ type: "document", info: project }) }
+}
+
+function ceiling(rules: ConfigSettled.Rules | undefined, agent: string) {
+  const all = [...(rules?.every ?? []), ...(rules?.agents[agent] ?? [])]
+  const first = all.findIndex((rule) => rule.effect === "deny")
+  return first === -1 ? [] : all.slice(first)
+}
+
+const decodeProviderLists = Schema.decodeUnknownOption(
+  Schema.Struct({
+    enabled_providers: Schema.String.pipe(Schema.Array, Schema.optional),
+    disabled_providers: Schema.String.pipe(Schema.Array, Schema.optional),
+  }),
+)
+
+function providerLists(input: unknown) {
+  const lists = Option.getOrUndefined(decodeProviderLists(input))
+  if (!lists?.enabled_providers && !lists?.disabled_providers) return
+  return { enabled: lists.enabled_providers, disabled: lists.disabled_providers }
+}
+
+function olderProviders(input: unknown) {
+  return ConfigMigrateV1.isV1(input) ? Option.getOrUndefined(decodeV1Info(input))?.provider : undefined
+}
 
 // The project's spelling of a folder that passes through it, or undefined. One that cannot be resolved is held back
 // as the project's.

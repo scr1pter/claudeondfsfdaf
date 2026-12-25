@@ -12,6 +12,10 @@ import { VectorTeams } from "@/teams"
 import { makeGlobalNode } from "@vectordevai/core/effect/app-node"
 import { BrainWorker } from "@vectordevai/core/brain/worker/host"
 import { BrainWorkerSource } from "@/brain/worker-source"
+import { Credential } from "@vectordevai/core/credential"
+import { SavedKeys } from "@/provider/saved-keys"
+import { ConfigSettled } from "@vectordevai/core/config/settled"
+import { SettledSettings } from "@/config/settled-settings"
 
 const bootstrapReplacement = [InstanceStore.bootstrapNode, InstanceBootstrap.node] as const
 
@@ -44,15 +48,25 @@ const freeModelCredentials = makeGlobalNode({
   deps: [Auth.node],
 })
 
+/**
+ * What this engine answers for the second engine: the settings of a folder as it settled them, and from its own store
+ * the saved provider keys, the Vector account and its team.
+ */
+export const accountReplacements: LayerNode.Replacements = [
+  [ConfigSettled.node, SettledSettings.node],
+  [Credential.node, SavedKeys.node],
+  [FreeModels.credentialsNode, freeModelCredentials],
+  [Teams.node, VectorTeams.node],
+]
+
 export function build<A, E>(root: LayerNode.Node<A, E, any>, replacements: LayerNode.Replacements = []) {
   return AppNodeBuilder.build(
     root,
     replacements.concat([
       bootstrapReplacement,
-      [FreeModels.credentialsNode, freeModelCredentials],
-      [Teams.node, VectorTeams.node],
+      ...accountReplacements,
       // The engine's builds carry the background reader's source.
-      [BrainWorker.sourceNode, BrainWorkerSource.node],
+      [BrainWorker.sourceNode, BrainWorkerSource.node] as const,
     ]),
   )
 }

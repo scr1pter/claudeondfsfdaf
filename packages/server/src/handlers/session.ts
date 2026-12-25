@@ -1,4 +1,5 @@
 import { ComputerPrivacy } from "../computer-privacy"
+import { AgentV2 } from "@vectordevai/core/agent"
 import { SessionV2 } from "@vectordevai/core/session"
 import { Catalog } from "@vectordevai/core/catalog"
 import { ProviderV2 } from "@vectordevai/core/provider"
@@ -399,12 +400,21 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
             const current = yield* session.get(ctx.params.sessionID).pipe(Effect.option)
             yield* pluginsLoaded
             const catalog = yield* Effect.serviceOption(Catalog.Service)
+            const agents = yield* Effect.serviceOption(AgentV2.Service)
+            // The agent the prompt names answers it, else the session's own: one of them may have a model of its own.
+            const answers = Effect.fnUntraced(function* (own: string | undefined) {
+              if (Option.isNone(agents)) return
+              const named = yield* agents.value.select(ctx.payload.prompt.agent ?? own)
+              return named.info ?? (yield* agents.value.select(own)).info
+            })
             if (Option.isSome(current))
               yield* refuseTrainingFreeModel(
                 Option.isSome(catalog)
-                  ? yield* SessionRunnerModel.select(catalog.value, current.value).pipe(
-                      Effect.orElseSucceed(() => current.value.model),
-                    )
+                  ? yield* SessionRunnerModel.select(
+                      catalog.value,
+                      current.value,
+                      yield* answers(current.value.agent),
+                    ).pipe(Effect.orElseSucceed(() => current.value.model))
                   : current.value.model,
               )
           }
