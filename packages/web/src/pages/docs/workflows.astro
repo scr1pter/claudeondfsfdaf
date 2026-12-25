@@ -38,10 +38,10 @@ export const prerender = true
             Desktop 1.99.111 and 1.99.112 show such an ask with their generic reason about the web.
           </p>
           <p>
-            {release113.since} workflows start from the main agent only, never from a subagent, and need background subagents on. A
-            conversation with a guest in it cannot start one, nor can a Light request or a request where you said "no
-            subagents". One run works at a time in a conversation unless you raise <code>budget.workflow.runs</code>. A
-            workflow agent cannot start subagents of its own.
+            {release113.since} workflows start from the main agent only, never from a subagent, and need background
+            subagents on. A Light request or a request where you said "no subagents" cannot start one. One run works at
+            a time in a conversation unless you raise <code>budget.workflow.runs</code>. A workflow agent cannot start
+            subagents of its own.
           </p>
           <p>
             {release113.since} you can also start a saved workflow yourself: <code>/workflow</code> in the desktop app or the TUI asks
@@ -372,11 +372,10 @@ vector workflow show &lt;runID&gt; --attach http://localhost:4096 --session &lt;
 
           <h2 id="privacy">Privacy</h2>
           <p>
-            {release113.since} a workflow run sends nothing to Vector's service. Its agents talk to your model provider as subagents
-            do, and the plan, the results and the full results file stay on your computer, in the session and in
-            Vector's data folder. Guests in a shared workspace can see the runs in the sessions they can open, but never a
-            run's spec, and cannot start or resume one. Runs with a workflow in them are left out of the cost
-            figures behind learned defaults, because their agents may still be working when the request ends.
+            {release113.since} a workflow run sends nothing to Vector's service. Its agents talk to your model provider
+            as subagents do, and the plan, the results and the full results file stay on your computer, in the session
+            and in Vector's data folder. Runs with a workflow in them are left out of the cost figures behind learned
+            defaults, because their agents may still be working when the request ends.
           </p>
 
           <h2 id="schema">The schema</h2>
