@@ -83,11 +83,20 @@ export function SignatureModelPicker(props: ComponentProps<typeof ModelSelectorP
     after.chosen = true
     leave(run)
   }
-  // The message box has the keyboard at once: a letter typed while the picker fades out would be lost on the chip, and a
-  // space would open the picker again.
+  // A picker that was opened again meanwhile keeps the focus: without it, it would close at once.
+  const next = (run: () => void) =>
+    requestAnimationFrame(() => {
+      after.chosen = false
+      if (open()) return
+      run()
+      after.returning = true
+      requestAnimationFrame(() => (after.returning = false))
+    })
+  // The message box has the keyboard without waiting for the picker to fade out: a letter typed meanwhile would be lost
+  // on the chip, and a space would open the picker again.
   const escape = () => {
     change(false)
-    queueMicrotask(() => props.onClose?.())
+    if (props.onClose) next(props.onClose)
   }
   // The composer's chip is the one that "Choose model" opens: its host holds the open state.
   const chip = () => props.open !== undefined && !!trigger()?.closest(ROW)
@@ -153,18 +162,10 @@ export function SignatureModelPicker(props: ComponentProps<typeof ModelSelectorP
           onOpenAutoFocus={(event: Event) => toSearch() && event.preventDefault()}
           onCloseAutoFocus={(event: Event) => {
             if (document.activeElement !== trigger() && document.activeElement !== document.body) event.preventDefault()
-            // The focus is back on the trigger first, so whatever comes next has a place to return it to. A picker that
-            // was opened again meanwhile keeps the focus: without it, it would close at once.
+            // The focus is back on the trigger first, so whatever comes next has a place to return it to.
             const run = after.run
             after.run = undefined
-            if (!run) return
-            requestAnimationFrame(() => {
-              after.chosen = false
-              if (open()) return
-              run()
-              after.returning = true
-              requestAnimationFrame(() => (after.returning = false))
-            })
+            if (run) next(run)
           }}
           // Opened again meanwhile, the picker stays and keeps the focus.
           onFocusOutside={(event: Event) => {
