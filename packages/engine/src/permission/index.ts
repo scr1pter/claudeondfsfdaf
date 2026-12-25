@@ -119,6 +119,27 @@ function answered(
     names.has(spelled(pattern)) || evaluate(request.permission, pattern, wide).action === "allow"
 }
 
+/**
+ * What a request is answered for: its patterns, and a line of more than one command where a rule is about such a line,
+ * though none of its commands fits that rule alone.
+ */
+export function counted(
+  request: Pick<PermissionV1.Request, "permission" | "patterns" | "metadata">,
+  ruleset: PermissionV1.Ruleset,
+) {
+  const line = request.permission === ShellID.ToolID ? request.metadata?.command : undefined
+  const whole =
+    typeof line === "string" &&
+    ruleset.some(
+      (rule) =>
+        rule.action !== "allow" &&
+        /[|&;\n]/.test(rule.pattern) &&
+        Wildcard.match(request.permission, rule.permission) &&
+        Wildcard.match(line, rule.pattern),
+    )
+  return whole ? [...request.patterns, line] : request.patterns
+}
+
 export class Service extends Context.Service<Service, Interface>()("@vector/Permission") {}
 
 const layer = Layer.effect(
@@ -170,19 +191,7 @@ const layer = Layer.effect(
         // The rules for a file by name, which count here also where a later one asks for every file.
         const names = (written ?? ruleset).filter((rule) => rule.pattern !== "*")
 
-        // A rule about a line of more than one command counts too, though none of its commands fits it alone.
-        const line = request.permission === ShellID.ToolID ? request.metadata?.command : undefined
-        const whole =
-          typeof line === "string" &&
-          ruleset.some(
-            (rule) =>
-              rule.action !== "allow" &&
-              /[|&;\n]/.test(rule.pattern) &&
-              Wildcard.match(request.permission, rule.permission) &&
-              Wildcard.match(line, rule.pattern),
-          )
-
-        for (const pattern of whole ? [...request.patterns, line] : request.patterns) {
+        for (const pattern of counted(request, ruleset)) {
           // Approvals are shared by every session in the instance and come last, so on their own they would override a
           // session's deny (plan mode, a review session). They may only turn an ask into an allow.
           const own = current(request.permission, pattern, ruleset)

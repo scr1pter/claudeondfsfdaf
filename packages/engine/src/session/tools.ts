@@ -207,7 +207,7 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
   const manual = () =>
     unasked ? Effect.succeed(false) : Manual.mode(sessions, input.session).pipe(Effect.map((mode) => mode === "manual"))
   const written = () => Permission.merge(input.agent.permission, input.session.permission ?? [])
-  const ruled = (request: Pick<PermissionV1.Request, "permission" | "patterns">) => {
+  const ruled = (request: Pick<PermissionV1.Request, "permission" | "patterns" | "metadata">) => {
     const ruleset = written()
     if (unasked || !acting.has(request.permission)) return Effect.succeed(ruleset)
     return Manual.rules({ sessions, config, session: input.session, agent: input.agent.name, request, ruleset })
