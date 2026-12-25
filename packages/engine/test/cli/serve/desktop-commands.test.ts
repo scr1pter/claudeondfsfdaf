@@ -140,7 +140,6 @@ describe.skipIf(process.platform === "win32")("vector serve started by the deskt
         ).toEqual({ told: [folder, folder, lock, lock, UNREAD, "completed"], files: ["kept.txt", "notes.txt"] })
 
         // A folder is the same one from wherever the line names it, and so is a file.
-        const parent = asks(`external_directory "${path.join(home, "*")}"`)
         expect(
           yield* work(
             "moved",
@@ -153,12 +152,13 @@ describe.skipIf(process.platform === "win32")("vector serve started by the deskt
             },
             [
               "cd ~ && cat private/a.txt",
-              "cat ~/priv*/a.txt",
               "cd ~/shared && cat ../private/a.txt",
               "cd packages && cp api/x.txt ../bun.lock",
               "cd packages && echo x > ../bun.lock",
               "cd packages/api && cat .env",
               'cat "$PWD/packages/api/.env"',
+              "cat ~/priv*/a.txt",
+              "grep -c x $HOME/private/a.txt",
               "cd packages && ls && cd ..",
               "cd packages && git commit -m \"$(cat <<'EOF'\nfix: nothing\nEOF\n)\" || true",
               "cat ~/shared/b.txt",
@@ -168,12 +168,13 @@ describe.skipIf(process.platform === "win32")("vector serve started by the deskt
         ).toEqual({
           told: [
             expect.stringContaining(path.join(home, "private", "*")),
-            parent,
             expect.stringContaining(path.join(home, "private", "*")),
             lock,
             lock,
             refused('read "packages/api/.env"'),
             refused('read "packages/api/.env"'),
+            folder,
+            folder,
             "completed",
             "completed",
             "completed",
@@ -196,7 +197,10 @@ describe.skipIf(process.platform === "win32")("vector serve started by the deskt
           yield* work("file", { permission: { external_directory: { "~/private/a.txt": "deny" } } }, [
             "cat ~/private/a.txt",
           ]),
-        ).toEqual({ told: [asks(`external_directory "${path.join(home, "private", "*")}"`)], files: ["notes.txt"] })
+        ).toEqual({
+          told: [refused(`external_directory "${path.join(home, "private", "a.txt")}"`)],
+          files: ["notes.txt"],
+        })
         expect(
           yield* work("allowed", { permission: { external_directory: { "~/shared/*": "allow" } } }, [
             "cat ~/private/a.txt",

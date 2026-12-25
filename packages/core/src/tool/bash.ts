@@ -220,6 +220,13 @@ const layer = Layer.effectDiscard(
                   agent: context.agent,
                   source,
                 })
+              // What the settings say, without what every agent starts with.
+              const rules = [
+                ...documents.flatMap((document) => document.info.permissions ?? []),
+                ...documents.flatMap((document) => document.info.agents?.[context.agent]?.permissions ?? []),
+                ...(config.ceiling?.(context.agent) ?? []),
+              ]
+              const held = holding("external_directory", rules)
               const line = yield* scan.read({
                 command: input.command,
                 cwd: target.canonical,
@@ -227,13 +234,8 @@ const layer = Layer.effectDiscard(
                 directory,
                 worktree: WorkTree.real(checkout),
                 git: location.vcs?.type === "git",
+                names: held.length > 0,
               })
-              // What the settings say, without what every agent starts with.
-              const rules = [
-                ...documents.flatMap((document) => document.info.permissions ?? []),
-                ...documents.flatMap((document) => document.info.agents?.[context.agent]?.permissions ?? []),
-                ...(config.ceiling?.(context.agent) ?? []),
-              ]
               if (
                 line.unread !== undefined &&
                 rules.some(
@@ -247,6 +249,9 @@ const layer = Layer.effectDiscard(
               const outside = line.directories
                 .filter((folder) => ![location.directory, checkout].some((root) => FSUtil.contains(root, folder)))
                 .map((folder) => path.join(folder, "*").replaceAll("\\", "/"))
+              const names = line.names.filter(
+                (name) => ![location.directory, checkout].some((root) => FSUtil.contains(root, name.path)),
+              )
               // A rule that refuses the line as it is written counts too, though none of its commands fits it alone.
               const refuses = rules.some(
                 (rule) =>
@@ -261,7 +266,15 @@ const layer = Layer.effectDiscard(
                   // Every agent starts with a question about the folders outside and the files that hold secrets. For a
                   // command only the person's own rules count there: the rest is told as a warning, as nobody may be
                   // there to answer.
-                  { action: "external_directory", resources: outside.flatMap((folder) => foldersAsked(folder, rules)) },
+                  {
+                    action: "external_directory",
+                    resources: [
+                      ...new Set([
+                        ...outside.flatMap((folder) => foldersAsked(folder, rules)),
+                        ...names.flatMap((name) => CommandScan.namesAsked(name, held)),
+                      ]),
+                    ],
+                  },
                   { action: "edit", resources: line.writes, save: ["*"] },
                   {
                     action: name,
