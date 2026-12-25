@@ -229,21 +229,21 @@ export const reviewUnsafeCSS = `
    set lower, they would be ignored and the theme's diff colours would show through. */
 :host {
   color-scheme: dark;
-  --vr-bg: #121214;
-  --vr-add: color-mix(in srgb, #65c78e 10%, #121214);
-  --vr-add-num: color-mix(in srgb, #65c78e 14%, #121214);
-  --vr-add-hover: color-mix(in srgb, #65c78e 13%, #121214);
-  --vr-del: color-mix(in srgb, #e6787d 10%, #121214);
-  --vr-del-num: color-mix(in srgb, #e6787d 14%, #121214);
-  --vr-del-hover: color-mix(in srgb, #e6787d 13%, #121214);
-  --vr-hover: color-mix(in srgb, #fff 2.5%, #121214);
-  --vr-sep: color-mix(in srgb, #8a84c9 5.5%, #121214);
+  --vr-bg: #161120;
+  --vr-add: color-mix(in srgb, #65c78e 10%, #161120);
+  --vr-add-num: color-mix(in srgb, #65c78e 14%, #161120);
+  --vr-add-hover: color-mix(in srgb, #65c78e 13%, #161120);
+  --vr-del: color-mix(in srgb, #e6787d 10%, #161120);
+  --vr-del-num: color-mix(in srgb, #e6787d 14%, #161120);
+  --vr-del-hover: color-mix(in srgb, #e6787d 13%, #161120);
+  --vr-hover: color-mix(in srgb, #fff 2.5%, #161120);
+  --vr-sep: color-mix(in srgb, #8a84c9 5.5%, #161120);
   --diffs-addition-color-override: #65c78e;
   --diffs-deletion-color-override: #e6787d;
   --diffs-bg-addition-emphasis-override: rgba(101, 199, 142, 0.26);
   --diffs-bg-deletion-emphasis-override: rgba(230, 120, 125, 0.26);
   --diffs-bg-separator-override: var(--vr-sep);
-  --diffs-bg-buffer-override: #141218;
+  --diffs-bg-buffer-override: #1a1427;
   --diffs-bg-selection-override: rgba(182, 159, 247, 0.13);
   --diffs-bg-selection-number-override: rgba(182, 159, 247, 0.18);
   ${reviewTokenBase}
@@ -376,7 +376,7 @@ export const reviewUnsafeCSS = `
 
 [data-diff] [data-column-number][data-selected-line],
 [data-diff] [data-column-number][data-comment-selected]:not([data-selected-line]) {
-  background-color: color-mix(in srgb, #b69ff7 18%, #121214);
+  background-color: color-mix(in srgb, #b69ff7 18%, #161120);
   color: #cbbdf9;
   box-shadow:
     inset 2px 0 0 #9d84ee,
@@ -428,7 +428,7 @@ export const reviewUnsafeCSS = `
 }
 
 [data-diff] :is([data-expand-index] [data-separator-content], [data-expand-button]):hover {
-  background-color: color-mix(in srgb, #b69ff7 10%, #121214);
+  background-color: color-mix(in srgb, #b69ff7 10%, #161120);
   color: #b69ff7;
 }
 
@@ -438,7 +438,7 @@ export const reviewUnsafeCSS = `
 
 [data-diff] [data-separator='simple'] {
   height: 8px;
-  background: #17151c;
+  background: #1f182d;
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.06),
     inset 0 -1px 0 rgba(255, 255, 255, 0.06);
@@ -447,7 +447,7 @@ export const reviewUnsafeCSS = `
 /* Split view's empty sides: flat, no hatching. */
 [data-diff] :is([data-content-buffer], [data-gutter-buffer='buffer']) {
   background-image: none;
-  background-color: #141218;
+  background-color: #1a1427;
 }
 
 ::highlight(vector-find) {

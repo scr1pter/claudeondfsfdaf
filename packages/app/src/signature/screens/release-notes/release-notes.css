@@ -51,7 +51,7 @@ html[data-shell="signature"] [data-vxs-dialog="release-notes"] [data-part="side"
   gap: 6px;
   padding: 22px 8px 0;
   box-sizing: border-box;
-  background: rgba(37, 33, 44, 0.92);
+  background: rgba(42, 33, 60, 0.92);
   box-shadow: inset -1px 0 0 rgba(255, 255, 255, 0.08);
 }
 
@@ -168,7 +168,7 @@ html[data-shell="signature"] [data-vxs-dialog="release-notes"] > [data-vxs="dial
   top: 10px;
   right: 10px;
   margin: 0;
-  background: rgba(24, 24, 24, 0.6);
+  background: rgba(31, 24, 45, 0.6);
   color: var(--vxs-text);
 }
 

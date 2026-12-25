@@ -2,9 +2,9 @@
    one file. Tokens live on the root so they also inherit into pierre's shadow DOM. */
 
 [data-component="session-review-v2"] {
-  --vcx-panel: #17151c;
-  --vcx-diff: #121214;
-  --vcx-raised: #1b1922;
+  --vcx-panel: var(--vxs-main, #1f182d);
+  --vcx-diff: #161120;
+  --vcx-raised: #241c34;
   --vcx-text: #ebe7ee;
   --vcx-text-1: #e8e8ea;
   --vcx-text-2: #a8a6ad;
@@ -694,7 +694,7 @@
   --diffs-header-font-family: var(--vcx-font) !important;
   --diffs-min-number-column-width: 3ch !important;
   /* The Vector theme's background and foreground. */
-  --color-background-stronger: #121214;
+  --color-background-stronger: #161120;
   --text-base: var(--vcx-code);
   --syntax-keyword: #b69ff7;
   --syntax-type: #a9b7f2;
@@ -786,7 +786,7 @@
   [data-slot="line-comment-v2-textarea"] {
   border: 1px solid rgba(255, 255, 255, 0.08);
   border-radius: 6px;
-  background: #141218;
+  background: #1a1427;
   color: var(--vcx-text);
   font: 13px/19px var(--vcx-font);
   caret-color: var(--vcx-violet);

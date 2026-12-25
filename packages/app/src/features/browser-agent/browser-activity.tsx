@@ -37,15 +37,18 @@ export function BrowserActivity(props: {
   onMount(() => hear(browserAgentApi()))
   const items = createMemo(() =>
     props.sessionID
-      ? visibleActivity(open(), props.sessionID, props.parentOf).filter((item) => !closed().has(item.activity.contextId))
+      ? visibleActivity(open(), props.sessionID, props.parentOf).filter(
+          (item) => !closed().has(item.activity.contextId),
+        )
       : [],
   )
+  // Rows are kept by browser: news of one draws none anew, so the keyboard stays on the button it is on.
+  const ids = createMemo(() => items().map((item) => item.activity.contextId))
   const stop = (contextId: string) => void stopBrowser(browserAgentApi(), contextId)
   // The indicator goes with the button that has the keyboard: the one after it takes it, else the one before.
   const close = (contextId: string) => {
-    const shown = items().map((item) => item.activity.contextId)
-    const at = shown.indexOf(contextId)
-    const next = closers.get(shown[at + 1] ?? shown[at - 1] ?? "")
+    const at = ids().indexOf(contextId)
+    const next = closers.get(ids()[at + 1] ?? ids()[at - 1] ?? "")
     setClosed((current) => new Set([...current, contextId]))
     if (next) return next.focus()
     props.focusAfter?.()
@@ -57,48 +60,52 @@ export function BrowserActivity(props: {
         role="status"
         class="pointer-events-none absolute top-2 left-1/2 z-30 flex -translate-x-1/2 flex-col items-center gap-1"
       >
-        <For each={items()}>
-          {(item) => (
-            <div class="pointer-events-auto flex max-w-[min(32rem,90vw)] items-center gap-2 rounded-full border border-border-weak-base bg-background-base px-3 py-1 text-12-regular text-text-base shadow-sm">
-              <span
-                class="size-1.5 shrink-0 rounded-full bg-icon-success-base"
-                classList={{ "animate-pulse": item.activity.busy }}
-              />
-              <span class="shrink-0">
-                {language.t(item.own ? "browser.activity.own" : "browser.activity.helper")}
-              </span>
-              <Show when={activityLabel(item.activity)}>
-                {(label) => (
-                  <span class="min-w-0 truncate text-text-weak" title={item.activity.url}>
-                    {label()}
+        <For each={ids()}>
+          {(id) => (
+            <Show when={items().find((item) => item.activity.contextId === id)}>
+              {(item) => (
+                <div class="pointer-events-auto flex max-w-[min(32rem,90vw)] items-center gap-2 rounded-full border border-border-weak-base bg-background-base px-3 py-1 text-12-regular text-text-base shadow-sm">
+                  <span
+                    class="size-1.5 shrink-0 rounded-full bg-icon-success-base"
+                    classList={{ "animate-pulse": item().activity.busy }}
+                  />
+                  <span class="shrink-0">
+                    {language.t(item().own ? "browser.activity.own" : "browser.activity.helper")}
                   </span>
-                )}
-              </Show>
-              <Show when={item.own}>
-                <button
-                  type="button"
-                  class="shrink-0 text-text-interactive-base hover:underline"
-                  onClick={() => globalThis.window?.dispatchEvent(new CustomEvent(OPEN_PREVIEW))}
-                >
-                  {language.t("browser.activity.show")}
-                </button>
-              </Show>
-              <button
-                type="button"
-                class="shrink-0 text-text-critical-base hover:underline"
-                onClick={() => stop(item.activity.contextId)}
-              >
-                {language.t("browser.activity.stop")}
-              </button>
-              <IconButton
-                icon="close-small"
-                variant="ghost"
-                class="-mr-1.5 h-5 w-5 shrink-0"
-                ref={(button: HTMLButtonElement) => closers.set(item.activity.contextId, button)}
-                onClick={() => close(item.activity.contextId)}
-                aria-label={language.t("common.dismiss")}
-              />
-            </div>
+                  <Show when={activityLabel(item().activity)}>
+                    {(label) => (
+                      <span class="min-w-0 truncate text-text-weak" title={item().activity.url}>
+                        {label()}
+                      </span>
+                    )}
+                  </Show>
+                  <Show when={item().own}>
+                    <button
+                      type="button"
+                      class="shrink-0 text-text-interactive-base hover:underline"
+                      onClick={() => globalThis.window?.dispatchEvent(new CustomEvent(OPEN_PREVIEW))}
+                    >
+                      {language.t("browser.activity.show")}
+                    </button>
+                  </Show>
+                  <button
+                    type="button"
+                    class="shrink-0 text-text-critical-base hover:underline"
+                    onClick={() => stop(id)}
+                  >
+                    {language.t("browser.activity.stop")}
+                  </button>
+                  <IconButton
+                    icon="close-small"
+                    variant="ghost"
+                    class="-mr-1.5 h-5 w-5 shrink-0"
+                    ref={(button: HTMLButtonElement) => closers.set(id, button)}
+                    onClick={() => close(id)}
+                    aria-label={language.t("common.dismiss")}
+                  />
+                </div>
+              )}
+            </Show>
           )}
         </For>
       </div>

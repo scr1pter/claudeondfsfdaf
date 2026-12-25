@@ -1407,8 +1407,8 @@ const layer = Layer.effect(
                     ...streamInput,
                     messages,
                     model,
-                    // Hidden SDK retries would bypass the per-attempt admission boundary.
-                    ...(admission ? { retries: 0 } : {}),
+                    // Hidden SDK retries would bypass what is asked before each attempt.
+                    ...(admission || streamInput.withheld ? { retries: 0 } : {}),
                     ...(lease?.reviewFirstRequest ? { reviewFirstRequest: lease.reviewFirstRequest } : {}),
                     tools: lease?.tools
                       ? Object.fromEntries(Object.entries(tools).filter(([name]) => lease.tools?.includes(name)))

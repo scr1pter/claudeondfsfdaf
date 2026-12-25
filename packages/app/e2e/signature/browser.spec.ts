@@ -459,6 +459,67 @@ test("many tab changes at once ask the desktop for its list once, and once more 
   expect((await sent(page, "listTabs")).length - before).toBeLessThanOrEqual(2)
 })
 
+test("the keyboard stays with the notices about helpers' browsers while they change and go", async ({ page }) => {
+  type News = { __news(contextId: string, title: string): void }
+  const helpers = ["ses_helper_a", "ses_helper_b"]
+  const setup = scenario({ browser: "idle" })
+  const sessions = setup.mock.sessions as { id: string }[]
+  const chat = sessions.find((item) => item.id === TABLET_ID)!
+  sessions.push(...helpers.map((id) => ({ ...chat, id, title: id, parentID: TABLET_ID })))
+  await page.setViewportSize({ width: 1520, height: 900 })
+  await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+  await seedSignature(page, { on: true, storage: setup.storage })
+  await page.addInitScript(() => {
+    type Listener = (event: unknown) => void
+    const api = (window as unknown as { api: { onBrowserAgentActivity(listener: Listener): () => void } }).api
+    const listeners = new Set<Listener>()
+    const own = api.onBrowserAgentActivity
+    api.onBrowserAgentActivity = (listener) => {
+      listeners.add(listener)
+      return own(listener)
+    }
+    Object.assign(window, {
+      __news: (contextId: string, title: string) =>
+        listeners.forEach((listener) =>
+          listener({
+            contextId,
+            title,
+            url: "http://localhost:5173/",
+            tabs: 1,
+            busy: true,
+            shown: false,
+            closed: false,
+          }),
+        ),
+    })
+  })
+  await page.goto(setup.paths.session)
+  await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+  const news = (contextId: string, title: string) =>
+    page.evaluate(([id, name]) => (window as unknown as News).__news(id, name), [contextId, title])
+  const notices = page.locator('[data-component="browser-activity"]')
+  await expect(async () => {
+    for (const id of helpers) await news(id, `Page of ${id}`)
+    await expect(notices.getByRole("button", { name: "Dismiss" })).toHaveCount(2, { timeout: 500 })
+  }).toPass()
+
+  // News of a browser does not take the keyboard off its notice.
+  const first = notices.getByRole("button", { name: "Dismiss" }).first()
+  await first.focus()
+  await news(helpers[0], "Another page")
+  await news(helpers[1], "Another page")
+  await expect(notices.getByText("Another page")).toHaveCount(2)
+  await expect(first).toBeFocused()
+
+  // "x" gives it to the notice that is left, and the last one to the message box.
+  await page.keyboard.press("Enter")
+  await expect(notices.getByRole("button", { name: "Dismiss" })).toHaveCount(1)
+  await expect(notices.getByRole("button", { name: "Dismiss" })).toBeFocused()
+  await page.keyboard.press("Enter")
+  await expect(notices).toBeHidden()
+  await expect(page.locator('[data-component="prompt-input"]')).toBeFocused()
+})
+
 test("a browser that was open at the last start comes back without taking the keyboard", async ({ page }) => {
   await open(page, { browser: "empty" })
   await expect(browser(page).getByRole("textbox").first()).toBeFocused()

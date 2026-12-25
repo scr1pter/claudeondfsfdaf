@@ -174,7 +174,7 @@ test("a subagent's page reads the conversation above it, also when one message o
 test("with an engine that measures, the ring and the pane show its numbers", async ({ page }) => {
   await openPane(page, { options: { measured: {} } })
   await page.getByRole("button", { name: "View context usage" }).hover()
-  await expect(page.getByRole("tooltip")).toContainText("Usage50%")
+  await expect(page.getByRole("tooltip")).toContainText("Context50% used")
   await expect(pane(page).getByText("50% of context used")).toBeVisible()
   await expect(fact(page, "Usage")).toHaveText("50%")
   // Rules, tools and MCP servers are the board's "System and tools". Of the tools' 20%, 14 of 20 parts are files read.

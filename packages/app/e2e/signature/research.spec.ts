@@ -428,6 +428,7 @@ test.describe("the run", () => {
     await open(page, { phase: "running" }, undefined, 481)
     await openSources(page)
     const row = page.locator('[data-component="vxs-chip-row"]')
+    // The model's name is cut (3) or has become its icon (4), by the width of this computer's letters.
     await expect(row).toHaveAttribute("data-step", /^[34]$/)
     const speed = row.locator('[data-action="prompt-execution-mode"] [data-slot="label"]')
     await expect(speed).toHaveText("Deep research")

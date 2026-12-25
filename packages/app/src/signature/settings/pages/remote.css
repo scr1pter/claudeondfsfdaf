@@ -107,7 +107,7 @@ html[data-shell="signature"] .vxs-remote-pair [data-part="qr"] rect {
 }
 
 html[data-shell="signature"] .vxs-remote-pair [data-part="qr"] path {
-  fill: #181818;
+  fill: #1f182d;
 }
 
 html[data-shell="signature"] .vxs-remote-pair [data-part="square"] {

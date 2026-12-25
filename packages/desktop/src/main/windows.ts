@@ -278,7 +278,8 @@ export function setDockIcon() {
 }
 
 export function createMainWindow(id: string = randomUUID()) {
-  const size = openingSize(screen.getPrimaryDisplay().workArea)
+  const primary = screen.getPrimaryDisplay().workArea
+  const size = openingSize(primary)
   const state = windowState({
     file: windowStateFile(id),
     defaultWidth: size.width,
@@ -290,7 +291,7 @@ export function createMainWindow(id: string = randomUUID()) {
     { x: state.x, y: state.y, width: state.width, height: state.height },
     alongsideStore,
   )
-  const bounds = before ?? openingBounds(state, (saved) => screen.getDisplayMatching(saved).workArea)
+  const bounds = openingBounds(before ?? state, primary, (saved) => screen.getDisplayMatching(saved).workArea)
   const mode = tone()
   const look = materials.opening()
   const win = new BrowserWindow({

@@ -42,7 +42,7 @@ import { VxsIcon } from "@vectordevai/ui/signature/icon"
 // Vite injects the launch veil into every page; nothing here lifts it, so take it away.
 document.getElementById("vector-launch")?.remove()
 document.documentElement.dataset.shell = "signature"
-Object.assign(document.body.style, { margin: "0", background: "#181818", minHeight: "100vh" })
+Object.assign(document.body.style, { margin: "0", background: "#1f182d", minHeight: "100vh" })
 
 const demo = new URLSearchParams(location.search).get("demo") ?? "view"
 
@@ -239,7 +239,7 @@ function HandoverDemo() {
 function RouteDemo() {
   const hair = createScrolledHairline()
   return (
-    <div style={{ width: "1256px", height: "900px", display: "flex", "flex-direction": "column", background: "#181818" }}>
+    <div style={{ width: "1256px", height: "900px", display: "flex", "flex-direction": "column", background: "#1f182d" }}>
       <VxsRouteHeader
         glyph={<VxsIcon name="vectorscope" />}
         title="Vectorscope"

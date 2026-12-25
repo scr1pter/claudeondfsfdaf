@@ -72,7 +72,8 @@ export const estimate = Effect.fn("SessionCompaction.estimate")(function* (input
   messages: SessionV1.WithParts[]
   model: Provider.Model
 }) {
-  const msgs = yield* MessageV2.toModelMessagesEffect(input.messages, input.model)
+  // What may not go to a model that may train has left the messages before; words of the screen that may go count.
+  const msgs = yield* MessageV2.toModelMessagesEffect(input.messages, input.model, { training: true })
   const hints = new Map<string, ImageSize>()
   for (const message of input.messages) {
     for (const part of message.parts) {
