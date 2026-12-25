@@ -165,6 +165,8 @@ describe.skipIf(process.platform === "win32")("the engine's git runs what the pe
     git(root, "add", ".gitattributes")
     git(root, "commit", "-qm", "attributes")
     await writeFile(path.join(root, "f"), "the large file\n")
+    // git then knows no size of the file, as it does once Git LFS stored it, so it looks at what is in it.
+    git(root, "read-tree", "HEAD")
     return { root, ran, PATH: `${bin}${path.delimiter}${process.env.PATH}` }
   }
 
