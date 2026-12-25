@@ -446,7 +446,7 @@ html[data-shell="signature"] [data-vxs-github-check] [data-part="label"] {
 }
 
 html[data-shell="signature"] [data-vxs-github-check] [data-part="label"]::after {
-  content: '';
+  content: "";
   position: absolute;
   inset: -3px 0;
 }
@@ -545,8 +545,36 @@ html[data-shell="signature"] .vxs-github-run [data-part="brain"] > [data-vxs-git
 
 html[data-shell="signature"] .vxs-github-run [data-part="sent"] {
   margin: 16px 0 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
   font: 400 13px/18px var(--vxs-font-ui);
   color: var(--vxs-text);
+}
+
+html[data-shell="signature"] .vxs-github-run [data-part="sent"] > svg {
+  color: var(--vxs-running);
+}
+
+html[data-shell="signature"] .vxs-github-run [data-vxs-orbit] {
+  transform-origin: 6px 6px;
+  animation: vxs-orbit 1.6s linear infinite;
+}
+
+html[data-shell="signature"][data-vector-animation-speed="off"] .vxs-github-run [data-vxs-orbit],
+html[data-shell="signature"][data-vector-reduce-animations="true"] .vxs-github-run [data-vxs-orbit] {
+  animation: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-shell="signature"] .vxs-github-run [data-vxs-orbit] {
+    animation: none;
+  }
+}
+
+/* Under the words, not under the ring. */
+html[data-shell="signature"] .vxs-github-run [data-part="link"][data-sent] {
+  margin: 6px 0 0 12px;
 }
 
 html[data-shell="signature"] .vxs-github-run [data-component="vxs-button"][data-kind="ghost"] {

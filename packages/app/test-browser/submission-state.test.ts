@@ -226,6 +226,52 @@ describe("the message box when a message is taken back", () => {
     expect(box.shell()).toBe(false)
   })
 
+  test("a command that ran in the terminal comes back for the terminal, and makes room as a message does", () => {
+    const box = createPromptState()
+    const blank = typed("")
+    putBack(box, blank, [], [], { command: "npm test", before: [] })
+    expect(text(box.current())).toBe("npm test")
+    expect(box.shell()).toBe(true)
+    // The message before it, then the command again, then nothing.
+    const before = ["npm test"]
+    putBack(box, first, [first, blank], [], { before })
+    expect(box.current()).toEqual(first)
+    expect(box.shell()).toBe(false)
+    putBack(box, blank, [first, blank], [], { command: "npm test", before })
+    expect(text(box.current())).toBe("npm test")
+    expect(box.shell()).toBe(true)
+    putBack(box, undefined, [first, blank], [], { before })
+    expect(box.dirty()).toBe(false)
+    expect(box.terminal()).toBe(false)
+  })
+
+  test("a command taken back never joins words of one's own, nor takes the place of another command", () => {
+    const box = createPromptState()
+    putBack(box, first, [])
+    box.set(typed("rename the badge\nand the docs"))
+    putBack(box, typed(""), [first, typed("")], [], { command: "npm test", before: ["npm test"] })
+    expect(text(box.current())).toBe("and the docs")
+    expect(box.shell()).toBe(false)
+    box.set(typed("npm publish"))
+    box.setShell(true)
+    putBack(box, typed(""), [first, typed("")], [], { command: "npm test", before: ["npm test"] })
+    expect(text(box.current())).toBe("npm publish")
+    expect(box.shell()).toBe(true)
+  })
+
+  test("a picture of one's own waits beside a command that is taken back, and beside the message before it", () => {
+    const box = createPromptState()
+    box.set([...typed(""), image("own")])
+    putBack(box, typed(""), [], [], { command: "npm test", before: [] })
+    expect(text(box.current())).toBe("npm test")
+    expect(box.shell()).toBe(true)
+    expect(box.current().at(-1)).toMatchObject({ type: "image", id: "own" })
+    putBack(box, first, [first], [], { before: ["npm test"] })
+    expect(text(box.current())).toBe("rename the badge")
+    expect(box.shell()).toBe(false)
+    expect(box.current().at(-1)).toMatchObject({ type: "image", id: "own" })
+  })
+
   test("what was pasted into the message is still marked beside words of one's own", () => {
     const box = createPromptState()
     box.set(typed("and the docs"))

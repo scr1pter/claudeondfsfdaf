@@ -38,13 +38,14 @@ export function StepsDrawer(props: { browser: BrowserController }) {
     return last ? props.browser.stepLabel(last) : ""
   })
 
-  // A new step comes into view, unless the user has scrolled up to read.
+  // A new step comes into view, unless the user has scrolled up to read. What the user did, taking over, always does.
   createEffect(
     on(
-      () => steps().length + (paused() ? 1 : 0),
-      () => {
+      () => [steps().length, paused()] as const,
+      (now, before) => {
         const el = list()
-        if (!el || el.scrollHeight - el.scrollTop - el.clientHeight > 80) return
+        const taken = now[1] && !before?.[1]
+        if (!el || (!taken && el.scrollHeight - el.scrollTop - el.clientHeight > 80)) return
         requestAnimationFrame(() => el.scrollTo({ top: el.scrollHeight }))
       },
       { defer: true },
@@ -109,9 +110,7 @@ export function StepsDrawer(props: { browser: BrowserController }) {
       </button>
       <Show when={drawer().open}>
         <ol id="vxs-browser-steps" aria-label={t("vxs.browser.steps")} ref={setList}>
-          <For each={steps()}>
-            {(step, index) => <StepRow browser={props.browser} step={step} index={index()} />}
-          </For>
+          <For each={steps()}>{(step, index) => <StepRow browser={props.browser} step={step} index={index()} />}</For>
           <Show when={paused()}>
             <li>
               <div role="note" data-slot="note">

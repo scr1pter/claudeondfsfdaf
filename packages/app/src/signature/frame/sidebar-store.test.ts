@@ -75,13 +75,14 @@ test("sidebarCeiling keeps 420 px for the chat", () => {
 })
 
 test("drawnSidebarWidth keeps 420 px for the chat until the sidebar is at its smallest", () => {
-  const drawn = (viewport: number) => [SIDEBAR_MAX, SIDEBAR_EXPANDED, 300].map((width) => drawnSidebarWidth(width, viewport))
+  const drawn = (viewport: number) =>
+    [SIDEBAR_MAX, SIDEBAR_EXPANDED, 264].map((width) => drawnSidebarWidth(width, viewport))
   // Every width as it is from 880 px on, which is more than the boards' narrowest window leaves out.
-  for (const viewport of [Infinity, 1520, 1280, 880]) expect(drawn(viewport)).toEqual([460, 383, 300])
-  expect(drawn(803)).toEqual([383, 383, 300])
-  expect(drawn(800)).toEqual([380, 380, 300])
-  expect(drawn(700)).toEqual([280, 280, 280])
+  for (const viewport of [Infinity, 1520, 1280, 880]) expect(drawn(viewport)).toEqual([460, 300, 264])
+  expect(drawn(803)).toEqual([383, 300, 264])
+  expect(drawn(800)).toEqual([380, 300, 264])
+  expect(drawn(700)).toEqual([280, 280, 264])
   expect(drawn(SIDEBAR_NARROW)).toEqual([228, 228, 228])
   expect(drawn(400)).toEqual([228, 228, 228])
-  expect(drawnSidebarWidth(Number.NaN, 1280)).toBe(383)
+  expect(drawnSidebarWidth(Number.NaN, 1280)).toBe(300)
 })

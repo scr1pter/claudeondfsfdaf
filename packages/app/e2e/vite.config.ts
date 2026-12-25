@@ -53,6 +53,22 @@ const STAND_INS: { file: string; from: string | RegExp; to: string }[] = [
     from: /$/,
     to: "\n;(globalThis as any).__sessionDiff = { resolveFileDiff }\n",
   },
+  // composer-handoff.spec.ts and focus-after.spec.ts call these as the app's own parts do.
+  {
+    file: "/src/utils/composer-handoff.ts",
+    from: /$/,
+    to: "\n;((globalThis as any).__appModules ??= {}).handoff = { requestComposerPrompt }\n",
+  },
+  {
+    file: "/src/utils/persist.ts",
+    from: /$/,
+    to: "\n;((globalThis as any).__appModules ??= {}).persist = { Persist }\n",
+  },
+  {
+    file: "/src/utils/toast.tsx",
+    from: /$/,
+    to: "\n;((globalThis as any).__appModules ??= {}).toast = { showToast }\n",
+  },
   // settings-remote.spec.ts tells the app its plan changed.
   { file: "/src/vector-account.ts", from: /$/, to: "\n;(globalThis as any).__codiumChanged = codiumChanged\n" },
 ]

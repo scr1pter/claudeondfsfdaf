@@ -81,7 +81,8 @@ function meta(file: string) {
   return META[name(file)]
 }
 
-function ok(file: string) {
+/** Whether a tool can hand this shell a command line: fish and nu read another language than the one agents write. */
+export function ok(file: string) {
   return meta(file)?.deny !== true
 }
 

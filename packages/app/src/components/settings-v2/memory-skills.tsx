@@ -82,7 +82,7 @@ export function SettingsMemorySkills(props: {
             <h3 class="settings-v2-card-title">Learned skills</h3>
             <p class="settings-v2-card-description">{SKILLS.intro}</p>
             <p class="settings-v2-card-description">
-              {SKILLS.draft} {SKILLS.guests} {SKILLS.shares}
+              {SKILLS.draft} {SKILLS.review} {SKILLS.shares}
             </p>
           </div>
         </div>

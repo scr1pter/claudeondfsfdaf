@@ -89,7 +89,7 @@ test("both pages and their sidebar entries name desktop 1.99.110, and the brain 
   expect(documents).toContain("From desktop 1.99.110, you can give Vector a repository's specs")
   // The fixed part goes with every request but a greeting, so the privacy line names it before "only the few lines".
   expect(brain).toContain(
-    "All of it is stored and searched locally by default. Features you choose can send selected Brain context to a model, an owner-started GitHub run, or an encrypted backup when those features are available. Beyond your rules, the start of <code>MEMORY.md</code> and the entries you pinned, which go with every request but a greeting, Vector sends your model only the few lines that bear on each request. Private documents never go to a free model labelled <strong>May train on your prompts</strong>, or to a session a guest is in.",
+    "All of it is stored and searched locally by default. Features you choose can send selected Brain context to a model, an owner-started GitHub run, or an encrypted backup when those features are available. Beyond your rules, the start of <code>MEMORY.md</code> and the entries you pinned, which go with every request but a greeting, Vector sends your model only the few lines that bear on each request. Private documents never go to a free model labelled <strong>May train on your prompts</strong>.",
   )
   expect(brain).not.toContain("All of it is stored and searched on this computer.")
   expect(brain).toContain(
@@ -236,9 +236,7 @@ test("Search by meaning has its own page, from desktop 1.99.110, with the manife
   )
   expect(meaning).toContain("Nothing is downloaded until you ask")
   expect(meaning).toContain("Until you do, Vector searches documents by keywords and code links")
-  expect(meaning).toContain(
-    "never for a free model labelled <strong>May train on your prompts</strong>, or in a session a guest is in",
-  )
+  expect(meaning).toContain("never for a free model labelled <strong>May train on your prompts</strong>.")
   expect(documents).toContain('<a href="/docs/search-by-meaning">Search by meaning</a>')
   expect(documents).toContain("With the optional local search model, a one-time download you ask for")
   // Only the preview's two tokenizer files have no pinned sha256, and every place that promises the hash says so.

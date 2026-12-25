@@ -326,6 +326,27 @@ export default function scenario(options: ScenarioOptions = {}): Scenario {
 }
 
 /** Registers the fake backend and the scenario's extra routes on a page. Call before `page.goto`. */
+/** What the opened session changed and nobody has committed yet: the header counts the checkout's files. */
+function uncommitted(scenario: Scenario) {
+  const id = scenario.paths.session.split("/").at(-1)
+  const events = (scenario.mock.events?.() ?? []) as {
+    payload: { type: string; properties: { sessionID?: string; diff?: unknown[] } }
+  }[]
+  const sent = events.find(
+    (event) => event.payload.type === "session.diff" && event.payload.properties.sessionID === id,
+  )
+  const summary = scenario.mock.sessions.find((session) => session.id === id)?.summary as { files: number } | undefined
+  return (
+    sent?.payload.properties.diff ??
+    Array.from({ length: summary?.files ?? 0 }, (_, index) => ({
+      file: `src/changed-${index + 1}.ts`,
+      additions: 0,
+      deletions: 0,
+      status: "modified",
+    }))
+  )
+}
+
 export async function installScenario(page: Page, scenario: Scenario, baseURL: string) {
   // The engine sends every agent with its rules, which Settings › Permissions reads.
   const agents = (scenario.mock.agents ?? [{ name: "build", mode: "primary" }]).map((agent) => ({
@@ -333,7 +354,9 @@ export async function installScenario(page: Page, scenario: Scenario, baseURL: s
     options: {},
     ...(agent as object),
   }))
-  await mockVectorServer(page, { ...scenario.mock, agents, baseURL })
+  const vcsStatus =
+    scenario.mock.vcsStatus ?? (scenario.mock.vcsDiff?.length ? scenario.mock.vcsDiff : uncommitted(scenario))
+  await mockVectorServer(page, { ...scenario.mock, vcsStatus, agents, baseURL })
   await answerMemory(page)
   await scenario.setup?.(page, baseURL)
 }

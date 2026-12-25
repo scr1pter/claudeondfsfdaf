@@ -180,9 +180,9 @@ test("Escape on a row clears the search before it leaves Settings, in a wide and
 
 test("narrow windows: the navigation gives way to 224 px, then to an icon rail", async ({ page }) => {
   await open(page)
-  expect(await width(page)).toBe(383)
-  await page.setViewportSize({ width: 850, height: 860 })
-  await expect.poll(() => width(page)).toBe(290)
+  expect(await width(page)).toBe(300)
+  await page.setViewportSize({ width: 800, height: 860 })
+  await expect.poll(() => width(page)).toBe(240)
   await page.setViewportSize({ width: 744, height: 860 })
   await expect.poll(() => width(page)).toBe(224)
   await page.setViewportSize({ width: 743, height: 860 })

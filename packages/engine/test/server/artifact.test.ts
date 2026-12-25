@@ -1,20 +1,16 @@
 import { afterEach, expect } from "bun:test"
-import { realpathSync } from "node:fs"
-import { mkdir, rm, symlink, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { mkdir, symlink, writeFile } from "node:fs/promises"
 import path from "node:path"
-import { ConfigProvider, Effect, Layer, Schema } from "effect"
+import { Effect, Layer, Schema } from "effect"
 import { eq, sql } from "drizzle-orm"
 import { AppNodeBuilder } from "@vectordevai/core/effect/app-node-builder"
 import { LayerNode } from "@vectordevai/core/effect/layer-node"
 import { CrossSpawnSpawner } from "@vectordevai/core/cross-spawn-spawner"
 import { Database } from "@vectordevai/core/database/database"
-import { Flag } from "@vectordevai/core/flag/flag"
 import { ModelV2 } from "@vectordevai/core/model"
 import { ProviderV2 } from "@vectordevai/core/provider"
 import { SessionAudience } from "@vectordevai/core/session/audience"
 import { SessionTable } from "@vectordevai/core/session/sql"
-import { WorkspaceV2 } from "@vectordevai/core/workspace"
 import { Artifact } from "@vectordevai/schema/artifact"
 import { Session } from "@/session/session"
 import { MessageID, PartID, type SessionID } from "@/session/schema"
@@ -506,74 +502,6 @@ it.instance(
       expect(paths(Schema.decodeUnknownSync(Schema.fromJsonString(Artifact.List))(text).items)).toEqual(["open.md"])
       expect(text).not.toContain("private-task")
       expect(paths((yield* list(directory)).items)).toEqual(["private-task/owner.md", "open.md"])
-    }),
-  options,
-)
-
-// The credentials are read when the server's layers are built, so the guest's directory is named before the test.
-const guestDirectory = path.join(realpathSync.native(tmpdir()), `vector-test-artifact-${crypto.randomUUID()}`)
-// As an invite may name it: on Windows the letter case and the slashes of a folder say nothing.
-const guestClaim = process.platform === "win32" ? guestDirectory.toLowerCase().replaceAll("\\", "/") : guestDirectory
-const guests = testEffect(
-  Layer.mergeAll(services, httpApiLayer).pipe(
-    Layer.provide(
-      ConfigProvider.layer(
-        ConfigProvider.fromUnknown({
-          VECTOR_SERVER_USERNAME: "vector",
-          VECTOR_SERVER_PASSWORD: "owner-secret",
-          VECTOR_SERVER_GUEST_USERNAME: "guest",
-          VECTOR_SERVER_GUEST_PASSWORD: "guest-secret",
-          VECTOR_SERVER_GUEST_WORKSPACES: "wrk_allowed",
-          VECTOR_SERVER_GUEST_WORKSPACE_DIRECTORIES: JSON.stringify({ wrk_allowed: guestClaim }),
-        }),
-      ),
-    ),
-  ),
-)
-
-guests.instance(
-  "a guest credential reads only the sessions it may open",
-  () =>
-    Effect.gen(function* () {
-      yield* Effect.acquireRelease(
-        Effect.promise(() => mkdir(guestDirectory)),
-        () => Effect.promise(() => rm(guestDirectory, { recursive: true, force: true })),
-      )
-      yield* Effect.acquireRelease(
-        Effect.sync(() => {
-          const previous = Flag.VECTOR_WORKSPACE_ID
-          Flag.VECTOR_WORKSPACE_ID = "wrk_allowed"
-          return previous
-        }),
-        (previous) =>
-          Effect.sync(() => {
-            Flag.VECTOR_WORKSPACE_ID = previous
-          }),
-      )
-      const sessions = yield* Session.Service
-      const create = (workspaceID: string, parentID?: SessionID) =>
-        sessions
-          .create({ parentID, workspaceID: WorkspaceV2.ID.make(workspaceID) })
-          .pipe(provideInstance(guestDirectory))
-      const allowed = yield* create("wrk_allowed")
-      const denied = yield* create("wrk_denied")
-      const hidden = yield* create("wrk_denied", allowed.id)
-      yield* wrote(allowed.id, path.join(guestDirectory, "allowed.md"))
-      yield* wrote(denied.id, path.join(guestDirectory, "denied.md"))
-      yield* wrote(hidden.id, path.join(guestDirectory, "hidden.md"))
-      const get = (route: string, credential: string) =>
-        requestInDirectory(route, guestDirectory, {
-          headers: { authorization: `Basic ${Buffer.from(credential).toString("base64")}` },
-        })
-      expect((yield* get("/artifact", "guest:guest-secret")).status).toBe(403)
-      expect((yield* get(`/artifact?sessionID=${denied.id}`, "guest:guest-secret")).status).toBe(403)
-      const read = Effect.fnUntraced(function* (credential: string) {
-        const response = yield* get(`/artifact?sessionID=${allowed.id}`, credential)
-        expect(response.status).toBe(200)
-        return paths(Schema.decodeUnknownSync(Artifact.List)(yield* response.json).items).toSorted()
-      })
-      expect(yield* read("guest:guest-secret")).toEqual(["allowed.md"])
-      expect(yield* read("vector:owner-secret")).toEqual(["allowed.md", "hidden.md"])
     }),
   options,
 )

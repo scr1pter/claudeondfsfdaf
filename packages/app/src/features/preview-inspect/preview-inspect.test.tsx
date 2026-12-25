@@ -34,10 +34,13 @@ const triggered: string[] = []
 const state: {
   options: { id: string; disabled?: boolean; onSelect?: () => void }[]
   messages: Map<string, Prompt>
+  /** The sessions whose box is for the terminal. */
+  terminal: Set<string>
   at: string
 } = {
   options: [],
   messages: new Map(),
+  terminal: new Set(),
   at: "first",
 }
 
@@ -104,6 +107,7 @@ beforeAll(async () => {
             state.messages.set(at, prompt)
             setVersion((count) => count + 1)
           },
+          setShell: (shell: boolean) => void (shell ? state.terminal.add(at) : state.terminal.delete(at)),
         }
       },
     }),
@@ -119,6 +123,7 @@ afterEach(() => {
   document.body.replaceChildren()
   Reflect.deleteProperty(window, "api")
   state.messages = new Map()
+  state.terminal = new Set()
   state.at = "first"
   triggered.length = 0
 })
@@ -259,8 +264,10 @@ describe("picking an element in Preview", () => {
     expect(view.strip()?.textContent).toContain("a.buy120 × 40")
     expect(view.host.querySelector('[role="status"]')?.textContent).toBe("a.buy, 120 by 40")
 
-    // Another session is on screen when the click comes: the element is still for the first one's message.
+    // Another session is on screen when the click comes: the element is still for the first one's message, and only
+    // that one is no terminal command any more.
     state.at = "second"
+    state.terminal = new Set(["first", "second"])
     const shot = { mime: "image/png", dataUrl: "data:image/png;base64,iVBORw0KGgo=" }
     bridge.tell({
       contextId: CTX,
@@ -271,6 +278,7 @@ describe("picking an element in Preview", () => {
     bridge.tell({ contextId: CTX, type: "stopped", reason: "picked" })
     expect(attachments()).toMatchObject([{ filename: "a (page element)", mime: "text/plain", shot }])
     expect(attachments("second")).toEqual([])
+    expect([...state.terminal]).toEqual(["second"])
     expect(view.strip()).toBeNull()
     expect(view.toolbar().inert).toBe(false)
     expect(triggered.at(-1)).toBe("input.focus")

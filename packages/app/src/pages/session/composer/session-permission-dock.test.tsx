@@ -389,6 +389,14 @@ describe("Hands permission dock", () => {
     expect(patch({ command: "echo hi > notes.txt" })).toBe("Commandecho hi > notes.txt")
     expect(patch({ diff: "-a\r\n+a\u202Eb\r\n" })).toBe("Changes to apply-a\n+a\\u{202e}b\n")
     expect(patch({ command: "echo a\u200Bb > notes.txt" })).toBe("Commandecho a\\u{200b}b > notes.txt")
+    // One file's patch starts at its first line: the question names the file already. Files that differ stay named.
+    const lines = "@@ -1,1 +1,1 @@\n-before\n+after"
+    const headed = (from: string, to: string) => `Index: ${from}\n=====\n--- ${from}\n+++ ${to}\n${lines}`
+    expect(patch({ diff: headed("/w/notes.txt", "/w/notes.txt") })).toBe(`Changes to apply${lines}`)
+    const moved = headed("/w/notes.txt", "/w/other.txt")
+    expect(patch({ diff: moved })).toBe(`Changes to apply${moved}`)
+    const both = `${headed("/w/a", "/w/a")}\n${headed("/w/b", "/w/b")}`
+    expect(patch({ diff: both })).toBe(`Changes to apply${both}`)
     expect(patch({ filepath: "notes.txt" })).toBeUndefined()
     expect(patch({ command: "echo hi", diff: "+x" }, "bash")).toBeUndefined()
   })

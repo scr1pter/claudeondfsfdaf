@@ -7,6 +7,7 @@ import { usePlatform } from "@/context/platform"
 import { ServerConnection, useServer } from "@/context/server"
 import { LaunchYield } from "@/features/launch/launch-yield"
 import { readSignatureMirror } from "@/signature/flag"
+import { NativeWindowChrome } from "./native-window-chrome"
 
 /**
  * The desktop's built-in engine stopped while Vector was running (main reports only an exit it did not cause). With that
@@ -46,6 +47,13 @@ export function EngineStoppedGate(props: ParentProps) {
               </div>
             }
           >
+            {/* The window is moved by its strip, which went with the app. */}
+            <NativeWindowChrome
+              enabled={!platform.surface}
+              platform={platform.platform}
+              os={platform.os}
+              zoom={platform.webviewZoom?.()}
+            />
             <div data-vxs-screen="engine-stopped">
               <span data-part="tile" aria-hidden="true">
                 <svg width="16" height="16" viewBox="0 0 24 24">

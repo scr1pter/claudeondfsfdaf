@@ -302,7 +302,7 @@ describe("computer English copy", () => {
     expect(dict["computer.settings.screenshots.confirm.description"]).toContain("This can't be undone")
     expect(dict["computer.share.automatic"]).toBe("Auto-shares never include screenshots.")
     expect(dict["computer.share.description"]).toContain("Only this manual share can include screenshots")
-    expect(dict["computer.share.description"]).toContain("live share updates and invited guests never receive them")
+    expect(dict["computer.share.description"]).toContain("live share updates never receive them")
   })
 
   test("parameterless permission callers receive the current name and keep the once-only rule", () => {

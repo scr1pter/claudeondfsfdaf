@@ -626,6 +626,28 @@ test("⌘K says what stops Hands, and adds no pill", async ({ page }) => {
   }
 })
 
+test("a command from ⌘K makes a box that waits for a terminal command a message box", async ({ page }) => {
+  await open(page, { hands: READY, engineHands: ENGINE_READY })
+  const sends = watchSends(page)
+  const pick = async (words: string, name: string) => {
+    await page.keyboard.press("Meta+k")
+    const palette = page.getByRole("dialog", { name: "Search" })
+    await expect(palette.getByRole("combobox")).toBeFocused()
+    await page.keyboard.type(words)
+    await expect(palette.getByRole("option").first()).toContainText(name)
+    await page.keyboard.press("Enter")
+    await expect(palette).toHaveCount(0)
+  }
+  const terminal = editor(page).and(page.locator('[aria-placeholder^="Run a terminal command"]'))
+  await type(page, "!git status")
+  await expect(terminal).toHaveText("git status")
+  await pick("let vector use", "Let Vector use your computer")
+  await expect(pill(page)).toHaveCount(1)
+  await expect(editor(page)).toContainText("git status")
+  await expect(terminal).toHaveCount(0)
+  expect(sends).toEqual([])
+})
+
 test("a guest is told at @Hands too that only the owner can let Vector use the computer", async ({ page }) => {
   await open(page, { hands: READY, engineHands: ENGINE_READY })
   await noFiles(page)

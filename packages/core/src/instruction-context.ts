@@ -84,12 +84,14 @@ const layer = Layer.effectDiscard(
         configured.filter((item) => !isRemote(item)),
         (item) => find(item, start, stop),
       )
+      // Approval goes to the name a file is found under, which may be a link. The file it leads to may wait for one too.
       const paths = Array.dedupe([
-        ...[FSUtil.resolve(join(global.config, "AGENTS.md"))].filter(allowed),
+        ...[join(global.config, "AGENTS.md")].filter(allowed).map(FSUtil.resolve).filter(allowed),
         ...discovered,
         // One found inside the project keeps the rule above. One named elsewhere is the person's own.
         ...named
           .flat()
+          .filter(allowed)
           .filter((file) => !FSUtil.contains(stop, file) || lands(FSUtil.resolve(file)))
           .map(FSUtil.resolve)
           .filter(allowed),

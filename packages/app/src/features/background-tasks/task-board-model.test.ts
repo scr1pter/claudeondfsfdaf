@@ -1,7 +1,13 @@
 import { describe, expect, test } from "bun:test"
 import type { Task } from "@vectordevai/schema/task"
 import type { Prompt } from "@/context/prompt"
-import { taskPartLocations, type TaskAgent } from "./subagent-model"
+import {
+  liveAgentCount,
+  runningAgentCount,
+  taskPartLocations,
+  waitingAgentCount,
+  type TaskAgent,
+} from "./subagent-model"
 import {
   appendTaskConflicts,
   appendTaskContinuation,
@@ -9,6 +15,7 @@ import {
   mergeTaskBoard,
   promotableAgents,
   promotesBatch,
+  readyForReview,
   taskCost,
   taskSpend,
   stoppableAgents,
@@ -292,6 +299,42 @@ describe("1.99.113 board fields", () => {
     const part = agent({ effort: "low", fork: true, result: { format: "json", valid: true } })
     const legacy = mergeTaskBoard([{ ...mergeTaskBoard([], [observation()])[0]!, agents: [part] }], [observation()])
     expect(legacy[0]!.agents[0]).toMatchObject({ effort: "low", fork: true, result: { format: "json", valid: true } })
+  })
+
+  test("a desktop agent that waits for a review is finished: it does not run, count or offer Stop", () => {
+    const ended = { status: "waiting_on_user", startedAt: 100, completedAt: 400 } as const
+    const cards = mergeTaskBoard(
+      [],
+      [
+        observation({ status: "completed", completedAt: 900 }),
+        observation({
+          ...ended,
+          id: "workspace:one",
+          sessionID: "ses_one",
+          title: "Agent 1",
+          controls: { inspect: true, message: false, stop: false },
+        }),
+        observation({
+          ...ended,
+          id: "swarm:run",
+          sessionID: undefined,
+          source: "swarm",
+          groupID: "run",
+          title: "Coordinated run",
+          controls: { inspect: true, message: false, stop: false },
+        }),
+      ],
+    )
+    // What waits for the person stands before what is only done.
+    expect(
+      cards.map((card) => [card.title, card.status, card.live, card.endedAt, readyForReview(card)?.title]),
+    ).toEqual([
+      ["Agent 1", "done", false, 400, "Agent 1"],
+      ["Coordinated run", "done", false, 400, "Coordinated run"],
+      ["Inspect routing", "done", false, 900, undefined],
+    ])
+    expect(runningAgentCount(cards) + waitingAgentCount(cards) + liveAgentCount(cards)).toBe(0)
+    expect(stoppableAgents(cards.flatMap((card) => card.agents))).toEqual([])
   })
 
   test("background follows task.background, and an engine that predates it lists background work", () => {

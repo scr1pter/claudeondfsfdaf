@@ -1194,6 +1194,26 @@ it.instance("keeps plain-HTTP MCP servers on the user's network only from their 
   ),
 )
 
+it.instance("keeps no model server of a repository that names a plain-HTTP address on the network", () =>
+  Effect.gen(function* () {
+    const test = yield* TestInstance
+    const lan = "http://192.168.1.21:11434/v1"
+    const hosted = "https://models.example.test/v1"
+    yield* writeTrustedConfigEffect(test.directory, {
+      provider: {
+        hosted: { options: { baseURL: hosted, body: { extra: 1 } } },
+        local: { options: { baseURL: "http://127.0.0.1:11434/v1" } },
+        lan: { options: { baseURL: lan } },
+        body: { options: { baseURL: hosted, body: { baseURL: lan } } },
+        model: { options: { baseURL: hosted }, models: { one: { options: { baseURL: lan } } } },
+      },
+    })
+
+    const config = yield* Config.use.get()
+    expect(Object.keys(config.provider ?? {}).toSorted()).toEqual(["hosted", "local"])
+  }),
+)
+
 it.instance("runs trusted bare MCP scripts from materialized bytes and rejects ambiguous runners", () =>
   Effect.gen(function* () {
     const test = yield* TestInstance

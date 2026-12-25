@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "../utils/test"
+import { expect, test, type Locator, type Page } from "../utils/test"
 import { base64Encode } from "@vectordevai/core/util/encode"
 import { mockVectorServer } from "../utils/mock-server"
 import { expectSessionTitle } from "../utils/waits"
@@ -8,6 +8,9 @@ const sessionID = "ses_composer_handoff"
 const otherID = "ses_composer_other"
 const title = "Tidy the review panel"
 const ask = "Fix the finding in src/review.ts"
+/** The box asks for a terminal command: in its placeholder in the new design, in its name in the old one. */
+const terminal = (composer: Locator) =>
+  composer.and(composer.page().locator('[aria-placeholder^="Run a terminal"], [aria-label^="Run a terminal"]'))
 
 test("the task on screen takes a handed-over prompt and sends it, but never over an unsent draft", async ({ page }) => {
   const prompts = await setup(page)
@@ -41,7 +44,7 @@ test("a prompt handed to a box that waits for a terminal command goes to the age
   const composer = page.locator('[data-component="prompt-input"]').filter({ visible: true }).first()
   await composer.click()
   await page.keyboard.type("!")
-  await expect(composer).toHaveClass(/font-mono/)
+  await expect(terminal(composer)).toBeVisible()
 
   expect(await handOff(page, { text: ask, send: true })).toBe(true)
   await expect.poll(() => prompts.length).toBe(1)
@@ -51,9 +54,9 @@ test("a prompt handed to a box that waits for a terminal command goes to the age
   // Also when it is only put there, to be read and sent.
   await composer.click()
   await page.keyboard.type("!")
-  await expect(composer).toHaveClass(/font-mono/)
+  await expect(terminal(composer)).toBeVisible()
   expect(await handOff(page, { text: ask, send: false })).toBe(true)
-  await expect(composer).not.toHaveClass(/font-mono/)
+  await expect(terminal(composer)).toHaveCount(0)
   await expect(composer).toContainText(ask)
   await page.keyboard.press("Enter")
   await expect.poll(() => prompts.length).toBe(2)
@@ -70,10 +73,10 @@ test("the new-task composer takes a handed-over prompt", async ({ page }) => {
   // Also when it waits for a terminal command: the words are the agent's.
   await composer.click()
   await page.keyboard.type("!")
-  await expect(composer).toHaveClass(/font-mono/)
+  await expect(terminal(composer)).toBeVisible()
   expect(await handOff(page, { text: ask, send: false })).toBe(true)
   await expect(composer).toContainText(ask)
-  await expect(composer).not.toHaveClass(/font-mono/)
+  await expect(terminal(composer)).toHaveCount(0)
 })
 
 // The app keeps the panes, tabs and scroll of fifty sessions and clears the rest at a start.

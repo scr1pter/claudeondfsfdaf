@@ -68,7 +68,7 @@ test("buttons: heights, radii, fills, labels", async ({ page }) => {
     height: "28px",
     "border-top-left-radius": "7px",
     "background-color": "rgb(236, 235, 239)",
-    color: "rgb(22, 21, 25)",
+    color: "rgb(23, 21, 30)",
     "font-size": "12px",
     "font-weight": "600",
     "line-height": "16px",
@@ -215,7 +215,7 @@ test("tooltip: 300 ms delay, fill, text, padding, radius, shortcut", async ({ pa
   const tip = page.locator('[data-component="vxs-tooltip"]')
   await expect(tip).toBeVisible()
   expect(await style(tip, "background-color", "color", "padding-left", "padding-top", "border-top-left-radius", "font-size", "line-height", "box-shadow")).toMatchObject({
-    "background-color": "rgb(53, 52, 59)",
+    "background-color": "rgb(54, 51, 66)",
     color: "rgb(236, 235, 239)",
     "padding-left": "8px",
     "padding-top": "4px",

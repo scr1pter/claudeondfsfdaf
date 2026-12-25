@@ -1,7 +1,7 @@
 export * as Reference from "./reference"
 
 import { makeLocationNode } from "./effect/app-node"
-import { Context, Effect, Layer, Scope, Types } from "effect"
+import { Cause, Context, Effect, Layer, Scope, Types } from "effect"
 import { Reference } from "@vectordevai/schema/reference"
 import { Global } from "./global"
 import { EventV2 } from "./event"
@@ -85,6 +85,7 @@ const layer = Layer.effect(
             const target = Repository.cachePath(global.repos, repository)
             if (seen.has(target) && seen.get(target) !== source.branch) continue
             seen.set(target, source.branch)
+            const shown = Repository.withoutUser(source.repository)
             materialized.set(
               name,
               new Info({
@@ -92,15 +93,15 @@ const layer = Layer.effect(
                 path: AbsolutePath.make(target),
                 ...(source.description === undefined ? {} : { description: source.description }),
                 ...(source.hidden === undefined ? {} : { hidden: source.hidden }),
-                source,
+                source: { ...source, repository: shown },
               }),
             )
             yield* cache.ensure({ reference: repository, branch: source.branch, refresh: true }).pipe(
               Effect.catchCause((cause) =>
                 Effect.logWarning("failed to materialize reference", {
                   name,
-                  repository: source.repository,
-                  cause,
+                  repository: shown,
+                  cause: Repository.withoutUser(Cause.pretty(cause)),
                 }),
               ),
               Effect.forkIn(scope),

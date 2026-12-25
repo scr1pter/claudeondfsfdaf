@@ -17,17 +17,12 @@ html[data-shell="signature"] [data-vxs="route-header"][data-scrolled] {
   border-bottom-color: var(--vxs-hairline);
 }
 
-/* Beside the rail: its traffic lights reach over the edge (frame/sidebar-store.ts headerPaddingLeft, as below). */
-html[data-shell="signature"] [data-vxs="route-header"][data-sidebar="rail"] {
-  padding-left: max(20px, calc(78px / var(--vxs-lights-zoom, 1) - 52px));
-}
-
 /*
- * Hidden sidebar: the traffic lights, then the room of the frame's three 28 px buttons (frame/hidden-chrome.tsx). The
- * room is cut out of the drag region, so the buttons over it take their clicks.
+ * Hidden sidebar: the room of the frame's three 28 px buttons (frame/hidden-chrome.tsx). It is cut out of the drag
+ * region, so the buttons over it take their clicks.
  */
 html[data-shell="signature"] [data-vxs="route-header"][data-sidebar="hidden"] {
-  padding-left: calc(78px / var(--vxs-lights-zoom, 1));
+  padding-left: 12px;
 }
 
 html[data-shell="signature"] [data-vxs="route-header"][data-sidebar="hidden"]::before {
@@ -37,11 +32,6 @@ html[data-shell="signature"] [data-vxs="route-header"][data-sidebar="hidden"]::b
   height: 28px;
   margin-right: 8px;
   -webkit-app-region: no-drag;
-}
-
-/* Windows: keep clear of the caption buttons on the right. */
-html[data-shell="signature"] [data-vxs="route-header"][data-windows] {
-  padding-right: max(12px, calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw)));
 }
 
 html[data-shell="signature"] [data-vxs="route-header"] [data-part="glyph"] {

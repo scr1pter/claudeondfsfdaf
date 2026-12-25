@@ -2882,7 +2882,8 @@ describe("the first send of a draft", () => {
       const page = createRoot((close) => ({ submit: composer({ prompt: box }), close }))
       const sending = page.submit.handleSubmit(enter)
       await until(() => settled.length === 1 && (wait.startsWith("the engine") || optimistic.length === 1))
-      expect(session.text()).toBe("")
+      // Until it leaves its box, the message is in its conversation's one too: an app that ends says no goodbye.
+      expect(session.text()).toBe(wait.startsWith("the engine") ? "fix this" : "")
       window.dispatchEvent(new Event("pagehide"))
       // No timer runs in a page that goes.
       for (const _ of Array.from({ length: 50 })) await Promise.resolve()
@@ -3327,6 +3328,22 @@ describe("the first send of a draft", () => {
     await sending
     await until(() => toasts.length > 0)
     expect(box.text()).toBe("/review")
+  })
+
+  test("a refused message never joins a terminal command written since", async () => {
+    params = { id: "session-1" }
+    promptError = new Error("The engine refused the message")
+    const gate = Promise.withResolvers<void>()
+    listing = gate.promise
+    const since = { shell: false }
+    const box = Object.assign(written("fix this"), { shell: () => since.shell })
+    const sending = composer({ prompt: box, info: () => ({ id: "session-1" }) }).handleSubmit(enter)
+    box.set(typed("git status"))
+    since.shell = true
+    gate.resolve()
+    await sending
+    await until(() => toasts.length > 0)
+    expect(box.text()).toBe("git status")
   })
 
   test("a command that waited for the models never goes out as a message", async () => {
