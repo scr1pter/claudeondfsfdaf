@@ -386,4 +386,98 @@ describe("a model whose window Vector's own instructions and tools almost fill",
     { git: true },
     60_000,
   )
+
+  it.instance(
+    "the first message is answered by a server that counts the reply it is asked for",
+    () =>
+      Effect.gen(function* () {
+        const test = yield* setup()
+        test.state.strict = true
+        // Nothing has been counted yet, so the first request can be refused once. There is nothing to summarise.
+        const { reply, sent } = yield* test.send(work(1))
+        expect(failure(reply)).toBeUndefined()
+        expect(sent.filter((item) => item.refused).length).toBeLessThanOrEqual(1)
+        expect(summaries(sent)).toBe(0)
+      }),
+    { git: true },
+    60_000,
+  )
+})
+
+describe("a request the provider refuses as too long", () => {
+  it.instance(
+    "again after the summary ends the turn with what the agent needs, and another model goes on with everything",
+    () =>
+      Effect.gen(function* () {
+        const test = yield* setup()
+        test.state.fixed = 30_000
+        yield* test.send(work(1))
+        test.state.refuses = (request) => request.model === "small" && !request.summary
+        const { reply, sent } = yield* test.send(work(2))
+        expect(summaries(sent)).toBeLessThanOrEqual(1)
+        // Behind the summary nothing is counted yet, so it goes out once more with a short reply.
+        expect(sent.map((item) => (item.summary ? "summary" : item.asked))).toEqual([
+          expect.any(Number),
+          "summary",
+          OUTPUT,
+          4_096,
+        ])
+        // 30,000 as the provider counted them, and room for a conversation.
+        expect(failure(reply)).toMatch(/^small has a 32,768-token context\. Vector's agent needs about 38,000\./)
+
+        const next = yield* test.send(work(3), "large")
+        expect(failure(next.reply)).toBeUndefined()
+        expect(next.sent.at(-1)!.text).toContain("src/file2.ts")
+        expect(next.sent.at(-1)!.text).toContain("src/file3.ts")
+      }),
+    { git: true },
+    60_000,
+  )
+
+  it.instance(
+    "is not blamed on the agent when the agent fits by all that was counted",
+    () =>
+      Effect.gen(function* () {
+        const test = yield* setup()
+        test.state.fixed = 10_000
+        yield* test.send(work(1))
+        test.state.refuses = (request) => request.model === "small" && !request.summary
+        const { reply, sent } = yield* test.send(work(2))
+        expect(summaries(sent)).toBe(1)
+        expect(sent.length).toBeLessThanOrEqual(4)
+        expect(failure(reply)).toBeDefined()
+        expect(failure(reply)).not.toContain("needs about")
+      }),
+    { git: true },
+    60_000,
+  )
+
+  it.instance(
+    "in a helper reaches the agent that started it as the reason",
+    () =>
+      Effect.gen(function* () {
+        const test = yield* setup()
+        test.state.refuses = (request) => request.text.startsWith('[{"role":"user"') && !request.text.includes("PARENT")
+        test.state.calls = [
+          {
+            name: "task",
+            input: {
+              description: "Look at the parser",
+              prompt: "HELPER: fix the parser.",
+              subagent_type: "general",
+              background: false,
+            },
+          },
+        ]
+        const { reply } = yield* test.send(`PARENT: ${work(1)}`)
+        expect(failure(reply)).toBeUndefined()
+        const parts = (yield* test.sessions.messages({ sessionID: test.chat.id })).flatMap((message) => message.parts)
+        const task = parts.find((part): part is SessionV1.ToolPart => part.type === "tool" && part.tool === "task")
+        const output = task?.state.status === "completed" ? task.state.output : ""
+        expect(output).toContain('state="error"')
+        expect(output).toContain("too long for the model")
+      }),
+    { git: true },
+    60_000,
+  )
 })
