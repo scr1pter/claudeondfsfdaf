@@ -29,21 +29,20 @@ export const test = base.extend<DesignOptions>({
 })
 
 /**
- * Makes the app read `design` as its default; undefined changes nothing. Only a context a spec opens itself with
- * `browser.newContext()` needs this; the ones Playwright opens have it already.
+ * Makes the app read `design` as its default; undefined leaves the app's own, and keeps only the quick tour away. Only a
+ * context a spec opens itself with `browser.newContext()` needs this; the ones Playwright opens have it already.
  *
  * It answers the read instead of writing an entry first, because most specs save their own `settings.v3` before the
  * page loads and that would replace whatever was written here.
  */
 export async function openIn(context: BrowserContext, design: Design | undefined) {
-  if (!design) return
   await context.addInitScript(
     ({ settingsKey, mirrorKey, onboardingKey, on }) => {
       const read = Storage.prototype.getItem
       const settings = (storage: Storage) => {
         try {
           const saved = JSON.parse(read.call(storage, settingsKey) ?? "{}")
-          if (typeof saved.shell?.signatureChoice === "boolean") return saved
+          if (on === undefined || typeof saved.shell?.signatureChoice === "boolean") return saved
           return { ...saved, shell: { ...saved.shell, signatureChoice: on } }
         } catch {
           return undefined
@@ -51,11 +50,11 @@ export async function openIn(context: BrowserContext, design: Design | undefined
       }
       Storage.prototype.getItem = function (key) {
         const value = read.call(this, key)
-        if (key === settingsKey) return JSON.stringify(settings(this)) ?? value
+        if (key === settingsKey && on !== undefined) return JSON.stringify(settings(this)) ?? value
         // The app removes the mirror in the old design, so a missing one follows the settings, not `on`.
-        if (key === mirrorKey) return value ?? (settings(this)?.shell.signatureChoice ? "1" : "0")
+        if (key === mirrorKey && on !== undefined) return value ?? (settings(this)?.shell.signatureChoice ? "1" : "0")
         // The new design's quick tour opens over the first finished reply. A spec about it says so in its own flags.
-        if (key === onboardingKey && settings(this)?.shell.signatureChoice) {
+        if (key === onboardingKey && settings(this)?.shell?.signatureChoice !== false) {
           try {
             return JSON.stringify({ "tour-signature": true, ...JSON.parse(value ?? "{}") })
           } catch {
@@ -69,7 +68,7 @@ export async function openIn(context: BrowserContext, design: Design | undefined
       settingsKey: SETTINGS_KEY,
       mirrorKey: SIGNATURE_MIRROR_KEY,
       onboardingKey: ONBOARDING_KEY,
-      on: design === "new",
+      on: design && design === "new",
     },
   )
 }
