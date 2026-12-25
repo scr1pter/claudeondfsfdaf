@@ -1,6 +1,6 @@
 import { createSimpleContext } from "@vectordevai/ui/context"
 import { useLocation } from "@solidjs/router"
-import { createEffect, createSignal } from "solid-js"
+import { createEffect, createSignal, untrack } from "solid-js"
 import { planModeRouteScope, shouldResetPlanMode } from "./plan-mode-scope"
 
 export const PLAN_MODE_INSTRUCTION = [
@@ -19,12 +19,20 @@ export const { use: usePlanMode, provider: PlanModeProvider } = createSimpleCont
     // ordinary build prompts silently inherit read-only behavior from an old
     // task, which is both surprising and difficult to diagnose.
     const [enabled, setEnabledSignal] = createSignal(false)
-    const location = useLocation()
+    const location = useLocation<unknown>()
     let activeScope = planModeRouteScope(location.pathname, location.search)
+    // Settings and the other places are pages in the new design: back in the same conversation or draft, Plan is on again.
+    const address = () => `${location.pathname}?${location.query.draftId ?? ""}`
+    const left = { from: address(), plan: false }
 
     createEffect(() => {
       const next = planModeRouteScope(location.pathname, location.search)
+      const place = location.pathname.startsWith("/place/")
+      const back = !place && left.plan && left.from === address()
+      if (place) left.plan ||= untrack(enabled)
+      if (!place) Object.assign(left, { from: address(), plan: false })
       if (shouldResetPlanMode(activeScope, next)) setEnabledSignal(false)
+      if (back) setEnabledSignal(true)
       activeScope = next
     })
 
