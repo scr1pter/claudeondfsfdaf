@@ -153,3 +153,4 @@ Start-Process explorer.exe -ArgumentList "`"$mark\vector-desktop-1.99.120-win.ex
 Stop-Transcript | Out-Null
 $pics
 exit $bad.Count
+# run one
