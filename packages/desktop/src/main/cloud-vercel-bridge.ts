@@ -1,4 +1,4 @@
-import { getCloudProviderProjectLink } from "./cloud-connections"
+import { cachedCloudProviderConnection, getCloudProviderProjectLink } from "./cloud-connections"
 import { listDeployments, listEnv } from "./cloud-console"
 import type { CloudScope } from "./cloud-scope"
 import { vercelErrorReport, vercelLinkContext, VercelError, type VercelFetch } from "./cloud-vercel-api"
@@ -190,6 +190,13 @@ export async function describeVercelAction(
 
 async function describe(input: VercelBridgeInput, scope: CloudScope, options: VercelBridgeOptions) {
   const action = input.action
+  // Nobody is asked to allow what cannot be done without an account.
+  if (
+    (action === "create_project" || action === "link_project") &&
+    !cachedCloudProviderConnection("vercel").connected
+  ) {
+    throw new VercelError("not_connected", "Vercel is not connected.")
+  }
   if (action === "create_project") {
     const name = input.name?.trim()
     if (!name) return { ok: false as const, error: "Name the new Vercel project with name." }

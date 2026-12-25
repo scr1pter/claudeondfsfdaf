@@ -1242,13 +1242,26 @@ describe("agent bridge", () => {
       needsSetup: true,
       nextStep: expect.stringContaining("Supabase is not connected"),
     })
+    for (const input of [
+      { action: "link_database", projectRef: "fixtureref" },
+      { action: "create_organization", organizationName: "Ada Labs" },
+    ])
+      expect(await bridgeCommand({ command: "describe", ...input })).toMatchObject({
+        ok: false,
+        needsSetup: true,
+        error: "Supabase is not connected.",
+      })
     const status = await bridgeCommand({ command: "database_status" })
     expect(status).toMatchObject({ ok: true, database: { connected: false } })
     expect(status.nextStep).toContain("Supabase is not connected")
     expect(status.nextStep).not.toMatch(/offer/i)
     expect((await bridgeCommand({ command: "prepare_database" })).nextStep).toContain("Supabase is not connected")
     const known = await bridgeCommand({ command: "cloud_connections" })
-    expect(JSON.stringify(known)).not.toMatch(/token|sign-in/i)
+    expect(JSON.stringify(known)).not.toMatch(/token|sign-in|configured/i)
+    expect((await bridgeCommand({ command: "status" })).connections[0]).toEqual({
+      provider: "vercel",
+      connected: false,
+    })
 
     connect()
     expect(await bridgeCommand({ command: "describe", action: "create_database" })).toMatchObject({ ok: true })

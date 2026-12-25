@@ -462,7 +462,7 @@ function publishSetup() {
     targets: [],
     error: "This repository has no linked Vercel project to publish to.",
     nextStep:
-      "Publishing needs a connected Vercel account: tell the user if there is none. With one, link a project with link_project (see vercel_projects).",
+      "Publishing needs a connected Vercel account: tell the user if there is none. With one, link a Vercel project with link_project (see vercel_projects).",
   }
 }
 
