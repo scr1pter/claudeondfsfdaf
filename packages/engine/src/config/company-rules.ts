@@ -366,8 +366,18 @@ function refused(
     const said = answers(item, rules, tool, most).map((answer) => ({ ...answer, alone: true }))
     return [...(keep.answered ? [] : [own[at]!]), ...said]
   })
-  return tool === "external_directory" ? spelledRight(found, own) : found
+  return tool === "external_directory" ? spelledRight(notAgain(found), own) : found
 }
+
+// A folder alone that is refused before already is not refused again, as that would take in what is allowed in it.
+const notAgain = (found: Item[]) =>
+  found.filter((item, at) => {
+    if (!item.alone || item.action !== "deny" || wild(item.pattern)) return true
+    const last = found
+      .slice(0, at)
+      .findLast((rule) => reach(rule, "external_directory").some((pattern) => Wildcard.covers(pattern, item.pattern)))
+    return last?.action !== "deny"
+  })
 
 // Folders are asked about in one spelling: a rule for `/work/private/` is for `/work/private`, and not for what is in it.
 // So where the person refuses that folder, no such rule is left beside what they say of the folders in it.

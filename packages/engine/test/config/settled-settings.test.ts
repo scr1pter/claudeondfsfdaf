@@ -1440,6 +1440,22 @@ describe("the settings both engines answer from", () => {
         ["edit", "README.md", "deny"],
       ],
     },
+    ...(["allow", "ask"] as const).map((effect) => ({
+      name: `a folder the person refuses alone and has at ${effect} below beside a repository's own list of folders`,
+      own: { permission: { external_directory: { "/work/private": "deny", "/work/private/shared/*": effect } } },
+      repository: {
+        permission: {
+          external_directory: { "/work/*": "deny", "/work/private/shared/*": "allow", "/work/private": "allow" },
+        },
+      },
+      trusted: true,
+      asked: [
+        ["external_directory", "/work/private/shared/a", effect],
+        ["external_directory", "/work/private", "deny"],
+        ["external_directory", "/work/private/a", "deny"],
+        ["external_directory", "/work/a", "deny"],
+      ] as Effects,
+    })),
   ] satisfies {
     name: string
     own: Settings
