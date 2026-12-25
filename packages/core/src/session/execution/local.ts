@@ -1,5 +1,5 @@
 import { FreeModelsResume } from "../free-model-resume"
-import { Cause, Effect, Layer } from "effect"
+import { Cause, Context, Deferred, Effect, Layer, MutableHashMap, Option } from "effect"
 import type { Location } from "../../location"
 import { LocationServiceMap } from "../../location-service-map"
 import { makeGlobalNode } from "../../effect/app-node"
@@ -33,27 +33,41 @@ const layer = Layer.effect(
           ),
         )
     const locations = yield* LocationServiceMap.Service
-    // The folder's terminals stay when it opens anew.
-    const reopen = (ref: Location.Ref) => {
+    // The run's folder opens anew for the next one, and its terminals stay. Where another run opened it anew already,
+    // that one's services are in use and stay too.
+    const reopen = Effect.fnUntraced(function* (ref: Location.Ref, runner: SessionRunner.Interface) {
+      const state = locations.rcMap.state
+      const entry = state._tag === "Open" ? Option.getOrUndefined(MutableHashMap.get(state.map, ref)) : undefined
+      if (!entry || !(yield* Deferred.isDone(entry.deferred))) return
+      const services = yield* Deferred.await(entry.deferred).pipe(Effect.option)
+      if (Option.isSome(services) && Context.get(services.value, SessionRunner.Service) !== runner) return
       PtyHold.carry(ref)
-      return locations.invalidate(ref)
-    }
+      yield* locations.invalidate(ref)
+    })
     const run = (
       session: SessionSchema.Info,
-      input: { readonly force: boolean; readonly reopened?: boolean },
+      input: Omit<Parameters<SessionRunner.Interface["run"]>[0], "sessionID">,
     ): Effect.Effect<void, SessionRunner.RunError> =>
       loaded(
         ordinary(session.id).pipe(
-          Effect.andThen(SessionRunner.Service.use((runner) => runner.run({ sessionID: session.id, ...input }))),
+          Effect.andThen(
+            SessionRunner.Service.use((runner) =>
+              runner.run({ sessionID: session.id, ...input }).pipe(
+                // The folder read settings that changed since. The next message opens it on what they say then.
+                Effect.tapError((error) =>
+                  error._tag === "SessionRunner.OutdatedError" ||
+                  error._tag === "SessionRunnerModel.SettingsChangedError"
+                    ? reopen(session.location, runner)
+                    : Effect.void,
+                ),
+              ),
+            ),
+          ),
         ),
       ).pipe(
         Effect.provide(locations.get(session.location)),
         // The message it was about to answer may be out of the queue already, so the run goes on even if none waits.
-        Effect.catchTag("SessionRunner.OutdatedError", () =>
-          reopen(session.location).pipe(
-            Effect.andThen(Effect.suspend(() => run(session, { force: true, reopened: true }))),
-          ),
-        ),
+        Effect.catchTag("SessionRunner.OutdatedError", (error) => run(session, { force: true, reopened: error })),
       )
     const coordinator = yield* SessionRunCoordinator.make<
       SessionSchema.ID,
@@ -68,10 +82,6 @@ const layer = Layer.effect(
             Cause.hasInterruptsOnly(cause)
               ? Effect.void
               : Effect.logError("Failed to drain Session", cause).pipe(Effect.annotateLogs({ sessionID })),
-          ),
-          // The folder read settings that changed since. The next message opens it on what they say then.
-          Effect.tapError((error) =>
-            error._tag === "SessionRunnerModel.SettingsChangedError" ? reopen(session.location) : Effect.void,
           ),
         )
       }),

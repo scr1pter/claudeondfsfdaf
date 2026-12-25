@@ -3196,6 +3196,7 @@ it.instance("a window that opens while an answer is written reads the words so f
         ),
       ),
     )
+    yield* llm.wait(1)
     yield* pollWithTimeout(
       read.pipe(Effect.map((texts) => (texts.join("") === "The answer so far" ? true : undefined))),
       "the words so far were never read",

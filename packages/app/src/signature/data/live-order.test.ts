@@ -91,6 +91,18 @@ describe("summarizeLive", () => {
     expect(summary.more).toBe(1)
   })
 
+  test("the session on the screen is among the rows", () => {
+    const items = orderLive(
+      ["a", "b", "c", "d", "e", "f"].map((key, index) => ({ ...source(key, "running", 60 - index), session: key })),
+      NOW,
+    )
+    const shown = (open?: string) => summarizeLive(items, open).shown.map((item) => item.key)
+    expect(shown("b")).toEqual(["a", "b", "c", "d"])
+    expect(shown("f")).toEqual(["a", "b", "c", "f"])
+    expect(shown("gone")).toEqual(["a", "b", "c", "d"])
+    expect(summarizeLive(items, "f").more).toBe(2)
+  })
+
   test("nothing live", () => {
     expect(summarizeLive([])).toEqual({ count: 0, needs: 0, running: 0, shown: [], more: 0 })
   })

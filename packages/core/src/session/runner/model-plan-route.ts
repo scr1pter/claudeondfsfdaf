@@ -2,6 +2,7 @@ import { Effect, Stream } from "effect"
 import { FetchHttpClient } from "effect/unstable/http"
 import {
   AuthenticationReason,
+  type GenerationOptionsFields,
   HttpContext,
   HttpOptions,
   InvalidRequestReason,
@@ -23,6 +24,7 @@ export function modelPlanRoute(
   model: ModelV2.Info,
   client: ModelPlans.Service["Service"],
   credentials: FreeModels.CredentialsService["Service"],
+  generation?: GenerationOptionsFields,
 ) {
   const transport = OpenAICompatibleChat.route.transport
   return OpenAICompatibleChat.route
@@ -30,6 +32,7 @@ export function modelPlanRoute(
       provider: ModelPlans.PROVIDER_ID,
       endpoint: { baseURL: ModelPlans.CHAT_URL, path: "" },
       limits: { context: model.limit.context, output: model.limit.output },
+      generation,
       transport: {
         ...transport,
         prepare: (input) =>
