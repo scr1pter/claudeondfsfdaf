@@ -125,14 +125,14 @@ describe("the Signature conversation", () => {
 
 describe("a compaction", () => {
   const compaction = { id: "c1", sessionID: "ses", messageID: "u1", type: "compaction", auto: false } as Part
-  const dividers = (error?: AssistantMessage["error"]) =>
+  const dividers = (summary?: Partial<AssistantMessage>) =>
     [false, true].map((signature) =>
       Timeline.constructMessageRows(
         { id: "u1", role: "user", time: { created: 0 } } as unknown as UserMessage,
         (id) => (id === "u1" ? [compaction] : []),
-        [
-          { id: "a1", role: "assistant", parentID: "u1", summary: true, time: { created: 1 }, error },
-        ] as unknown as AssistantMessage[],
+        (summary
+          ? [{ id: "a1", role: "assistant", parentID: "u1", summary: true, time: { created: 1 }, ...summary }]
+          : []) as AssistantMessage[],
         0,
         false,
         "idle",
@@ -142,12 +142,16 @@ describe("a compaction", () => {
     )
 
   test("is called done only when it replaced the conversation", () => {
-    expect(dividers()).toEqual([["compaction"], ["compaction"]])
-    expect(dividers({ name: "UnknownError", data: { message: "The model refused" } })).toEqual([[], []])
-    expect(dividers({ name: "MessageAbortedError", data: { message: "Aborted" } })).toEqual([
+    expect(dividers({ finish: "stop" })).toEqual([["compaction"], ["compaction"]])
+    const refused = { name: "UnknownError", data: { message: "The model refused" } } as const
+    expect(dividers({ finish: "error", error: refused })).toEqual([[], []])
+    expect(dividers({ error: { name: "MessageAbortedError", data: { message: "Aborted" } } })).toEqual([
       ["interrupted"],
       ["interrupted"],
     ])
+    // Neither one that waits for its turn nor one whose summary is being written.
+    expect(dividers()).toEqual([[], []])
+    expect(dividers({})).toEqual([[], []])
   })
 })
 

@@ -13,6 +13,7 @@ import {
   CommitMessageField,
   CommitWarning,
   createCommitCheck,
+  keepPushWords,
   NewRepositoryFields,
   PushFooter,
   PushForm,
@@ -26,6 +27,7 @@ type Push = ReturnType<typeof createGithubPush>
 export function GithubPushDialog(props: { projectPath: string }) {
   const language = useLanguage()
   const push = createGithubPush(props)
+  keepPushWords("github", props.projectPath, { ...push, busy: () => push.pushing() || push.publishing() })
   return (
     <SessionDialog
       name="push"

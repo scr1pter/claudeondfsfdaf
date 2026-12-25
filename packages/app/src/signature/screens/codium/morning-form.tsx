@@ -12,6 +12,7 @@ import {
   VxsMenuTrigger,
 } from "@vectordevai/ui/signature/recipes/menu"
 import { VxsSegmented, VxsSegmentedItem } from "@vectordevai/ui/signature/recipes/segmented"
+import { useLocation } from "@solidjs/router"
 import { createUniqueId, For, onCleanup, Show } from "solid-js"
 import { useLanguage } from "@/context/language"
 import { useHostedStart, type HostedComputer } from "@/features/cloud/hosted/hosted-composer"
@@ -35,6 +36,12 @@ import { held } from "@/utils/resource"
 import { dropRepeats } from "./modal"
 import { showCodiumToast } from "./toast"
 
+/**
+ * What was written for a job that has not started, by conversation and by the words the form opened with. One Escape or
+ * a press beside the form closes it: opened again, it is all there. It lives as long as the window.
+ */
+const drafts = new Map<string, { prompt: string; criteria: string }>()
+
 export default function MorningForm(props: {
   computer: HostedComputer
   prompt?: string
@@ -49,6 +56,7 @@ export default function MorningForm(props: {
   // A job sent as the form is closed still says how it went; it must not close a form opened since.
   const life = { shown: true }
   const box: { what?: HTMLTextAreaElement } = {}
+  const draft = `${useLocation().pathname}\n${props.prompt ?? ""}`
   onCleanup(() => {
     life.shown = false
   })
@@ -66,13 +74,22 @@ export default function MorningForm(props: {
             dismiss: language.t("vxs.codium.dismiss"),
           }),
     shut: props.shut,
-    onStarted: (cut) => props.onStarted?.(cut),
+    onStarted: (cut) => {
+      drafts.delete(draft)
+      props.onStarted?.(cut)
+    },
     onLate: () => {
       const refused = now() ? "vxs.commands.cloud.refused" : "vxs.codium.morning.refused"
       showToast({ variant: "error", title: job.unsure() ? unsure() : language.t(refused), description: problem() })
     },
     close: () => life.shown && props.close(),
   })
+  const left = drafts.get(draft)
+  if (left) {
+    job.setPrompt(left.prompt)
+    job.setCriteria(left.criteria)
+  }
+  const keep = () => void drafts.set(draft, { prompt: job.prompt(), criteria: job.criteria() })
   const now = () => job.mode() === "now"
   const unsure = () => language.t(now() ? "vxs.commands.cloud.unsure" : "vxs.codium.morning.unsure")
   const status = () => props.computer.status()
@@ -128,7 +145,10 @@ export default function MorningForm(props: {
             }}
             value={job.prompt()}
             maxLength={now() ? LIMITS.prompt : LIMITS.jobPrompt}
-            onInput={(event) => job.setPrompt(event.currentTarget.value)}
+            onInput={(event) => {
+              job.setPrompt(event.currentTarget.value)
+              keep()
+            }}
           />
           <Show when={!now()}>
             <label for={`${id}-criteria`}>{language.t("vxs.codium.morning.criteria")}</label>
@@ -137,7 +157,10 @@ export default function MorningForm(props: {
               rows={3}
               data-slot="criteria"
               value={job.criteria()}
-              onInput={(event) => job.setCriteria(event.currentTarget.value)}
+              onInput={(event) => {
+                job.setCriteria(event.currentTarget.value)
+                keep()
+              }}
             />
           </Show>
           <div data-slot="row">

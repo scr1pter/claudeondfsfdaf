@@ -50,6 +50,7 @@ import { LLM } from "../../src/session/llm"
 import { MessageV2 } from "../../src/session/message-v2"
 import { SessionLive } from "@/session/live"
 import { FSUtil } from "@vectordevai/core/fs-util"
+import { SessionAdmission } from "../../src/session/admission"
 import { SessionCompaction } from "../../src/session/compaction"
 import { SessionSummary } from "../../src/session/summary"
 import { Instruction } from "../../src/session/instruction"
@@ -77,7 +78,7 @@ import { reloadInstance, TestInstance, tmpdirScoped, trustWorkspace } from "../f
 import { awaitWithTimeout, pollWithTimeout, testEffect } from "../lib/effect"
 import { filesystem, noted, there } from "../../../core/test/lib/looked-for"
 import { seen } from "../lib/file-state"
-import { raw, reply, TestLLMServer, type Reply } from "../lib/llm-server"
+import { httpError, raw, reply, TestLLMServer, type Reply } from "../lib/llm-server"
 import { SpendGuard } from "@vectordevai/core/spend-guard"
 import { Brain } from "@vectordevai/core/brain/brain"
 import { BrainKnowledge } from "@vectordevai/core/brain/knowledge"
@@ -3621,6 +3622,237 @@ it.instance("a message sent just before a compaction that fails is answered all 
   }),
 )
 
+const tooLong = { type: "error", error: { code: "context_length_exceeded" } }
+const texts = (message: SessionV1.WithParts) =>
+  message.parts.flatMap((part) => (part.type === "text" ? [part.text] : []))
+
+it.instance("a message refused as too long goes out once behind the summary", () =>
+  Effect.gen(function* () {
+    const { llm } = yield* useServerConfig(providerCfg)
+    const prompt = yield* SessionPrompt.Service
+    const chat = yield* (yield* Session.Service).create({ title: "Pinned" })
+    const send = (text: string) =>
+      prompt.prompt({ sessionID: chat.id, agent: "build", model: ref, parts: [{ type: "text", text }] })
+    // Enough turns for the summary to keep the newest ones word for word.
+    for (const text of ["zero", "one", "two"]) {
+      yield* llm.text(`reply ${text}`)
+      yield* send(text)
+    }
+    yield* llm.error(400, tooLong)
+    yield* llm.text("the summary")
+    yield* llm.text("the answer")
+    expect(texts(yield* send("count the tests"))).toEqual(["the answer"])
+    const inputs = yield* llm.inputs
+    expect(inputs).toHaveLength(6)
+    expect(JSON.stringify(inputs[5]!.messages)).toContain("the summary")
+    expect(JSON.stringify(inputs[5]!.messages).split("count the tests")).toHaveLength(2)
+  }),
+)
+
+it.instance("a message that is too long for the model ends with what to do, and the next one is answered", () =>
+  Effect.gen(function* () {
+    const { llm } = yield* useServerConfig(providerCfg)
+    const prompt = yield* SessionPrompt.Service
+    const chat = yield* (yield* Session.Service).create({ title: "Pinned" })
+    const send = (text: string) =>
+      prompt.prompt({ sessionID: chat.id, agent: "build", model: ref, parts: [{ type: "text", text }] })
+    yield* llm.respond((hit) =>
+      Buffer.byteLength(hit.text) > 400_000
+        ? httpError(400, tooLong)
+        : reply()
+            .text(hit.text.includes("anchored summary") ? "the summary" : "answered")
+            .stop(),
+    )
+    const refused = yield* send(`a${"😀".repeat(110_000)}b`)
+    expect(refused.info).toMatchObject({
+      error: { name: "ContextOverflowError", data: { message: expect.stringContaining("Shorten your message") } },
+    })
+    // No summary is paid for, since there is nothing but the message.
+    expect(yield* llm.calls).toBe(1)
+
+    expect(texts(yield* send("one"))).toEqual(["answered"])
+    const sent = (yield* llm.hits).slice(1).map((hit) => hit.text)
+    expect(sent.map((text) => text.includes("anchored summary"))).toEqual([false, true, false])
+    // Its middle is left out of the summary's request, and no emoji is cut in half.
+    expect(sent[1]).toContain("[The middle of this message was left out here.]")
+    expect(sent[1]).not.toMatch(/\\ud[89a-f]|\uFFFD/i)
+    expect(sent[2]).not.toContain("😀")
+  }),
+)
+
+it.instance("a conversation that the model keeps refusing as too long ends after two summaries", () =>
+  Effect.gen(function* () {
+    // The first summary keeps the end of the turn with the command, the second one what came after it.
+    const { llm } = yield* useServerConfig((url) => ({
+      ...providerCfg(url),
+      compaction: { preserve_recent_tokens: 100 },
+    }))
+    const prompt = yield* SessionPrompt.Service
+    const chat = yield* (yield* Session.Service).create({ title: "Pinned" })
+    const send = (text: string) =>
+      prompt.prompt({ sessionID: chat.id, agent: "build", model: ref, parts: [{ type: "text", text }] })
+    yield* llm.push(reply().text("at work ".repeat(100)).tool("glob", { pattern: "*" }))
+    for (const text of ["zero", "one"]) {
+      yield* llm.text(`reply ${text}`)
+      yield* send(text)
+    }
+    yield* llm.respond((hit) =>
+      hit.text.includes("anchored summary") ? reply().text("the summary").stop() : httpError(400, tooLong),
+    )
+    expect((yield* send("two")).info).toMatchObject({ error: { name: "ContextOverflowError" } })
+    const sent = (yield* llm.hits).slice(3).map((hit) => hit.text.includes("anchored summary"))
+    expect(sent).toEqual([false, true, false, true, false])
+  }),
+)
+
+it.instance("a finished answer over the limit is left at that, and the next message is asked word for word", () =>
+  Effect.gen(function* () {
+    const { llm } = yield* useServerConfig(providerCfg)
+    const prompt = yield* SessionPrompt.Service
+    const chat = yield* (yield* Session.Service).create({ title: "Pinned" })
+    const send = (text: string) =>
+      prompt.prompt({ sessionID: chat.id, agent: "build", model: ref, parts: [{ type: "text", text }] })
+    yield* llm.push(reply().text("reply zero").usage(full).stop())
+    expect(texts(yield* send("zero"))).toEqual(["reply zero"])
+    expect(yield* llm.calls).toBe(1)
+    yield* llm.text("the summary")
+    yield* llm.text("the answer")
+    // More than the summary keeps of recent turns.
+    const long = `${"count the tests ".repeat(3_000)}and stop there`
+    expect(texts(yield* send(long))).toEqual(["the answer"])
+    const inputs = yield* llm.inputs
+    expect(inputs).toHaveLength(3)
+    expect(JSON.stringify(inputs[1]!.messages)).not.toContain("and stop there")
+    expect(JSON.stringify(inputs[2]!.messages)).toContain("the summary")
+    expect(JSON.stringify(inputs[2]!.messages).split(long)).toHaveLength(2)
+  }),
+)
+
+it.instance("an answer cut off over the limit goes on once behind a summary", () =>
+  Effect.gen(function* () {
+    const { llm } = yield* useServerConfig(providerCfg)
+    const prompt = yield* SessionPrompt.Service
+    const chat = yield* (yield* Session.Service).create({ title: "Pinned" })
+    yield* llm.push(reply().text("the first half").usage(full).finish("length"))
+    yield* llm.text("the summary")
+    yield* llm.push(reply().text("the second half").usage(full).finish("length"))
+    const answer = yield* prompt.prompt({
+      sessionID: chat.id,
+      agent: "build",
+      model: ref,
+      parts: [{ type: "text", text: "count" }],
+    })
+    expect(texts(answer)).toEqual(["the second half"])
+    expect(yield* llm.calls).toBe(3)
+  }),
+)
+
+for (const summary of ["empty", "blocked"] as const)
+  it.instance(`a summary that is ${summary} takes nothing away`, () =>
+    Effect.gen(function* () {
+      const { llm } = yield* useServerConfig(providerCfg)
+      const prompt = yield* SessionPrompt.Service
+      const compaction = yield* SessionCompaction.Service
+      const chat = yield* (yield* Session.Service).create({ title: "Pinned" })
+      const send = (text: string) =>
+        prompt.prompt({ sessionID: chat.id, agent: "build", model: ref, parts: [{ type: "text", text }] })
+      yield* llm.text("reply zero")
+      yield* send("zero")
+      yield* llm.push(summary === "empty" ? reply().stop() : reply().text("The person").contentFilter())
+      yield* compaction.create({ sessionID: chat.id, agent: "build", model: ref, auto: false })
+      expect((yield* prompt.loop({ sessionID: chat.id })).info).toMatchObject({
+        summary: true,
+        error: { name: summary === "empty" ? "APIError" : "ContentFilterError" },
+      })
+      yield* llm.text("the answer")
+      expect(texts(yield* send("one"))).toEqual(["the answer"])
+      expect(JSON.stringify((yield* llm.inputs)[2]!.messages)).toContain("reply zero")
+    }),
+  )
+
+it.instance("a message behind a compaction that fails is answered on its own model, and one try is enough", () =>
+  Effect.gen(function* () {
+    const { llm } = yield* useServerConfig(twoModels)
+    const prompt = yield* SessionPrompt.Service
+    const compaction = yield* SessionCompaction.Service
+    const chat = yield* (yield* Session.Service).create({ title: "Pinned" })
+    const send = (text: string, model = ref) =>
+      prompt.prompt({ sessionID: chat.id, agent: "build", model, parts: [{ type: "text", text }] })
+    yield* llm.text("reply zero")
+    yield* send("zero")
+    const compact = compaction.create({ sessionID: chat.id, agent: "build", model: ref, auto: false })
+    yield* compact
+    yield* llm.error(402, { error: { message: "no credit for this model" } })
+    yield* llm.text("the answer")
+    expect(texts(yield* send("one", other))).toEqual(["the answer"])
+    expect((yield* llm.inputs).map((input) => input.model)).toEqual(["test-model", "test-model", "other-model"])
+
+    // A run that may send nothing more leaves no error on the summary, and ends all the same.
+    yield* compact
+    yield* send("two").pipe(
+      Effect.provideService(SessionAdmission.Current, { sessionID: chat.id, admit: () => undefined }),
+    )
+    expect(yield* llm.calls).toBe(3)
+  }),
+)
+
+for (const own of ["gone/model", "acme/coder"])
+  it.instance(
+    `a summary is written on the conversation's model when the one set for it is ${own === "gone/model" ? "gone" : "kept off by zero data retention"}`,
+    () =>
+      Effect.gen(function* () {
+        const { llm } = yield* useServerConfig((url) => ({ ...zdrConfig(url), agent: { compaction: { model: own } } }))
+        const prompt = yield* SessionPrompt.Service
+        const compaction = yield* SessionCompaction.Service
+        const chat = yield* (yield* Session.Service).create({ title: "Pinned" })
+        if (own === "acme/coder") yield* zdrOn
+        yield* llm.text("reply zero")
+        yield* llm.text("the summary")
+        yield* prompt.prompt({
+          sessionID: chat.id,
+          agent: "build",
+          model: ref,
+          parts: [{ type: "text", text: "zero" }],
+        })
+        yield* compaction.create({ sessionID: chat.id, agent: "build", model: ref, auto: false })
+        expect((yield* prompt.loop({ sessionID: chat.id })).info).toMatchObject({
+          summary: true,
+          finish: "stop",
+          modelID: ref.modelID,
+        })
+        expect(yield* llm.calls).toBe(2)
+      }),
+    { trusted: true },
+  )
+
+it.instance(
+  "a compaction asked for on a model that is not offered any more is written on the next message's",
+  () =>
+    Effect.gen(function* () {
+      const { llm } = yield* useServerConfig(zdrConfig)
+      const prompt = yield* SessionPrompt.Service
+      const sessions = yield* Session.Service
+      const compaction = yield* SessionCompaction.Service
+      const chat = yield* sessions.create({ title: "Pinned" })
+      const send = (text: string) =>
+        prompt.prompt({ sessionID: chat.id, agent: "build", model: ref, parts: [{ type: "text", text }] })
+      yield* llm.text("reply zero")
+      yield* send("zero")
+      yield* compaction.create({ sessionID: chat.id, agent: "build", model: acme, auto: false })
+      yield* zdrOn
+      // Until a model that zero data retention allows is chosen, nothing is sent.
+      yield* prompt.loop({ sessionID: chat.id }).pipe(Effect.exit)
+      expect(yield* llm.calls).toBe(1)
+      expect(JSON.stringify(yield* sessions.messages({ sessionID: chat.id }))).not.toContain('"summary":true')
+
+      yield* llm.text("the summary")
+      yield* llm.text("the answer")
+      expect(texts(yield* send("one"))).toEqual(["the answer"])
+      expect((yield* llm.inputs).map((input) => input.model)).toEqual(["test-model", "test-model", "test-model"])
+    }),
+  { trusted: true },
+)
+
 const reader = { mode: "primary", prompt: "Read only.", permission: { edit: "deny", bash: "deny" } } as const
 const usedTools = (input: Record<string, unknown>) =>
   (input.tools as { function: { name: string } }[]).map((tool) => tool.function.name)
@@ -3711,7 +3943,7 @@ it.instance("a message sent before a compaction is answered by its own agent and
 
 it.instance("work goes on after a compaction asked for in the middle of it, and the results of its last step are read", () =>
   Effect.gen(function* () {
-    const { dir, llm } = yield* useServerConfig(providerCfg)
+    const { llm, dir: directory } = yield* useServerConfig(providerCfg)
     const prompt = yield* SessionPrompt.Service
     const sessions = yield* Session.Service
     const compaction = yield* SessionCompaction.Service
@@ -3725,9 +3957,9 @@ it.instance("work goes on after a compaction asked for in the middle of it, and 
       yield* llm.text(`reply ${text}`)
       yield* send(text)
     }
-    // Every shell prints it without a question, and the call itself does not say what comes out.
-    yield* writeText(path.join(dir, "count.txt"), "42x\n")
     let go = () => {}
+    // Every shell has this command, and what it prints does not stand in it.
+    yield* Effect.promise(() => Bun.write(path.join(directory, "count.txt"), "42x"))
     const call = { name: "bash", arguments: JSON.stringify({ command: "cat count.txt", description: "count" }) }
     yield* llm.push(
       raw({

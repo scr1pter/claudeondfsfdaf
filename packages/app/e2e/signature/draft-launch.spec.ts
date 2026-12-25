@@ -454,6 +454,42 @@ test("in the new design, the session that another installed agent was launched f
   await expect(page.locator('[data-vxs-key="ses_made"]')).toHaveCount(1)
 })
 
+for (const typed of [false, true]) {
+  test(`in the new design, a session made ${typed ? "from written words" : "only"} to launch another installed agent ${typed ? "waits for a name of its own" : "has the agent's name"}`, async ({
+    page,
+  }) => {
+    const named: unknown[] = []
+    await open(page, { selected: "here", at: "here", on: true, slowStart: true })
+    await page.route(`${servers.here}/session/ses_made{,?*}`, (route) => {
+      if (route.request().method() !== "PATCH") return route.fallback()
+      named.push(route.request().postDataJSON())
+      return route.fallback()
+    })
+    if (typed) {
+      await box(page).click()
+      await page.keyboard.type(words)
+    }
+    const launcher = await launching(page, true)
+    await launcher.getByPlaceholder("Workspace name").fill("Footer links")
+    await launcher.getByRole("button", { name: "Change the installed runtime" }).click()
+    await launcher.getByRole("radio", { name: `${READY_AGENT.name}, Ready · your installed command line` }).click()
+    await launcher.getByRole("button", { name: /^Launch/ }).click()
+    await expect(launcher).toBeHidden()
+    await expect.poll(() => launched(page)).toEqual(["ses_made"])
+    if (!typed) await expect.poll(() => named).toEqual([{ title: "Footer links" }])
+    await expect
+      .poll(() =>
+        page.evaluate(() =>
+          (window as unknown as { workflowRuns: FakeRuns }).workflowRuns
+            .calls()
+            .some((call) => call.method === "workspace.run"),
+        ),
+      )
+      .toBe(true)
+    if (typed) expect(named).toEqual([])
+  })
+}
+
 test("in the new design, a workspace that cannot be made is said in the desktop's own words", async ({ page }) => {
   await open(page, { selected: "here", at: "here", on: true, slowStart: true })
   await page.evaluate(() => {

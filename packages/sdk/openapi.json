@@ -43089,6 +43089,12 @@
           "release_date": {
             "type": "string"
           },
+          "efforts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
           "variants": {
             "type": "object",
             "additionalProperties": {

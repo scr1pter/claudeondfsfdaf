@@ -1093,7 +1093,9 @@ const layer: Layer.Layer<
       yield* SessionAccounting.invalidate(db, session.id)
       const all = yield* messages({ sessionID: input.sessionID })
       const order = input.messageID ? MessageOrder.to(all, input.messageID) : undefined
-      const msgs = order ? all.filter((msg) => order(msg) < 0) : all
+      const left = order ? all.filter((msg) => order(msg) < 0) : all
+      const reopened = new Set(MessageV2.reopened(all, left))
+      const msgs = left.filter((msg) => !reopened.has(msg))
       const idMap = new Map<string, MessageID>()
 
       for (const msg of msgs) {

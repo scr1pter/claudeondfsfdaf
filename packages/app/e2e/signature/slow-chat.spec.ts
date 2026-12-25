@@ -84,8 +84,10 @@ async function open(
   held: string,
   items: unknown[] = questions(held),
   storage: Record<string, string> = {},
+  options?: { nothingAsked?: boolean },
 ) {
   const setup = scenario()
+  if (options?.nothingAsked) setup.mock.permissions = []
   const news: { payload: { type: string; properties: unknown } }[] = []
   const events = setup.mock.events
   setup.mock.events = () => [...(events?.() ?? []), ...news.splice(0)]
@@ -390,7 +392,7 @@ for (const [what, status, json, words] of [
     await expect(wrong).toHaveCount(0)
   })
 
-test("a chat whose folder is not there says so when the app starts on it, comes once it is back, and closes", async ({
+test("a chat whose folder is not there says so when the app starts on it, and comes once it is back", async ({
   page,
 }) => {
   const target = TARGETS[0]!
@@ -404,8 +406,7 @@ test("a chat whose folder is not there says so when the app starts on it, comes 
       ? route.fulfill({ status: 500, headers: { "access-control-allow-origin": "*" }, json: gone })
       : route.fallback(),
   )
-  const address = `/server/${base64Encode("http://127.0.0.1:4096")}/session/${target.id}`
-  await page.goto(address)
+  await page.goto(`/server/${base64Encode("http://127.0.0.1:4096")}/session/${target.id}`)
   const missing = page.locator("[data-vxs-session-missing]")
   await expect(missing.getByRole("heading")).toHaveText("This chat’s folder can’t be found")
   await expect(page.getByRole("textbox", { name: "Error Details" })).toHaveCount(0)
@@ -416,9 +417,23 @@ test("a chat whose folder is not there says so when the app starts on it, comes 
   await missing.getByRole("button", { name: "Try again" }).click()
   await expect(question(page, LAST)).toBeVisible()
   await expect(missing).toHaveCount(0)
+})
 
-  folder.away = true
-  await page.goto(address)
+test("the tab of a chat whose folder is not there can be closed when the app starts on it", async ({ page }) => {
+  const target = TARGETS[0]!
+  const { read } = await open(page, target.id)
+  read.answer.resolve()
+  await page.route(new RegExp(`/session/${target.id}(?:/message)?(?:\\?|$)`), (route) =>
+    route.request().resourceType() === "document"
+      ? route.fallback()
+      : route.fulfill({
+          status: 500,
+          headers: { "access-control-allow-origin": "*" },
+          json: { name: "DirectoryUnavailableError", data: { message: "The requested directory is unavailable." } },
+        }),
+  )
+  await page.goto(`/server/${base64Encode("http://127.0.0.1:4096")}/session/${target.id}`)
+  const missing = page.locator("[data-vxs-session-missing]")
   await missing.getByRole("button", { name: "Close tab" }).click()
   await expect(missing).toHaveCount(0)
 })
@@ -450,22 +465,26 @@ test("a chat opened from the list while its folder is not there comes with anoth
 
 test("a repository whose drive comes back takes messages again after another try", async ({ page }) => {
   const target = TARGETS[1]!
-  const { read, sent, setup } = await open(page, target.id)
+  // A message waits behind a question, and this one is to go.
+  const { read, sent, setup } = await open(page, target.id, undefined, undefined, { nothingAsked: true })
   read.answer.resolve()
   const root = setup.mock.sessions.find((item) => item.id === target.id)!.directory
   const folder = { away: true }
   await page.route("**/*", (route) => {
     const request = route.request()
-    const asked =
-      new URL(request.url()).searchParams.get("directory") ??
-      decodeURIComponent(request.headers()["x-vector-directory"] ?? "")
-    if (!folder.away || asked !== root) return route.fallback()
+    const url = new URL(request.url())
+    const asked = url.searchParams.get("directory") ?? decodeURIComponent(request.headers()["x-vector-directory"] ?? "")
+    // The chat itself is asked for without its folder: the engine knows where it stands.
+    const chat = url.pathname === `/session/${target.id}` || url.pathname === `/session/${target.id}/message`
+    if (!folder.away || (asked !== root && !chat)) return route.fallback()
     return route.fulfill({
       status: 500,
       headers: { "access-control-allow-origin": "*" },
       json: { name: "DirectoryUnavailableError", data: { message: "The requested directory is unavailable." } },
     })
   })
+  // With nothing to answer it is one of its repository's older sessions.
+  await page.getByRole("button", { name: "Show 1 session", exact: true }).click()
   await row(page, target.id).click()
   const missing = page.locator("[data-vxs-session-missing]")
   await expect(missing.getByRole("heading")).toHaveText("This chat’s folder can’t be found")
@@ -476,22 +495,30 @@ test("a repository whose drive comes back takes messages again after another try
   await page.keyboard.type("Go on with the release")
   await page.keyboard.press("Enter")
   await expect.poll(() => sent.map((item) => item.parts[0]?.text)).toEqual(["Go on with the release"])
+  // The folder's models could not be read for a moment. That says nothing about the one that was chosen.
+  await expect(page.getByText("Saved model unavailable")).toHaveCount(0)
 })
 
 test("a chat whose server does not answer for a moment comes with another try", async ({ page }) => {
   const target = TARGETS[0]!
   const { read } = await open(page, target.id)
   read.answer.resolve()
-  const server = { away: true }
+  const server = { away: true, back: Promise.withResolvers<void>() }
   await page.route(new RegExp(`/session/${target.id}(?:\\?|$)`), (route) =>
     server.away && route.request().resourceType() !== "document"
       ? route.fulfill({ status: 502, headers: { "access-control-allow-origin": "*" }, json: {} })
       : route.fallback(),
   )
+  // Nor do the lists, one of which holds this chat: it would open from there.
+  await page.route(/\/session\?/, async (route) => {
+    await server.back.promise
+    await route.fallback()
+  })
   await page.goto(`/server/${base64Encode("http://127.0.0.1:4096")}/session/${target.id}`)
   await expect(page.getByRole("heading", { name: "Something went wrong" })).toBeVisible()
   await expect(page.getByRole("button", { name: "Restart" })).toBeVisible()
   server.away = false
+  server.back.resolve()
   await page.getByRole("button", { name: "Try again" }).click()
   await expect(question(page, LAST)).toBeVisible()
 })

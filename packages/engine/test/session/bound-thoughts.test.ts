@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, test } from "bun:test"
 import path from "node:path"
-import { Effect, Layer } from "effect"
+import { Deferred, Effect, Fiber, Layer } from "effect"
 import { AppNodeBuilder } from "@vectordevai/core/effect/app-node-builder"
 import { LayerNode } from "@vectordevai/core/effect/layer-node"
+import { EventV2 } from "@vectordevai/core/event"
 import { Global } from "@vectordevai/core/global"
 import { ModelV2 } from "@vectordevai/core/model"
 import { ProviderV2 } from "@vectordevai/core/provider"
@@ -11,16 +12,18 @@ import { WorkspaceTrust } from "@vectordevai/core/workspace-trust/workspace-trus
 import { LSP } from "@/lsp/lsp"
 import { MCP } from "@/mcp"
 import { ProviderTransform } from "@/provider/transform"
+import { SessionAdmission } from "@/session/admission"
 import { SessionCompaction } from "@/session/compaction"
 import { SessionPrompt } from "@/session/prompt"
-import type { SessionID } from "@/session/schema"
+import { MessageID, type SessionID } from "@/session/schema"
 import { Session } from "@/session/session"
 import { SessionSummary } from "@/session/summary"
 import { disposeAllInstances, TestInstance } from "../fixture/fixture"
 import { testEffect } from "../lib/effect"
 
 // The newer models of Anthropic sign each thought over everything sent before it, and refuse a request that brings one
-// back behind anything else. The stand-in here does the same, in Anthropic's own format and in OpenRouter's.
+// back behind anything else. The stand-in here does the same, in Anthropic's own format and in those of OpenRouter,
+// GitHub Copilot and Vercel's AI Gateway.
 // https://platform.claude.com/docs/en/build-with-claude/preserved-thinking/prefix-checks
 
 afterEach(disposeAllInstances)
@@ -83,7 +86,7 @@ const mcpLayer = Layer.succeed(
 )
 
 const it = testEffect(
-  AppNodeBuilder.build(LayerNode.group([SessionPrompt.node, Session.node, SessionCompaction.node]), [
+  AppNodeBuilder.build(LayerNode.group([SessionPrompt.node, Session.node, SessionCompaction.node, EventV2.node]), [
     [SessionSummary.node, summaryLayer],
     [LSP.node, lspLayer],
     [MCP.node, mcpLayer],
@@ -93,7 +96,7 @@ const it = testEffect(
 const REFUSAL =
   'messages.1.content.0: Invalid `signature` in `thinking` block. The block is bound to a different conversation. Remove the block, or set `thinking.block_binding.prefix_mismatch_behavior` to "drop_block".'
 
-type Wire = "anthropic" | "openrouter"
+type Wire = "anthropic" | "openrouter" | "copilot" | "gateway"
 type Json = Record<string, any>
 type Seen = { thoughts: number; refused: boolean; summary: boolean }
 
@@ -101,7 +104,7 @@ const plain = (value: unknown): unknown => {
   if (Array.isArray(value)) return value.map(plain)
   if (!value || typeof value !== "object") return value
   return Object.fromEntries(
-    Object.entries(value).flatMap(([key, item]) => (key === "cache_control" ? [] : [[key, plain(item)]])),
+    Object.entries(value).flatMap(([key, item]) => (key.endsWith("cache_control") ? [] : [[key, plain(item)]])),
   )
 }
 
@@ -113,7 +116,7 @@ const provider = (wire: Wire) =>
       const state = { steps: 0, refuse: undefined as string | undefined, inStream: false }
       const refusal = (message: string) =>
         Response.json(
-          wire === "anthropic"
+          wire === "anthropic" || wire === "gateway"
             ? { type: "error", error: { type: "invalid_request_error", message } }
             : {
                 error: {
@@ -131,18 +134,11 @@ const provider = (wire: Wire) =>
           // What it serves, which nobody told it.
           if (request.method === "GET") return Response.json({ data: [] })
           const body = (await request.json()) as Json
-          const messages = body.messages as Json[]
+          const messages = (body.messages ?? body.prompt) as Json[]
           const before = (count: number) =>
             JSON.stringify(plain([body.system ?? null, body.tools ?? null, messages.slice(0, count)]))
           const thoughts = messages.flatMap((message, index) =>
-            wire === "anthropic"
-              ? (Array.isArray(message.content) ? (message.content as Json[]) : [])
-                  .filter((part) => part.type === "thinking")
-                  .map((part) => ({ signature: part.signature as string, index }))
-              : ((message.reasoning_details ?? []) as Json[]).map((part) => ({
-                  signature: part.signature as string,
-                  index,
-                })),
+            signatures(wire, message).map((signature) => ({ signature, index })),
           )
           const moved = thoughts.some((thought) => signed.get(thought.signature) !== before(thought.index))
           const summary = JSON.stringify(messages.at(-1)).includes("anchored summary")
@@ -160,16 +156,23 @@ const provider = (wire: Wire) =>
           signed.set(signature, before(messages.length))
           const tool = state.steps > 0 ? { command: `echo ${state.steps--}`, description: "Say a number" } : undefined
           const text = summary ? "## Goal\nThe summary" : `Answer ${seen.length}`
-          return new Response(
-            (wire === "anthropic" ? anthropic : openrouter)({ signature, tool, text, id: `call_${seen.length}` }),
-            { headers: { "content-type": "text/event-stream" } },
-          )
+          return new Response(writes[wire]({ signature, tool, text, id: `call_${seen.length}` }), {
+            headers: { "content-type": "text/event-stream" },
+          })
         },
       })
       return { url: `http://127.0.0.1:${server.port}/v1`, seen, state, server }
     }),
     (input) => Effect.promise(() => input.server.stop(true)),
   )
+
+function signatures(wire: Wire, message: Json): string[] {
+  if (wire === "openrouter") return ((message.reasoning_details ?? []) as Json[]).map((part) => part.signature)
+  if (wire === "copilot") return message.reasoning_opaque ? [message.reasoning_opaque] : []
+  const content = Array.isArray(message.content) ? (message.content as Json[]) : []
+  if (wire === "anthropic") return content.flatMap((part) => (part.type === "thinking" ? [part.signature] : []))
+  return content.flatMap((part) => part.providerOptions?.anthropic?.signature ?? [])
+}
 
 type Answer = { signature: string; tool?: Json; text: string; id: string }
 
@@ -248,9 +251,64 @@ function openrouter(input: Answer) {
   ].join("")
 }
 
+function copilot(input: Answer) {
+  const chunk = (delta: Json, finish?: string) =>
+    `data: ${JSON.stringify({
+      id: "completion",
+      model: "claude",
+      object: "chat.completion.chunk",
+      created: 1,
+      choices: [{ index: 0, delta, finish_reason: finish ?? null }],
+      ...(finish ? { usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 } } : {}),
+    })}\n\n`
+  const call = { index: 0, id: input.id, type: "function" }
+  return [
+    chunk({ role: "assistant", reasoning_text: `Thought ${input.signature}` }),
+    chunk({ reasoning_opaque: input.signature }),
+    input.tool
+      ? chunk({ tool_calls: [{ ...call, function: { name: "bash", arguments: JSON.stringify(input.tool) } }] })
+      : chunk({ content: input.text }),
+    chunk({}, input.tool ? "tool_calls" : "stop"),
+    "data: [DONE]\n\n",
+  ].join("")
+}
+
+function gateway(input: Answer) {
+  const signed = { anthropic: { signature: input.signature } }
+  return [
+    { type: "stream-start", warnings: [] },
+    { type: "reasoning-start", id: "0" },
+    { type: "reasoning-delta", id: "0", delta: `Thought ${input.signature}` },
+    { type: "reasoning-delta", id: "0", delta: "", providerMetadata: signed },
+    { type: "reasoning-end", id: "0" },
+    ...(input.tool
+      ? [{ type: "tool-call", toolCallId: input.id, toolName: "bash", input: JSON.stringify(input.tool) }]
+      : [
+          { type: "text-start", id: "1" },
+          { type: "text-delta", id: "1", delta: input.text },
+          { type: "text-end", id: "1" },
+        ]),
+    {
+      type: "finish",
+      finishReason: { unified: input.tool ? "tool-calls" : "stop", raw: "end" },
+      usage: { inputTokens: { total: 10 }, outputTokens: { total: 5 } },
+    },
+  ]
+    .map((part) => `data: ${JSON.stringify(part)}\n\n`)
+    .join("")
+}
+
+const writes = { anthropic, openrouter, copilot, gateway }
+const packages = {
+  anthropic: "@ai-sdk/anthropic",
+  openrouter: "@openrouter/ai-sdk-provider",
+  copilot: "@ai-sdk/github-copilot",
+  gateway: "@ai-sdk/gateway",
+}
+
 const model = { providerID: ProviderV2.ID.make("lmstudio"), modelID: ModelV2.ID.make("claude") }
 
-const setup = Effect.fn("test.boundThoughts")(function* (wire: Wire) {
+const setup = Effect.fn("test.boundThoughts")(function* (wire: Wire, id?: string) {
   const instance = yield* TestInstance
   const fake = yield* provider(wire)
   const file = path.join(instance.directory, "vector.json")
@@ -267,11 +325,11 @@ const setup = Effect.fn("test.boundThoughts")(function* (wire: Wire) {
             name: "Test",
             id: "lmstudio",
             env: [],
-            npm: wire === "anthropic" ? "@ai-sdk/anthropic" : "@openrouter/ai-sdk-provider",
+            npm: packages[wire],
             options: { apiKey: "test-key", baseURL: fake.url, concurrency: 64 },
             models: {
               claude: {
-                id: wire === "anthropic" ? "claude-opus-5-5" : "anthropic/claude-opus-5.5",
+                id: id ?? (wire === "anthropic" ? "claude-opus-5-5" : "anthropic/claude-opus-5.5"),
                 name: "Claude",
                 attachment: false,
                 reasoning: true,
@@ -314,12 +372,12 @@ const thoughts = (sessionID: SessionID) =>
     )
   })
 
-const reword = (sessionID: SessionID) =>
+const reword = (sessionID: SessionID, text = "Say 3 numbers") =>
   Effect.gen(function* () {
     const sessions = yield* Session.Service
     const part = (yield* sessions.messages({ sessionID }))[0]?.parts.find((item) => item.type === "text")
     if (!part) throw new Error("the first message has no text")
-    yield* sessions.updatePart({ ...part, text: "Say 3 numbers" })
+    yield* sessions.updatePart({ ...part, text })
   })
 
 const said = (message: SessionV1.WithParts) => message.parts.find((part) => part.type === "text")?.text
@@ -352,7 +410,7 @@ test("which models bind a thought to what stands before it", () => {
   ).toEqual([])
 })
 
-for (const wire of ["anthropic", "openrouter"] as const)
+for (const wire of ["anthropic", "openrouter", "copilot", "gateway"] as const)
   describe(`signed thoughts (${wire})`, () => {
     it.instance(
       "a step whose signed thoughts are refused is sent once more without them, and no later step is refused",
@@ -386,6 +444,7 @@ for (const wire of ["anthropic", "openrouter"] as const)
       { git: true },
       60_000,
     )
+    if (wire === "copilot" || wire === "gateway") return
 
     it.instance(
       "a refusal that comes inside the stream is handled the same way",
@@ -509,3 +568,126 @@ for (const wire of ["anthropic", "openrouter"] as const)
       60_000,
     )
   })
+
+describe("signed thoughts that were refused", () => {
+  it.instance(
+    "are taken off under the admission the request already has",
+    () =>
+      Effect.gen(function* () {
+        const { seen, chat, send } = yield* setup("openrouter")
+        yield* send("Say a number", { steps: 1 })
+        yield* reword(chat.id)
+        // As the closing request of a review that was stopped early, which is admitted once.
+        const admitted: string[] = []
+        const answer = yield* send("Say the next number").pipe(
+          Effect.provideService(SessionAdmission.Current, {
+            sessionID: chat.id,
+            admit: ({ messageID }) => {
+              if (admitted.length > 0) return
+              admitted.push(messageID)
+              return { settle: () => {} }
+            },
+          }),
+        )
+        expect(seen.slice(2).map((item) => item.refused)).toEqual([true, false])
+        expect(said(answer)).toStartWith("Answer")
+      }),
+    { git: true },
+    60_000,
+  )
+
+  it.instance(
+    "leave a stop to take effect, and what an agent wrote meanwhile in place",
+    () =>
+      Effect.gen(function* () {
+        const { chat, send } = yield* setup("openrouter")
+        const sessions = yield* Session.Service
+        const prompt = yield* SessionPrompt.Service
+        // What happens once the first thought is off, while the others still wait.
+        let act: Effect.Effect<unknown> = Effect.void
+        yield* (yield* EventV2.Service).listen((event) => {
+          const part = (event.data as { part?: SessionV1.Part }).part
+          if (event.type !== "message.part.updated" || part?.type !== "reasoning" || !part.time.end) return Effect.void
+          if (part.metadata) return Effect.void
+          const next = act
+          act = Effect.void
+          return next.pipe(Effect.asVoid)
+        })
+
+        yield* send("Say three numbers", { steps: 3 })
+        yield* reword(chat.id)
+        const last = (yield* sessions.messages({ sessionID: chat.id }))
+          .flatMap((message) => message.parts)
+          .findLast((part): part is SessionV1.ToolPart => part.type === "tool")
+        if (last?.state.status !== "completed") throw new Error("the last step ran no command")
+        act = sessions.updatePart({ ...last, state: { ...last.state, title: "Written meanwhile" } })
+        expect(said(yield* send("Say the next number"))).toStartWith("Answer")
+        const written = yield* sessions.getPart({ sessionID: chat.id, messageID: last.messageID, partID: last.id })
+        expect(written).toMatchObject({ state: { title: "Written meanwhile" } })
+        expect(JSON.stringify(written)).not.toContain("signature-")
+
+        yield* send("Say three more", { steps: 3 })
+        yield* reword(chat.id, "Say 4 numbers")
+        const reached = yield* Deferred.make<void>()
+        act = Deferred.succeed(reached, undefined).pipe(Effect.andThen(Effect.sleep("500 millis")))
+        const running = yield* send("Say the next number").pipe(Effect.forkChild)
+        yield* Deferred.await(reached)
+        yield* prompt.cancel(chat.id)
+        yield* Fiber.await(running)
+        expect((yield* thoughts(chat.id)).filter((part) => part.metadata).length).toBeGreaterThan(0)
+      }),
+    { git: true },
+    60_000,
+  )
+
+  it.instance(
+    "do not come back to a fork from the conversation it started from",
+    () =>
+      Effect.gen(function* () {
+        // This model says nothing about it by its name, so it is known only once it has refused.
+        const { seen, state, chat, send } = yield* setup("anthropic", "claude-opus-5")
+        yield* send("Say two numbers", { steps: 2 })
+        const sessions = yield* Session.Service
+        const point = (yield* sessions.messages({ sessionID: chat.id })).findLast(
+          (message) => message.info.role === "assistant" && message.info.finish === "tool-calls",
+        )!.info.id
+        const from = MessageID.ascending()
+        const child = yield* sessions.create({
+          parentID: chat.id,
+          title: "Fork",
+          metadata: {
+            subagent: {
+              kind: "subagent",
+              agent: "plan",
+              custom: false,
+              title: "Fork",
+              parentSessionID: chat.id,
+              parentMessageID: point,
+              model,
+              background: false,
+              status: "running",
+              startedAt: Date.now(),
+              fork: { point, from },
+            },
+          },
+        })
+        state.steps = 2
+        yield* (yield* SessionPrompt.Service).prompt({
+          sessionID: child.id,
+          messageID: from,
+          model,
+          agent: "plan",
+          parts: [{ type: "text", text: "Say another" }],
+        })
+        // Its instructions are its own, so the two inherited thoughts are refused, once. It keeps its own.
+        expect(seen.slice(3).map((item) => [item.thoughts, item.refused])).toEqual([
+          [2, true],
+          [0, false],
+          [1, false],
+          [2, false],
+        ])
+      }),
+    { git: true },
+    60_000,
+  )
+})

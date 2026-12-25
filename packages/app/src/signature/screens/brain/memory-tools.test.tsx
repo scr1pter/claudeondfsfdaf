@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, beforeEach, expect, mock, test } from "bun:test"
+import { afterAll, afterEach, beforeEach, expect, mock, test } from "bun:test"
 import { createRequire } from "node:module"
 import type { Component } from "solid-js"
 import type { LocalMemoryApi, LocalMemoryState } from "@/features/memory/local-memory-editor"
@@ -31,40 +31,39 @@ const cleanups: (() => void)[] = []
 // The whole page reads the learning settings; what they say does not matter here.
 const settings = { get: async () => ({ data: { learning: true } }) }
 
-beforeAll(async () => {
-  Bun.plugin({
-    name: "Memory page Solid DOM fixture",
-    setup(build) {
-      build.onLoad({ filter: /[\\/]packages[\\/](app|ui|session-ui)[\\/]src[\\/].*\.tsx$/ }, async (args) => ({
-        contents:
-          babel.transformSync(await Bun.file(args.path).text(), {
-            filename: args.path,
-            babelrc: false,
-            configFile: false,
-            parserOpts: { plugins: ["typescript", "jsx"] },
-            presets: [[compiler.resolve("babel-preset-solid"), { generate: "dom", hydratable: false }]],
-          })?.code ?? "",
-        loader: "ts",
-      }))
-    },
-  })
-  const server = await import("@/context/server")
-  mock.module("@/context/server", () => ({
-    ...server,
-    useServer: () => ({ key: "here", current: { type: "sidecar", variant: "base", http: { url: "http://here" } } }),
-  }))
-  mock.module("@/context/global", () => ({
-    useGlobal: () => ({ ensureServerCtx: () => ({ sdk: { createClient: () => engine } }) }),
-  }))
-  mock.module("@/context/platform", () => ({ usePlatform: () => ({ platform: "desktop" }) }))
-  mock.module("../../frame/frame-context", () => ({ useFrameContext: () => ({ t: words }) }))
-  mock.module("../../settings/page-data", () => ({ useSettingsRepository: () => () => "/work/shop" }))
-  mock.module("../../registry/load.glob", () => ({ places: {}, commands: {}, panels: {}, settingsPages: {} }))
-  mock.module("@vectordevai/session-ui/markdown", () => ({ Markdown: () => null }))
-  loaded.brain = await import("./brain")
-  loaded.tools = await import("./memory-tools")
-  loaded.model = await import("./search-model")
+// Compiled here and not in a hook, whose time limit is for what a test does.
+Bun.plugin({
+  name: "Memory page Solid DOM fixture",
+  setup(build) {
+    build.onLoad({ filter: /[\\/]packages[\\/](app|ui|session-ui)[\\/]src[\\/].*\.tsx$/ }, async (args) => ({
+      contents:
+        babel.transformSync(await Bun.file(args.path).text(), {
+          filename: args.path,
+          babelrc: false,
+          configFile: false,
+          parserOpts: { plugins: ["typescript", "jsx"] },
+          presets: [[compiler.resolve("babel-preset-solid"), { generate: "dom", hydratable: false }]],
+        })?.code ?? "",
+      loader: "ts",
+    }))
+  },
 })
+const server = await import("@/context/server")
+mock.module("@/context/server", () => ({
+  ...server,
+  useServer: () => ({ key: "here", current: { type: "sidecar", variant: "base", http: { url: "http://here" } } }),
+}))
+mock.module("@/context/global", () => ({
+  useGlobal: () => ({ ensureServerCtx: () => ({ sdk: { createClient: () => engine } }) }),
+}))
+mock.module("@/context/platform", () => ({ usePlatform: () => ({ platform: "desktop" }) }))
+mock.module("../../frame/frame-context", () => ({ useFrameContext: () => ({ t: words }) }))
+mock.module("../../settings/page-data", () => ({ useSettingsRepository: () => () => "/work/shop" }))
+mock.module("../../registry/load.glob", () => ({ places: {}, commands: {}, panels: {}, settingsPages: {} }))
+mock.module("@vectordevai/session-ui/markdown", () => ({ Markdown: () => null }))
+loaded.brain = await import("./brain")
+loaded.tools = await import("./memory-tools")
+loaded.model = await import("./search-model")
 beforeEach(() => {
   engine.memory = { settings }
 })

@@ -546,6 +546,11 @@ describe("SessionFork.inherited", () => {
       expect(JSON.stringify((yield* forks.inherited({ ...base, model: ref }))!.messages)).toContain(
         "signed-by-the-model",
       )
+      // Until it refuses them once.
+      yield* forks.refused(fork.child.id)
+      expect(JSON.stringify((yield* forks.inherited({ ...base, model: ref }))!.messages)).not.toContain(
+        "signed-by-the-model",
+      )
       // A fork gets no computer, so its tools are not the parent's.
       const computer = tool({ description: "Use the computer", inputSchema: schema, execute: async () => "" })
       yield* forks.remember({ ...prefix, request: { ...request, tools: { ...definitions(), computer } } })

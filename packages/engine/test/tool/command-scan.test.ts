@@ -627,8 +627,15 @@ describe("the scan core's bash tool gets", () => {
     "docker ps --filter 'name=*prod*'",
     "node -p \"require('./package.json').version\"",
     "python3 -c \"print('*' * 3)\"",
+    // Lists in quotes are text, however many and however long.
+    `gh pr create --title "Filters" --body "$(cat <<'EOF'\n${"- `{ page, limit }` in src/a.ts\n".repeat(8)}EOF\n)"`,
+    `git commit -m "$(cat <<'EOF'\nUse {id} here\n${"More about it.\n".repeat(400)}a/b, c\nEOF\n)"`,
+    `curl -d "${'{\\"page\\": $X, \\"limit\\": 9}'.repeat(8)}" http://localhost/api`,
   ]
   const opens = [
+    'cat ".e"{n,x}v',
+    'cat "$(echo src)"/../{a,.env}',
+    `gh pr create --body "$(cat {a,.env})"`,
     "git ls-files | grep -E '(^|/)\\.(env|pem)$' | xargs cat",
     "for i in {.env,b}; do cat $i; done",
     "sed -n '/a*b/r .env' notes.txt",
@@ -1557,52 +1564,53 @@ console.log(JSON.stringify(await Effect.runPromise(read.pipe(Effect.provide(Laye
     }),
   )
 
-  it.live("a command that takes a folder with all in it is held to the rules for what lies there", () =>
-    Effect.gen(function* () {
-      const folder = yield* tmpdirScoped()
-      const outside = yield* tmpdirScoped()
-      yield* Effect.promise(async () => {
-        await Bun.write(path.join(outside, "a.txt"), "Nothing.\n")
-        await Bun.write(path.join(outside, "open/a.txt"), "Nothing.\n")
-        await Bun.write(path.join(outside, "private/b.txt"), "Nothing.\n")
-        await Bun.write(path.join(folder, "src/a.ts"), "Nothing.\n")
-        await fs.symlink(outside, path.join(folder, "src/link"))
-      })
-      const scan = yield* CommandScan.Service
-      const root = yield* Effect.promise(() => fs.realpath(outside))
-      const asked = (kind: keyof typeof TAKES, command: string, held: string[]) =>
-        scan
-          .read({
-            command,
-            cwd: folder,
-            shell: { bash: "/bin/bash", pwsh: "/usr/bin/pwsh", cmd: "/usr/bin/cmd" }[kind],
-            directory: folder,
-            worktree: folder,
-            git: false,
-            names: true,
-          })
-          .pipe(Effect.map((read) => read.names.flatMap((name) => CommandScan.namesAsked(name, held)).length > 0))
-      // A rule can name the folder with what is in it or without.
-      for (const kind of ["bash", "pwsh", "cmd"] as const)
+  // One test for each shell: together they take about 30 s on a loaded Windows machine.
+  for (const kind of ["bash", "pwsh", "cmd"] as const)
+    it.live(`a command of ${kind} that takes a folder with all in it is held to the rules for what lies there`, () =>
+      Effect.gen(function* () {
+        const folder = yield* tmpdirScoped()
+        const outside = yield* tmpdirScoped()
+        yield* Effect.promise(async () => {
+          await Bun.write(path.join(outside, "a.txt"), "Nothing.\n")
+          await Bun.write(path.join(outside, "open/a.txt"), "Nothing.\n")
+          await Bun.write(path.join(outside, "private/b.txt"), "Nothing.\n")
+          await Bun.write(path.join(folder, "src/a.ts"), "Nothing.\n")
+          await fs.symlink(outside, path.join(folder, "src/link"))
+        })
+        const scan = yield* CommandScan.Service
+        const root = yield* Effect.promise(() => fs.realpath(outside))
+        const asked = (command: string, held: string[]) =>
+          scan
+            .read({
+              command,
+              cwd: folder,
+              shell: { bash: "/bin/bash", pwsh: "/usr/bin/pwsh", cmd: "/usr/bin/cmd" }[kind],
+              directory: folder,
+              worktree: folder,
+              git: false,
+              names: true,
+            })
+            .pipe(Effect.map((read) => read.names.flatMap((name) => CommandScan.namesAsked(name, held)).length > 0))
+        // A rule can name the folder with what is in it or without.
         for (const held of [[path.join(root, "private/*")], [path.join(root, "private")]]) {
           const named = kind === "bash" ? slashed(outside) : outside
           for (const line of TAKES[kind]) {
             const command = line.replaceAll("{outside}", named)
-            expect({ kind, command, asked: yield* asked(kind, command, held) }).toEqual({ kind, command, asked: true })
+            expect({ kind, command, asked: yield* asked(command, held) }).toEqual({ kind, command, asked: true })
           }
           for (const line of LEAVES[kind]) {
             const command = line.replaceAll("{outside}", named)
-            expect({ kind, command, asked: yield* asked(kind, command, held) }).toEqual({ kind, command, asked: false })
+            expect({ kind, command, asked: yield* asked(command, held) }).toEqual({ kind, command, asked: false })
           }
           for (const command of WITHIN[kind])
-            expect({ kind, command, asked: yield* asked(kind, command, ["*", ...held]) }).toEqual({
+            expect({ kind, command, asked: yield* asked(command, ["*", ...held]) }).toEqual({
               kind,
               command,
               asked: false,
             })
         }
-    }),
-  )
+      }),
+    )
 
   it.live("a folder on the drive that Vector runs on is outside a project without git", () =>
     Effect.gen(function* () {
