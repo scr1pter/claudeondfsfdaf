@@ -49,6 +49,7 @@ import { formatServerError } from "@/utils/server-errors"
 import { stopSignal, stopWaits } from "@/utils/stop-signal"
 import { showToast } from "@/utils/toast"
 import { uuid } from "@/utils/uuid"
+import { handFocus } from "../../frame/hand-focus"
 import type { VxsKey } from "../../i18n"
 import type { PanelContext } from "../../registry/context"
 import { addressParts, applyPage, browserPhase, failure, failureCode, pages, tabTitle } from "./browser-state"
@@ -605,8 +606,13 @@ export function createBrowserController(input: {
   /** The one place where something of the browser enters the message. Whether it did. */
   const give = (_way: ToChat, parts: readonly ImageAttachmentPart[], draft = prompt.capture()) => {
     if (unshared()) return false
-    // It lies in the message box, so the full view's card shows it (board Browser B).
-    if (browserRuns(input.sessionKey)) setRunCard(input.sessionKey, { minimized: false, tab: "chat" })
+    // It lies in the message box, so the full view's card shows it (board Browser B). The list of steps goes with its
+    // buttons, so the keyboard goes along.
+    if (browserRuns(input.sessionKey))
+      handFocus(
+        () => setRunCard(input.sessionKey, { minimized: false, tab: "chat" }),
+        ['[data-component="prompt-input"]'],
+      )
     const other = chat()
     if (other) parts.forEach(other.attach)
     if (other) return true
@@ -925,7 +931,11 @@ export function createBrowserController(input: {
       setState("film", -1)
     },
     /** Back to the step the screenshots were opened from. */
-    leaveFilm: () => (opener instanceof HTMLElement ? opener.focus({ preventScroll: true }) : undefined),
+    leaveFilm: () => {
+      if (opener instanceof HTMLElement) opener.focus({ preventScroll: true })
+      // In the full view a picture that was sent took the list of steps away with it.
+      if (document.activeElement === document.body && browserRuns(input.sessionKey)) write()
+    },
     unshared,
     give,
     attach,

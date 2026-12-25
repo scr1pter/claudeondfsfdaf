@@ -83,6 +83,13 @@ const tool = (page: Page, name: string) => page.locator(`[data-vxs-tool="${name}
 const box = (page: Page) => session(page).locator("textarea")
 const pane = (page: Page) => page.locator("#vxs-agent-pane")
 
+test("the row of the session the agent works for is lit while its page is open", async ({ page }) => {
+  await open(page)
+  await expect(page.locator('[data-vxs-sidebar] [aria-current="page"]')).toContainText(
+    "Shorten Windows installer progress copy",
+  )
+})
+
 test("shows the conversation, the edited files and the check, and copies a message", async ({ page, context }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"])
   await open(page)

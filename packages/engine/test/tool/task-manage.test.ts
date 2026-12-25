@@ -249,6 +249,29 @@ describe("task management", () => {
     expect(yield* sessions.children(root.id)).toHaveLength(1)
   }))
 
+  it.instance("a message queued for a task goes out after all that reached the task while it waited", () => Effect.gen(function* () {
+    const sessions = yield* Session.Service
+    const manager = yield* TaskManager.Service
+    const jobs = yield* BackgroundJob.Service
+    const root = yield* sessions.create()
+    const task = yield* child(root.id)
+    const original = yield* Deferred.make<void>()
+    yield* jobs.start({ id: task.id, type: "task", run: Deferred.await(original).pipe(Effect.as("initial answer")) })
+    const sent: SessionPrompt.PromptInput[] = []
+    const receipt = yield* manager.message({ sessionID: root.id, taskID: task.id, text: "Cover errors too", delivery: "queue" }, { ...ops, prompt: (input) => Effect.sync(() => {
+      sent.push(input)
+      return reply(input)
+    }) })
+    // A steer the task has read and answered meanwhile. A run takes all that sorts before it as answered.
+    const steer = yield* sessions.updateMessage({ id: MessageID.ascending(), role: "user", sessionID: task.id, agent: "general", model, time: { created: Date.now() } })
+    yield* Deferred.succeed(original, undefined)
+    yield* manager.wait({ sessionID: root.id, taskIDs: [task.id] })
+    expect(sent).toHaveLength(1)
+    expect(sent[0]!.messageID! > steer.id).toBe(true)
+    // The mailbox keeps the name the sender was given.
+    expect(SubagentLifecycle.read(yield* sessions.get(task.id))?.mailbox?.map((item) => [item.id, item.deliveredAt !== undefined])).toEqual([[receipt.messageID, true]])
+  }))
+
   it.instance("a failed admitted correction cannot make the task look completed", () => Effect.gen(function* () {
     const sessions = yield* Session.Service
     const manager = yield* TaskManager.Service

@@ -396,6 +396,9 @@ test("flag on: an edited comment is saved with Comment, as on the board", async 
   await page.locator('[data-slot="line-comment-v2-textarea"]').fill("Use the head commit's time.")
   await page.locator('[data-slot="line-comment-v2-footer-actions"]').getByRole("button", { name: "Comment" }).click()
   await expect(page.locator('[data-slot="line-comment-v2-text"]')).toHaveText("Use the head commit's time.")
+  // Neither writing a comment nor pointing at one leaves its line lit.
+  await page.locator('[data-slot="line-comment-v2-text"]').hover()
+  await expect(page.locator("[data-selected-line]")).toHaveCount(0)
 })
 
 test("flag on: Commit asks in the board's dialog and says only that it is done", async ({ page }) => {

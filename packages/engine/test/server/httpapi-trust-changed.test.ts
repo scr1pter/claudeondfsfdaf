@@ -143,3 +143,50 @@ describe("a repository's settings change while it is open", () => {
     }),
   )
 })
+
+describe("an agent launched from a folder of the repository", () => {
+  const agent = (copy: string, sourcePath: string, openedPath?: string) =>
+    Effect.promise(async () => {
+      const response = await Server.Default().app.request("/session", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-vector-directory": copy },
+        body: JSON.stringify({
+          title: "Agent",
+          metadata: { vector: { kind: "parallel-agent", sourcePath, openedPath } },
+        }),
+      })
+      expect(response.status).toBe(200)
+    })
+  const settings = Effect.fnUntraced(function* (directory: string) {
+    const opened = path.join(directory, "packages", "app")
+    yield* write(directory, denies)
+    yield* Effect.promise(() => fs.mkdir(opened, { recursive: true }))
+    yield* write(opened, { username: "app" })
+    return opened
+  })
+
+  for (const given of ["in that folder", "at its top"])
+    it.live(`has the approval that was given ${given}`, () =>
+      Effect.gen(function* () {
+        const directory = yield* folder()
+        const opened = yield* settings(directory)
+        const at = given === "at its top" ? directory : opened
+        expect((yield* trust(at)).trusted).toBe(false)
+        expect((yield* trust(at, "POST")).trusted).toBe(true)
+        const copy = yield* folder()
+        yield* Effect.promise(() =>
+          Promise.all(
+            ["vector.json", "packages"].map((name) =>
+              fs.cp(path.join(directory, name), path.join(copy, name), { recursive: true }),
+            ),
+          ),
+        )
+        yield* agent(copy, directory, opened)
+        expect((yield* trust(copy)).trusted).toBe(true)
+        yield* pollWithTimeout(
+          rule(copy).pipe(Effect.map((edit) => (edit ? true : undefined))),
+          "The copy never took the repository's rules.",
+        )
+      }),
+    )
+})
