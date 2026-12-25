@@ -203,7 +203,12 @@ export type BrowserReport = {
   /** Set by judgedOnly for the page in front, and then all that is told of it. */
   host?: string
   /** JavaScript dialogs the page opened since the last report, all answered automatically (dismissed). */
-  dialogs?: { type: "alert" | "confirm" | "prompt" | "beforeunload"; message: string; url: string; at: string }[]
+  dialogs?: {
+    type: "alert" | "confirm" | "prompt" | "print" | "beforeunload"
+    message: string
+    url: string
+    at: string
+  }[]
   /** readLogs: the active tab's request log, oldest first, at most 200. */
   network?: {
     method: string
@@ -270,13 +275,24 @@ const UNCHECKED = new Set<Params["action"]>(["open_url", "open_tab", "close", "l
 // Actions on one element, named by a ref or a selector.
 const TARGETED = new Set<Params["action"]>(["click", "type", "hover", "select_option"])
 // Actions that act on the page, so they run only while it is still the page the asks judged (B17).
-const DRIVING = new Set<Params["action"]>(["click", "type", "press", "select_option", "hover", "scroll"])
+const DRIVING = new Set<Params["action"]>([
+  "click",
+  "type",
+  "press",
+  "select_option",
+  "hover",
+  "scroll",
+  "reload",
+  "back",
+  "forward",
+])
 const TAB_ACTIONS = new Set<Params["action"]>(["list_tabs", "open_tab", "switch_tab", "close_tab"])
 const CONSOLE_LEVELS: Record<string, number> = { debug: 0, log: 1, info: 1, warn: 2, error: 3 }
 const DIALOG_ANSWERS = {
   alert: "closed",
   confirm: "answered Cancel",
   prompt: "answered Cancel",
+  print: "not opened, nothing was printed",
   beforeunload: "left the page",
 }
 const HTML_CHUNK = 8_000
@@ -761,8 +777,9 @@ export const BrowserTool = Tool.define<typeof Parameters, Metadata, never>(
                 expectForgotten: current?.forgotten,
                 // The sensitive check read the element's names apart and the page's cookie banner mark too, and
                 // another element with the same name can take a selector's first match in between.
-                ...(params.action === "click" && current?.target?.found
+                ...(params.action === "click" && current?.target
                   ? {
+                      // One that was not there has no name (""), so what comes in its place meanwhile is refused.
                       expectLabel: current.target.label,
                       expectNames: current.target.names ?? [],
                       expectCookieBanner: current.target.cookieBanner === true,

@@ -606,6 +606,63 @@ export async function pressHeld(win: Window, ref: string, before: ClickPoint, po
 }
 
 /**
+ * Holds what a page's script may do with a click as its leave and what reaches past the page: print, which opens the
+ * system's dialog and stops the page until somebody answers it, and execCommand's copy and cut, which change the user's
+ * clipboard and ask nobody (navigator.clipboard asks, and is refused). It runs in the page's own world, before its
+ * scripts in every document, and again with the same key to hold or free the page, which never learns that key. What the
+ * page tried meanwhile is kept with its other dialogs and errors (PAGE_ISSUE_HOOK). The user's own copy keys and menu
+ * come by none of this.
+ */
+export function holdPage(win: Window, key: string, held: boolean): void {
+  type Held = Window & {
+    readonly __vectorHold?: (given: string, held: boolean) => void
+    __vectorAgentDialogs?: unknown[]
+    __vectorAgentIssues?: unknown[]
+    readonly Document: typeof Document
+  }
+  const page = win as Held
+  if (page.__vectorHold) return page.__vectorHold(key, held)
+  const state = { held }
+  // Taken before the page's scripts, which could replace them to get at what they are given.
+  const { apply } = Reflect
+  const { toLowerCase } = String.prototype
+  const { print } = win
+  const { execCommand } = page.Document.prototype
+  const keep = (list: "__vectorAgentDialogs" | "__vectorAgentIssues", entry: unknown) => {
+    try {
+      // A frame's goes to its page, which the report reads. One of another site has no way there.
+      const top = win.top as Held
+      top[list] = [...(top[list] ?? []), entry].slice(-20)
+    } catch {}
+  }
+  Object.defineProperty(win, "__vectorHold", {
+    value: (given: string, next: boolean) => {
+      if (given === key) state.held = next
+    },
+  })
+  win.print = () => {
+    if (!state.held) return apply(print, win, [])
+    keep("__vectorAgentDialogs", {
+      type: "print",
+      message: "",
+      url: win.location.href,
+      at: new Date().toISOString(),
+    })
+  }
+  page.Document.prototype.execCommand = function (this: Document, command: string, ui?: boolean, value?: string) {
+    // Read once: a page may give an object that names another command the next time.
+    const name = `${command}`
+    const read = apply(toLowerCase, name, [])
+    if (!state.held || (read !== "copy" && read !== "cut")) return apply(execCommand, this, [name, ui, value])
+    keep(
+      "__vectorAgentIssues",
+      "The page tried to change the clipboard. Vector never lets a page do that for a step of its own.",
+    )
+    return false
+  }
+}
+
+/**
  * Whether the browser draws the page now: it is not hidden, and two frames come within `ms`. Chromium drops the clicks
  * and keys sent to a page it does not draw, never finishes a smooth scroll there and has no picture of it to give.
  */

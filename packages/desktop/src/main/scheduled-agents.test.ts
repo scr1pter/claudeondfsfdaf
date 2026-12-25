@@ -1246,6 +1246,48 @@ describe("legacy single-directory records", () => {
   })
 })
 
+describe("Vector leaves while an automation is due or running", () => {
+  const at = new Date(2026, 7, 19, 9, 0, 0, 0)
+
+  test("a run that comes due then waits for the next start, which catches it up", async () => {
+    for (const recurrence of [daily, once]) {
+      const leaving = harness({ at, records: [scheduledRecord({ recurrence, runAt: at.toISOString() })] })
+      leaving.runtime.stop()
+      await leaving.runtime.tick()
+      leaving.runtime.runNext()
+      await leaving.runtime.tick()
+      expect(leaving.calls).toEqual([])
+      const waiting = leaving.record("task-1")
+      expect(waiting).toMatchObject({ status: "scheduled", runAt: at.toISOString() })
+
+      const next = harness({ at: new Date(2026, 7, 19, 9, 1, 0, 0), records: [waiting!] })
+      await next.runtime.tick()
+      expect(next.prompts).toHaveLength(1)
+      expect(next.record("task-1")?.results).toMatchObject([{ status: "completed" }])
+    }
+  })
+
+  test("a run its engine leaves is told as interrupted, not as the engine's failure", async () => {
+    const leaving = harness({
+      at,
+      records: [scheduledRecord({ recurrence: once, runAt: at.toISOString() })],
+      onActivePoll: () => {
+        leaving.runtime.stop()
+        throw new Error("fetch failed")
+      },
+    })
+    const finished: string[] = []
+    leaving.runtime.onRunFinished((record) => finished.push(record.status))
+    await leaving.runtime.tick()
+    expect(finished).toEqual([])
+    expect(leaving.record("task-1")).toMatchObject({
+      status: "failed",
+      error: "Interrupted by app restart before the agent completed.",
+      results: [{ status: "failed", error: "Interrupted by app restart before the agent completed." }],
+    })
+  })
+})
+
 describe("pause, resume and cancel", () => {
   test("a paused task does not run, and resuming re-arms it in the future", async () => {
     const harnessed = harness({

@@ -730,6 +730,9 @@ describe("browser tool", () => {
         { action: "scroll", deltaY: 400 },
         { action: "hover", ref: "ref_1" },
         { action: "select_option", ref: "ref_1", values: ["M"] },
+        { action: "reload" },
+        { action: "back" },
+        { action: "forward" },
       ] as const) {
         const driven = yield* run(params)
         expect({ action: params.action, sent: driven.sent.at(-1) }).toMatchObject({
@@ -740,8 +743,14 @@ describe("browser tool", () => {
         expect(driven.sent.at(-1)).not.toHaveProperty("expectNames")
         expect(driven.sent.at(-1)).not.toHaveProperty("expectCookieBanner")
       }
-      // A target the page no longer has gives no name to hold the click to; reading the page holds nothing.
-      expect((yield* run({ action: "click", selector: "#gone" })).sent.at(-1)).not.toHaveProperty("expectLabel")
+      // A target the page did not have is held to being absent, so a button that comes meanwhile is not pressed unasked.
+      expect((yield* run({ action: "click", selector: "#gone" })).sent.at(-1)).toMatchObject({
+        expectOrigin: "https://shop.example.com",
+        expectLabel: "",
+        expectNames: [],
+        expectCookieBanner: false,
+      })
+      // Reading the page holds nothing.
       for (const action of ["read_console", "current_url"] as const)
         expect((yield* run({ action })).sent.at(-1)).not.toHaveProperty("expectOrigin")
       // This computer's pages are held to their origin too.
@@ -834,7 +843,10 @@ describe("browser tool", () => {
               },
               dialogs:
                 call.body.command === "click"
-                  ? [{ type: "alert", message: "Saved", url: "http://localhost:3000/", at }]
+                  ? [
+                      { type: "alert", message: "Saved", url: "http://localhost:3000/", at },
+                      { type: "print", message: "", url: "http://localhost:3000/", at },
+                    ]
                   : undefined,
             }),
       )
@@ -850,7 +862,7 @@ describe("browser tool", () => {
       )
       const clicked = yield* run({ action: "click", selector: "#save" })
       expect(clicked.result.output).toContain(
-        "Dialogs answered:\n- confirm: Leave without publishing? (answered Cancel)\n- alert: Saved (closed)",
+        "Dialogs answered:\n- confirm: Leave without publishing? (answered Cancel)\n- alert: Saved (closed)\n- print:  (not opened, nothing was printed)",
       )
     }),
   )
