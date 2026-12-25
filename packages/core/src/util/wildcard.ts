@@ -57,11 +57,33 @@ export function overlap(first: string, second: string) {
   if (other === "*") return [one]
   const stars = (pattern: string) => pattern.split("*").length - 1
   if (stars(one) * stars(other) > 12) return
+  if (differ(one, other)) return []
   const apart = (pattern: string) => (pattern.endsWith(" *") ? [pattern.slice(0, -2), pattern] : [pattern])
   const found = new Set(apart(one).flatMap((a) => apart(other).flatMap((b) => meet(a, b))))
   return [...found].map((pattern) =>
     pattern.endsWith(" *") && !found.has(pattern.slice(0, -2)) ? `${pattern}*` : pattern,
   )
+}
+
+// Whether two patterns begin or end with different text, so that nothing matches both. Lists of sites hold thousands of
+// patterns, nearly all of which are told apart here.
+function differ(one: string, other: string) {
+  const [a, b] = [ends(one), ends(other)]
+  const [start, end] = [Math.min(a.start.length, b.start.length), Math.min(a.end.length, b.end.length)]
+  return (
+    a.start.slice(0, start) !== b.start.slice(0, start) ||
+    a.end.slice(a.end.length - end) !== b.end.slice(b.end.length - end)
+  )
+}
+
+// The text before a pattern's first wildcard and after its last one. "ls *" matches "ls" alone too.
+function ends(pattern: string) {
+  const text = pattern.endsWith(" *") ? pattern.slice(0, -2) : pattern
+  const first = text.search(/[*?]/)
+  return {
+    start: first === -1 ? text : text.slice(0, first),
+    end: text === pattern ? text.slice(Math.max(text.lastIndexOf("*"), text.lastIndexOf("?")) + 1) : "",
+  }
 }
 
 function meet(one: string, other: string): string[] {
