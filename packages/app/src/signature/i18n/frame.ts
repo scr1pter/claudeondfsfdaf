@@ -27,5 +27,6 @@ export const frame = {
   "vxs.frame.command.agentEditor": "Agent or Editor",
   "vxs.frame.command.live": "Live",
   "vxs.frame.command.signatureToggle": "Signature: toggle (dev)",
+  "vxs.frame.command.newDesign": "Switch to the new design",
   "vxs.frame.toasts": "Notifications",
 }
