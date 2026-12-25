@@ -464,6 +464,13 @@ export function hold(rules: PermissionV1.Ruleset, company: PermissionV1.Ruleset)
   )
 }
 
+// A folder outside that is refused by its name alone is refused with what is in it (PermissionV2.holdsFolder). A pattern
+// that ends in "*" names that already.
+const reach = (rule: PermissionV1.Rule) =>
+  rule.action === "deny" && !rule.pattern.endsWith("*") && Wildcard.match("external_directory", rule.permission)
+    ? [rule.pattern, `${rule.pattern.replace(/[\\/]+$/, "")}/*`]
+    : [rule.pattern]
+
 // The refusals that no later rule of the same list lifts for any call, in any letter case. A list of sites has hundreds
 // that have next to nothing in common, such as "https://*.one.example/*" and "https://*.two.example/*": there only a
 // rule for part of the same site or for more than it lifts one.
@@ -477,17 +484,19 @@ function lasting(rules: PermissionV1.Ruleset) {
     rules.filter((rule, at) => {
       if (rule.action !== "deny") return false
       if (at > last) return true
-      const own = holdbackSpelling(rule.pattern)
-      const near = sharing(own)
-        .map((place) => others[place]!)
-        .filter((other) => Wildcard.overlap(rule.permission, other.permission)?.length !== 0)
-      return near.every(
-        (other) =>
-          other.at < at ||
-          (near.length > 50
-            ? !Wildcard.covers(own, other.pattern) && !Wildcard.covers(other.pattern, own)
-            : Wildcard.overlap(own, other.pattern)?.length === 0),
-      )
+      return reach(rule).every((pattern) => {
+        const own = holdbackSpelling(pattern)
+        const near = sharing(own)
+          .map((place) => others[place]!)
+          .filter((other) => Wildcard.overlap(rule.permission, other.permission)?.length !== 0)
+        return near.every(
+          (other) =>
+            other.at < at ||
+            (near.length > 50
+              ? !Wildcard.covers(own, other.pattern) && !Wildcard.covers(other.pattern, own)
+              : Wildcard.overlap(own, other.pattern)?.length === 0),
+        )
+      })
     }),
   )
 }
@@ -503,7 +512,10 @@ function finder(rules: PermissionV1.Ruleset) {
   const others = rules.flatMap((rule, at) => (rule.action !== "allow" || unread(rule.pattern) ? [{ rule, at }] : []))
   const covers = (rule: PermissionV1.Rule, part: PermissionV1.Rule) =>
     Wildcard.covers(rule.pattern, part.pattern) && Wildcard.covers(rule.permission, part.permission)
-  const sharing = Wildcard.sharing(rules.map((rule) => holdbackSpelling(rule.pattern)))
+  const reached = rules.flatMap((rule, at) =>
+    reach(rule).map((pattern) => ({ at, pattern: holdbackSpelling(pattern) })),
+  )
+  const sharing = Wildcard.sharing(reached.map((item) => item.pattern))
   return (part: PermissionV1.Rule) => {
     if (holdbackSpelling(part.pattern) !== part.pattern) return rules
     const same = places.get(key(part))
@@ -514,7 +526,8 @@ function finder(rules: PermissionV1.Ruleset) {
     if (whole === -1) return rules
     const next = others.find((item) => item.at >= whole)?.at
     if (next === undefined) return [rules[whole]!]
-    return [...(next > whole ? [rules[whole]!] : []), ...sharing(part.pattern, next).map((at) => rules[at]!)]
+    const near = new Set(sharing(part.pattern).map((place) => reached[place]!.at))
+    return [...(next > whole ? [rules[whole]!] : []), ...[...near].filter((at) => at >= next).map((at) => rules[at]!)]
   }
 }
 
@@ -527,7 +540,14 @@ function within(rule: PermissionV1.Rule, part: PermissionV1.Rule): PermissionV1.
   const permissions = Wildcard.overlap(rule.permission, part.permission)
   if (permissions?.length === 0) return []
   const patterns = Wildcard.overlap(rule.pattern, part.pattern)
-  if (!permissions || !patterns) return rule.action === "allow" ? [] : [{ ...part, action: "deny" }]
+  const outside = permissions?.some((permission) => Wildcard.match("external_directory", permission))
+  const inside = outside
+    ? reach(rule)
+        .slice(1)
+        .map((pattern) => Wildcard.overlap(pattern, part.pattern))
+    : []
+  if (!permissions || !patterns || inside.includes(undefined))
+    return rule.action === "allow" ? [] : [{ ...part, action: "deny" }]
   // A rule that refuses a file or asks for it means it in any case (evaluate), so also where the part has capitals. The
   // file as the part spells it comes last, and is still asked for.
   const folded = holdbackSpelling(part.pattern)
@@ -553,6 +573,9 @@ function within(rule: PermissionV1.Rule, part: PermissionV1.Rule): PermissionV1.
           action: "deny" as const,
         }))
       : []),
+    ...inside.flatMap((found) =>
+      (found ?? []).map((pattern) => ({ permission: "external_directory", pattern, action: rule.action })),
+    ),
     ...permissions.flatMap((permission) =>
       patterns.map((pattern) => ({
         permission,

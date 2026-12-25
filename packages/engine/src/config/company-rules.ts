@@ -9,7 +9,8 @@ import { UNREAD } from "@/tool/shell/unread"
 
 type Rules = ConfigPermissionV1.Info
 type Action = ConfigPermissionV1.Action
-type Item = { tool: string; pattern: string; action: Action }
+/** One `alone` is what another rule says for just that pattern: of a folder, not of what is in it. */
+type Item = { tool: string; pattern: string; action: Action; alone?: boolean }
 
 /**
  * The person's and a trusted repository's rules of one place, for every agent or for one, with the company's for the
@@ -90,7 +91,7 @@ export function held(rules: Rules[], owners: Owner[], named?: Rules): Rules {
           const own = owner.rules.flatMap((list) => list.about(tool))
           if (own.every((item) => item.action !== "deny")) return done
           const except = owner.later.flatMap((list) => list.about(tool)).filter((item) => item.action !== "deny")
-          const before = lasting([...earlier, ...done])
+          const before = lasting([...earlier, ...done], tool)
           const again = refused([...own, ...except], before, tool, { answered: true })
           // A question about files means them in any case, so what is refused of them with capitals stands behind it.
           const asked = tool === "read" ? again.filter((item) => item.action === "ask") : []
@@ -187,7 +188,7 @@ function entries(rules: Rules[], join: (tool: string) => Item[], named: string[]
   const wide = order.filter(wild)
   const done = order.reduce((done, tool) => {
     const wider = wide.findLast((name) => done.has(name) && Wildcard.covers(name, tool))
-    return done.set(tool, { tool, items: lasting(join(tool)), wider: done.get(wider ?? "")?.items ?? [] })
+    return done.set(tool, { tool, items: lasting(join(tool), tool), wider: done.get(wider ?? "")?.items ?? [] })
   }, new Map<string, Entry>())
   return [...done.values()]
 }
@@ -230,11 +231,18 @@ const itemsOf = (rules: Rules): Item[] =>
     })),
   )
 
-// The last rule that fits counts: of a pattern named twice the last one, and none before the last "*".
-function lasting(items: Item[]) {
-  const places = new Map(items.map((item, at) => [item.pattern, at]))
+// The last rule that fits counts: of a pattern named twice the last one, and none before the last "*". What is in a
+// folder that is refused by its name stays refused where a later rule names the folder alone.
+function lasting(items: Item[], tool: string) {
+  const last = new Map(items.map((item) => [item.pattern, item.action]))
+  const all = items.flatMap((item) =>
+    tool === "external_directory" && !item.alone && last.get(item.pattern) !== "deny"
+      ? reach(item, tool).map((pattern) => ({ ...item, pattern }))
+      : [item],
+  )
+  const places = new Map(all.map((item, at) => [item.pattern, at]))
   const from = places.get("*") ?? 0
-  return items.filter((item, at) => at >= from && places.get(item.pattern) === at)
+  return all.filter((item, at) => at >= from && places.get(item.pattern) === at)
 }
 
 // What an entry for more tools says already is left out, unless that is all there is to say.
@@ -336,7 +344,8 @@ function refused(
         ? { ...rule, action: item.action }
         : rule
     })
-    return [...(keep.answered ? [] : [own[at]!]), ...answers(item, rules, tool)]
+    const said = answers(item, rules, tool).map((answer) => ({ ...answer, alone: true }))
+    return [...(keep.answered ? [] : [own[at]!]), ...said]
   })
 }
 

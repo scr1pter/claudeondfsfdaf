@@ -1003,6 +1003,77 @@ describe("the settings both engines answer from", () => {
       ],
     },
     {
+      name: "a folder in one the person refuses by its name, beside a company that refuses files",
+      own: {
+        permission: {
+          external_directory: { "*": "allow", "/work/private": "deny", "/work/private/shared/*": "allow" },
+        },
+      },
+      company: { permission: { read: { "secrets/*": "deny" } } },
+      asked: [
+        ["external_directory", "/work/private", "deny"],
+        ["external_directory", "/work/private/notes", "deny"],
+        ["external_directory", "/work/private/shared/notes", "allow"],
+        ["external_directory", "/work/other", "allow"],
+        ["read", "secrets/key", "deny"],
+      ],
+    },
+    {
+      name: "a folder in one the company refuses by its name",
+      own: { permission: { external_directory: "allow" } },
+      company: { permission: { external_directory: { "/work/private": "deny", "/work/private/shared/*": "allow" } } },
+      asked: [
+        ["external_directory", "/work/private", "deny"],
+        ["external_directory", "/work/private/notes", "deny"],
+        ["external_directory", "/work/private/shared/notes", "allow"],
+        ["external_directory", "/work/other", "allow"],
+      ],
+    },
+    {
+      name: "a folder the person refuses by its name in one the company allows",
+      own: { permission: { external_directory: { "/work/shared/mine": "deny", "/work/private": "deny" } } },
+      company: { permission: { external_directory: { "/work/*": "deny", "/work/shared/*": "allow" } } },
+      asked: [
+        ["external_directory", "/work/shared/mine", "deny"],
+        ["external_directory", "/work/shared/mine/notes", "deny"],
+        ["external_directory", "/work/shared/notes", "allow"],
+        ["external_directory", "/work/private/notes", "deny"],
+        ["external_directory", "/work/other", "deny"],
+      ],
+    },
+    {
+      name: "what is in a folder the person refuses by its name, beside a company that allows the folder alone",
+      own: { permission: { external_directory: { "/work/private": "deny" } } },
+      company: { permission: { read: { "secrets/*": "deny" }, external_directory: { "/work/private": "allow" } } },
+      asked: [
+        ["external_directory", "/work/private", "deny"],
+        ["external_directory", "/work/private/notes", "deny"],
+      ],
+    },
+    {
+      name: "a folder the person asks about by its name, and what is in it",
+      own: {
+        permission: { external_directory: { "/work/*": "deny", "/work/shared/*": "allow", "/work/shared": "ask" } },
+      },
+      company: { agent: { build: { permission: { webfetch: "deny" } } } },
+      asked: [
+        ["external_directory", "/work/shared", "ask"],
+        ["external_directory", "/work/shared/notes", "allow"],
+        ["external_directory", "/work/other", "deny"],
+      ],
+    },
+    {
+      name: "what is in a folder the person refuses behind what they allow in it",
+      own: {
+        permission: { external_directory: { "/work/private/shared/*": "allow", "/work/private": "deny" } },
+      },
+      company: { permission: { read: { "secrets/*": "deny" } } },
+      asked: [
+        ["external_directory", "/work/private/shared/notes", "deny"],
+        ["external_directory", "/work/private/notes", "deny"],
+      ],
+    },
+    {
       name: "commands a later file of the person's allows beside a trusted repository's word",
       own: { permission: { bash: { "rm *": "deny" } } },
       repository: { permission: { bash: "deny", webfetch: "allow" } },

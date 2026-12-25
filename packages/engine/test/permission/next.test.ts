@@ -2275,6 +2275,27 @@ test("hold - keeps an own deny in what a company allows, in any letter case Wind
   }
 })
 
+test("hold - a folder refused by its name is refused with what is in it, but for what a later rule allows there", () => {
+  const own = Permission.fromConfig({
+    external_directory: { "*": "allow", "/w/private": "deny", "/w/private/shared/*": "allow", "/w/mine": "deny" },
+  })
+  const says = (rules: PermissionV1.Rule[], folder: string) =>
+    Permission.evaluate("external_directory", folder, rules).action
+  const folders = ["/w/private", "/w/private/a", "/w/private/shared/a", "/w/mine", "/w/mine/a", "/w/other/a"]
+  const beside = [
+    { read: { "secrets/*": "deny" } },
+    { external_directory: { "/w/*": "deny", "/w/private/*": "allow", "/w/mine/*": "allow", "/w/other/*": "allow" } },
+  ] as const
+  expect(
+    beside.map((company) =>
+      folders.map((folder) => says(Permission.hold(own, Permission.fromConfig(company)), folder)),
+    ),
+  ).toEqual([
+    ["deny", "deny", "allow", "deny", "deny", "allow"],
+    ["deny", "deny", "allow", "deny", "deny", "allow"],
+  ])
+})
+
 test("hold - a statement that cannot be read still asks where the agent has no rule written for it", () => {
   const company = Permission.fromConfig({ bash: { "curl *": "deny", "#unread *": "allow" } })
   const answer = (bash: Record<string, "allow" | "ask" | "deny">) =>
