@@ -460,6 +460,51 @@ for (const on of [true, false]) {
     await expect(next.locator('[data-component="user-message"]')).toHaveCount(0)
   })
 
+  // A page over plain http on a network has no Web Locks.
+  for (const [wait, end] of [
+    ["the engine is asked", "loaded again"],
+    ["the engine is asked", "closed"],
+    ["the engine is asked", "killed"],
+    ["its file map is made", "closed"],
+    ["its file map is made", "killed"],
+  ] as const)
+    test(`${design}, without Web Locks: a first message is back in its box when the page is ${end} while ${wait}`, async ({
+      page,
+    }) => {
+      const context = page.context()
+      await context.addInitScript(() => Object.defineProperty(navigator, "locks", { value: undefined }))
+      const mapped = wait === "its file map is made"
+      if (mapped)
+        await page.addInitScript(() =>
+          Object.assign(window, { api: { prepareAgentTask: () => new Promise(() => {}) } }),
+        )
+      await open(page, { on, retention: true })
+      const last = await sendHeld(page)
+      await last.asked
+      if (mapped) last.answer()
+      await expect(page).toHaveURL(/\/session\/ses_new$/)
+      await expect(page.locator('[data-component="user-message"]')).toHaveCount(on || mapped ? 1 : 0)
+      await expect(box(page)).toHaveText(on || mapped ? "" : TEXT)
+      await page.keyboard.type("Then test it")
+      await page.waitForTimeout(1_000)
+      if (end === "killed") {
+        const kill = await context.newCDPSession(page)
+        void kill.send("Page.crash").catch(() => undefined)
+        await page.waitForEvent("crash")
+      }
+      if (end === "closed") await page.close()
+
+      const next = end === "loaded again" ? page : await context.newPage()
+      await open(next, { on, retention: true })
+      // The engine that is there now lists the session.
+      await next.route(/\/session\/ses_new(?:\?|$)/, (route) =>
+        route.request().method() === "GET" ? route.fulfill(json(session())) : route.fallback(),
+      )
+      await go(next, sessionHref("ses_new"))
+      await expect.poll(() => box(next).innerText()).toBe(`${TEXT}${on || mapped ? "\n" : ""}Then test it`)
+      await expect(next.locator('[data-component="user-message"]')).toHaveCount(0)
+    })
+
   // The chat shows it while the engine is asked, while it waits for a file map and while it is sent. What may not go or is
   // refused is back in the box, in front of what was written there since.
   for (const end of ["sent", "held back", "stopped", "stopped later", "refused"] as const)

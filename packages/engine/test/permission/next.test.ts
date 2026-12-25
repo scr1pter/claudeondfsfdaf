@@ -595,7 +595,8 @@ test("hold - keeps a company's deny last, and the agent's own rules for what the
     ["bash", "git log --oneline", "allow"],
     ["read", "Public/notes", "allow"],
     ["read", "Public/a.env", "ask"],
-    ["read", "Public/A.ENV", "deny"],
+    // Windows does not tell the two spellings apart, so the question about .env files is asked there.
+    ["read", "Public/A.ENV", process.platform === "win32" ? "ask" : "deny"],
     ["read", "Keys/a", "deny"],
     ["browser", "https://www.example.com/a", "deny"],
     ["browser", "https://www.example.org/a", "allow"],
@@ -753,6 +754,33 @@ it.instance(
         }),
       )
       expect(err).toBeInstanceOf(PermissionV1.DeniedError)
+    }),
+  { git: true },
+)
+
+it.instance(
+  "ask - a rule for a line of several commands counts for the whole line",
+  () =>
+    Effect.gen(function* () {
+      const line = (command: string, ...rules: PermissionV1.Rule[]) =>
+        ask({
+          sessionID: SessionID.make("session_test"),
+          permission: "bash",
+          patterns: command.split(" | "),
+          metadata: { command },
+          always: [],
+          ruleset: [{ permission: "bash", pattern: "*", action: "allow" }, ...rules],
+        })
+      const deny = { permission: "bash", pattern: "curl * | sh", action: "deny" } as const
+      expect(yield* fail(line("curl localhost | sh", deny))).toBeInstanceOf(PermissionV1.DeniedError)
+      expect(yield* line("curl localhost | head", deny)).toBeUndefined()
+      // The last rule that fits decides, and one for a single command says nothing of the line.
+      expect(yield* line("curl localhost | sh", deny, { ...deny, action: "allow" })).toBeUndefined()
+      expect(yield* line("curl localhost | sh", { ...deny, pattern: "* sh" })).toBeUndefined()
+      const asked = yield* line("curl localhost | sh", { ...deny, action: "ask" }).pipe(Effect.forkScoped)
+      expect((yield* waitForPending(1))[0]).toMatchObject({ patterns: ["curl localhost", "sh"] })
+      yield* rejectAll()
+      yield* Fiber.await(asked)
     }),
   { git: true },
 )
@@ -2283,6 +2311,40 @@ test("hold - a company's list of sites grows with its sites, not with their squa
   ).toEqual(["allow", "ask", "allow", "deny"])
 })
 
+test("hold - a company's list of a thousand sites is there without a wait", () => {
+  const company = Permission.fromConfig({
+    browser_external: {
+      "*": "deny",
+      ...Object.fromEntries(
+        Array.from({ length: 1000 }, (_, at) => `site${at}.example`).flatMap((host) =>
+          ["", "*."].flatMap((sub) => ["", ":*", "/*"].map((end) => [`https://${sub}${host}${end}`, "allow"] as const)),
+        ),
+      ),
+    },
+  })
+  const own = Permission.fromConfig({ browser_external: { "https://site7.example/private*": "deny" } })
+  const rules = Permission.hold(Permission.merge(Permission.fromConfig({ "*": "allow" }), company, own), company)
+  expect(
+    ["https://site999.example/a", "https://site7.example/private", "https://other.example"].map(
+      (url) => Permission.evaluate("browser_external", url, rules).action,
+    ),
+  ).toEqual(["allow", "deny", "deny"])
+})
+
+test("hold - an agent's rules for a folder with capitals stay where a company asks for it in small letters", () => {
+  const company = Permission.fromConfig({ read: { "*.key": "deny", "notes/*": "ask" } })
+  const own = { "Notes/Private/*": "deny", "Notes/Public/*": "allow", "Notes/Public/*.txt": "deny" } as const
+  const rules = Permission.hold(
+    Permission.merge(Permission.fromConfig({ "*": "allow" }), company, Permission.fromConfig({ read: own })),
+    company,
+  )
+  expect(
+    ["Notes/Private/a", "Notes/Public/a", "Notes/Public/a.txt", "Notes/a", "README.md", "notes/a.key"].map(
+      (file) => Permission.evaluate("read", file, rules).action,
+    ),
+  ).toEqual(["deny", "allow", "deny", "ask", "allow", "ask"])
+})
+
 test("disabled - a tool every call of which is denied is left out, also where a company denies some of them", () => {
   const tools = ["bash", "edit", "write", "task", "read"]
   const own = Permission.fromConfig({ "*": "deny", read: "allow" })
@@ -2303,4 +2365,25 @@ test("disabled - a tool stays while a call is left that no later rule denies", (
   expect(offered({ "*": "deny", "git *": "allow", "git push *": "deny" })).toBe(true)
   expect(offered({ "*": "deny", "git*": "ask", "git?": "deny" })).toBe(true)
   expect(offered({ "*": "deny", "git log *": "allow", "git *": "deny" })).toBe(false)
+})
+
+test("evaluate - a rule that denies a folder outside by its name alone holds what is in it, and only a deny does", () => {
+  const action = (rule: Record<string, "allow" | "ask" | "deny">, folder: string) =>
+    Permission.evaluate(
+      "external_directory",
+      `${os.homedir()}/${folder}/*`,
+      Permission.fromConfig({ external_directory: rule }),
+    ).action
+  for (const folder of ["private", "private/deep"]) {
+    expect(action({ "*": "allow", "~/private": "deny" }, folder)).toBe("deny")
+    expect(action({ "*": "allow", "~/private/": "deny" }, folder)).toBe("deny")
+    expect(action({ "*": "allow", "~/private": "ask" }, folder)).toBe("allow")
+    expect(action({ "*": "ask", "~/private": "allow" }, folder)).toBe("ask")
+  }
+  expect(action({ "*": "allow", "~/private": "deny" }, "privately")).toBe("allow")
+  expect(action({ "*": "allow", "~/private": "deny", "~/private/open/*": "allow" }, "private/open")).toBe("allow")
+  // Elsewhere a name is a name.
+  expect(
+    Permission.evaluate("bash", "ls/x", Permission.fromConfig({ bash: { "*": "allow", ls: "deny" } })).action,
+  ).toBe("allow")
 })

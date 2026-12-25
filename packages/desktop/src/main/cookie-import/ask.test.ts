@@ -256,6 +256,15 @@ describe("through the engine", () => {
     expect(state.asked).toEqual(["PATCH", "PATCH", "GET"].map((method) => `${method} /global/config ${signed}`))
   })
 
+  test("other sites stay refused where the older tools refuse all", async () => {
+    state.config = { tools: { "*": false } }
+    await setToAsk(engine(), ["github.com"])
+    expect(state.config.permission).toMatchObject({
+      browser_external: { "*": "deny" },
+      browser_interact: { "*": "deny" },
+    })
+  })
+
   test("says so when a rule stays loose, and stops when the change is refused", async () => {
     state.config = { agent: { helper: { permission: "allow" } } }
     expect(await setToAsk(engine(), ["github.com"])).toMatchObject({ allowedBy: "agent.helper.permission" })

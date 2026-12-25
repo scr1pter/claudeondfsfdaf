@@ -213,6 +213,7 @@ const layer = Layer.effect(
         outdated: outdated(global.state, {
           trust: settled.trust,
           trusted: settled.trusted,
+          approval: settled.approval,
           workspace: settled.trustInputWorkspace,
           inputs: settled.trustInputs,
           directory: Flag.VECTOR_DISABLE_PROJECT_CONFIG ? undefined : location.directory,
@@ -368,6 +369,7 @@ const layer = Layer.effect(
       })
     }
     const trustStatus = yield* Effect.promise(() => WorkspaceTrust.status(global.state, trustSnapshot))
+    const approval = yield* Effect.promise(() => WorkspaceTrust.approvalID(global.state, trustSnapshot))
     const trustedSnapshot =
       !snapshotFailure && !Flag.VECTOR_PURE && trustStatus.trusted
         ? yield* Effect.promise(() => WorkspaceTrust.materialize(global.state, trustSnapshot))
@@ -465,6 +467,7 @@ const layer = Layer.effect(
       outdated: outdated(global.state, {
         trust: trustSnapshot,
         trusted: trustedSnapshot !== undefined,
+        approval,
         workspace,
         inputs: trustInputs,
         directory: Flag.VECTOR_DISABLE_PROJECT_CONFIG ? undefined : location.directory,

@@ -241,6 +241,13 @@ html[data-shell="signature"]
   > [data-component="vxs-button"]:disabled {
   opacity: 0.35;
 }
+/* The Workflows board fades an outline button that is off as a whole; the recipe dims its word only. */
+html[data-shell="signature"]
+  [data-vxs-session-dialog="race"]
+  [data-component="vxs-button"][data-kind="secondary"]:is(:disabled, [data-disabled]) {
+  opacity: 0.4;
+  color: var(--vxs-text);
+}
 html[data-shell="signature"] [data-vxs-session-dialog="race"] [data-part="picker"]:empty {
   display: none;
 }

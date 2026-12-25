@@ -11,6 +11,7 @@ import { makeLocationNode } from "../effect/app-node"
 import { FileMutation } from "../file-mutation"
 import { LocationMutation } from "../location-mutation"
 import { PermissionV2 } from "../permission"
+import { ExternalDirectory } from "./external-directory"
 import { ToolRegistry } from "./registry"
 import { Tool } from "./tool"
 import { Tools } from "./tools"
@@ -67,14 +68,11 @@ const layer = Layer.effectDiscard(
                   callID: context.toolCallID,
                 }
                 const target = yield* mutation.resolve({ path: input.path, kind: "file" })
-                const external = target.externalDirectory
-                if (external)
-                  yield* permission.assert({
-                    ...LocationMutation.externalDirectoryPermission(external),
-                    sessionID: context.sessionID,
-                    agent: context.agent,
-                    source,
-                  })
+                yield* ExternalDirectory.assert(
+                  permission,
+                  { sessionID: context.sessionID, agent: context.agent, source },
+                  [target],
+                )
                 yield* permission.assert({
                   action: "edit",
                   resources: [target.resource],

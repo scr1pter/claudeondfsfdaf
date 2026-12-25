@@ -56,6 +56,8 @@ export function agentsWorkflowPreview(
   input: { mode: "codium" | "own-key"; model?: unknown; keys?: unknown; autoReview: boolean; share?: boolean },
   version: string,
   handle?: string,
+  /** The workflow the repository has: the setup asks for no schedules, publisher or monthly limit, so these stay. */
+  installed?: AgentsWorkflowOptions,
 ): AgentSetupPreview & { model: string } {
   if (input.mode !== "codium" && input.mode !== "own-key") throw new Error("Choose Codium or your own provider key.")
   if (typeof input.autoReview !== "boolean" || (input.share !== undefined && typeof input.share !== "boolean"))
@@ -79,6 +81,9 @@ export function agentsWorkflowPreview(
     share: input.share ?? false,
     version,
     ...(handle ? { handle } : {}),
+    ...(installed?.schedules ? { schedules: installed.schedules } : {}),
+    ...(installed?.publishAuth ? { publishAuth: installed.publishAuth } : {}),
+    ...(installed?.monthlyUsd !== undefined && input.mode === "own-key" ? { monthlyUsd: installed.monthlyUsd } : {}),
   }
   return {
     path: GithubAgents.WORKFLOW_FILE,
@@ -550,7 +555,10 @@ export function createGithubAgents(deps: Dependencies) {
     unbindReceipts.set(input.operationId, { owner: actor.key, digest: identity, result })
     return result
   }
-  async function preview(input: AgentSetupInput): Promise<AgentSetupPreview> {
+  async function preview(
+    input: AgentSetupInput,
+    current?: { options?: AgentsWorkflowOptions },
+  ): Promise<AgentSetupPreview> {
     requirePullRequestDirectory(input.cwd)
     const owner = await actors()
     if (input.mode !== "codium" && input.mode !== "own-key") throw new Error("Choose Codium or your own provider key.")
@@ -565,8 +573,9 @@ export function createGithubAgents(deps: Dependencies) {
       record(installed) && installed.available === true && typeof installed.installUrl === "string"
         ? GithubAgents.slugFromInstallUrl(installed.installUrl)
         : undefined
+    const kept = current ?? (owner.access ? await workflow(await context(input.cwd, owner)) : undefined)
     await fence(owner)
-    return agentsWorkflowPreview(input, deps.version, handle)
+    return agentsWorkflowPreview(input, deps.version, handle, kept?.options)
   }
   async function update(content: string, guard: Guard, effect: MutationEffect) {
     const { ctx } = await guard()
@@ -786,7 +795,7 @@ export function createGithubAgents(deps: Dependencies) {
   }
   return {
     status,
-    preview,
+    preview: (input: AgentSetupInput) => preview(input),
     bindings,
     bind,
     run,
@@ -803,7 +812,7 @@ export function createGithubAgents(deps: Dependencies) {
     setup: async (rawInput: AgentSetupInput & AgentMutationScope) => {
       const input = structuredClone(rawInput)
       const result = await mutate("setup", input, async (guard, effect) =>
-        update((await preview(input)).content, guard, effect),
+        update((await preview(input, (await guard()).current)).content, guard, effect),
       )
       if (!("url" in result)) throw new Error("GitHub did not return a workflow pull request.")
       return result

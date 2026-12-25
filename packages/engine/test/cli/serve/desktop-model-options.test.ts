@@ -46,6 +46,8 @@ const settings = (baseURL: string) => ({
       options: { textVerbosity: "low", extra: 2 },
     },
     spelled: { mode: "primary", options: { reasoning_effort: "low", verbosity: "high" } },
+    sampled: { mode: "primary", temperature: 0.3, top_p: 0.8, options: { temperature: 0.9, top_p: 0.6 } },
+    warmer: { mode: "primary", options: { temperature: 0.9, top_p: 0.6 } },
     signed: { mode: "primary", headers: { "x-agent": "1" }, options: { headers: { "x-agent": "2" } } },
   },
   provider: {
@@ -54,6 +56,22 @@ const settings = (baseURL: string) => ({
     openai: { options: { baseURL, apiKey: "k" } },
     // Its models of other makers have packages of their own.
     azure: { options: { baseURL, apiKey: "k" } },
+    // Their keys are in the environment, beside a name that says where they are and the keys of OpenAI and Anthropic.
+    "azure-cognitive-services": { options: { baseURL } },
+    databricks: { options: { baseURL } },
+    // Its key is in the environment and saved in Vector, its account, "v1", only beside the saved one.
+    "cloudflare-workers-ai": {
+      api: baseURL.replace(/v1$/, "${CLOUDFLARE_ACCOUNT_ID}"),
+      models: { plain: { limit } },
+    },
+    // Nothing has a key for it.
+    minimax: { options: { baseURL } },
+    neon: {
+      npm: "@ai-sdk/openai-compatible",
+      env: ["NEON_AI_GATEWAY_BASE_URL", "NEON_AI_GATEWAY_TOKEN"],
+      options: { baseURL },
+      models: { "gpt-5-2": { limit, provider: { npm: "@ai-sdk/openai" } } },
+    },
     mixed: {
       npm: "@ai-sdk/anthropic",
       options: { baseURL, apiKey: "k" },
@@ -90,7 +108,12 @@ const settings = (baseURL: string) => ({
         own: {
           limit,
           reasoning: true,
-          variants: { high: { reasoningEffort: "medium" }, low: { disabled: true }, turbo: { extra: 1 } },
+          variants: {
+            high: { reasoningEffort: "medium" },
+            low: { disabled: true },
+            turbo: { extra: 1 },
+            cool: { temperature: 0.1 },
+          },
         },
         plain: { limit },
         warm: { limit, temperature: true },
@@ -131,6 +154,8 @@ const settings = (baseURL: string) => ({
         reasons: { limit, reasoning: true },
         warm: { limit, temperature: true, options: { sendReasoning: true, extra: 1 } },
         early,
+        none: { limit, options: { container: { skills: [] }, fallbacks: [], mcpServers: [] } },
+        kept: { limit, options: { container: { id: "container_1", skills: [] } } },
         "claude-opus-4-8": { limit, reasoning: true },
         "kimi-k2.5": { limit, reasoning: true, temperature: true },
         "kimi-k2.6": { limit, reasoning: true, options: { thinking: { type: "disabled" } } },
@@ -351,6 +376,52 @@ const cases: Record<string, Case> = {
     sent: { max_tokens: 32_000, temperature: 0.3 },
     beta: listed,
   },
+  ...Object.fromEntries(
+    ["sampled", "warmer"].flatMap((agent): [string, Case][] => {
+      const own = agent === "sampled" ? { temperature: 0.3, top_p: 0.8 } : {}
+      return [
+        [
+          `a temperature among the options of an agent (${agent})`,
+          { model: "compatible/warm", agent, sent: { max_tokens: 32_000, temperature: 0.9, top_p: 0.6 } },
+        ],
+        [
+          `the same on a model that takes no temperature (${agent})`,
+          { model: "compatible/plain", agent, sent: { max_tokens: 32_000, temperature: 0.9, top_p: 0.6 } },
+        ],
+        [
+          `the same below the chosen level (${agent})`,
+          {
+            model: "compatible/own",
+            agent,
+            variant: "cool",
+            sent: { max_tokens: 32_000, temperature: 0.1, top_p: 0.6 },
+          },
+        ],
+        [
+          `the same on an Anthropic model (${agent})`,
+          { model: "messages/warm", agent, sent: { max_tokens: 32_000, ...own } },
+        ],
+        [
+          `the same on an OpenAI model (${agent})`,
+          { model: "responses/warm", agent, sent: { max_output_tokens: 32_000, store: false, ...own } },
+        ],
+      ]
+    }),
+  ),
+  "a temperature among the options of an agent and of its model": {
+    model: "compatible/tuned",
+    agent: "sampled",
+    sent: {
+      max_tokens: 40_000,
+      temperature: 0.9,
+      top_p: 0.6,
+      top_k: 20,
+      seed: 3,
+      thinking: { type: "enabled", budget_tokens: 16_000 },
+      response_format: { type: "text" },
+      extra: { nested: 1 },
+    },
+  },
   "options of an agent on an Anthropic model that thinks": {
     model: "messages/tuned",
     agent: "tuned",
@@ -413,6 +484,37 @@ const cases: Record<string, Case> = {
   "a Kimi model of Azure": {
     model: "azure/kimi-k2.5",
     sent: { max_tokens: 32_000, temperature: 1, top_p: 0.95 },
+  },
+  // Never "k", the environment's key for Anthropic, nor "other", its key for OpenAI.
+  "a Claude model of a provider whose key is in the environment": {
+    model: "azure-cognitive-services/claude-opus-4-5",
+    signed: "own",
+    sent: { max_tokens: 32_000 },
+  },
+  "a compatible model of that provider": {
+    model: "azure-cognitive-services/kimi-k2.5",
+    signed: "Bearer own",
+    sent: { max_tokens: 32_000, temperature: 1, top_p: 0.95 },
+  },
+  "a model of a provider that lists its address before its key": {
+    model: "databricks/databricks-gpt-oss-20b",
+    signed: "Bearer own",
+    sent: { max_tokens: 32_000 },
+  },
+  "a model with OpenAI's package of another provider": {
+    model: "neon/gpt-5-2",
+    signed: "Bearer own",
+    sent: { max_output_tokens: 32_000, store: false, reasoning: { effort: "medium", summary: "auto" }, ...encrypted },
+  },
+  "a key of the environment before the saved one at Cloudflare": {
+    model: "cloudflare-workers-ai/plain",
+    signed: "Bearer own",
+    sent: { max_tokens: 32_000 },
+  },
+  "a provider with Anthropic's package and no key": {
+    model: "minimax/MiniMax-M2",
+    signed: "",
+    sent: { max_tokens: 32_000, temperature: 1, top_p: 0.95, top_k: 20 },
   },
   "a compatible model of an Anthropic provider": { model: "mixed/plain", sent: { max_tokens: 32_000 } },
   "an effort and a length as a compatible server spells them": {
@@ -516,6 +618,8 @@ const cases: Record<string, Case> = {
     sent: { max_tokens: 32_000 },
   },
   "options Anthropic takes only beside their names": { model: "messages/early", sent: begun, beta: names },
+  "empty lists of an Anthropic model": { model: "messages/none", sent: { max_tokens: 32_000 } },
+  "a container without skills": { model: "messages/kept", sent: { max_tokens: 32_000, container: "container_1" } },
   "those names beside the ones the settings write": {
     model: "signed/early",
     signed: "own",
@@ -580,14 +684,23 @@ describe("a model's options and effort levels", () => {
         const app = yield* vector.serve({
           env: {
             VECTOR_CONFIG_CONTENT: "{}",
-            VECTOR_AUTH_CONTENT: JSON.stringify(
-              Object.fromEntries(
+            VECTOR_AUTH_CONTENT: JSON.stringify({
+              ...Object.fromEntries(
                 ["token", "named", "bearer"].map((name) => [`saved-${name}`, { type: "api", key: "k" }]),
               ),
-            ),
+              "cloudflare-workers-ai": { type: "api", key: "k", metadata: { accountId: "v1" } },
+            }),
+            CLOUDFLARE_API_KEY: "own",
             VECTOR_TEST_LISTED_KEY: "k",
             ANTHROPIC_API_KEY: "k",
+            OPENAI_API_KEY: "other",
             AZURE_RESOURCE_NAME: "resource",
+            AZURE_COGNITIVE_SERVICES_RESOURCE_NAME: "resource",
+            AZURE_COGNITIVE_SERVICES_API_KEY: "own",
+            DATABRICKS_HOST: "resource",
+            DATABRICKS_TOKEN: "own",
+            NEON_AI_GATEWAY_BASE_URL: "http://127.0.0.1:9",
+            NEON_AI_GATEWAY_TOKEN: "own",
             ZHIPU_API_KEY: "other",
           },
           readyTimeoutMs: 60_000,

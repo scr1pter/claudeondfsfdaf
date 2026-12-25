@@ -156,7 +156,7 @@ describe.skipIf(process.platform === "win32")("vector serve started by the deskt
               permission: {
                 external_directory: { "~/private/*": "deny" },
                 edit: { "bun.lock": "deny" },
-                read: { "packages/api/.env": "deny" },
+                read: { "packages/api/.env": "deny", "packages/pl*": "deny" },
               },
             },
             [
@@ -166,13 +166,14 @@ describe.skipIf(process.platform === "win32")("vector serve started by the deskt
               "cd packages && echo x > ../bun.lock",
               "cd packages/api && cat .env",
               'cat "$PWD/packages/api/.env"',
+              "cd packages && head plan.txt",
               "cat ~/priv*/a.txt",
               "grep -c x $HOME/private/a.txt",
               "cd packages && ls && cd ..",
               "cd packages && git commit -m \"$(cat <<'EOF'\nfix: nothing\nEOF\n)\" || true",
               "cat ~/shared/b.txt",
             ],
-            { files: ["packages/api/.env", "packages/api/x.txt"] },
+            { files: ["packages/api/.env", "packages/api/x.txt", "packages/plan.txt"] },
           ),
         ).toEqual({
           told: [
@@ -182,6 +183,7 @@ describe.skipIf(process.platform === "win32")("vector serve started by the deskt
             lock,
             refused('read "packages/api/.env"'),
             refused('read "packages/api/.env"'),
+            refused('read "packages/plan.txt"'),
             folder,
             folder,
             "completed",
@@ -199,7 +201,15 @@ describe.skipIf(process.platform === "win32")("vector serve started by the deskt
               "cat ~/shared/b.txt",
             ]),
           ).toEqual({
-            told: [refused(`external_directory "${path.join(home, "private")}"`), "completed"],
+            // Where another rule names every folder, the one that was opened is named beside the rule's own.
+            told: [
+              refused(
+                `external_directory ${[path.join(home, "private"), ...(index ? [path.join(home, "private", "*")] : [])]
+                  .map((name) => `"${name}"`)
+                  .join(", ")}`,
+              ),
+              "completed",
+            ],
             files: ["notes.txt"],
           })
         // So does one that a wildcard leads to, however wide the rule that allows the rest.

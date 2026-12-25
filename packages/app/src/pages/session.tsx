@@ -38,6 +38,7 @@ import { Dialog } from "@vectordevai/ui/dialog"
 import { TextField } from "@vectordevai/ui/text-field"
 import { showToast } from "@/utils/toast"
 import { createObservedQuery } from "@/utils/observed-query"
+import { MessageOrder } from "@vectordevai/core/session/message-order"
 import { base64Encode, checksum } from "@vectordevai/core/util/encode"
 import { Navigate, useLocation, useNavigate, useParams, useSearchParams } from "@solidjs/router"
 import { NewSessionView, SessionHeader } from "@/components/session"
@@ -64,6 +65,7 @@ import { ErrorPage } from "@/pages/error"
 import { CommentsProvider, useComments } from "@/context/comments"
 import { DirectoryDataProvider } from "@/pages/directory-layout"
 import { useServerSync } from "@/context/server-sync"
+import { useProjectTrust } from "@/context/project-trust"
 import { useLanguage } from "@/context/language"
 import { DEFAULT_SESSION_WIDTH, useLayout } from "@/context/layout"
 import { ModelsProvider } from "@/context/models"
@@ -122,7 +124,7 @@ import {
 } from "@/pages/session/commit-check"
 import { readVcsChanges, vcsKey } from "@/pages/session/vcs-changes"
 import { MessageTimeline } from "@/pages/session/timeline/message-timeline"
-import { createTimelineModel } from "@/pages/session/timeline/model"
+import { createTimelineModel, messagePlace } from "@/pages/session/timeline/model"
 import { type DiffStyle, SessionReviewTab, type SessionReviewTabProps } from "@/pages/session/review-tab"
 import { useSessionLayout } from "@/pages/session/session-layout"
 import { syncSessionModel } from "@/pages/session/session-model-helpers"
@@ -569,6 +571,7 @@ export default function Page() {
   const platform = usePlatform()
   const prompt = usePrompt()
   const comments = useComments()
+  const trust = useProjectTrust()
   const terminal = useTerminal()
   const [searchParams, setSearchParams] = useSearchParams<{ prompt?: string }>()
   const location = useLocation()
@@ -680,9 +683,21 @@ export default function Page() {
   let split: HTMLDivElement | undefined
   const [splitWidth, setSplitWidth] = createSignal<number>()
   createResizeObserver(
-    () => (signature() && desktopReviewOpen() ? split : undefined),
+    () =>
+      signature() && (desktopReviewOpen() || backgroundTasksPane.wantedWidth(window.innerWidth) > 0)
+        ? split
+        : undefined,
     () => setSplitWidth(split?.offsetWidth),
   )
+  // Docked Tasks leaves the chat its least width: with less room it floats over the chat.
+  createEffect(() => {
+    const width = splitWidth()
+    const wanted = backgroundTasksPane.wantedWidth(window.innerWidth)
+    backgroundTasksPane.setCrowded(
+      signature() && isDesktop() && !!width && wanted > 0 && width - wanted < MIN_CHAT_WIDTH,
+    )
+  })
+  onCleanup(() => backgroundTasksPane.setCrowded(false))
   // A wide window has no room for both either, once the sidebar and Tasks have taken theirs.
   const crowded = createMemo(() => {
     const width = splitWidth()
@@ -2498,7 +2513,10 @@ export default function Page() {
   const restore = async (id: string) => {
     const sessionID = params.id
     if (!sessionID || reverting()) return
-    const next = userMessages().find((item) => item.id > id)?.id
+    const place = messagePlace(userMessages(), id)
+    const next = userMessages()
+      .toSorted(MessageOrder.compare)
+      .find((item) => place(item) > 0)?.id
     const from = origin(next, true)
     const files = await askUndoFiles({
       client: from.client,
@@ -2514,8 +2532,10 @@ export default function Page() {
   const rolled = createMemo(() => {
     const id = revertMessageID()
     if (!id) return []
+    const place = messagePlace(userMessages(), id)
     return userMessages()
-      .filter((item) => item.id >= id)
+      .filter((item) => place(item) >= 0)
+      .toSorted(MessageOrder.compare)
       .map((item) => ({ id: item.id, text: line(item.id) }))
   })
 
@@ -2672,6 +2692,7 @@ export default function Page() {
             onSubmit={() => {
               comments.clear()
               resumeScroll()
+              trust.recheck()
             }}
             shouldQueue={shouldQueueFollowup}
             queueWhileBlocked={() => !isChildSession() && composer.computerPending()}
