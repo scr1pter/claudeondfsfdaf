@@ -14,59 +14,95 @@ export function createPromptSubmissionState(input: {
   prompt: Prompt
   context: (ContextItem & { key: string })[]
 }) {
-  const initial = input.target
-  const front = fronts.get(initial) ?? 0
+  // Where the message stands until it leaves: the box it was written in, then that of the session made for it.
+  let box = input.target
+  let front = fronts.get(box) ?? 0
   let target = input.target
+  // The session's box holds the words of the first one from the start, or only what is written in that one is in it.
+  let copied: Prompt | undefined
+  let out = false
   let cleared: Prompt | undefined
   // What the person wrote on behind the message while it was on its way, now without the message.
   let continued: string | undefined
+  /** What somebody wrote in the session's box itself, without the copy of the words that still stand in the first one. */
+  const own = () => {
+    const now = target.current()
+    if (blank(now) || same(now, copied ?? input.prompt)) return undefined
+    return copied ? (without(now, copied) ?? now) : now
+  }
 
   return {
     prompt: input.prompt,
     context: input.context,
     target: () => target,
+    /** The box the words stand in. */
+    box: () => box,
     /**
-     * Takes what was sent out of the box it was written in. `left`: what was written there since Enter; it stays, or is
+     * Takes what was sent out of the box it stands in. `left`: what was written there since Enter; it stays, or is
      * dropped with `keep: false`. `used`: the new session's page was open already, with words in its box; they stay.
+     * `caret`: where the person writes now, when it is not where they last did.
      */
-    clear(options?: { keep?: boolean }): { left?: Prompt; used: boolean } {
-      const now = initial.current()
-      const refused = around(now, input.prompt, (fronts.get(initial) ?? 0) - front)
+    clear(options?: { keep?: boolean; caret?: number }): { left?: Prompt; used: boolean } {
+      const now = box.current()
+      const refused = around(now, input.prompt, (fronts.get(box) ?? 0) - front)
       const behind = refused || same(now, input.prompt) ? undefined : without(now, input.prompt)
       const words = same(now, input.prompt) ? undefined : (refused ?? behind ?? now)
-      const left = words && !blank(words) ? words : undefined
-      const there = target.current()
-      const used = initial !== target && !blank(there) && !same(there, input.prompt)
-      const stays = options?.keep === false ? undefined : left
+      const rest = words && !blank(words) ? words : undefined
+      const there = box === target ? undefined : own()
+      const stays = options?.keep === false ? undefined : rest
       continued = stays && behind ? promptWords(behind) : undefined
-      const cursor = initial.cursor() ?? promptWords(now).length
-      if (stays) initial.set(stays, behind ? Math.max(0, cursor - promptWords(input.prompt).length) : cursor)
-      if (!stays) initial.reset()
-      if (initial !== target && !used) target.reset()
-      cleared = used || (stays && initial === target) ? undefined : target.current()
-      return { left, used }
+      const cursor = options?.caret ?? box.cursor() ?? promptWords(now).length
+      if (stays) box.set(stays, behind ? Math.max(0, cursor - promptWords(input.prompt).length) : cursor)
+      if (!stays) box.reset()
+      if (there && copied) target.set(there, promptWords(there).length)
+      if (box !== target && !there) target.reset()
+      cleared = there || (stays && box === target) ? undefined : target.current()
+      out = true
+      return { left: rest, used: !!there }
     },
     /**
      * The box a new session was started from stays on screen until the session's page is drawn. What it holds by then
-     * goes into the session's box, behind anything that is in it. False: it held no words.
+     * goes into the session's box, with the caret (`caret`, or where the person last wrote). A message that still waits
+     * goes along, and leaves from there. False: the person had written nothing there since.
      */
-    carry() {
-      if (initial === target) return false
+    carry(caret?: number) {
+      if (box === target) return false
       const sent = new Set(input.context.map((item) => item.key))
-      initial.context
+      box.context
         .items()
         .filter((item) => !sent.has(item.key))
         .forEach(target.context.add)
-      if (!initial.dirty()) return false
-      const next = target.dirty() ? inFront(target.current(), initial.current()) : initial.current()
-      target.set(next, promptWords(next).length)
-      initial.reset()
+      const now = box.current()
+      const cursor = caret ?? box.cursor() ?? promptWords(now).length
+      if (!out) {
+        const written = own()
+        const more = !blank(now) && !same(now, input.prompt)
+        // What is in the session's box itself came later, but for a message, which came back there.
+        target.set(written ? inFront(now, written, blank(now) ? "" : "\n") : now, cursor)
+        box.reset()
+        box = target
+        front = fronts.get(target) ?? 0
+        return more
+      }
+      if (!box.dirty()) return false
+      const first = target.dirty() ? target.current() : undefined
+      target.set(first ? inFront(first, now) : now, first ? promptWords(first).length + 1 + cursor : cursor)
+      box.reset()
       return true
     },
-    retarget(next: PromptTarget) {
+    /**
+     * The session is made: `next` is its box. `copy`: it holds the words from now on too, as those of the first box are
+     * no longer kept once its session is there, and the app can end before the message has left.
+     */
+    retarget(next: PromptTarget, copy = false) {
       input.context.forEach(next.context.add)
       target = next
+      if (!copy || next === box) return
+      next.set(box.current(), box.cursor())
+      copied = next.current()
     },
+    /** Whether the session's box holds words of its own beside the first one's. */
+    shared: () => box !== target && !!own(),
     current: (value: PromptTarget) => target === value,
     /** What the box holds after a refusal: the message, in front of anything written since (`joined`). */
     restore(): {
@@ -81,7 +117,7 @@ export function createPromptSubmissionState(input: {
       const pictures = new Set(input.prompt.flatMap((part) => (part.type === "image" ? [part.id] : [])))
       const newer = now.filter((part) => part.type !== "image" || !pictures.has(part.id))
       if (same(now, input.prompt) || now === cleared || blank(newer)) return own
-      if (cleared === undefined && continued === undefined && initial.current() === input.prompt) return own
+      if (cleared === undefined && continued === undefined && box.current() === input.prompt) return own
       const on = continued && promptWords(now).startsWith(continued)
       return { ...own, prompt: inFront(input.prompt, now, on ? "" : "\n"), joined: true }
     },
@@ -99,7 +135,7 @@ export const same = (a: Prompt, b: Prompt) =>
       return part.type === other.type && part.content === other.content
     }))
 
-const blank = (prompt: Prompt) => prompt.every((part) => part.type === "text" && !part.content.trim())
+export const blank = (prompt: Prompt) => prompt.every((part) => part.type === "text" && !part.content.trim())
 
 export const promptWords = (prompt: Prompt) => prompt.map((part) => ("content" in part ? part.content : "")).join("")
 

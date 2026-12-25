@@ -2588,6 +2588,8 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   // Esc and Ctrl+G stop what runs, or a message that still waits to go to a conversation where nothing does.
   const stoppable = () => working() || (!!props.controls.session.id && (!!early() || submission.sending?.() === true))
   const stopHere = () => (working() ? void abort() : stopWaits(props.controls.session.id!))
+  // The new design's button does the same for such a message; today's only says that it is busy.
+  const stopsWait = () => signature() && !working() && stoppable()
   // Set while the message waits for `props.before`: Send is busy, as it is while the session is being made.
   const [waiting, setWaiting] = createSignal<{ words: Prompt; shown: KeptSettings }>()
   const waitingFirst = () => !!waiting()
@@ -3330,10 +3332,19 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                 : undefined
             }
             send={{
-              kind: send.stopping() ? "stop" : store.mode === "shell" ? "run" : send.queueing() ? "queue" : "send",
+              kind:
+                send.stopping() || stopsWait()
+                  ? "stop"
+                  : store.mode === "shell"
+                    ? "run"
+                    : send.queueing()
+                      ? "queue"
+                      : "send",
               disabled:
-                (sending() && !send.stopping()) || (!working() && send.blank()) || (!send.stopping() && !!zdrHeld()),
-              busy: sending(),
+                !stopsWait() &&
+                ((sending() && !send.stopping()) || (!working() && send.blank()) || (!send.stopping() && !!zdrHeld())),
+              busy: sending() && !stopsWait(),
+              onStop: stopsWait() ? stopHere : undefined,
               tabIndex: store.mode === "normal" ? undefined : -1,
               tip: props.needs?.tip,
             }}
