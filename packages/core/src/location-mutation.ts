@@ -38,6 +38,8 @@ export interface ExternalDirectoryAuthorization {
   readonly resource: string
   /** The same boundary under the name the caller used, which differs where a link leads there. */
   readonly requested: string
+  /** A file's own names, the one the caller used and its real one, either of which a rule can deny alone. */
+  readonly files: readonly string[]
   readonly save: string
   /** The name itself as a folder, where it may be one and nothing has looked. */
   readonly itself?: string
@@ -150,6 +152,8 @@ const layer = Layer.effect(
           directory: folder,
           resource: slash(NetworkPath.within(folder)),
           requested: slash(path.join(input.kind === "file" ? path.dirname(named) : named, "*")),
+          // One that may be a folder has names of its own once it is known to be a file.
+          files: input.kind === "file" ? [slash(named), slash(away)] : [],
           // The narrower of the two, so that a yes to one folder is not one to those beside it.
           ...(input.kind ? { save: slash(NetworkPath.within(folder)) } : { save: itself, itself }),
         },
@@ -179,6 +183,7 @@ const layer = Layer.effect(
               directory: externalDirectory,
               resource: externalResource,
               requested: slash(path.join(resolved.type === "Directory" ? absolute : path.dirname(absolute), "*")),
+              files: resolved.type === "Directory" ? [] : [slash(absolute), slash(resolved.canonical)],
               save: externalResource,
             }
           : undefined,

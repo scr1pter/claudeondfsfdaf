@@ -121,6 +121,7 @@ const mutation = Layer.succeed(
               directory,
               resource: externalResource,
               requested: externalResource,
+              files: [],
               save: externalResource,
             }
           : undefined,
