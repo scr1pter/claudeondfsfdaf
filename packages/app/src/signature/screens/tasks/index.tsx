@@ -251,6 +251,23 @@ function Pane(props: { tasks: BackgroundTasks }) {
     })
   })
   onCleanup(() => (carried = !!held && pane.opened()))
+  // The next page can also take this pane over as it is. Moving it drops the focus without a word.
+  createEffect(
+    on(
+      () => params.id,
+      () => {
+        const had = held
+        if (!had) return
+        requestAnimationFrame(() => {
+          const current = document.activeElement
+          if (current && current !== document.body) return
+          const next = usable(had.element) ? had.element : document.getElementById("vector-bg-tasks-title")
+          next?.focus({ preventScroll: true })
+        })
+      },
+      { defer: true },
+    ),
+  )
   // Left by the person: nothing to bring back. A control that goes away also says it lost the focus, just before it goes.
   const onFocusOut = () => {
     const left = held
