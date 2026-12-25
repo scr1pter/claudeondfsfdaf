@@ -660,6 +660,26 @@ console.log(JSON.stringify(await Effect.runPromise(read.pipe(Effect.provide(Laye
     "cd link && cat a.txt",
     "head -n1 ./link/a.txt",
     "git -C link status",
+    "grep -R x .",
+    "rg -L x",
+    "X=~; cat $X/private/a.txt",
+    "P=private; cat ~/$P/a.txt",
+    "cat ${X:-$HOME/private}/a.txt",
+    'a=(~/private ~/x); for d in "${a[@]}"; do cat $d/a.txt; done',
+    "for f in *; do cat $f/a.txt; done",
+    'cd "$(echo ~/private)" && cat a.txt',
+    "D=$(dirname ~/private/a.txt); cat $D/a.txt",
+    "builtin cd ~/private && cat a.txt",
+    "cat /proc/self/root/$HOME/private/a.txt",
+  ]
+  // Lines whose folders only a run of them tells.
+  const UNTOLD = [
+    'cd "$NOWHERE" && cat b',
+    'cd "$(cat where.txt)" && cat b',
+    "read d < where.txt; cat $d/a.txt",
+    "while read -r d; do cat $d/a.txt; done",
+    "Y=~/pri; Y+=vate; cat $Y/a.txt",
+    "cat ~somebody/a.txt",
   ]
   // Lines of ordinary work, for which no folder outside counts.
   const PLAIN = [
@@ -679,6 +699,13 @@ console.log(JSON.stringify(await Effect.runPromise(read.pipe(Effect.provide(Laye
     "cd src && cat ../src/a.ts",
     "mkdir -p dist/a && cd dist/a && cat ../../src/a.ts",
     "echo '#!/usr/bin/env bash' > run.sh",
+    'for f in src/*.ts; do wc -l "$f"; done',
+    'cd "$(git rev-parse --show-toplevel)" && ls',
+    "cat $(git ls-files | head -3)",
+    "grep -Rn x src",
+    'git commit -m "$MSG"',
+    'test -n "$NOWHERE" && echo "$NOWHERE"',
+    "for d in src dist; do (cd $d && ls); done",
   ]
 
   it.live("names what lies outside for each word of a line, whatever the command", () =>
@@ -691,18 +718,18 @@ console.log(JSON.stringify(await Effect.runPromise(read.pipe(Effect.provide(Laye
         await fs.symlink(outside, path.join(folder, "link"))
       })
       const scan = yield* CommandScan.Service
+      const line = (command: string) =>
+        scan.read({
+          command,
+          cwd: folder,
+          shell: "/bin/bash",
+          directory: folder,
+          worktree: folder,
+          git: false,
+          names: true,
+        })
       const asked = (command: string, held: string[]) =>
-        scan
-          .read({
-            command,
-            cwd: folder,
-            shell: "/bin/bash",
-            directory: folder,
-            worktree: folder,
-            git: false,
-            names: true,
-          })
-          .pipe(Effect.map((line) => line.names.flatMap((name) => CommandScan.namesAsked(name, held))))
+        line(command).pipe(Effect.map((read) => read.names.flatMap((name) => CommandScan.namesAsked(name, held))))
       const root = yield* Effect.promise(() => fs.realpath(outside))
       for (const line of REACHED) {
         const command = line.replace("{outside}", outside).replace("{name}", path.basename(outside))
@@ -722,6 +749,27 @@ console.log(JSON.stringify(await Effect.runPromise(read.pipe(Effect.provide(Laye
           command,
           asked: [],
         })
+      for (const command of PLAIN)
+        expect({ command, unread: (yield* line(command)).unread }).toEqual({ command, unread: undefined })
+      for (const command of UNTOLD)
+        expect({ command, unread: (yield* line(command)).unread }).toEqual({
+          command,
+          unread: EngineCommandScan.UNREAD,
+        })
+      // Where the line stands is the folder a link leads to, for what it writes there as well.
+      for (const [command, writes] of [
+        ["cd link && ls > a", [path.join(root, "a")]],
+        ["cd link && ls > ../a", [path.join(path.dirname(root), "a")]],
+        ["cd $HOME && ls > a", [path.join(home, "a")]],
+        ["cd && ls > a", [path.join(home, "a")]],
+        ["D=src; cd $D && ls > a", [path.join(folder, "a"), path.join(folder, "src/a")]],
+        ["command cd src && ls > a", [path.join(folder, "a"), path.join(folder, "src/a")]],
+      ] as const)
+        expect({ command, writes: (yield* line(command)).writes }).toEqual({
+          command,
+          writes: writes.map((file) => path.relative(folder, file)),
+        })
+      expect((yield* line("cd link && ls > a")).directories).toEqual([root])
       // A wildcard is what it opens, and nothing else.
       yield* Effect.promise(() => Bun.write(path.join(outside, "kept/b.txt"), "Nothing.\n"))
       yield* Effect.promise(() => Bun.write(path.join(outside, "open/b.txt"), "Nothing.\n"))
@@ -735,7 +783,7 @@ console.log(JSON.stringify(await Effect.runPromise(read.pipe(Effect.provide(Laye
     }),
   )
 
-  it.live("a conversation refuses a line that names a folder a rule denies, before it asks anything", () =>
+  it.live("a conversation asks what a rule says of each folder a line names, and once", () =>
     Effect.gen(function* () {
       const folder = yield* tmpdirScoped({ git: true, trusted: true, config: { shell: "/bin/bash" } })
       yield* Effect.gen(function* () {
@@ -754,26 +802,40 @@ console.log(JSON.stringify(await Effect.runPromise(read.pipe(Effect.provide(Laye
                   abort: AbortSignal.any([]),
                   messages: [],
                   metadata: () => Effect.void,
-                  denyRules: (permission) =>
-                    Effect.succeed(rules.filter((rule) => rule.permission === permission && rule.action === "deny")),
-                  deniedResources: (request) =>
+                  heldRules: (permission) =>
                     Effect.succeed(
-                      request.patterns.filter(
-                        (pattern) => Permission.evaluate(request.permission, pattern, rules).action === "deny",
+                      rules.filter(
+                        (rule) =>
+                          rule.permission === permission &&
+                          (rule.action === "deny" || (rule.action === "ask" && rule.pattern !== "*")),
                       ),
                     ),
-                  ask: (request) =>
-                    Effect.sync(() => void requests.push(request)).pipe(Effect.andThen(Effect.die("answered no"))),
+                  // As a conversation does where the person answers no: what the rules allow asks nothing.
+                  ask: (request) => {
+                    const held = request.patterns.filter(
+                      (pattern) => Permission.evaluate(request.permission, pattern, rules).action !== "allow",
+                    )
+                    if (held.length === 0) return Effect.void
+                    requests.push({ ...request, patterns: held })
+                    return Effect.die("answered no")
+                  },
                 },
               )
               .pipe(Effect.exit)
             return requests[0] && [requests[0].permission, ...requests[0].patterns]
           })
         const deny = (pattern: string) => ({ permission: "external_directory", pattern, action: "deny" as const })
+        const ask = (pattern: string) => ({ permission: "external_directory", pattern, action: "ask" as const })
         const allow = (pattern: string) => ({ permission: "external_directory", pattern, action: "allow" as const })
         const held = path.join(home, "private")
         expect(yield* first("head ~/private/a.txt", [deny(`${held}/*`)])).toEqual(["external_directory", `${held}/*`])
-        expect(yield* first("cat ~/private/a.txt", [deny(held)])).toEqual(["external_directory", held])
+        expect(yield* first("head ~/private/a.txt", [ask(`${held}/*`)])).toEqual(["external_directory", `${held}/*`])
+        expect(yield* first("cat ~/private/a.txt", [allow("*"), deny(held)])).toEqual(["external_directory", held])
+        // What only a run of the line tells is asked about as it is written, and only under such a rule.
+        const untold = 'cd "$(cat where.txt)" && cat b'
+        const bash = { permission: "bash", pattern: "*", action: "allow" as const }
+        expect(yield* first(untold, [bash, deny(`${held}/*`)])).toEqual(["bash", UNREAD + untold])
+        expect(yield* first(untold, [bash])).toBeUndefined()
         expect(yield* first("grep -r x ~", [deny(`${held}/*`)])).toEqual(["external_directory", `${held}/*`])
         expect(yield* first("grep -r x ~", [allow("*"), deny(`${held}/*`)])).toEqual([
           "external_directory",
