@@ -1117,6 +1117,29 @@ test("Tasks opens beside the page of the full view, not over it, and floats agai
     .toMatchObject({ open: true, floating: true })
 })
 
+test("a full view opened while Tasks floats for want of room leaves it docked for later", async ({ page }) => {
+  const saved = () => page.evaluate(() => JSON.parse(localStorage.getItem("vector.backgroundTasks.pane.v2") ?? "{}"))
+  await page.addInitScript(() => {
+    const key = "vector.backgroundTasks.pane.v2"
+    if (localStorage.getItem(key)) return
+    localStorage.setItem(key, JSON.stringify({ open: true, floating: false, expanded: false }))
+  })
+  await open(page, { browser: "idle", tabs: false, stage: true })
+  // The chat would have less than its 280 px beside the sidebar and a docked Tasks.
+  await page.setViewportSize({ width: 860, height: 900 })
+  const tasks = page.getByRole("complementary", { name: "Background tasks" })
+  await expect(tasks).toHaveAttribute("data-floating", "")
+  // The floating pane may lie over the button.
+  await browser(page).getByRole("button", { name: "Expand to full view" }).press("Enter")
+  await expect(header(page)).toBeVisible()
+  await expect(tasks).toHaveAttribute("data-docked", "")
+  await browser(page).getByRole("button", { name: "Back to the side panel" }).click()
+  await expect(tasks).toHaveAttribute("data-floating", "")
+  expect(await saved()).toMatchObject({ open: true, floating: false })
+  await page.setViewportSize({ width: 1520, height: 900 })
+  await expect(tasks).toHaveAttribute("data-docked", "")
+})
+
 test("with Tasks open too, the chat gives way so that the browser's controls fit, or the browser lies over it", async ({
   page,
 }) => {
