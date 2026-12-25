@@ -31,11 +31,18 @@ async function open(
     reading?: Promise<void>
     slowStart?: boolean
     copy?: { folder: string; session: string }
+    discarded?: "first" | "last"
     /** The person's own agents of another task wait in this repository. */
     agents?: boolean
   },
 ) {
-  const runs = scenario({ runs: "none", slowStart: input.slowStart, copy: input.copy, own: input.agents })
+  const runs = scenario({
+    runs: "none",
+    slowStart: input.slowStart,
+    copy: input.copy,
+    discarded: input.discarded,
+    own: input.agents,
+  })
   const setup = { ...runs, mock: { ...runs.mock, ...(input.model ? { directoryConfig: { model: input.model } } : {}) } }
   const made: Server[] = []
   let metadata: unknown
@@ -419,9 +426,8 @@ test("in the new design, an agent launched from a new session opens once its own
   await expect(row("ses_made")).toHaveCount(0)
 })
 
-test("in the new design, an agent in a plain copy has a row, and its trust question names the repository", async ({
-  page,
-}) => {
+/** The session of an agent that works in a plain copy, which the server lists under that folder only. */
+async function openCopy(page: Page, discarded?: "first" | "last") {
   const copy = { folder: "/Users/you/copies/agent-1/workspace", session: "ses_copy" }
   const answer = {
     id: copy.session,
@@ -434,12 +440,19 @@ test("in the new design, an agent in a plain copy has a row, and its trust quest
     metadata: { vector: { kind: "parallel-agent", sourcePath: directory } },
   }
   await page.route(`${servers.here}/session/${copy.session}{,?*}`, (route) => route.fulfill({ json: answer }))
-  await open(page, { selected: "here", at: "here", on: true, copy })
+  await open(page, { selected: "here", at: "here", on: true, copy, discarded })
   const inCopy = (url: URL) => url.searchParams.get("directory") === copy.folder
   await page.route(
     (url) => url.pathname === "/session" && inCopy(url),
     (route) => (route.request().method() === "GET" ? route.fulfill({ json: [answer] }) : route.fallback()),
   )
+  return { copy, inCopy }
+}
+
+test("in the new design, an agent in a plain copy has a row, and its trust question names the repository", async ({
+  page,
+}) => {
+  const { copy, inCopy } = await openCopy(page)
   await page.route(
     (url) => url.pathname === "/config/trust" && inCopy(url),
     (route) =>
@@ -453,6 +466,26 @@ test("in the new design, an agent in a plain copy has a row, and its trust quest
   await question.getByRole("button", { name: "Not now" }).click()
   await expect(page.locator('[data-vxs-key="ses_copy"]').first()).toContainText("Fix the footer links")
 })
+
+for (const discarded of ["first", "last"] as const)
+  test(`in the new design, a copy that agents share keeps its row when one is discarded (${discarded} in the list)`, async ({
+    page,
+  }) => {
+    await openCopy(page, discarded)
+    // Read anew, now that the server lists the copy's session.
+    await page.reload()
+    await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+    const row = page.locator('[data-vxs-key="ses_copy"]').first()
+    await expect(row).toContainText("Fix the footer links", { timeout: 15_000 })
+    // The discarded one's own page reads that one alone, says that it is closed, and goes.
+    await page.evaluate(() => {
+      history.pushState({}, "", "/place/agent-dashboard/ws_discarded")
+      dispatchEvent(new PopStateEvent("popstate"))
+    })
+    await expect(page.getByText("Agent workspace is closed").first()).toBeVisible()
+    await page.waitForTimeout(500)
+    await expect(row).toContainText("Fix the footer links")
+  })
 
 test("in the new design, the Agent Dashboard over a new session shows the repository's agents", async ({ page }) => {
   await open(page, { selected: "here", at: "here", on: true, agents: true })

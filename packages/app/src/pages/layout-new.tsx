@@ -1262,7 +1262,6 @@ export default function NewLayout(props: ParentProps) {
   type WorkspacePlace = Pick<ParallelWorkspaceRecord, "id" | "isolatedPath" | "sourcePath" | "parentSessionId">
   const [workspacePlaces, setWorkspacePlaces] = createSignal<Record<string, WorkspacePlace>>({})
   const rememberPlaces = (records: ParallelWorkspaceRecord[]) => {
-    noteAgentFolders(records)
     setWorkspacePlaces((places) => ({
       ...places,
       ...Object.fromEntries(
@@ -2742,6 +2741,7 @@ export default function NewLayout(props: ParentProps) {
     const current = activeWorkspaceScope()
     if (current.sourcePath !== scope.sourcePath || current.parentSessionId !== scope.parentSessionId) return
     if (alone !== dashboardAlone()) return
+    noteAgentFolders(allRecords)
     rememberPlaces(allRecords)
     setParallelRecords(allRecords)
     setWorkspacesRead(true)
@@ -2756,7 +2756,8 @@ export default function NewLayout(props: ParentProps) {
   }
 
   // The page lists one task's agents. Whose folder a copy is has to be known for every one, also after a restart.
-  onMount(() => {
+  // The settings that say which design this is are read only after the page is there.
+  createEffect(() => {
     if (signature())
       void parallelApi()
         ?.list?.()
@@ -2845,6 +2846,8 @@ export default function NewLayout(props: ParentProps) {
         taskScopeId({ projectPath: scope.sourcePath, taskId: scope.parentSessionId })
     )
       return false
+    // Alone it cannot say that its copy is gone: another agent of its group may work there.
+    if (record.mergeState === "none") noteAgentFolders([record])
     rememberPlaces([record])
     setParallelRecords((records) =>
       records.some((item) => item.id === id)

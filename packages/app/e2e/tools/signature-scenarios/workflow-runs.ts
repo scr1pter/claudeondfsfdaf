@@ -24,6 +24,8 @@ export type WorkflowRunsOptions = ScenarioOptions & {
   slowStart?: boolean
   /** The folder and session of a new agent that works in a plain copy, as from a repository with uncommitted changes. */
   copy?: { folder: string; session: string }
+  /** Two agents of a group share that copy already, and one of them was discarded: where it stands in the list. */
+  discarded?: "first" | "last"
   /** The open workspaces are the person's own agents, not workers of a run. */
   own?: boolean
   /** Codium Auto is the only model there is, so a run has no other to choose from. */
@@ -535,11 +537,14 @@ export async function installRuns(page: Page, options: WorkflowRunsOptions = {})
         item.id === "run_search" && options.reason ? { ...item, error: options.reason } : item,
       ),
       template: runs()[0]!,
-      workspaces: workspaces().map((item) => {
-        if (options.own) return { ...item, swarmRunId: "", swarmRole: "" }
-        if (!options.busyWorker || item.id !== "ws_search_tests") return item
-        return { ...item, agentSessionId: "ses_swarm2", status: "needs review", mergeState: "none" }
-      }),
+      workspaces: [
+        ...workspaces().map((item) => {
+          if (options.own) return { ...item, swarmRunId: "", swarmRole: "" }
+          if (!options.busyWorker || item.id !== "ws_search_tests") return item
+          return { ...item, agentSessionId: "ses_swarm2", status: "needs review", mergeState: "none" }
+        }),
+        ...sharing(options),
+      ],
       groups: options.groups === "none" ? [] : [group()],
       group: group(),
       detections,
@@ -555,6 +560,28 @@ export async function installRuns(page: Page, options: WorkflowRunsOptions = {})
       cores: options.cores ?? 12,
     },
   )
+}
+
+function sharing(options: WorkflowRunsOptions) {
+  if (!options.copy || !options.discarded) return []
+  const open = {
+    ...workspaces()[0]!,
+    id: "ws_sharing",
+    name: "Fix the footer links",
+    isolation: "copy",
+    isolatedPath: options.copy.folder,
+    agentSessionId: options.copy.session,
+    swarmRunId: "",
+    swarmRole: "",
+  }
+  const gone = {
+    ...open,
+    id: "ws_discarded",
+    name: "Try another footer",
+    agentSessionId: "ses_discarded",
+    mergeState: "discarded",
+  }
+  return options.discarded === "first" ? [gone, open] : [open, gone]
 }
 
 export default function scenario(options: WorkflowRunsOptions = {}): Scenario {
