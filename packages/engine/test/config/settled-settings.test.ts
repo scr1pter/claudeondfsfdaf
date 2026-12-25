@@ -1073,6 +1073,27 @@ describe("the settings both engines answer from", () => {
       ],
     },
     {
+      name: "a folder the person refuses but for what is in it, beside a company's rule for it with a slash at its end",
+      own: {
+        permission: {
+          external_directory: { "/work/*": "deny", "/work/shared/*": "allow", "/work/private/notes/*": "ask" },
+        },
+      },
+      company: {
+        permission: {
+          read: { "secrets/*": "deny" },
+          external_directory: { "/work/shared/": "allow", "/work/private/notes/": "ask", "/srv/*": "deny" },
+        },
+      },
+      asked: [
+        ["external_directory", "/work/shared", "deny"],
+        ["external_directory", "/work/shared/notes", "allow"],
+        ["external_directory", "/work/private/notes", "deny"],
+        ["external_directory", "/work/private/notes/today", "ask"],
+        ["external_directory", "/work/other", "deny"],
+      ],
+    },
+    {
       name: "what is in a folder the person refuses behind what they allow in it",
       own: {
         permission: { external_directory: { "/work/private/shared/*": "allow", "/work/private": "deny" } },

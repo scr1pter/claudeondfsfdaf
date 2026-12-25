@@ -135,9 +135,7 @@ function listed(rules: Rules): List {
 // Folders are asked about in one spelling, in which only their own rules are read. So one for more tools that allows
 // `/work/private/` or asks there fits none, and would behind theirs.
 const fitsNone = (item: Item) =>
-  item.action !== "deny" &&
-  item.tool !== "external_directory" &&
-  Permission.fromConfig({ external_directory: { [item.pattern]: item.action } })[0]!.pattern !== item.pattern
+  item.action !== "deny" && item.tool !== "external_directory" && spelled(item, "external_directory") !== item.pattern
 
 const LISTS = new WeakMap<Rules, List>()
 
@@ -335,7 +333,7 @@ function refused(
         : done,
     new Set<number>(),
   )
-  return [...kept].flatMap((at) => {
+  const found = [...kept].flatMap((at) => {
     const item = known(own[at]!)
     if (item.action === "deny") return [own[at]!]
     const rules = beside(item.small).map((place) => {
@@ -347,7 +345,29 @@ function refused(
     const said = answers(item, rules, tool).map((answer) => ({ ...answer, alone: true }))
     return [...(keep.answered ? [] : [own[at]!]), ...said]
   })
+  return tool === "external_directory" ? spelledRight(found, own) : found
 }
+
+// Folders are asked about in one spelling: a rule for `/work/private/` is for `/work/private`, and not for what is in it.
+// So where the person refuses that folder, no such rule is left beside what they say of the folders in it.
+function spelledRight(found: Item[], own: Item[]) {
+  const others = found.filter((item) => item.action !== "deny" && spelled(item, "external_directory") !== item.pattern)
+  if (others.length === 0) return found
+  const rules = own.flatMap((item) =>
+    reach({ ...item, pattern: spelled(item) }, "external_directory").map((pattern) => ({ ...item, pattern })),
+  )
+  const refused = new Set(
+    others.filter((item) => {
+      const pattern = spelled(item, "external_directory")
+      const last = rules.findLast((rule) => Wildcard.overlap(rule.pattern, pattern)?.length !== 0)
+      return last?.action === "deny" && Wildcard.covers(last.pattern, pattern)
+    }),
+  )
+  return found.filter((item) => !refused.has(item))
+}
+
+const spelled = (item: Item, tool = item.tool) =>
+  Permission.fromConfig({ [tool]: { [item.pattern]: item.action } })[0]!.pattern
 
 const key = (item: Item) => JSON.stringify([item.tool, item.pattern])
 
