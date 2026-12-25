@@ -116,6 +116,8 @@ export type LauncherForm = {
   openHosts(): Promise<void>
   /** Vector's own models: false until a provider is connected. */
   providerReady: Accessor<boolean>
+  /** What the person set up that a Vector agent goes without (unusedByAgents). */
+  unused: Accessor<{ servers: readonly string[]; plugins: boolean }>
   /** The model of a coordinated run and of a Vector agent; `hostModel` is the chosen tool's own. */
   model: ModelSelectorModelState
   hostModel: ModelSelectorModelState
@@ -145,6 +147,8 @@ export type LauncherForm = {
   /** Agents at work once this launch starts, and this computer's cores (0 when unknown). */
   total: Accessor<number>
   cores: Accessor<number>
+  /** Why nothing starts for the session on screen, whatever is chosen. */
+  off: Accessor<string | undefined>
   /** The form can be sent. */
   canLaunch: Accessor<boolean>
   launch(): Promise<void>
@@ -297,6 +301,7 @@ const empty: ShellBridge = {
     checkHosts: idle,
     openHosts: idle,
     providerReady: () => false,
+    unused: () => ({ servers: [], plugins: false }),
     model: noModel,
     hostModel: noModel,
     compare: field(false),
@@ -316,6 +321,7 @@ const empty: ShellBridge = {
     links: field<string[]>([]),
     total: () => 0,
     cores: () => 0,
+    off: () => undefined,
     canLaunch: () => false,
     launch: idle,
   },

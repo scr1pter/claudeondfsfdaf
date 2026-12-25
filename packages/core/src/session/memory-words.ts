@@ -86,10 +86,9 @@ export function leaving(part: SessionV1.Part): SessionV1.Part {
   if (next.type !== "tool" || next.state.status !== "completed") return next
   const learned: unknown = next.state.metadata?.learned
   if (!learned || typeof learned !== "object" || !("text" in learned)) return next
-  return {
-    ...next,
-    state: { ...next.state, metadata: { ...next.state.metadata, learned: { ...learned, text: placeholder } } },
-  }
+  // The line that says what was learned has words of its own for an entry without any.
+  const { text: _, ...rest } = learned
+  return { ...next, state: { ...next.state, metadata: { ...next.state.metadata, learned: rest } } }
 }
 
 function savedText(part: SessionV1.TextPart): SessionV1.Part {

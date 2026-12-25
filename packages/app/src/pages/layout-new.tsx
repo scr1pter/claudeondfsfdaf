@@ -33,7 +33,7 @@ import { ServerScope } from "@/utils/server-scope"
 import { listSwarmWorkers } from "@/utils/swarm-workers"
 import { samePolledRecords, sameWorkspaceRevisions } from "@/utils/workspace-revisions"
 import { Persist, persisted } from "@/utils/persist"
-import { modelDisplayName } from "@/utils/provider-brand"
+import { brandProviderName, modelDisplayName } from "@/utils/provider-brand"
 import { ModelPlanStatus } from "@vectordevai/core/model-plan-status"
 import { onCodiumChange, codiumTurnEnded } from "@/vector-account"
 import { watchUsageAlerts } from "@/components/codium-usage-alert"
@@ -58,6 +58,8 @@ import { useAskNotificationAlerts } from "./layout/ask-notifications"
 import { deepLinkSessions, takeDeepLinks } from "./layout/deep-links"
 import { setV2Toast, showToast, ToastRegion } from "@/utils/toast"
 import { connectedProviders, useProviders } from "@/hooks/use-providers"
+import { agentProviders, withheldProviders } from "@/features/agents/agent-models"
+import { unusedByAgents } from "@/features/agents/agent-settings"
 import { hostedServer, lacksSize, modelReady } from "@/features/local/local-model"
 import { listedModels, useModels } from "@/context/models"
 import { ModelSelectorPopoverV2, type ModelSelectorModelState } from "@/components/dialog-select-model"
@@ -92,7 +94,9 @@ import {
 import { ExternalAgent } from "@vectordevai/schema/external-agent"
 import { OffInLocal } from "@/features/local/off-in-local"
 import { useLocalStatus } from "@/features/local/use-local"
+import { launchOffInZdr } from "@/features/zdr/launch-off"
 import { OffInZdr } from "@/features/zdr/off-in-zdr"
+import { startedUnderZdr } from "@/features/zdr/started"
 import { followServer, useEngines } from "@/features/zdr/on-screen"
 import { useZdrStatus } from "@/features/zdr/use-zdr"
 import { holdAll } from "@/features/zdr/zdr-hold"
@@ -797,8 +801,18 @@ export default function NewLayout(props: ParentProps) {
   // They also send the prompt and files to providers Vector has no agreement for, so they do not start while zero data
   // retention is on or cannot be read (desktop main asks the engine again before every start).
   const zdrReader = useZdrStatus({ server: () => agentEngine().connection })
+  // What works for a conversation that began under it is held as that one is, also once the setting is off.
+  const startedInZdr = (id = activeWorkspaceScope().parentSessionId) =>
+    startedUnderZdr(id, (key) => (localTask() ? agentEngine() : taskServer())?.sync.session.get(key))
   const externalOffInZdr = () =>
-    hostLocallyZdr({ enabled: zdrReader.status()?.enabled, failed: zdrReader.failure() !== undefined })
+    hostLocallyZdr({
+      enabled: zdrReader.status()?.enabled,
+      failed: zdrReader.failure() !== undefined,
+      started: startedInZdr(),
+    })
+  /** Why the launcher starts nothing at all, Vector's own agents and coordinated runs included. */
+  const launchOff = (parent?: string) =>
+    launchOffInZdr({ enabled: zdrReader.status()?.enabled, started: startedInZdr(parent) })
   const [parallelFilter, setParallelFilter] = createSignal("")
   const [parallelBusy, setParallelBusy] = createSignal(false)
   // What is being done with an agent's finished work, by its id: until that is done nothing else may be, a discard
@@ -854,11 +868,12 @@ export default function NewLayout(props: ParentProps) {
   }
   // What the launcher starts works on this computer, so it takes the models connected there, whichever server is
   // open. Today's app takes the open server's.
-  const launchProviders = createMemo(() =>
+  const launchConnected = createMemo(() =>
     signature() && agentEngine().key !== server.key
       ? connectedProviders(agentEngine().sync.data.provider)
       : byokProviders.connected(),
   )
+  const launchProviders = createMemo(() => agentProviders(launchConnected()))
   const launchModels = createMemo(() => listedModels(launchProviders()))
   const parallelModelState: ModelSelectorModelState = {
     list: launchModels,
@@ -870,6 +885,14 @@ export default function NewLayout(props: ParentProps) {
       setParallelProvider(key.providerID)
       setParallelModel(key.modelID)
     },
+    withheld: () =>
+      withheldProviders(launchConnected()).map((item) => ({
+        id: item.id,
+        name: brandProviderName(item.id, item.name),
+        why: item.some
+          ? language.t("vxs.models.withheld.some", { count: item.some })
+          : language.t(`vxs.models.withheld.${item.reason}`),
+      })),
   }
   // The models picked for each external agent, newest first: the picker lists them under Recently used, and a new
   // agent of that runtime starts on the first. Host locally keeps its terminal agents' picks here too. The model one
@@ -1262,7 +1285,21 @@ export default function NewLayout(props: ParentProps) {
     const draft = tabs.store.find((tab) => tab.type === "draft" && tab.draftID === draftID)
     if (!draft || draft.type !== "draft") return ""
     // The worktree can be "create" (one that is made with the first message) or "main": no folder, so the draft's own.
-    return draft.worktree && isUsableProjectPath(draft.worktree) ? draft.worktree : draft.directory
+    return draft.worktree && isUsableProjectPath(draft.worktree) ? draft.worktree : draftFolder(draft)
+  }
+  /**
+   * The folder a draft was started in. None on a first run: with no repository to choose, the draft stands in the
+   * server's own folder (signature/session/home.tsx), and the engine gives a folder that is no repository "/" as its
+   * worktree. One that a person opened all the same counts.
+   */
+  const draftFolder = (draft: { server: string; directory: string }) => {
+    const connection = signature() ? resolveRouteServer(server.list, draft.server) : undefined
+    if (!connection) return draft.directory
+    const { projects, sync } = global.ensureServerCtx(connection)
+    const own = sync.data.path
+    if (own.worktree !== "/" || !sameFolder(draft.directory, own.directory)) return draft.directory
+    const known = projects.list().flatMap((project) => [project.worktree, ...(project.sandboxes ?? [])])
+    return known.some((folder) => sameFolder(folder, draft.directory)) ? draft.directory : ""
   }
   const activeTaskSessionID = () => routeContextSessionID() || currentSessionID() || undefined
   const returnSessionID = () =>
@@ -1316,7 +1353,7 @@ export default function NewLayout(props: ParentProps) {
       routeProjectPath(),
       routeSessionDirectory(),
       // Not its worktree: that can be "create", for one that is made with the first message.
-      draft && draft.type === "draft" ? draft.directory : undefined,
+      draft && draft.type === "draft" ? draftFolder(draft) : undefined,
       // An agent's session runs in a folder apart; the session it works for runs in the repository.
       serverSync().session.get(routeContextSessionID())?.directory,
       coveredDirectory(),
@@ -2854,6 +2891,11 @@ export default function NewLayout(props: ParentProps) {
       setParallelError("Describe the work this isolated agent should handle.")
       return
     }
+    const off = launchOff(unresolvedScope.parentSessionId)
+    if (off) {
+      setParallelError(off)
+      return
+    }
     const runtimes = parallelCompareRuntimes() ? readyComparisonRuntimes() : [parallelRuntime()]
     if (parallelCompareRuntimes() && runtimes.length < 2) {
       setParallelError("Connect Vector or install at least two coding-agent runtimes before starting a comparison.")
@@ -3093,6 +3135,11 @@ export default function NewLayout(props: ParentProps) {
       )
       return
     }
+    const off = launchOff(unresolvedScope.parentSessionId)
+    if (off) {
+      setParallelError(off)
+      return
+    }
     if (!parallelProvider() || !parallelModel() || parallelModelOptions().length === 0) {
       setParallelError("Connect an AI provider first — the swarm routes work across your connected models.")
       openProviderSettings()
@@ -3161,7 +3208,7 @@ export default function NewLayout(props: ParentProps) {
   }
 
   const launchReady = () => {
-    if (parallelBusy() || !parallelPrompt().trim()) return false
+    if (parallelBusy() || !parallelPrompt().trim() || launchOff()) return false
     if (parallelLaunchMode() === "swarm") return parallelModelOptions().length > 0
     return parallelCompareRuntimes() ? readyComparisonRuntimes().length >= 2 : parallelRuntimeReady()
   }
@@ -5441,6 +5488,11 @@ export default function NewLayout(props: ParentProps) {
       checkHosts: async () => void (await detectExternalRuntimes({ refresh: true })),
       openHosts: openHostLocally,
       providerReady: () => parallelModelOptions().length > 0,
+      unused: () => {
+        const folder = activeWorkspaceScope().sourcePath
+        const sync = agentEngine().sync
+        return unusedByAgents(sync.data.config, folder ? sync.child(folder, { bootstrap: false })[0].config : undefined)
+      },
       model: parallelModelState,
       hostModel: launchModelState,
       compare: { get: parallelCompareRuntimes, set: setParallelCompareRuntimes },
@@ -5475,6 +5527,7 @@ export default function NewLayout(props: ParentProps) {
       links: { get: collaborationLinks, set: setCollaborationLinks },
       total: launchTotal,
       cores: machineCores,
+      off: launchOff,
       canLaunch: launchReady,
       launch: launchFromSignature,
     },
@@ -6147,7 +6200,7 @@ export default function NewLayout(props: ParentProps) {
                       aria-pressed={parallelRuntime() === "vector"}
                       classList={{
                         "is-on": parallelRuntime() === "vector",
-                        "is-blocked": parallelModelOptions().length === 0,
+                        "is-blocked": parallelModelOptions().length === 0 || Boolean(launchOff()),
                       }}
                       title={
                         parallelModelOptions().length > 0
@@ -6162,9 +6215,15 @@ export default function NewLayout(props: ParentProps) {
                     >
                       <span class="vx-pick__name truncate">Vector</span>
                       <span class="vx-pick__meta">
-                        <span class={`vx-dot ${parallelModelOptions().length > 0 ? "vx-dot--ready" : ""}`} />
+                        <span
+                          class={`vx-dot ${parallelModelOptions().length > 0 && !launchOff() ? "vx-dot--ready" : ""}`}
+                        />
                         <span class="truncate">
-                          {parallelModelOptions().length > 0 ? "Ready on your keys" : "No provider connected"}
+                          {launchOff()
+                            ? "Off here"
+                            : parallelModelOptions().length > 0
+                              ? "Ready on your keys"
+                              : "No provider connected"}
                         </span>
                       </span>
                     </button>
@@ -6451,6 +6510,16 @@ export default function NewLayout(props: ParentProps) {
               </Show>
             </div>
 
+            <Show when={launchOff()}>
+              {(why) => (
+                <p
+                  role="status"
+                  class="mx-6 mb-3 mt-2 rounded-[10px] border border-[color:var(--vx-amber)]/25 bg-[color:var(--vx-amber)]/[0.06] px-3 py-2 text-[11px] leading-5 text-[color:var(--vx-amber)]"
+                >
+                  {why()}
+                </p>
+              )}
+            </Show>
             <footer class="vx-launcher__footer flex items-center justify-between px-6 py-4">
               <span class="text-[11px] text-white/38">
                 {parallelLaunchMode() === "swarm"

@@ -331,7 +331,7 @@ export async function installPreload(page: Page, desktop: Desktop) {
       links: [] as string[],
       commands: [] as unknown[],
     }
-    const poll = async () => {
+    const read = async () => {
       if (!state.on) return
       const events = await bridge.__brPreviewEvents(state.seen)
       state.seen += events.length
@@ -340,7 +340,17 @@ export async function installPreload(page: Page, desktop: Desktop) {
       state.seenActivity += activity.length
       activity.forEach((event) => state.activity.forEach((listener) => listener(event)))
     }
-    // One at a time, unlike the polls above: a pick told twice would be added to the message twice.
+    // One at a time, so no event is told twice.
+    const line = { last: Promise.resolve(), waiting: 0 }
+    const poll = () => {
+      line.waiting++
+      line.last = line.last
+        .then(read)
+        .catch(() => undefined)
+        .finally(() => line.waiting--)
+      return line.last
+    }
+    // One at a time too: a pick told twice would be added to the message twice.
     const pollInspected = async () => {
       if (!state.on || state.inspecting) return
       state.inspecting = true
@@ -350,12 +360,13 @@ export async function installPreload(page: Page, desktop: Desktop) {
       inspected.forEach((event) => state.inspected.forEach((listener) => listener(event)))
     }
     // The desktop's IPC delivers page events at once; polling often keeps this stand-in close to that.
-    setInterval(() => void poll().catch(() => undefined), 50)
+    setInterval(() => (line.waiting ? undefined : void poll()), 50)
     setInterval(() => void pollInspected(), 50)
     const api = {
       runBrowserAgent: (input: unknown) => {
         state.commands.push(JSON.parse(JSON.stringify(input)))
-        return bridge.__brPreviewCommand(input)
+        // The desktop sends a page's events before the answer to the command that made them.
+        return bridge.__brPreviewCommand(input).then((report) => poll().then(() => report))
       },
       onBrowserAgentPageEvent: (listener: Listener) => {
         state.listeners.add(listener)

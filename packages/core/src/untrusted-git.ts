@@ -6,6 +6,7 @@ import os from "node:os"
 import path from "node:path"
 import { untrustedChildEnvironment } from "./child-environment"
 import { GitGuard } from "./git-guard"
+import { GitPrograms } from "./git-programs"
 import { ProcessIsolation } from "./process-isolation"
 import { outsideRepository } from "./util/outside-repository"
 
@@ -75,19 +76,20 @@ export function outside(
  * A git command's output, or "" when git is missing or may not start there (GitGuard), the directory is not a
  * repository, or the command fails.
  */
-export function run(
+export async function run(
   cwd: string,
   command: readonly string[],
   options: { readonly timeout?: number; readonly maxBuffer?: number; readonly env?: NodeJS.ProcessEnv } = {},
 ) {
   const git = outside(cwd, options.env)
-  if (!git) return Promise.resolve("")
-  const guarded = GitGuard.start(args(command), cwd, {
+  if (!git) return ""
+  const env = {
     ...(options.env ?? untrustedChildEnvironment()),
     GIT_NO_LAZY_FETCH: "1",
     GIT_TERMINAL_PROMPT: "0",
-  })
-  if (guarded.refused !== undefined) return Promise.resolve("")
+  }
+  const guarded = await GitPrograms.aside(() => GitGuard.start(args(command), cwd, env))
+  if (guarded.refused !== undefined) return ""
   const isolated = ProcessIsolation.launch(git, guarded.args, { cwd })
   return new Promise<string>((resolve) =>
     execFile(

@@ -176,7 +176,12 @@ async function expectEvenLines(lines: Locator) {
 }
 
 const top = async (locator: Locator) => (await locator.boundingBox())?.y
-const bottom = (locator: Locator) => locator.evaluate((el) => Math.round(el.getBoundingClientRect().bottom))
+/** The bottom edge as painted. A list that grew is put back on its chip as the next frame is made, not before. */
+const bottom = (locator: Locator) =>
+  locator.evaluate(async (el) => {
+    await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))
+    return Math.round(el.getBoundingClientRect().bottom)
+  })
 
 /** WCAG contrast of an element's text on the first opaque background behind it. */
 async function contrast(text: Locator) {

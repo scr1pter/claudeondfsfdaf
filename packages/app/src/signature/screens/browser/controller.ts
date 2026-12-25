@@ -51,7 +51,7 @@ import { showToast } from "@/utils/toast"
 import { uuid } from "@/utils/uuid"
 import type { VxsKey } from "../../i18n"
 import type { PanelContext } from "../../registry/context"
-import { addressParts, applyPage, browserPhase, pages, tabTitle } from "./browser-state"
+import { addressParts, applyPage, browserPhase, failure, failureCode, pages, tabTitle } from "./browser-state"
 import {
   askCopies,
   browserControl,
@@ -306,7 +306,7 @@ export function createBrowserController(input: {
   })
 
   // ---- The desktop ----
-  const opening = { count: 0 }
+  const opening = { count: 0, auto: 0, told: false }
   const absorb = (report: BrowserAutomationRun | undefined) => {
     if (!report?.tabs) return
     // The list's addresses are redacted; the page event's is the one the page is really on.
@@ -371,6 +371,15 @@ export function createBrowserController(input: {
       description: typeof error === "string" ? error : error ? formatServerError(error) : undefined,
     })
 
+  /** A page that did not load. What the desktop says itself, such as that every tab is taken, is told as it is. */
+  const openFailed = (url: string, error?: unknown) => {
+    const code = typeof error === "number" ? error : failureCode(error instanceof Error ? error.message : String(error))
+    failed(
+      "vxs.browser.openFailed",
+      code === undefined ? error : t(failure(code), { host: addressParts(url).host || url }),
+    )
+  }
+
   /**
    * Opens an address in front: in place of the page there, or in a tab of its own (a blank tab always becomes one).
    * `told`: a failure is said. `keys`: the user asked for the page just now, so it gets the keyboard, unless they have
@@ -389,6 +398,8 @@ export function createBrowserController(input: {
     }
     const beside = (how.own || state.blank) && open().length > 0
     opening.count++
+    opening.told = false
+    if (how.auto) opening.auto++
     batch(() => {
       if (!beside) setTabs(applyPage(state.tabs, { url, title: "", loading: true }))
       setState({ blank: false, loading: true })
@@ -405,15 +416,17 @@ export function createBrowserController(input: {
       auto: how.auto,
     })
       .then((report) => {
-        if (told && report?.ok === false) failed("vxs.browser.openFailed", report.error)
+        // The page's own event has most often said why by now.
+        if (told && report?.ok === false && !opening.told) openFailed(url, report.error)
         return report
       })
       .catch((error: unknown) => {
-        if (told) failed("vxs.browser.openFailed", error)
+        if (told) openFailed(url, error)
         return undefined
       })
       .finally(() => {
         opening.count--
+        if (how.auto) opening.auto--
         // It got no page, and still none is in front.
         batch(() => {
           setState("loading", false)
@@ -470,6 +483,14 @@ export function createBrowserController(input: {
   // Vector acts on the desktop's front tab, so a tab or an address the user picks while it drives would pull it along.
   // An engine that does not answer must not swallow what the user asked for: it is said, and the next try asks again.
   const mine = async (quietly = false) => {
+    // Whether Vector drives is in the conversation, which can still be on its way.
+    if (sessionID && working() && !sync().session.whole(sessionID))
+      await Promise.race([
+        sync()
+          .session.sync(sessionID)
+          .catch(() => undefined),
+        new Promise<void>((resolve) => setTimeout(resolve, LINK_WAITS)),
+      ])
     if (!pending.stop && phase() !== "driving") return true
     const stop = takeOver()
     const free = await Promise.race([
@@ -501,8 +522,7 @@ export function createBrowserController(input: {
     void go(link.url, true, false, { own: true }).then((report) => {
       if (report?.ok) return
       // Its tab is there and in front, on a page that did not load: said here, not opened a second time.
-      if (report?.tabs?.some((tab) => tab.url && !before.includes(tab.id)))
-        return failed("vxs.browser.openFailed", report.error)
+      if (report?.tabs?.some((tab) => tab.url && !before.includes(tab.id))) return openFailed(link.url, report.error)
       link.elsewhere()
     })
   }
@@ -728,6 +748,12 @@ export function createBrowserController(input: {
           )
       })
       if (event.crashed && !input.watching) failed("vxs.browser.crashed", t("vxs.browser.crashed.detail"))
+      // What Vector does itself is in its steps, and nobody asked for a page that opens on its own.
+      if ((event.refused || event.failed) && !input.watching && phase() !== "driving" && !opening.auto) {
+        opening.told = true
+        if (event.refused) showToast({ title: t(`vxs.browser.refused.${event.refused}`) })
+        if (event.failed) openFailed(event.failed.url, event.failed.code)
+      }
       if (event.url) remember()
       requestAnimationFrame(syncBounds)
     })

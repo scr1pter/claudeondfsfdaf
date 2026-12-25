@@ -156,6 +156,11 @@ function reading(command: readonly string[], cwd: string, env: NodeJS.ProcessEnv
   // git runs itself in each repository inside, with that one's settings and none of these.
   const enters =
     (looks && !rest.some((word) => /^--ignore-submodules(?:=(?:dirty|all))?$/.test(word))) || subcommand === "fetch"
+  const inside = enters ? GitPrograms.inside(place, env) : []
+  if (!inside)
+    return {
+      refused: "Vector did not run git here, because git did not list the repositories inside this one. Try again.",
+    }
   const inner = enters ? naming(place, env, looks ? LOOKING : /./) : undefined
   if (inner !== undefined && looks && subcommand !== "diff-files")
     return {
@@ -181,7 +186,7 @@ function reading(command: readonly string[], cwd: string, env: NodeJS.ProcessEnv
       // A partial clone fetches what it lacks as it is read, and then no option says which program answers.
       ...(kept.far && !CONNECTS.has(subcommand) ? { GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: "" } : {}),
       // Its hooks run where git writes the index of a repository inside.
-      ...(enters && GitPrograms.inside(place, env).length > 0 ? { GIT_OPTIONAL_LOCKS: "0" } : {}),
+      ...(inside.length > 0 ? { GIT_OPTIONAL_LOCKS: "0" } : {}),
     },
   }
 }
@@ -204,13 +209,18 @@ const LOOKING = /^(?:core\.fsmonitor$|filter\.|lfs\.)/
 function naming(place: GitPrograms.Place, env: NodeJS.ProcessEnv, kinds: RegExp): string | undefined {
   // git starts there without what names the outer one.
   const own = { ...env, GIT_DIR: undefined, GIT_WORK_TREE: undefined, GIT_INDEX_FILE: undefined }
-  return GitPrograms.inside(place, env).find((top) => {
+  return GitPrograms.inside(place, env)?.find((top) => {
     const folder = gitFolderAt(WorkTree.real(top))
     if (!folder) return false
     const found = { folder, settings: settingsOf(folder), top: WorkTree.real(top), cwd: WorkTree.real(top) }
     if (GitPrograms.trusted(found)) return false
     const { kept, failed } = GitPrograms.kept(found, own)
-    return failed !== undefined || kept.held.some((name) => kinds.test(name)) || naming(found, own, kinds) !== undefined
+    return (
+      failed !== undefined ||
+      kept.held.some((name) => kinds.test(name)) ||
+      GitPrograms.inside(found, own) === undefined ||
+      naming(found, own, kinds) !== undefined
+    )
   })
 }
 

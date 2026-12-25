@@ -97,12 +97,16 @@ function LegacySources(props: ResearchSourcesProps) {
   const wrapUp = async () => {
     const client = sdk().client
     const lead = run()?.session_id ?? props.sessionID
-    const last = (sync().data.message?.[lead] ?? []).findLast(
-      (message): message is Extract<Message, { role: "user" }> => message.role === "user",
-    )
     // Stopped or undone while it waits, no report is asked for.
     const ended = stopSignal(lead)
     setWrapping(true)
+    // The report is written by the model the research was asked with, which the conversation says once it was read.
+    await sync()
+      .session.sync(lead)
+      .catch(() => undefined)
+    const last = (sync().data.message?.[lead] ?? []).findLast(
+      (message): message is Extract<Message, { role: "user" }> => message.role === "user",
+    )
     if (!(await permission.settle(lead, sdk().directory, client))) return void setWrapping(false)
     await askModel(local.zdr, async () =>
       ended.aborted

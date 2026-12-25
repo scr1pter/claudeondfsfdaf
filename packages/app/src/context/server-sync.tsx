@@ -724,6 +724,8 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
     watch,
     /** Whether the engine may have more of a folder's sessions than its store's `sessionCount` says. */
     uncounted: (directory: string) => uncounted[directoryKey(directory)] ?? false,
+    /** Whether a folder's sessions were read, or could not be: until then its empty list says nothing. */
+    listed: (directory: string) => uncounted[directoryKey(directory)] !== undefined,
     readRoots,
     /** Deletes a workspace of the project at `root`. The engine disposes its instance, which must not load it again. */
     async removeWorkspace(root: string, directory: string) {

@@ -118,6 +118,12 @@ export function createInspect(browser: BrowserController) {
   // ---- Picking ----
   // Each start, stop and change of picking is a turn: what an earlier one was waiting for no longer counts.
   let turn = 0
+  /**
+   * The turn whose pick was asked of the desktop. It says that a pick has stopped before it answers the ask to stop it,
+   * so once that answer is here, a "stopped" is of the pick asked for next.
+   */
+  let begun = -1
+  let stopping: Promise<unknown> | undefined
   const pickable = () =>
     (available || !!picker) &&
     browser.desktop &&
@@ -132,7 +138,7 @@ export function createInspect(browser: BrowserController) {
     })
   const stopAiming = () => {
     if (pick.aiming)
-      void picker?.previewInspect({ contextId: browser.contextId, command: "stopPick" }).catch(() => undefined)
+      stopping = picker?.previewInspect({ contextId: browser.contextId, command: "stopPick" }).catch(() => undefined)
     setPick("aiming", false)
   }
   const leave = () => {
@@ -170,7 +176,9 @@ export function createInspect(browser: BrowserController) {
       browser.cover("pick", false)
     })
     await painted()
+    await stopping
     if (mine !== turn) return
+    begun = mine
     const answer = await picker
       .previewInspect({ contextId: browser.contextId, command: "pick", root: sdk().directory })
       .catch(() => ({ ok: false as const, reason: "failed" as const }))
@@ -256,7 +264,7 @@ export function createInspect(browser: BrowserController) {
     const stop = picker?.onPreviewInspect((event) => {
       if (event.contextId !== browser.contextId || !pick.aiming) return
       if (event.type === "picked") return picked(event.picked, event.more)
-      if (event.type !== "stopped" || event.reason === "picked") return
+      if (event.type !== "stopped" || event.reason === "picked" || begun !== turn) return
       // They made the tab private themselves: picking is over, and nothing went wrong.
       if (event.reason !== "user" && event.reason !== "private") refused(event.reason)
       leave()
@@ -276,10 +284,13 @@ export function createInspect(browser: BrowserController) {
   createEffect(on([pickable, () => browser.front()?.id, () => browser.front()?.url], leave, { defer: true }))
   // So does sending the message it was for: a new one is in the chat, or a queued one left the composer at once with its
   // text and its picks.
-  const asked = createMemo(
-    () => (sync().data.message[browser.contextId] ?? []).findLast((message) => message.role === "user")?.id,
-  )
-  createEffect(on(asked, leave, { defer: true }))
+  // The conversation can still be on its way while the user picks, and its coming is no message sent.
+  const asked = createMemo(() => {
+    const id = browser.contextId
+    const last = (sync().data.message[id] ?? []).findLast((message) => message.role === "user")?.id
+    return { read: sync().session.whole(id), last }
+  })
+  createEffect(on(asked, (now, was) => was?.read && now.last !== was.last && leave(), { defer: true }))
   // A pick whose chip the user took away was not sent: they go on picking.
   const inMessage = createMemo(() => prompt.current().flatMap((part) => (part.type === "image" ? [part.id] : [])))
   createEffect(

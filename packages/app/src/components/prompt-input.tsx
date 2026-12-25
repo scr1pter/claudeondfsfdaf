@@ -135,7 +135,7 @@ import { giveToBox } from "@/signature/composer/keep-keyboard"
 import { SignatureWhere } from "@/signature/composer/where-chips"
 import { useLocation, useNavigate, useSearchParams } from "@solidjs/router"
 import { useTypeBehind } from "@/utils/type-behind"
-import { same } from "@/components/prompt-input/submission-state"
+import { promptWords, same } from "@/components/prompt-input/submission-state"
 import { typedMention } from "@/components/prompt-input/build-request-parts"
 import {
   cloudDraft,
@@ -1184,9 +1184,17 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     return getCursorPosition(editorRef)
   }
 
+  // The draft knows where the caret was after the last change of its words, not where an arrow key or a press took it
+  // since. That is kept here when the box loses the keyboard, and holds for these words only.
+  let caretLeft: { draft: ReturnType<typeof prompt.capture>; words: string; at: number } | undefined
+  const caret = () =>
+    caretLeft && caretLeft.draft === prompt.capture() && caretLeft.words === promptWords(prompt.current())
+      ? caretLeft.at
+      : (prompt.cursor() ?? promptLength(prompt.current()))
+
   const restoreFocus = () => {
     requestAnimationFrame(() => {
-      const cursor = prompt.cursor() ?? promptLength(prompt.current())
+      const cursor = (document.activeElement === editorRef ? currentCursor() : null) ?? caret()
       editorRef.focus()
       setCursorPosition(editorRef, cursor)
       queueScroll()
@@ -1211,17 +1219,31 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     })
 
   const handleFocus = () => {
-    if (!restoreEndOnFocus) return
+    if (!restoreEndOnFocus) {
+      // A menu's search field took the caret, and the browser gives it back at the start. A press puts it where it lands
+      // after this. Words that are still selected, as after a look at another window, stay so.
+      if (currentCursor() !== null && !window.getSelection()?.isCollapsed) return
+      setCursorPosition(editorRef, caret())
+      return
+    }
     restoreEndOnFocus = false
+    const over = new AbortController()
     const restore = () => {
       if (document.activeElement !== editorRef) return
-      setCursorPosition(editorRef, prompt.cursor() ?? promptLength(prompt.current()))
+      setCursorPosition(editorRef, caret())
       queueScroll()
     }
+    const settle = () => {
+      if (over.signal.aborted) return
+      over.abort()
+      restore()
+    }
     // Now, for a key pressed on the page: it moves the focus here and is written before the next frame. And in that
-    // frame, for a press with the pointer, which puts the caret where it landed after this.
+    // frame, for a press with the pointer, which puts the caret where it landed after this. Or with the next key, if
+    // the frame comes later than that: the caret is where the person took it from then on.
     restore()
-    requestAnimationFrame(restore)
+    editorRef.addEventListener("keydown", settle, { capture: true, signal: over.signal })
+    requestAnimationFrame(settle)
   }
 
   const renderEditorWithCursor = (parts: Prompt) => {
@@ -1248,6 +1270,8 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   const isImeComposing = (event: KeyboardEvent) => event.isComposing || composing() || event.keyCode === 229
 
   const handleBlur = () => {
+    const at = currentCursor()
+    if (at !== null) caretLeft = { draft: prompt.capture(), words: promptWords(prompt.current()), at }
     closePopover()
     setComposing(false)
   }
@@ -2160,8 +2184,8 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     if (!selection) return false
 
     if (selection.rangeCount === 0 || !editorRef.contains(selection.anchorNode)) {
+      const cursor = caret()
       editorRef.focus()
-      const cursor = prompt.cursor() ?? promptLength(prompt.current())
       setCursorPosition(editorRef, cursor)
     }
 

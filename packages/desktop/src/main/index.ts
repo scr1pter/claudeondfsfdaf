@@ -98,6 +98,7 @@ import {
   runNextScheduledAgent,
   scheduledAgentWorkState,
   setAllScheduledAgentsPaused,
+  stopScheduledAgents,
 } from "./scheduled-agents"
 import {
   createTray,
@@ -263,6 +264,7 @@ const main = Effect.gen(function* () {
   let sidecarsStopping: Promise<void> | undefined
   const stopSidecars = () => {
     if (sidecarsStopping) return sidecarsStopping
+    stopScheduledAgents()
     unregisterManagedAccount()
     stopRemote()
     stopVault()
@@ -515,9 +517,7 @@ const main = Effect.gen(function* () {
     writeLog("window", "app render process gone", { url: loggedAddress(webContents.getURL()), details }, "error")
   })
 
-  setRelaunchHandler(() => {
-    relaunch()
-  })
+  setRelaunchHandler(restart)
 
   const signals = ["SIGINT", "SIGTERM", "SIGHUP"] as const
   for (const signal of signals) {
