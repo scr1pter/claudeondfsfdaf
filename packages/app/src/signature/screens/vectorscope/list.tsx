@@ -131,6 +131,13 @@ export function VectorscopeList(props: {
           <div data-vxs-part="vs-signin-card">
             <div>{language.t("vxs.vectorscope.pulls")}</div>
             <p>{language.t("vxs.vectorscope.pulls.offGithub")}</p>
+            <VxsButton
+              size={24}
+              data-vxs-part="vs-signin-button"
+              onClick={() => void model().refresh(state().repository())}
+            >
+              {language.t("vxs.vectorscope.changes.check")}
+            </VxsButton>
           </div>
         </Show>
 

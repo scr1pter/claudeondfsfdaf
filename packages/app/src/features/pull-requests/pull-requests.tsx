@@ -1018,7 +1018,10 @@ export function createPullRequests(props: PullRequestsProps) {
     setPanel({ view: undefined })
     resetReview()
     const detail = await bridge.view(projectPath, number).catch((cause: unknown) => {
-      if (current()) setError(pullRequestErrorMessage(cause))
+      if (!current()) return undefined
+      // A review kept from when the repository was on GitHub still opens; that it no longer is, is no error.
+      if (withoutGithub(cause)) setOffGithub(true)
+      else setError(pullRequestErrorMessage(cause))
       return undefined
     })
     if (!current()) return

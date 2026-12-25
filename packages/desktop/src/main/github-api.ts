@@ -136,6 +136,10 @@ export async function gitRemotes(cwd: string) {
   if (result.failed && APPLE_STUB.test(result.stderr)) throw new Error(gitInstallHint("darwin"))
   if (result.failed && result.code !== 1)
     throw new Error(result.stderr.trim() || "Git could not read this repository's remotes. Try again.")
+  // `git config` reads a repository that belongs to someone else as if there were none, and says nothing. Any other
+  // command names the setting that lets git read it, in every language.
+  const checked = result.failed ? await git(["rev-parse", "--git-dir"], cwd) : undefined
+  if (checked?.stderr.includes("safe.directory")) throw new Error(checked.stderr.trim())
   return result.stdout.split(/\r?\n/).flatMap((line) => {
     const match = line.trim().match(/^remote\.(.+)\.url\s+(\S+)$/)
     return match ? [{ name: match[1], url: match[2] }] : []

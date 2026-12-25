@@ -135,6 +135,20 @@ test("a git that could not read the remotes is not taken for a repository withou
   await expect(gitRemotes(root)).rejects.toThrow("bad config")
 })
 
+test("a repository that belongs to someone else is not taken for one without a remote", async () => {
+  await using tmp = await temporary()
+  const root = await repository(join(tmp.path, "project"))
+  await git(root, "remote", "add", "origin", "https://github.com/acme/app.git")
+  // Git's own switch for its tests: every repository counts as another person's.
+  process.env.GIT_TEST_ASSUME_DIFFERENT_OWNER = "1"
+  try {
+    await expect(gitRemotes(root)).rejects.toThrow("safe.directory")
+    expect(await gitRemotes(tmp.path)).toEqual([])
+  } finally {
+    delete process.env.GIT_TEST_ASSUME_DIFFERENT_OWNER
+  }
+})
+
 test.skipIf(process.platform === "win32")("a Mac without git says how to install it", async () => {
   await using tmp = await temporary()
   const root = await repository(join(tmp.path, "project"))
