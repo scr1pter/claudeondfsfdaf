@@ -7,7 +7,7 @@ import { Binary } from "@vectordevai/core/util/binary"
 import { getFilename } from "@vectordevai/core/util/path"
 import { ModelPlanStatus } from "@vectordevai/core/model-plan-status"
 import { useNavigate, useParams, useSearchParams } from "@solidjs/router"
-import { batch, createEffect, createSignal, onCleanup, type Accessor } from "solid-js"
+import { batch, createEffect, createMemo, createSignal, on, onCleanup, type Accessor } from "solid-js"
 import { sameRepository } from "@/context/draft-tab"
 import { useTabs, type DraftTab } from "@/context/tabs"
 import { useServerSync, type ServerSync } from "@/context/server-sync"
@@ -28,7 +28,16 @@ import { getCursorPosition, setCursorPosition } from "./editor-dom"
 import { formatServerError } from "@/utils/server-errors"
 import { ScopedKey, ServerScope } from "@/utils/server-scope"
 import { stopped, stopSignal, stopWaits } from "@/utils/stop-signal"
-import { cameInFront, createPromptSubmissionState, inFront, ownWords, promptWords, same } from "./submission-state"
+import {
+  blank,
+  cameInFront,
+  createPromptSubmissionState,
+  inFront,
+  ownWords,
+  promptWords,
+  same,
+} from "./submission-state"
+import { waitingCopies, waitingKey } from "./waiting-copy"
 import { initialSessionTitle } from "./session-title"
 import {
   classifyTaskDifficulty,
@@ -44,6 +53,7 @@ import {
 import { modelDisplayName } from "@/utils/provider-brand"
 import { freeModelMayTrain, type FreeModelChoice } from "@vectordevai/core/free-model-choice"
 import { NO_VISION } from "@/features/local/local-model"
+import { followupBackend, navigatorLocks } from "@/features/followup/followup-store"
 import { cachedSpendPolicy, promptRunBudget } from "@/features/economics/spend-limits-api"
 import { AGENT as RESEARCH, requireResearch, sizeOf, type Depth } from "@/features/research/research-model"
 import type { Research } from "@vectordevai/schema/research"
@@ -964,6 +974,21 @@ const goOnAt = (box: object, cursor: number) =>
     const editor = composer.editor()
     if (editor) setCursorPosition(editor, cursor)
   })
+/**
+ * A message comes back to its box; `joined`: in front of what was written there since. `writing`: the person writes in it
+ * now, and goes on where they were.
+ */
+const bringBack = (box: Box, message: Prompt, joined: boolean) => {
+  const before = box.current()
+  const caret = caretIn(box)
+  const cursor = promptWords(message).length - (joined && caret !== undefined ? promptWords(before).length - caret : 0)
+  if (joined) cameInFront(box, before, message)
+  // A word being composed (IME) keeps the editor from being drawn again, and the next key would lose the message.
+  shown.get(box)?.forEach((composer) => composer.clearing())
+  box.set(message, cursor)
+  if (caret !== undefined) goOnAt(box, cursor)
+  return { cursor, writing: caret !== undefined }
+}
 /** Whether what this box holds, or what is typed into it now, goes to the terminal. */
 export const terminalBox = (box: { shell: () => boolean }) =>
   box.shell() || !!shown.get(box)?.some((composer) => composer.mode() === "shell")
@@ -1226,6 +1251,46 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     drafting.set(draftID, take)
     onCleanup(() => drafting.get(draftID) === take && drafting.delete(draftID))
   })
+
+  /** Copies of a session's messages that wait, where this browser can tell a page that is gone from one that waits. */
+  const copies = (scope: ServerScope, sessionID: string) => {
+    const locks = navigatorLocks()
+    return locks && waitingCopies({ backend: followupBackend(platform), locks, key: waitingKey(scope, sessionID) })
+  }
+  // The conversation this box writes in, once both are read.
+  const written = createMemo(() => {
+    if (!navigatorLocks() || !params.id || !prompt.ready() || !sync().data.message?.[params.id]) return undefined
+    return params.id
+  })
+  // A message that waited when the app ended without a word stands in no box. Unless the engine got it, it comes back.
+  createEffect(
+    on(written, (sessionID) => {
+      if (!sessionID) return
+      const box = prompt.capture()
+      const client = sdk().client
+      void copies(sdk().scope, sessionID)?.left(async (message) => {
+        const answer = await client.session
+          .message({ sessionID, messageID: message.messageID }, { throwOnError: false })
+          .catch(() => undefined)
+        if (answer?.data) return true
+        if (answer?.response?.status !== 404) return false
+        const now = box.current()
+        const pictures = new Set(now.flatMap((part) => (part.type === "image" ? [part.id] : [])))
+        const there =
+          !blank(message.prompt) &&
+          promptWords(now).startsWith(promptWords(message.prompt)) &&
+          message.prompt.every((part) => part.type !== "image" || pictures.has(part.id))
+        if (!there && terminalBox(box)) {
+          input.addToHistory(message.prompt, "normal")
+          notSent(language.t("vxs.unsent.history"))
+          return true
+        }
+        message.context.forEach(box.context.add)
+        if (!there) bringBack(box, blank(now) ? message.prompt : inFront(message.prompt, now), !blank(now))
+        return true
+      })
+    }),
+  )
 
   const errorMessage = (err: unknown) => {
     if (err && typeof err === "object" && "data" in err) {
@@ -2194,17 +2259,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       if (restored.joined && command) return false
       if (mode === "shell" && !open) return false
       if (mode !== "shell" && terminal && !open) return false
-      const before = restored.target.current()
-      const caret = caretIn(restored.target)
-      // Behind the message the person goes on where they were.
-      const cursor =
-        input.promptLength(restored.prompt) -
-        (restored.joined && caret !== undefined ? promptWords(before).length - caret : 0)
-      if (restored.joined) cameInFront(restored.target, before, restored.prompt)
-      // A word being composed (IME) keeps the editor from being drawn again, and the next key would lose the message.
-      shown.get(restored.target)?.forEach((composer) => composer.clearing())
-      restored.target.set(restored.prompt, cursor)
-      if (caret !== undefined) goOnAt(restored.target, cursor)
+      const back = bringBack(restored.target, restored.prompt, !!restored.joined)
       restorePastes(restored.target, text)
       if (prepared) return true
       if (!open) return true
@@ -2214,9 +2269,9 @@ export function createPromptSubmit(input: PromptSubmitInput) {
         const editor = input.editor()
         if (!editor) return
         // Whoever writes in it already has their caret, and may be further on by now.
-        if (caret === undefined) {
+        if (!back.writing) {
           editor.focus()
-          setCursorPosition(editor, cursor)
+          setCursorPosition(editor, back.cursor)
         }
         input.queueScroll()
       })
@@ -2381,6 +2436,12 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       return boxed
     }
 
+    // It can wait for its worktree or its file map, which are for a conversation's start.
+    const replied =
+      draft.replied || (sync().data.message?.[session.id] ?? []).some((message) => message.role === "assistant")
+    const settled = replied
+      ? undefined
+      : copies(destination.scope, session.id)?.keep({ messageID, prompt: currentPrompt, context: commentItems })
     for (const item of commentItems) submission.target().context.remove(item.key)
     clearInput()
 
@@ -2460,6 +2521,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
         return false
       },
     )
+    void sending.finally(settled)
     // The composer is ready for the next message at once; only the Plan pane waits for this one to go out.
     return { sending }
   }

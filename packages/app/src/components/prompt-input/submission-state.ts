@@ -135,7 +135,7 @@ export const same = (a: Prompt, b: Prompt) =>
       return part.type === other.type && part.content === other.content
     }))
 
-const blank = (prompt: Prompt) => prompt.every((part) => part.type === "text" && !part.content.trim())
+export const blank = (prompt: Prompt) => prompt.every((part) => part.type === "text" && !part.content.trim())
 
 export const promptWords = (prompt: Prompt) => prompt.map((part) => ("content" in part ? part.content : "")).join("")
 

@@ -3,7 +3,7 @@
 // emptied the page while the session's own page was already on its way. That these reads no longer empty it is proved
 // here; that a move ends on its page even when one does, in src/signature/frame/route-stage.test.tsx.
 // Run: bunx playwright test e2e/signature/first-message.spec.ts (CI only).
-import { expect, test, type Page } from "@playwright/test"
+import { expect, test, type Page, type Route } from "@playwright/test"
 import { installScenario } from "../tools/signature-scenarios/base"
 import scenario from "../tools/signature-scenarios/new-session"
 import { sessionHref } from "../utils/multiagent"
@@ -66,7 +66,16 @@ const ofPage = (url: string) => new URL(url).searchParams.has("directory")
  */
 async function open(
   page: Page,
-  input: { on: boolean; late?: boolean; hold?: boolean; refuse?: boolean; unread?: boolean; retention?: boolean },
+  input: {
+    on: boolean
+    late?: boolean
+    hold?: boolean
+    refuse?: boolean
+    unread?: boolean
+    retention?: boolean
+    /** The engine has every message it is asked for by its ID. */
+    got?: boolean
+  },
 ) {
   const setup = scenario({})
   const engine = { reloaded: false, told: false }
@@ -121,6 +130,14 @@ async function open(
       })
     await route.fallback().catch(() => undefined)
   })
+  const answers: string[] = []
+  await page.route(/\/session\/ses_new\/message\/[^/?]+(?:\?|$)/, async (route) => {
+    const messageID = new URL(route.request().url()).pathname.split("/").at(-1)!
+    answers.push(messageID)
+    if (input.got)
+      return route.fulfill(json({ info: { id: messageID, sessionID: "ses_new", role: "user" }, parts: [] }))
+    return route.fulfill({ status: 404, headers: cors, json: { name: "NotFoundError", data: { message: "Gone" } } })
+  })
   const refused = Promise.withResolvers<void>()
   await page.route(/\/session\/[^/]+\/prompt_async(?:\?|$)/, async (route) => {
     if (!input.refuse) return route.fulfill({ status: 204, headers: cors, body: "" })
@@ -132,7 +149,7 @@ async function open(
   await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
   await expect(page.locator("[data-vxs-new-session]")).toHaveCount(input.on ? 1 : 0)
   await expect(box(page)).toBeFocused()
-  return { read, messages, made, refused, other: setup.paths.session }
+  return { read, messages, made, refused, answers, other: setup.paths.session }
 }
 
 const box = (page: Page) => page.locator('[data-component="prompt-input"]')
@@ -321,6 +338,48 @@ for (const on of [true, false]) {
     await expect(box(page)).toHaveText("")
     await expect.poll(() => sent.length).toBe(1)
   })
+
+  // The file map of a large repository, a new worktree: the message has left its box, and the engine has not heard of it.
+  for (const got of [false, true])
+    test(`${design}: a first message that waits when the page is killed ${got ? "is not there twice once the engine has it" : "is back in its box"}`, async ({
+      page,
+    }) => {
+      await page.addInitScript(() => Object.assign(window, { api: { prepareAgentTask: () => new Promise(() => {}) } }))
+      await open(page, { on })
+      const copies = (from: Page) =>
+        from.evaluate(() => Object.keys(localStorage).filter((key) => key.includes(":waiting:")).length)
+      await send(page)
+      await expectSession(page)
+      await expect(box(page)).toHaveText("")
+      await page.keyboard.type("Then test it")
+      await expect.poll(() => copies(page)).toBe(1)
+      await page.waitForTimeout(300)
+      const context = page.context()
+      const kill = await context.newCDPSession(page)
+      void kill.send("Page.crash").catch(() => undefined)
+      await page.waitForEvent("crash")
+
+      const next = await context.newPage()
+      // The engine that is there now lists the session.
+      const known = (route: Route) =>
+        route.request().method() === "GET" ? route.fulfill(json(session())) : route.fallback()
+      const { answers } = await open(next, { on, got })
+      await next.route(/\/session\/ses_new(?:\?|$)/, known)
+      const sent: string[] = []
+      next.on("request", (request) => {
+        if (/\/prompt_async(?:\?|$)/.test(request.url())) sent.push(request.postData() ?? "")
+      })
+      await go(next, sessionHref("ses_new"))
+      await expect.poll(() => answers.length).toBe(1)
+      await expect.poll(() => copies(next)).toBe(0)
+      await expect.poll(() => box(next).innerText()).toBe(got ? "Then test it" : `${TEXT}\nThen test it`)
+      await box(next).click()
+      await next.keyboard.press("Enter")
+      await expect.poll(() => sent.length).toBe(1)
+      expect(sent[0]!.includes(TEXT)).toBe(!got)
+      await expect(box(next)).toHaveText("")
+      await expect.poll(() => copies(next)).toBe(0)
+    })
 
   test(`${design}: words typed in another session meanwhile stay there`, async ({ page }) => {
     const { messages, made, other } = await open(page, { on, hold: true, retention: true })
