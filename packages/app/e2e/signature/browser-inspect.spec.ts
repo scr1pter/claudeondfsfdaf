@@ -198,6 +198,25 @@ test("an element picked on the page goes into the message with its note and its 
   await expect(chips(page)).toHaveCount(0)
 })
 
+test("a pick for a model that reads text alone goes as its text, and a notice says that its picture was left out", async ({
+  page,
+}) => {
+  const { prompts } = await open(page, { textOnly: true })
+  const toast = page.locator('[data-vxs="toast"]')
+  await pickPro(page)
+  await expect(chips(page).getByRole("img").or(chips(page).locator("img"))).toHaveCount(1)
+  await composer(page).click()
+  await page.keyboard.type("fix this")
+  await page.keyboard.press("Enter")
+  await expect.poll(() => prompts().length).toBe(1)
+  const files = prompts()[0]!.filter((part) => part.type === "file")
+  expect(files.map((file) => file.mime)).toEqual(["text/plain"])
+  expect(text(files[0])).toContain("Element: div.plan-card")
+  await expect(toast).toContainText("The picture was left out")
+  await expect(toast).toContainText(/reads text only, so your pick went as text\. Choose a model with image input/)
+  await expect(chips(page)).toHaveCount(0)
+})
+
 test("a note is kept as it is typed: sending from the message box takes it along and ends picking", async ({
   page,
 }) => {

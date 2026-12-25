@@ -26,6 +26,8 @@ const mark = (kind: PreviewReport.Kind) => {
   return PREFIX + btoa(opening.slice(0, opening.length - (opening.length % 3)))
 }
 const MARKS = [mark("element"), mark("errors")]
+/** How the file of an area picked in the Browser panel begins (its report.ts), in whole threes. */
+export const AREA_PICK = "Area the user picked on a page in Preview."
 const NAME_LENGTH = 60
 
 export function previewAttachment(input: {
@@ -87,7 +89,7 @@ export function escapeInPreview(target: EventTarget | null) {
   )
 }
 
-const shotName = (part: Pick<ImageAttachmentPart, "filename">, mime: string) =>
+export const shotName = (part: Pick<ImageAttachmentPart, "filename">, mime: string) =>
   `${part.filename}.${mime === "image/jpeg" ? "jpg" : "png"}`
 
 /** The files a message goes out with: the picture of a picked element follows its text. */
@@ -119,7 +121,7 @@ export function foldShots(images: readonly ImageAttachmentPart[]) {
       last &&
       !last.shot &&
       part.mime.startsWith("image/") &&
-      isPreviewAttachment(last) &&
+      (isPreviewAttachment(last) || last.dataUrl.startsWith(PREFIX + btoa(AREA_PICK))) &&
       part.filename === shotName(last, part.mime)
     if (!own) return [...kept, part]
     return [...kept.slice(0, -1), { ...last, shot: { mime: part.mime, dataUrl: part.dataUrl } }]

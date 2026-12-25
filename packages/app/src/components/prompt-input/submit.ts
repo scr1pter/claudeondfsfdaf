@@ -2203,6 +2203,19 @@ export function createPromptSubmit(input: PromptSubmitInput) {
         duration: 5_000,
       })
     }
+    // The new design says when a pick goes without its picture. Today's says beforehand, in the pick's own window.
+    const tellLeftOut = (reader: typeof currentModel | string) => {
+      const left = images.filter((image) => image.shot).length
+      if (!input.signature?.() || !left) return
+      const form = left === 1 ? "one" : "other"
+      showToast({
+        title: language.t(`vxs.inspect.sent.words.title.${form}`),
+        description: language.t(`vxs.inspect.sent.words.${form}`, {
+          model: typeof reader === "string" ? reader : modelDisplayName(reader),
+        }),
+        duration: 10_000,
+      })
+    }
     const marks = drafts.get(target)
     const pasted = takePastes(target, text)
     const plan =
@@ -2387,6 +2400,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       for (const item of queued.context) submission.target().context.remove(item.key)
       clearInput()
       messageSent()
+      if (!shots) tellLeftOut(routed.model)
       return true
     }
     // A failed steer leaves the run it was joining as it was: still busy, never shown as idle.
@@ -2432,6 +2446,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
           : (customCommand.model ?? (agentModel && `${agentModel.providerID}/${agentModel.modelID}`))
         const reader = named ? allModels.find((item) => `${item.provider.id}/${item.id}` === named) : routed.model
         const seen = !!reader && routeModelForImages({ current: reader, available: [] }).model !== undefined
+        if (!seen) tellLeftOut(reader ?? named ?? routed.model)
         client.session
           .command({
             sessionID: session.id,
@@ -2532,6 +2547,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       (sent) => {
         const boxed = sent || restoreMessage()
         if (!sent && stop.aborted) dropped(own, boxed)
+        if (sent && !shots) tellLeftOut(routed.model)
         // A steer joins the run at its next step boundary, which a foreground subagent holds until it finishes its own
         // step (5.I.1).
         if (!sent || !hold) return sent
