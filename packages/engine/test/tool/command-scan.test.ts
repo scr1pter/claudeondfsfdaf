@@ -1415,6 +1415,89 @@ console.log(JSON.stringify(await Effect.runPromise(read.pipe(Effect.provide(Laye
     }),
   )
 
+  // A folder with others beside it: what find starts there reaches them only from where find really runs it.
+  it.live("what find starts names a folder beside the one it searches only where it can be there", () =>
+    Effect.gen(function* () {
+      const root = yield* Effect.flatMap(tmpdirScoped(), (folder) => Effect.promise(() => fs.realpath(folder)))
+      const project = path.join(root, "proj")
+      yield* Effect.promise(async () => {
+        for (const file of ["private/b.txt", "open/a.txt", "proj/lib/a.ts", "proj/src/lib/a.ts", "proj/package.json"])
+          await Bun.write(path.join(root, file), "Nothing.\n")
+      })
+      const scan = yield* CommandScan.Service
+      const asked = (command: string) =>
+        scan
+          .read({
+            command,
+            cwd: project,
+            shell: "/bin/bash",
+            directory: project,
+            worktree: project,
+            git: true,
+            names: true,
+          })
+          .pipe(
+            Effect.map((line) =>
+              line.names.flatMap((name) =>
+                CommandScan.namesAsked(name, [`${root}/private/*`], [`${root}/private/*`]).map(slashed),
+              ),
+            ),
+            Effect.map((names) => ({ command, asked: names.length > 0 })),
+          )
+      const free = [
+        "find . -type d -name .git -exec git -C {}/.. status -s \\;",
+        "find . -name '*.ts' -execdir ls . \\;",
+        "find . -name '*.ts' -execdir grep -rn x . \\;",
+        "find . -name package.json -execdir docker build . \\;",
+        "find . -name .git -type d -execdir git add . \\;",
+        "find . -name pyproject.toml -execdir pip install -e . \\;",
+        "find . -type d -name lib -exec sh -c 'cd {}/.. && ls' \\;",
+        "find ../open -name '*.txt' -execdir ls . \\;",
+        "find -name '*.ts' -execdir grep -rn x . \\;",
+        "find ./ -type f -execdir du -a . \\;",
+        "find . -maxdepth 1 -execdir tar czf a.tgz . \\;",
+        "find . -type d -name lib -exec tar czf lib.tgz -C {}/.. lib \\;",
+        "find . -type d -name lib -exec cp -r {}/../lib dist \\;",
+        "find . \\( -name lib -o -name dist \\) -type d -exec sh -c 'cd {}/.. && rm -rf dist' \\;",
+        "find . -name node_modules -prune -o -name package.json -execdir grep -r x . \\;",
+        "find . -mindepth 1 -type d -exec grep -rl x {}/.. \\;",
+        "find . -type f ! -path './dist/*' -execdir grep -rn x . \\;",
+        "find ../open -name \\*.txt -execdir grep -rn x . \\;",
+        "find ../open -type d -name lib -exec grep -rl x {}/.. \\;",
+        "find src lib -name '*.ts' -execdir grep -rn x . \\;",
+        "find ../open -type f -execdir grep -rn x . \\;",
+        "find ../open -mindepth 1 -execdir grep -rn x . \\;",
+        "find ../open/. -execdir grep -rn x . \\;",
+        "find . -name '*.ts' -execdir prettier --write {} +",
+        "find . -type d -exec ls {}/.. \\;",
+      ]
+      const held = [
+        "find . -maxdepth 0 -execdir cat ../private/b.txt \\;",
+        "find . -name package.json -execdir cat ../private/b.txt \\;",
+        "find . -name package.json -execdir grep -rn x .. \\;",
+        "find . -maxdepth 0 -exec cat {}/../private/b.txt \\;",
+        "find . -maxdepth 0 -exec grep -r x {}/.. \\;",
+        "find . -maxdepth 0 -exec sh -c 'grep -r x {}/..' \\;",
+        "find . -name lib -exec cat {}/../../private/b.txt \\;",
+        "find src -maxdepth 0 -execdir cat ../private/b.txt \\;",
+        "find ../open -maxdepth 0 -execdir grep -rn x . \\;",
+        "find ../open -name open -execdir grep -rn x . \\;",
+        "find ../open -name 'o*' -execdir cat private/b.txt \\;",
+        "find ../open -type d -execdir cat private/b.txt \\;",
+        "mkdir -p 2 && find 2 -maxdepth 0 -execdir cat ../private/b.txt \\;",
+        "find ../open ! -name '*.md' -execdir cat private/b.txt \\;",
+        "find ../open \\( -name '*.md' -o -type d \\) -execdir cat private/b.txt \\;",
+        "find ../open ! \\( -name '*.md' \\) -execdir cat private/b.txt \\;",
+        "find ../open/a.txt -execdir cat ../private/b.txt \\;",
+        "find ../op* -maxdepth 0 -execdir cat private/b.txt \\;",
+      ]
+      expect(yield* Effect.forEach([...free, ...held], asked)).toEqual([
+        ...free.map((command) => ({ command, asked: false })),
+        ...held.map((command) => ({ command, asked: true })),
+      ])
+    }),
+  )
+
   it.live("a command that takes a folder with all in it is held to the rules for what lies there", () =>
     Effect.gen(function* () {
       const folder = yield* tmpdirScoped()
