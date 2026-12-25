@@ -827,7 +827,7 @@ html[data-shell="signature"] .vxs-rv-hunk {
   align-items: center;
   gap: 12px;
   padding: 0 6px 0 12px;
-  background: #1f182b;
+  background: #191721;
   box-shadow: inset 0 -1px 0 rgba(226, 213, 237, 0.06);
 }
 
@@ -921,7 +921,7 @@ html[data-shell="signature"] .vxs-rv-row {
 
 html[data-shell="signature"] [data-vxs-review] .vxs-rv-num {
   padding-right: 8px;
-  background: #110d18;
+  background: #121117;
   color: var(--vxs-text-3);
   font-size: 11px;
   font-variant-numeric: tabular-nums;
@@ -931,7 +931,7 @@ html[data-shell="signature"] [data-vxs-review] .vxs-rv-num {
 
 html[data-shell="signature"] [data-vxs-review] .vxs-rv-code {
   padding: 0 12px 0 6px;
-  background: #110d18;
+  background: #121117;
   color: #d6d3db;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -942,7 +942,7 @@ html[data-shell="signature"] .vxs-rv-code[data-side="before"] {
 }
 
 html[data-shell="signature"] [data-vxs-review] :is(.vxs-rv-num, .vxs-rv-code)[data-tone="empty"] {
-  background: #150f1d;
+  background: #141218;
 }
 
 html[data-shell="signature"] [data-vxs-review] .vxs-rv-num[data-tone="del"] {

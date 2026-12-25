@@ -3,7 +3,7 @@ export const terminalLook = {
   fontSize: 12,
   rowHeight: 18,
   colors: {
-    background: "#110d18",
+    background: "#121115",
     foreground: "#ecebef",
     cursor: "#a9a7b0",
     selectionBackground: "rgba(124, 92, 230, 0.4)",

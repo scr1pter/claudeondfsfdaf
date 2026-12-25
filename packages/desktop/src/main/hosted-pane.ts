@@ -206,7 +206,7 @@ export function createHostedPanes(deps: {
       pane.owner.webContents.focus()
       report(pane, { returned: true })
     })
-    view.setBackgroundColor("#191322")
+    view.setBackgroundColor("#161519")
     view.setBorderRadius(8)
     view.setVisible(false)
     pane.owner.contentView.addChildView(view)

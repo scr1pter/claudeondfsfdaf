@@ -48,13 +48,15 @@ html[data-shell="signature"] [data-vxs-startup] button {
   app-region: no-drag;
 }
 
+/* The app icon as launch-screen.css draws it, and in this file, for a server that has stopped. */
 html[data-shell="signature"] [data-vxs-startup] [data-part="tile"] {
-  display: grid;
-  place-items: center;
   flex: none;
   width: 56px;
   height: 56px;
   border-radius: 13px;
+  background:
+    url("../../../features/launch/launch-glyph.webp?inline") center / 100% 100% no-repeat,
+    linear-gradient(164deg, rgb(194 171 242), rgb(153 139 227) 50%, rgb(128 125 224));
   box-shadow: 0 4px 14px rgba(124, 77, 255, 0.22);
 }
 

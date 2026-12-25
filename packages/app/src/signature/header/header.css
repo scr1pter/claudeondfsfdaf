@@ -82,6 +82,11 @@ html[data-shell="signature"] [data-vxs-part="header-menu"] > div {
   align-items: center;
 }
 
+/* A subagent's session has no menu, and no room for one. */
+html[data-shell="signature"] [data-vxs-part="header-menu"]:empty {
+  display: none;
+}
+
 /* Branch chip (FRAME 4.4): the header chip recipe, at most 180 wide; the chevron takes the chip's colour at 0.7. */
 html[data-shell="signature"] [data-vxs-part="branch-chip"] {
   max-width: 180px;

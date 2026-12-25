@@ -173,7 +173,7 @@ function dropCard(window: BrowserWindow) {
 // no preload and may load nothing.
 const PILL = `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><style>
 html,body{margin:0;height:100%;background:transparent;overflow:hidden}
-div{box-sizing:border-box;height:28px;display:flex;align-items:center;justify-content:center;gap:8px;padding:0 12px;border-radius:14px;background:rgba(29,26,33,.92);border:1px solid rgba(255,255,255,.12);font:12px/16px -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;color:#ecebef;white-space:nowrap;cursor:default;user-select:none}
+div{box-sizing:border-box;height:28px;display:flex;align-items:center;justify-content:center;gap:8px;padding:0 12px;border-radius:14px;background:rgba(22,21,25,.92);border:1px solid rgba(255,255,255,.12);font:12px/16px -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;color:#ecebef;white-space:nowrap;cursor:default;user-select:none}
 i{flex:none;width:7px;height:7px;border-radius:50%;background:#a58cf2}[data-tone=waiting] i{border-radius:1.5px;transform:rotate(45deg);background:#e2ab57}[data-tone=paused] i{border-radius:1px;background:#a9a7b0}
 b{flex:none;font-weight:400;color:#95929c}span{overflow:hidden;text-overflow:ellipsis}</style><div role="status"><i></i><b></b><span></span></div>`
 

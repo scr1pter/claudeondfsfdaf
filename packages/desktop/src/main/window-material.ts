@@ -55,7 +55,7 @@ export function readDesign(value: unknown): WindowDesign | undefined {
 
 const CLEAR = "#00000000"
 /** --vxs-main, under the page while there is no material. */
-const SOLID = { dark: "#191322", light: "#FFFFFF" }
+const SOLID = { dark: "#161519", light: "#FFFFFF" }
 /** The 12 px traffic lights centred in the header (44 px at the design's own zoom), and where they are in today's. */
 const LIGHTS = { x: 16, y: 18 }
 const TODAY_LIGHTS = { x: 12, y: 14 }

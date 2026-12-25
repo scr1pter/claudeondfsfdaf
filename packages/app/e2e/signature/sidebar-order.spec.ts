@@ -9,7 +9,8 @@ const FIRST = ["vector", "vector-codium", "vector-hands", "vectordev.ai"]
 
 async function open(page: Page) {
   const setup = treeScenario()
-  await page.setViewportSize({ width: 1360, height: 860 })
+  // High enough for every repository's row to be in sight at once.
+  await page.setViewportSize({ width: 1360, height: 1100 })
   await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
   await seedSignature(page, { on: true, storage: setup.storage })
   await page.goto(setup.paths.session)
