@@ -8,14 +8,20 @@ import scenario from "../tools/signature-scenarios/brain"
 import { FREE } from "../tools/signature-scenarios/models"
 import { settingsSample } from "../tools/signature-scenarios/settings"
 import { openSettings } from "../utils/app"
+import { agentWorkspace, isolated, setWorkspaces, workspaceRoute } from "./agent-workspace"
 import { seedSignature } from "./flag"
 import { typeBehind } from "./type-behind"
 
-type Input = NonNullable<Parameters<typeof scenario>[0]> & { tab?: string; provider?: object; on?: boolean }
+type Input = NonNullable<Parameters<typeof scenario>[0]> & {
+  tab?: string
+  provider?: object
+  on?: boolean
+  route?: string
+}
 
 async function open(page: Page, input: Input = {}) {
   const sample = settingsSample("more")
-  const { tab, provider, on = true, ...options } = input
+  const { tab, provider, on = true, route, ...options } = input
   const setup = scenario({ settings: "memory", board: "more", ...sample.scenarioOptions, ...options })
   if (provider) setup.mock.provider = provider
   await page.setViewportSize({ width: 1520, height: 900 })
@@ -23,7 +29,7 @@ async function open(page: Page, input: Input = {}) {
   await page.clock.setFixedTime(new Date(NOW))
   await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
   await seedSignature(page, { on, storage: { ...setup.storage, ...sample.storage } })
-  await page.goto(setup.paths.session)
+  await page.goto(route ?? setup.paths.session)
   await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
   if (!on) return
   await page.locator("[data-vxs-sidebar]").waitFor()
@@ -74,6 +80,28 @@ function sends(page: Page, path: RegExp) {
   })
   return sent
 }
+
+test("opened from an agent's own workspace, it is about that workspace's folder, and waits until that is known", async ({
+  page,
+}) => {
+  const asked = new Set<string>()
+  page.on("request", (request) => {
+    const url = new URL(request.url())
+    if (request.method() === "OPTIONS" || !url.pathname.startsWith("/memory")) return
+    const header = decodeURIComponent(request.headers()["x-vector-directory"] ?? "")
+    asked.add(url.searchParams.get("directory") ?? header)
+  })
+  await agentWorkspace(page, "hold")
+  await open(page, { route: workspaceRoute })
+  await page.waitForTimeout(500)
+  expect([...asked]).toEqual([])
+  await setWorkspaces(page, "answer")
+  await expect(brain(page).getByRole("article").first()).toBeVisible()
+  await page.getByRole("tab", { name: "Insights" }).first().click()
+  await page.getByRole("tab", { name: "Documents" }).first().click()
+  await expect.poll(() => asked.size).toBe(1)
+  expect([...asked]).toEqual([isolated])
+})
 
 test("tabs: arrow keys move and select, and the counts say what waits", async ({ page }) => {
   await open(page)
@@ -476,6 +504,29 @@ test("documents: a link that goes only after a slow answer still hands the focus
   await links.press("Enter")
   await expect(links).toHaveCount(0)
   await expect(page.getByRole("tab", { name: "Code links" })).toBeFocused()
+})
+
+test("documents: a switch pressed while a menu still fades keeps the focus, also while it saves", async ({ page }) => {
+  await open(page, { tab: "Documents" })
+  await page.emulateMedia({ reducedMotion: "no-preference" })
+  await page.addStyleTag({ content: '[role="menu"] { animation-duration: 1500ms !important; }' })
+  const actions = brain(page).getByRole("button", { name: "More actions for Codium tiers v3.pdf" })
+  await actions.press("Enter")
+  const chooser = page.waitForEvent("filechooser")
+  await page.getByRole("menuitem", { name: "Replace…" }).press("Enter")
+  await chooser
+  await expect(actions).toBeFocused()
+  const helpers = brain(page).getByRole("switch", { name: "Use Codium for Brain helpers" })
+  // Longer than the menu fades.
+  await page.route(/\/memory\//, async (route) => {
+    if (route.request().method() !== "GET") await page.locator('[role="menu"]').waitFor({ state: "detached" })
+    await route.fallback()
+  })
+  await helpers.press("Space")
+  await expect(page.locator('[role="menu"]')).toHaveCount(1)
+  await expect(page.locator('[role="menu"]')).toHaveCount(0)
+  await expect(helpers).toBeChecked()
+  await expect(helpers).toBeFocused()
 })
 
 test("documents: by keyboard, Replace asks for a file, and a control that is used up hands the focus on", async ({

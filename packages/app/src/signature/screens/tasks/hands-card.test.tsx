@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, beforeEach, expect, mock, spyOn, test, vi } from "bun:test"
+import { afterAll, afterEach, beforeEach, expect, mock, spyOn, test, vi } from "bun:test"
 import { createRequire } from "node:module"
 import { resolveTemplate } from "@solid-primitives/i18n"
 import type { Computer } from "@vectordevai/schema/computer"
@@ -70,7 +70,8 @@ let fake: typeof import("../../../features/computer/fake-platform")
 const cleanups: (() => void)[] = []
 const frames = [] as (() => void)[]
 
-beforeAll(async () => {
+// At the top of the file, not in a hook: a busy machine may need longer to load the app than a hook has.
+{
   Bun.plugin({
     name: "hands card Solid DOM fixture",
     setup(build) {
@@ -104,7 +105,7 @@ beforeAll(async () => {
   fake = await import("../../../features/computer/fake-platform")
   HandsCard = (await import("./hands-card")).HandsCard
   handsCard = (await import("./model")).handsCard
-})
+}
 beforeEach(() => {
   vi.useFakeTimers()
   spyOn(globalThis, "requestAnimationFrame").mockImplementation((paint) => frames.push(() => paint(0)))

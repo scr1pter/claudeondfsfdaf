@@ -242,7 +242,8 @@ const clientFor = (directory: string) => {
   }
 }
 
-beforeAll(async () => {
+// At the top of the file, not in a hook: a busy machine may need longer to load the app than a hook has.
+{
   const rootClient = clientFor("/repo/main")
 
   mock.module("@solidjs/router", () => ({
@@ -458,7 +459,7 @@ beforeAll(async () => {
   resolveSubmissionAgent = mod.resolveSubmissionAgent
   queueEnabled = mod.queueEnabled
   createPromptAttachmentsCore = (await import("./attachments")).createPromptAttachmentsCore
-})
+}
 
 beforeEach(() => {
   createdClients.length = 0
@@ -3346,6 +3347,8 @@ describe("the first send of a draft", () => {
     for (const [info, writes] of [
       [{ id: "session-1", metadata }, [{ sessionID: "session-1", metadata: { kept: true } }]],
       [{ id: "session-1", metadata: { kept: true } }, []],
+      // It has the name of an agent, and so its row. The mark stays: by it the first message still names the session.
+      [{ id: "session-1", metadata: { vector: { kind: "agent-launch", name: "Footer links" } } }, []],
     ] as const) {
       sentShell.length = 0
       sessionUpdates.length = 0

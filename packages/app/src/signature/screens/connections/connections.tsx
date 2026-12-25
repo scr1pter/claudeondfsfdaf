@@ -318,19 +318,24 @@ function Screen(props: { rest: string; repository?: RepositoryTools }) {
   const returned = () => (unread() ? refresh() : tools.again())
   onMount(() => {
     // Opened with nothing focused (a link) or from a menu, which hands the focus back to its button a moment later:
-    // the content takes it, so Tab goes on from here.
+    // the content takes it, so Tab goes on from here. A person who presses something meanwhile has gone on already.
     const take = () => {
       const at = document.activeElement
       if (!at || at === document.body || at.matches("[data-vxs-sidebar] [aria-haspopup]"))
         content()?.focus({ preventScroll: true })
     }
     take()
-    document.addEventListener("focusin", take)
-    const settled = setTimeout(() => document.removeEventListener("focusin", take), 600)
-    window.addEventListener("focus", returned)
-    onCleanup(() => {
+    const settle = () => {
       clearTimeout(settled)
       document.removeEventListener("focusin", take)
+      document.removeEventListener("pointerdown", settle, true)
+    }
+    const settled = setTimeout(settle, 600)
+    document.addEventListener("focusin", take)
+    document.addEventListener("pointerdown", settle, true)
+    window.addEventListener("focus", returned)
+    onCleanup(() => {
+      settle()
       window.removeEventListener("focus", returned)
     })
   })

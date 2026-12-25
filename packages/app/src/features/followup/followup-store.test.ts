@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, mock, test } from "bun:test"
+import { describe, expect, mock, test } from "bun:test"
 import { ATTACHMENT_LIMIT, claim, enqueue, remove, type FollowupItem, type Refusal } from "./followup-model"
 import type { DrainEnv } from "./followup-queue"
 import {
@@ -19,7 +19,8 @@ import {
 
 let createFollowupDrain: typeof import("./followup-queue").createFollowupDrain
 
-beforeAll(async () => {
+// At the top of the file, not in a hook: a busy machine may need longer to load the app than a hook has.
+{
   // The router's client build is not what bun test loads; the drainer never navigates in these tests.
   mock.module("@solidjs/router", () => ({
     useBeforeLeave: () => undefined,
@@ -30,7 +31,7 @@ beforeAll(async () => {
     useSearchParams: () => [{}, () => undefined],
   }))
   createFollowupDrain = (await import("./followup-queue")).createFollowupDrain
-})
+}
 
 const SERVER = "http://127.0.0.1:4096"
 const SESSION = "ses_1"

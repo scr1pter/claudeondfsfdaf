@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, expect, mock, test } from "bun:test"
+import { afterAll, afterEach, expect, mock, test } from "bun:test"
 import { createRequire } from "node:module"
 import type { LocalAddedServer, LocalRecommendation, LocalServer } from "@vectordevai/sdk/v2/client"
 import type { JSX } from "solid-js"
@@ -28,7 +28,8 @@ const cleanups: (() => void)[] = []
 // before the button re-renders would.
 const handlers = new Map<string, (event?: MouseEvent) => void>()
 
-beforeAll(async () => {
+// At the top of the file, not in a hook: a busy machine may need longer to load the app than a hook has.
+{
   Bun.plugin({
     name: "setup wizard Solid DOM fixture",
     setup(build) {
@@ -85,7 +86,7 @@ beforeAll(async () => {
     useServer: () => ({ projects: { last: () => "/other/server/repository", list: () => [] } }),
   }))
   Setup = (await import("./setup-wizard")).DialogLocalSetup
-})
+}
 
 afterEach(() => {
   for (const cleanup of cleanups.splice(0)) cleanup()

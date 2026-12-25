@@ -33,6 +33,14 @@ export const scrollKey = (event: Pick<KeyboardEvent, "key" | "altKey" | "ctrlKey
   }
 }
 
+/** Where the key takes the position to, from where it stands. */
+export function scrollKeyTop(element: HTMLElement, key: NonNullable<ReturnType<typeof scrollKey>>) {
+  if (key === "home") return 0
+  if (key === "end") return element.scrollHeight
+  const amount = key === "page-up" || key === "page-down" ? element.clientHeight * 0.8 : 40
+  return element.scrollTop + (key === "page-up" || key === "up" ? -amount : amount)
+}
+
 export function canScrollKey(element: HTMLElement, key: NonNullable<ReturnType<typeof scrollKey>>) {
   const up = key === "up" || key === "page-up" || key === "home"
   return up ? element.scrollTop > 0 : element.scrollTop + element.clientHeight < element.scrollHeight
@@ -217,35 +225,8 @@ export function ScrollView(props: ScrollViewProps) {
     if (!isScrollKeyTarget(e.target, next)) return
     if (scrollKeyOwner(viewportRef, e.target, next) !== viewportRef) return
 
-    const scrollAmount = viewportRef.clientHeight * 0.8
-    const lineAmount = 40
-
-    switch (next) {
-      case "page-down":
-        e.preventDefault()
-        viewportRef.scrollBy({ top: scrollAmount, behavior: "smooth" })
-        break
-      case "page-up":
-        e.preventDefault()
-        viewportRef.scrollBy({ top: -scrollAmount, behavior: "smooth" })
-        break
-      case "home":
-        e.preventDefault()
-        viewportRef.scrollTo({ top: 0, behavior: "smooth" })
-        break
-      case "end":
-        e.preventDefault()
-        viewportRef.scrollTo({ top: viewportRef.scrollHeight, behavior: "smooth" })
-        break
-      case "up":
-        e.preventDefault()
-        viewportRef.scrollBy({ top: -lineAmount, behavior: "smooth" })
-        break
-      case "down":
-        e.preventDefault()
-        viewportRef.scrollBy({ top: lineAmount, behavior: "smooth" })
-        break
-    }
+    e.preventDefault()
+    viewportRef.scrollTo({ top: scrollKeyTop(viewportRef, next), behavior: "smooth" })
   }
 
   return (

@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, describe, expect, mock, test } from "bun:test"
+import { afterAll, afterEach, describe, expect, mock, test } from "bun:test"
 import { createRequire } from "node:module"
 import type { SelectRow } from "./parts/page"
 
@@ -21,7 +21,8 @@ mock.module("solid-js/store", () => store)
 let Row: typeof SelectRow
 const cleanups: (() => void)[] = []
 
-beforeAll(async () => {
+// At the top of the file, not in a hook: a busy machine may need longer to load the app than a hook has.
+{
   Bun.plugin({
     name: "settings select row Solid DOM fixture",
     setup(build) {
@@ -40,7 +41,7 @@ beforeAll(async () => {
     },
   })
   Row = (await import("./parts/page")).SelectRow
-})
+}
 
 afterEach(() => {
   for (const cleanup of cleanups.splice(0)) cleanup()

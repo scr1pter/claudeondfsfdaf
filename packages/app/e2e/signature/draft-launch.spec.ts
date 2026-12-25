@@ -7,6 +7,7 @@ import { base64Encode } from "@vectordevai/core/util/encode"
 import { installScenario, projects } from "../tools/signature-scenarios/base"
 import scenario, { READY_AGENT, type FakeRuns } from "../tools/signature-scenarios/workflow-runs"
 import { instructAgent, openLauncher } from "../utils/app"
+import { installSseTransport } from "../utils/sse-transport"
 import { seedSignature } from "./flag"
 
 // https: the app's security policy allows plain http to this computer only.
@@ -14,6 +15,7 @@ const servers = { box: "https://build-box.test", here: "http://127.0.0.1:4096" }
 type Server = keyof typeof servers
 const directory = projects[0]!.directory
 const words = "Explain the release script"
+const UNNAMED = "New session - 2026-12-25T04:55:09.359Z"
 
 /** `selected`: the server chosen in the app. `at`: the server of the draft, or of the session, on screen. */
 async function open(
@@ -85,7 +87,8 @@ async function open(
       made.push(name)
       await input.making
       if (input.slowStart) metadata = (route.request().postDataJSON() as { metadata?: unknown } | null)?.metadata
-      return route.fulfill({ json: session("ses_made", "New session"), headers })
+      // As the engine makes it: a name of its own comes with the first message.
+      return route.fulfill({ json: { ...session("ses_made", UNNAMED), metadata }, headers })
     })
     if (input.slowStart)
       await page.route(`${url}/session{,?*}`, (route) => {
@@ -94,7 +97,7 @@ async function open(
         // As the engine names what has no title yet. The one the agent was launched from is there once it was made.
         const list = [...(made.length ? ["ses_made"] : []), "ses_plain"]
         const json = list.map((id) => ({
-          ...session(id, "New session - 2026-12-25T04:55:09.359Z"),
+          ...session(id, UNNAMED),
           time: { created: began, updated: began },
           // The desktop writes to it when the agent ends.
           ...(id === "ses_made" ? { metadata, time: { created: began, updated: began + 3_245 } } : {}),
@@ -476,7 +479,13 @@ for (const typed of [false, true]) {
     await launcher.getByRole("button", { name: /^Launch/ }).click()
     await expect(launcher).toBeHidden()
     await expect.poll(() => launched(page)).toEqual(["ses_made"])
-    if (!typed) await expect.poll(() => named).toEqual([{ title: "Footer links" }])
+    if (!typed)
+      await expect
+        .poll(() => named)
+        .toEqual([
+          // With its mark the engine gives it a name of its own at the first message.
+          { title: "Footer links", metadata: { vector: { kind: "agent-launch", name: "Footer links" } } },
+        ])
     await expect
       .poll(() =>
         page.evaluate(() =>
@@ -489,6 +498,154 @@ for (const typed of [false, true]) {
     if (typed) expect(named).toEqual([])
   })
 }
+
+for (const next of ["another installed agent", "a coordinated run"])
+  test(`in the new design, the hidden session of an earlier agent gets a row once ${next} is started from it`, async ({
+    page,
+  }) => {
+    await open(page, { selected: "here", at: "here", on: true, slowStart: true })
+    const named: unknown[] = []
+    await page.route(`${servers.here}/session/ses_made{,?*}`, async (route) => {
+      if (route.request().method() === "PATCH") {
+        named.push(route.request().postDataJSON())
+        return route.fallback()
+      }
+      // As the engine keeps it: no name yet, and the mark the first launch wrote.
+      return route.fulfill({
+        json: {
+          id: "ses_made",
+          slug: "ses_made",
+          projectID: "proj_vector",
+          directory,
+          title: UNNAMED,
+          version: "dev",
+          metadata: { vector: { kind: "agent-launch" } },
+          time: { created: Date.now(), updated: Date.now() },
+        },
+        headers: { "access-control-allow-origin": "*", "access-control-allow-headers": "*" },
+      })
+    })
+    await launch(page, true)
+    await expect(page).toHaveURL(/\/session\/ses_swarm2/, { timeout: 15_000 })
+    if (next === "a coordinated run") {
+      await page.locator('[data-vxs-part="sidebar-verbs"] [aria-haspopup]').press("Enter")
+      await page.getByRole("menuitem", { name: /^Coordinated runs/ }).click()
+      await page.getByRole("button", { name: "New coordinated run" }).click()
+    }
+    const launcher =
+      next === "a coordinated run"
+        ? page.getByRole("dialog", { name: "Coordinate agents" })
+        : await launching(page, true)
+    await launcher.getByRole("textbox", { name: /^(Run|Workspace) name$/ }).fill("Footer links")
+    if (next === "a coordinated run") await instructAgent(launcher, "Fix the footer links")
+    if (next !== "a coordinated run") {
+      await launcher.getByRole("button", { name: "Change the installed runtime" }).click()
+      await launcher.getByRole("radio", { name: `${READY_AGENT.name}, Ready · your installed command line` }).click()
+    }
+    expect(named).toEqual([])
+    await launcher.getByRole("button", { name: /^(Launch|Start coordinated run)/ }).click()
+    await expect
+      .poll(() => named)
+      .toEqual([{ title: "Footer links", metadata: { vector: { kind: "agent-launch", name: "Footer links" } } }])
+  })
+
+for (const by of ["its first message", "hand"])
+  test(`in the new design, a session named by ${by} after an agent was launched from it keeps that name when another is`, async ({
+    page,
+  }) => {
+    const events = await installSseTransport<unknown>(page, {
+      server: servers.here,
+      path: "/global/event",
+      connected: true,
+    })
+    await open(page, { selected: "here", at: "here", on: true, slowStart: true })
+    const changed: unknown[] = []
+    await page.route(`${servers.here}/session/ses_made{,?*}`, (route) => {
+      if (route.request().method() === "PATCH") changed.push(route.request().postDataJSON())
+      return route.fallback()
+    })
+    await launch(page, true)
+    await expect(page).toHaveURL(/\/session\/ses_swarm2/, { timeout: 15_000 })
+    const title = "Sign the nightly build"
+    await events.send({
+      directory,
+      payload: {
+        type: "session.updated",
+        properties: {
+          info: {
+            id: "ses_made",
+            slug: "ses_made",
+            projectID: "proj_vector",
+            directory,
+            title,
+            version: "dev",
+            metadata: { vector: { kind: "agent-launch" } },
+            ...(by === "hand"
+              ? {}
+              : { agent: "build", model: { providerID: "vector-plan", id: "vector/codium-auto" } }),
+            time: { created: Date.now() - 60_000, updated: Date.now() },
+          },
+        },
+      },
+    })
+    await expect(page.locator('[data-vxs-key="ses_made"]').first()).toContainText(title)
+    const launcher = await launching(page, true)
+    await launcher.getByPlaceholder("Workspace name").fill("Footer links")
+    await launcher.getByRole("button", { name: "Change the installed runtime" }).click()
+    await launcher.getByRole("radio", { name: `${READY_AGENT.name}, Ready · your installed command line` }).click()
+    await launcher.getByRole("button", { name: /^Launch/ }).click()
+    await expect.poll(() => launched(page)).toEqual(["ses_made", "ses_made"])
+    // The name is written right after the agent was made, well before this one is started.
+    await expect
+      .poll(() =>
+        page.evaluate(
+          () =>
+            (window as unknown as { workflowRuns: FakeRuns }).workflowRuns
+              .calls()
+              .filter((call) => call.method === "workspace.run").length,
+        ),
+      )
+      .toBe(2)
+    await page.waitForTimeout(500)
+    expect(changed).toEqual([])
+  })
+
+test("in the new design, a draft left meanwhile does not become the chat that a page over another one acts for", async ({
+  page,
+}) => {
+  const making = Promise.withResolvers<void>()
+  await open(page, { selected: "here", at: "here", on: true, slowStart: true, making: making.promise })
+  const headers = { "access-control-allow-origin": "*", "access-control-allow-headers": "*" }
+  await page.route(`${servers.here}/session/ses_plain{,?*}`, (route) =>
+    route.fulfill({
+      json: {
+        id: "ses_plain",
+        slug: "ses_plain",
+        projectID: "proj_vector",
+        directory,
+        title: "Sign the nightly build",
+        version: "dev",
+        time: { created: Date.now(), updated: Date.now() },
+      },
+      headers,
+    }),
+  )
+  await page.route(`${servers.here}/session/ses_plain/message{,?*}`, (route) => route.fulfill({ json: [], headers }))
+  await launch(page, true)
+  await page.keyboard.press("Escape")
+  await page.locator('[data-vxs-key="ses_plain"] [data-component="vxs-tree-row"]').first().click()
+  await expect(page).toHaveURL(/\/session\/ses_plain/)
+  await page.locator('[data-vxs-part="sidebar-verbs"] [aria-haspopup]').press("Enter")
+  await page.getByRole("menuitem", { name: "Agent Dashboard" }).click()
+  await expect(page.locator('[data-vxs-agents="root"]')).toBeVisible()
+  making.resolve()
+  await expect.poll(() => launched(page)).toEqual(["ses_made"])
+  // What is started here belongs to the chat under the dashboard.
+  await launch(page, true)
+  await expect.poll(() => launched(page)).toEqual(["ses_made", "ses_plain"])
+  await page.getByRole("button", { name: "Close Agent Dashboard" }).click()
+  await expect(page).toHaveURL(/\/session\/ses_plain/)
+})
 
 test("in the new design, a workspace that cannot be made is said in the desktop's own words", async ({ page }) => {
   await open(page, { selected: "here", at: "here", on: true, slowStart: true })

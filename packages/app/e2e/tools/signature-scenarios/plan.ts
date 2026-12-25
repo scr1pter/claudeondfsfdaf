@@ -97,7 +97,14 @@ const ALL = [
   diff("packages/core/src/review/model-evidence.test.ts", 71, 4),
   diff("packages/app/src/i18n/en.ts", 13, 2),
 ]
-const CHANGED: Record<PlanState, Diff[]> = { ready: [], drafting: [], running: FIRST, stopped: FIRST, done: ALL, empty: ALL }
+const CHANGED: Record<PlanState, Diff[]> = {
+  ready: [],
+  drafting: [],
+  running: FIRST,
+  stopped: FIRST,
+  done: ALL,
+  empty: ALL,
+}
 
 /** The part that is written while the plan is drafted, and the engine's events for it. */
 export const DRAFT_PART = "prt_msg_1001_assistant_004"
@@ -117,7 +124,10 @@ export const draftEvent = (draft: SessionPlan.Draft) => ({
 
 const model = { providerID: "vector-plan", modelID: "vector/codium-auto", variant: "medium" }
 
-type Message = { info: Record<string, unknown> & { id: string; role: "user" | "assistant"; time: { created: number } }; parts: Part[] }
+type Message = {
+  info: Record<string, unknown> & { id: string; role: "user" | "assistant"; time: { created: number } }
+  parts: Part[]
+}
 type Part = { id: string; type: string } & Record<string, unknown>
 
 /** The conversation up to where the state ends. */
@@ -126,8 +136,18 @@ export function planMessages(options: PlanOptions = {}): Message[] {
   const plan = options.plan ?? PLAN
   const asked = state === "drafting" ? NOW - 38_000 : NOW - 600_000
   const approved = NOW - 252_000
-  const message = (id: string, info: Record<string, unknown>, at: number, parts: Record<string, unknown>[]): Message => ({
-    info: { id, sessionID: WARN_ID, ...info, time: { created: at, ...(info.time as object | undefined) } } as unknown as Message["info"],
+  const message = (
+    id: string,
+    info: Record<string, unknown>,
+    at: number,
+    parts: Record<string, unknown>[],
+  ): Message => ({
+    info: {
+      id,
+      sessionID: WARN_ID,
+      ...info,
+      time: { created: at, ...(info.time as object | undefined) },
+    } as unknown as Message["info"],
     parts: parts.map((part, index) => ({
       id: `prt_${id}_${String(index).padStart(3, "0")}`,
       sessionID: WARN_ID,
@@ -139,7 +159,14 @@ export function planMessages(options: PlanOptions = {}): Message[] {
     message(id, { role: "user", agent: op?.op === "request" ? "plan" : "build", model, summary: { diffs } }, at, [
       { type: "text", text, ...(op ? { metadata: { [SessionPlan.KEY]: op } } : {}) },
     ])
-  const assistant = (id: string, parent: string, at: number, end: number | undefined, parts: Record<string, unknown>[], rest = {}) =>
+  const assistant = (
+    id: string,
+    parent: string,
+    at: number,
+    end: number | undefined,
+    parts: Record<string, unknown>[],
+    rest = {},
+  ) =>
     message(
       id,
       {
@@ -165,7 +192,15 @@ export function planMessages(options: PlanOptions = {}): Message[] {
     type: "tool",
     callID: `call_${at}_${calls.count++}`,
     tool: name,
-    state: { status: "completed", input, output: "", title: "", metadata: {}, time: { start: at, end: at + ms }, ...rest },
+    state: {
+      status: "completed",
+      input,
+      output: "",
+      title: "",
+      metadata: {},
+      time: { start: at, end: at + ms },
+      ...rest,
+    },
   })
   const open = (name: string, at: number, input: unknown) =>
     tool(name, at, input, { status: "running", output: undefined, time: { start: at } })
@@ -174,17 +209,32 @@ export function planMessages(options: PlanOptions = {}): Message[] {
     return tool("plan_step", at, { step: progress.step, status }, { metadata: { planStep: progress } })
   }
   const edit = (at: number, item: Diff) =>
-    tool(item.status === "added" ? "write" : "edit", at, { filePath: `${root}/${item.file}` }, {
-      metadata: { filediff: { ...item, before: "", after: "" } },
-    })
+    tool(
+      item.status === "added" ? "write" : "edit",
+      at,
+      { filePath: `${root}/${item.file}` },
+      {
+        metadata: { filediff: { ...item, before: "", after: "" } },
+      },
+    )
   const missing = (at: number) =>
-    tool("read", at, { filePath: `${root}/packages/app/src/vectorscope/findings.ts` }, {
-      status: "error",
-      output: undefined,
-      error: "File not found: packages/app/src/vectorscope/findings.ts",
-    })
+    tool(
+      "read",
+      at,
+      { filePath: `${root}/packages/app/src/vectorscope/findings.ts` },
+      {
+        status: "error",
+        output: undefined,
+        error: "File not found: packages/app/src/vectorscope/findings.ts",
+      },
+    )
   const explored = (at: number) => [
-    tool("grep", at, { pattern: "modelEvidence", path: "packages/app/src" }, { output: "2 matches", title: "modelEvidence" }),
+    tool(
+      "grep",
+      at,
+      { pattern: "modelEvidence", path: "packages/app/src" },
+      { output: "2 matches", title: "modelEvidence" },
+    ),
     tool("read", at + 1000, { filePath: `${root}/${REVIEW}/ai-review.ts` }),
     tool("read", at + 2000, { filePath: `${root}/${REVIEW}/pull-requests.tsx` }),
   ]
@@ -194,7 +244,11 @@ export function planMessages(options: PlanOptions = {}): Message[] {
       "bash",
       at,
       { command: "pnpm --filter @vector/app typecheck" },
-      { output: "passed", title: "pnpm --filter @vector/app typecheck", metadata: { command: "pnpm --filter @vector/app typecheck", output: "passed" } },
+      {
+        output: "passed",
+        title: "pnpm --filter @vector/app typecheck",
+        metadata: { command: "pnpm --filter @vector/app typecheck", output: "passed" },
+      },
       41_000,
     ),
     text(
@@ -210,7 +264,9 @@ export function planMessages(options: PlanOptions = {}): Message[] {
     return [
       user("msg_1000_user", asked, ASK, undefined, ALL),
       assistant("msg_1001_assistant", "msg_1000_user", asked + 500, asked + 300_000, [
-        text("I’ll find where Vectorscope builds findings, add an evidence check, then show a warning row in the panel."),
+        text(
+          "I’ll find where Vectorscope builds findings, add an evidence check, then show a warning row in the panel.",
+        ),
         ...explored(asked + 1000),
         missing(asked + 5000),
         moved,
@@ -225,11 +281,16 @@ export function planMessages(options: PlanOptions = {}): Message[] {
     ...explored(asked + 2000),
   ]
   const wrote = (value: SessionPlan.Plan, at: number) =>
-    tool("plan_write", at, { title: value.title, goal: value.goal }, {
-      output: "Plan saved. Stop here; the person decides.",
-      title: value.title,
-      metadata: { plan: value, file: PLAN_FILE },
-    })
+    tool(
+      "plan_write",
+      at,
+      { title: value.title, goal: value.goal },
+      {
+        output: "Plan saved. Stop here; the person decides.",
+        title: value.title,
+        metadata: { plan: value, file: PLAN_FILE },
+      },
+    )
   if (state === "drafting")
     return [
       request,
@@ -250,7 +311,11 @@ export function planMessages(options: PlanOptions = {}): Message[] {
   if (state === "ready" && options.edited)
     return [
       ...ready,
-      user("msg_1002_user", NOW - 300_000, "Edited the plan.", { op: "edit", base: plan.version, plan: options.edited }),
+      user("msg_1002_user", NOW - 300_000, "Edited the plan.", {
+        op: "edit",
+        base: plan.version,
+        plan: options.edited,
+      }),
     ]
   if (state === "ready") return ready
 
@@ -301,7 +366,14 @@ export function planMessages(options: PlanOptions = {}): Message[] {
           "msg_1002_user",
           approved + 500,
           approved + 130_000,
-          [...begun, tool("edit", approved + 125_000, last, { status: "error", output: undefined, error: "Tool execution aborted" })],
+          [
+            ...begun,
+            tool("edit", approved + 125_000, last, {
+              status: "error",
+              output: undefined,
+              error: "Tool execution aborted",
+            }),
+          ],
           { error: { name: "MessageAbortedError", data: { message: "The operation was aborted." } } },
         ),
   ]
@@ -316,7 +388,7 @@ export function planComments(plan: SessionPlan.Plan, comments: Record<string, st
     const commentID = `plan-${step.id}`
     return [
       {
-        key: `file:${path}:undefined:undefined:c=${commentID}`,
+        key: `file:plan:c=${commentID}`,
         type: "file",
         path,
         comment,
@@ -397,7 +469,10 @@ export default function scenario(options: PlanOptions = {}): Scenario {
       },
       storage: {
         ...inner.storage,
-        ...planComments(plan, options.comments ?? (state === "ready" ? { note: "Use the words ‘Evidence may be stale’." } : {})),
+        ...planComments(
+          plan,
+          options.comments ?? (state === "ready" ? { note: "Use the words ‘Evidence may be stale’." } : {}),
+        ),
       },
     },
     { ...settings, header: true, without: [SIM_ID] },

@@ -1,12 +1,14 @@
 import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
+import { createAmazonBedrock } from "@ai-sdk/amazon-bedrock"
 import { Provider } from "@/provider/provider"
 import { ProviderTransform } from "@/provider/transform"
 import { LLMRequestPrep } from "@/session/llm/request"
 import { ProviderV2 } from "@vectordevai/core/provider"
 import { ModelV2 } from "@vectordevai/core/model"
+import { ZdrBody } from "@vectordevai/core/zdr/body"
 import type { ModelCatalog } from "@vectordevai/schema/model-catalog"
-import { jsonSchema, type ModelMessage } from "ai"
+import { generateText, jsonSchema, type ModelMessage } from "ai"
 
 describe("ProviderTransform.options - setCacheKey", () => {
   const sessionID = "test-session-123"
@@ -4913,20 +4915,224 @@ test("ProviderTransform.smallOptions keeps an OpenRouter model thinking when its
   }
   const effort = (...values: string[]) => [{ type: "effort", values }]
 
-  for (const [id, options] of [
-    ["openai/gpt-5", effort("minimal", "low", "medium", "high")],
-    ["google/gemini-3.8-flash", effort("low", "medium", "high")],
-    ["google/gemini-2.5-pro", [{ type: "budget_tokens", min: 128, max: 32_768 }]],
-    ["anthropic/claude-opus-5.6", effort("low", "medium", "high", "xhigh", "max")],
+  for (const [id, options, weakest] of [
+    ["openai/gpt-5", effort("minimal", "low", "medium", "high"), "minimal"],
+    ["google/gemini-3.8-flash", effort("low", "medium", "high"), "low"],
+    ["google/gemini-2.5-pro", [{ type: "budget_tokens", min: 128, max: 32_768 }], "low"],
+    ["anthropic/claude-opus-5.6", effort("low", "medium", "high", "xhigh", "max"), "low"],
   ] as const)
-    expect(small(id, options), id).toEqual({ reasoning: { effort: "low" } })
+    expect(small(id, options), id).toEqual({ reasoning: { effort: weakest } })
 
   for (const [id, options] of [
     ["openai/gpt-5.1", effort("none", "low", "medium", "high")],
     ["anthropic/claude-sonnet-5", [{ type: "toggle" }, ...effort("low", "medium", "high")]],
-    ["google/gemini-3.8-flash", undefined],
+    ["google/gemini-3.8-flash", [{ type: "toggle" }, ...effort("low", "medium", "high")]],
   ] as const)
     expect(small(id, options), id).toEqual({ reasoning: { effort: "none" } })
+})
+
+// The models as the catalog Vector ships lists them.
+const shipped: Record<string, ModelCatalog.Provider> = await Bun.file(
+  new URL("../../../web/public/models/api.json", import.meta.url),
+).json()
+
+test("an OpenRouter model offers the efforts its entry lists, and never none where it always reasons", () => {
+  const entries = shipped.openrouter.models
+  const models = Provider.fromModelCatalogProvider(shipped.openrouter).models
+  const levels = (id: string) => Object.keys(models[id].variants ?? {})
+
+  expect(levels("openai/gpt-5")).toEqual(["minimal", "low", "medium", "high"])
+  expect(levels("openai/gpt-oss-120b")).toEqual(["low", "medium", "high"])
+  expect(levels("openai/o3-mini-high")).toEqual(["high"])
+  expect(levels("anthropic/claude-opus-5.5")).toEqual(["low", "medium", "high", "xhigh", "max"])
+  expect(models["anthropic/claude-opus-5.5"].variants?.max).toEqual({ reasoning: { effort: "max" } })
+  // Neither of these lists an effort: the first always reasons, the second can be switched off.
+  expect(levels("openai/gpt-5-image")).toEqual(["minimal", "low", "medium", "high", "xhigh"])
+  expect(levels("openai/o3")).toEqual(["none", "minimal", "low", "medium", "high", "xhigh"])
+  // What the name says comes first.
+  expect(levels("openai/gpt-5.1")).toEqual(["none", "low", "medium", "high"])
+  expect(levels("openai/gpt-6-astra")).toEqual(["low", "medium", "high", "xhigh"])
+
+  const always = Object.values(models).filter((model) => entries[model.id] && model.efforts?.includes("none") === false)
+  expect(always.length).toBeGreaterThan(50)
+  expect(always.filter((model) => model.variants?.none).map((model) => model.id)).toEqual([])
+})
+
+test("a small request switches reasoning off only where the entry or the name says it can be", () => {
+  const small = (provider: string, id: string) =>
+    ProviderTransform.smallOptions(Provider.fromModelCatalogProvider(shipped[provider]).models[id])
+
+  // The weakest effort the entry lists.
+  expect(small("meta", "muse-spark-1.3")).toEqual({ store: false, reasoningEffort: "minimal" })
+  expect(small("perplexity-agent", "google/gemini-3.1-pro-preview")).toMatchObject({ reasoningEffort: "low" })
+  expect(small("azure", "gpt-chat-latest")).toMatchObject({ reasoningEffort: "low" })
+  expect(small("venice", "kimi-k2-7-code")).toEqual({ reasoningEffort: "low" })
+  expect(small("pioneer", "MiniMaxAI/MiniMax-M3")).toEqual({ reasoningEffort: "low" })
+  expect(small("llmgateway", "fugu-ultra")).toEqual({ reasoningEffort: "high" })
+  expect(small("openrouter", "sakana/fugu-ultra")).toEqual({ reasoning: { effort: "high" } })
+  expect(small("openrouter", "openai/gpt-5")).toEqual({ reasoning: { effort: "minimal" } })
+  expect(small("openrouter", "x-ai/grok-4.7")).toEqual({ reasoning: { effort: "low" } })
+  // The weakest one offered, where the entry lists a weaker one Vector has no setting for.
+  expect(small("google", "gemini-flash-lite-latest")).toEqual({
+    thinkingConfig: { includeThoughts: true, thinkingLevel: "low" },
+  })
+  // A thinking budget is more than a small request needs.
+  expect(small("zenmux", "anthropic/claude-sonnet-4")).toEqual({})
+
+  // The weakest usual effort, where the entry lists none.
+  expect(small("neosmith", "neosmith.intelligent-pro")).toMatchObject({ store: false, reasoningEffort: "low" })
+  expect(small("clarifai", "arcee_ai/AFM/models/trinity-mini")).toEqual({ reasoningEffort: "low" })
+  expect(small("openrouter", "google/gemini-2.5-pro")).toEqual({ reasoning: { effort: "low" } })
+  expect(small("openrouter", "openai/gpt-5-image")).toEqual({ reasoning: { effort: "minimal" } })
+  // These have no usual effort either, so they run at their default.
+  expect(small("edenai", "minimax/MiniMax-M3")).toEqual({})
+  expect(small("venice", "grok-4-20")).toEqual({})
+
+  // What the name says comes before the list, and a listed way to switch reasoning off is used.
+  expect(small("zenmux", "openai/gpt-5.2")).toMatchObject({ reasoningEffort: "none" })
+  expect(small("llmgateway", "gpt-5.5-pro")).toEqual({ reasoningEffort: "medium" })
+  expect(small("minimax", "MiniMax-M3")).toEqual({ thinking: { type: "disabled" } })
+  expect(small("venice", "qwen3-5-35b-a3b")).toEqual({ veniceParameters: { disableThinking: true } })
+  expect(small("openrouter", "anthropic/claude-opus-4.8")).toEqual({ reasoning: { effort: "none" } })
+  expect(small("openrouter", "openai/gpt-5.1-codex-mini")).toEqual({ reasoning: { effort: "none" } })
+})
+
+test("a small request to a model the catalog does not know keeps its reasoning on, unless the name says it can go", () => {
+  const small = (providerID: string, npm: string, id: string, release_date = "2026-10-01") =>
+    ProviderTransform.smallOptions(
+      Provider.fromModelCatalogProvider({
+        id: providerID,
+        name: providerID,
+        env: [],
+        npm,
+        models: {
+          [id]: {
+            id,
+            name: id,
+            reasoning: true,
+            release_date,
+            limit: { context: 200_000, output: 32_000 },
+          },
+        },
+      } as unknown as ModelCatalog.Provider).models[id],
+    )
+
+  expect(small("openrouter", "@openrouter/ai-sdk-provider", "acme/thinker-1")).toEqual({ reasoning: { effort: "low" } })
+  expect(small("openrouter", "@openrouter/ai-sdk-provider", "openai/gpt-7")).toEqual({ reasoning: { effort: "low" } })
+  expect(small("openrouter", "@openrouter/ai-sdk-provider", "google/gemini-9-pro")).toEqual({
+    reasoning: { effort: "low" },
+  })
+  expect(small("vercel", "@ai-sdk/gateway", "acme/thinker-1")).toEqual({ reasoningEffort: "low" })
+  expect(small("mine", "@ai-sdk/openai", "acme/thinker-1")).toMatchObject({ store: false, reasoningEffort: "low" })
+  expect(small("mine", "@ai-sdk/openai", "gpt-7", "")).toMatchObject({ store: false, reasoningEffort: "low" })
+  expect(small("venice", "venice-ai-sdk-provider", "grok-9")).toEqual({})
+  expect(small("openrouter", "@openrouter/ai-sdk-provider", "anthropic/claude-opus-6")).toEqual({
+    reasoning: { effort: "low" },
+  })
+
+  expect(small("openrouter", "@openrouter/ai-sdk-provider", "openai/gpt-5.4")).toEqual({
+    reasoning: { effort: "none" },
+  })
+  expect(small("mine", "@ai-sdk/openai", "gpt-5.4")).toMatchObject({ store: false, reasoningEffort: "none" })
+  expect(small("mine", "@ai-sdk/openai-compatible", "minimax-m3")).toEqual({ thinking: { type: "disabled" } })
+  expect(small("openrouter", "@openrouter/ai-sdk-provider", "anthropic/claude-opus-4.9")).toEqual({
+    reasoning: { effort: "none" },
+  })
+})
+
+test("an OpenAI model on Bedrock is asked for its effort in the field its API reads, whatever region its id names", async () => {
+  const bodies: Record<string, unknown>[] = []
+  using server = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    fetch: async (request) => {
+      bodies.push((await request.json()) as Record<string, unknown>)
+      return Response.json({
+        output: { message: { role: "assistant", content: [{ text: "Hi." }] } },
+        stopReason: "end_turn",
+        usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 },
+      })
+    },
+  })
+  const sdk = createAmazonBedrock({ region: "us-east-1", apiKey: "test", baseURL: server.url.origin })
+  const sent = async (id: string, values: string[], pick: (model: Provider.Model) => Record<string, unknown>) => {
+    const model = Provider.fromModelCatalogProvider({
+      id: "amazon-bedrock",
+      name: "Amazon Bedrock",
+      env: [],
+      npm: "@ai-sdk/amazon-bedrock",
+      models: {
+        [id]: {
+          id,
+          name: id,
+          reasoning: true,
+          limit: { context: 200_000, output: 32_000 },
+          reasoning_options: [{ type: "effort", values }],
+        },
+      },
+    } as unknown as ModelCatalog.Provider).models[id]
+    const options = { ...ProviderTransform.options({ model, sessionID: "ses_1" }), ...pick(model) }
+    await generateText({
+      model: sdk(id),
+      prompt: "Hi",
+      providerOptions: ProviderTransform.providerOptions(model, options),
+    })
+    return bodies.at(-1)
+  }
+  const variant = (name: string) => (model: Provider.Model) => model.variants?.[name] ?? {}
+  const gpt = ["none", "low", "medium", "high", "xhigh", "max"]
+
+  for (const [id, values, pick, fields] of [
+    ["us.openai.gpt-6-astra", gpt.slice(1), variant("max"), { reasoning: { effort: "max" } }],
+    ["us.openai.gpt-6-astra", gpt.slice(1), ProviderTransform.smallOptions, { reasoning: { effort: "low" } }],
+    ["global.openai.gpt-5.6-luna", gpt, ProviderTransform.smallOptions, { reasoning: { effort: "none" } }],
+    ["us-gov.openai.gpt-oss-120b-1:0", ["low", "medium", "high"], variant("high"), { reasoning_effort: "high" }],
+    ["openai.gpt-oss-120b-1:0", ["low", "medium", "high"], variant("high"), { reasoning_effort: "high" }],
+    ["global.openai.gpt-6-sol", gpt, () => ({}), undefined],
+  ] as const) {
+    const body = await sent(id, [...values], pick)
+    expect(body?.additionalModelRequestFields, id).toEqual(fields)
+    expect(Object.keys(body ?? {}), id).not.toContain("reasoningEffort")
+    expect(Object.keys(body ?? {}), id).not.toContain("textVerbosity")
+    expect(ZdrBody.bodyRefusal("bedrock-converse", body), id).toBeUndefined()
+  }
+})
+
+test("a model behind the Vercel gateway offers the efforts its entry lists", () => {
+  const gateway = (id: string, reasoning_options?: unknown) =>
+    Provider.fromModelCatalogProvider({
+      id: "vercel",
+      name: "Vercel AI Gateway",
+      env: [],
+      npm: "@ai-sdk/gateway",
+      models: {
+        [id]: { id, name: id, reasoning: true, limit: { context: 200_000, output: 32_000 }, reasoning_options },
+      },
+    } as unknown as ModelCatalog.Provider).models[id]
+  const effort = (...values: string[]) => [{ type: "effort", values }]
+
+  for (const [id, options, levels, small] of [
+    ["stepfun/step-3.7-flash", effort("low", "medium", "high"), ["low", "medium", "high"], { reasoningEffort: "low" }],
+    ["meta/muse-spark-1.3", effort("high", "minimal"), ["minimal", "high"], { reasoningEffort: "minimal" }],
+    ["sakana/fugu-max", effort("high", "xhigh"), ["high", "xhigh"], { reasoningEffort: "high" }],
+    ["zai/glm-5.2", effort("none", "high", "max"), ["none", "high", "max"], { reasoningEffort: "none" }],
+  ] as const) {
+    const model = gateway(id, options)
+    expect(Object.keys(model.variants ?? {}), id).toEqual([...levels])
+    expect(model.variants?.high, id).toEqual({ reasoningEffort: "high" })
+    expect(ProviderTransform.smallOptions(model), id).toEqual(small)
+  }
+
+  // One that lists no effort, only that its reasoning can be switched, keeps the usual ones.
+  for (const options of [[{ type: "toggle" }], undefined])
+    expect(Object.keys(gateway("poolside/laguna-s-2.1", options).variants ?? {})).toEqual([
+      "none",
+      "minimal",
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+    ])
 })
 
 test("ProviderTransform.smallOptions runs budget-thinking Anthropic models without thinking", () => {

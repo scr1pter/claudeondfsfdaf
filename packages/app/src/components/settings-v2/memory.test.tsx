@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, describe, expect, mock, test } from "bun:test"
+import { afterAll, afterEach, describe, expect, mock, test } from "bun:test"
 import { createRequire } from "node:module"
 import type { JSX } from "solid-js"
 import type { SettingsMemoryV2 } from "./memory"
@@ -38,7 +38,8 @@ const contexts: { server?: object; client?: object } = {}
 let Memory: typeof SettingsMemoryV2
 const cleanups: (() => void)[] = []
 
-beforeAll(async () => {
+// At the top of the file, not in a hook: a busy machine may need longer to load the app than a hook has.
+{
   Bun.plugin({
     name: "memory page Solid DOM fixture",
     setup(build) {
@@ -107,7 +108,7 @@ beforeAll(async () => {
   mock.module("./memory-workflow", () => ({ SettingsMemoryWorkflow: none }))
   mock.module("./memory-brain", () => ({ SettingsMemoryBrain: none }))
   Memory = (await import("./memory")).SettingsMemoryV2
-})
+}
 afterEach(() => {
   for (const cleanup of cleanups.splice(0)) cleanup()
   document.body.replaceChildren()

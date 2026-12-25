@@ -1,4 +1,4 @@
-// What every tab of the Memory page shares: the engine client of the repository used last, the owner's memory
+// What every tab of the Memory page shares: the engine client of the folder the page is about, the owner's memory
 // settings, one version number that reads everything again after a change, and the line that says what happened.
 import type { MemorySettings, VectorClient } from "@vectordevai/sdk/v2/client"
 import { createContext, createEffect, createMemo, createRoot, createSignal, onCleanup, useContext } from "solid-js"
@@ -9,7 +9,7 @@ import { useGlobal } from "@/context/global"
 import { usePlatform, type Platform, type VaultPlatform } from "@/context/platform"
 import { useServer } from "@/context/server"
 import { useFrameContext } from "../../frame/frame-context"
-import { useSettingsRepository } from "../../settings/page-data"
+import { useSettingsFolder } from "../../settings/page-data"
 import { memoryChanged } from "./count"
 import { createRead, type Answer } from "./read"
 
@@ -40,14 +40,17 @@ export function createBrain() {
   const global = useGlobal()
   const server = useServer()
   const platform = usePlatform()
-  const directory = useSettingsRepository()
+  // The task's own folder, as in Settings > Permissions: in an agent's workspace, what is read there is that folder's.
+  const folder = useSettingsFolder()
+  const directory = createMemo(folder.folder)
   const [version, setVersion] = createSignal(0)
   const [returned, setReturned] = createSignal(0)
   const [status, setStatus] = createSignal<BrainStatus>()
   const [answered, setAnswered] = createSignal<MemorySettings>()
   const client = createMemo((): VectorClient | undefined => {
     const conn = server.current
-    if (!conn) return undefined
+    // Nothing is read, and nothing changed, before it is known which folder that is.
+    if (!conn || folder.state() === "loading") return undefined
     const dir = directory()
     return global.ensureServerCtx(conn).sdk.createClient(dir ? { directory: dir } : {})
   })

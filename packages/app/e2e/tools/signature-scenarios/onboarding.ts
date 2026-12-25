@@ -3,6 +3,7 @@
 // does not have. Fakes only: no key, no account and no address here is real.
 
 import type { Page, Route } from "@playwright/test"
+import { LocalPolicy } from "@vectordevai/core/local-mode/policy"
 import { base64Encode } from "@vectordevai/core/util/encode"
 import { NOW, projects, type Scenario } from "./base"
 import newSession, { HOME, type NewSessionOptions } from "./new-session"
@@ -14,6 +15,8 @@ export type OnboardingOptions = NewSessionOptions & {
   codium?: boolean
   /** The repository `vector` is open; with "ask" its own settings still wait for trust. */
   repository?: boolean | "ask"
+  /** Vector Local is on. */
+  local?: boolean
   /** The engine's computer runs Windows. */
   windows?: boolean
   /** The desktop app: the account bridge, and GitHub signed in or not. */
@@ -217,6 +220,12 @@ export default function scenario(options: OnboardingOptions = {}): Scenario {
     },
     setup: async (page, baseURL) => {
       await inner.setup?.(page, baseURL)
+      if (options.local)
+        await page.route(/\/local(?:\?|$)/, (route) =>
+          data(route)
+            ? json(route, { policy: { ...LocalPolicy.OFF, enabled: true }, locked: [], agent: false, sources: [] })
+            : route.fallback(),
+        )
       if (options.repository)
         await page.route(/\/project(?:\?|$)/, (route) =>
           data(route)

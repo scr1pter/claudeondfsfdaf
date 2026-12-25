@@ -945,16 +945,12 @@ const layer = Layer.effect(
       // The first line of a greeting that opened the session is still Vector's own title, so the session's first real
       // task may replace it. A title someone set stays, as does one a client named after the session's first message.
       const greeted = !!input.sized && !input.sized.users.some((user) => user.info.id === reals[0].info.id)
-      if (
-        !Session.isDefaultTitle(input.session.title) &&
-        !(greeted && opening && input.session.title === provisionalOf(opening))
-      )
-        return
+      const unnamed = Session.isUnnamed(input.session)
+      if (!unnamed && !(greeted && opening && input.session.title === provisionalOf(opening))) return
       // A greeting is titled with what the user typed and makes no model request; the model's title waits for the
       // session's first real task.
       if (input.sized?.chat) {
-        if (opening && Session.isDefaultTitle(input.session.title))
-          yield* sessions.setTitle({ sessionID: input.session.id, title: provisionalOf(opening) })
+        if (opening && unnamed) yield* sessions.setTitle({ sessionID: input.session.id, title: provisionalOf(opening) })
         return
       }
       if (input.sized ? !input.sized.first : reals.length !== 1) return

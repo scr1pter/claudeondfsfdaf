@@ -18,7 +18,7 @@ import { createMemo, onMount, Show } from "solid-js"
 import { useSessionActions } from "@/components/session/session-actions"
 import { SDKProvider } from "@/context/sdk"
 import { showToast } from "@/utils/toast"
-import { useChatAgent } from "../../composer/agent-notice"
+import { agentOfSession } from "../../data/agent-records"
 import { useFrameContext } from "../../frame/frame-context"
 import type { VxsKey } from "../../i18n"
 import { ArchiveGlyph, DotsGlyph, UnarchiveGlyph } from "../tree/glyphs"
@@ -53,7 +53,7 @@ function Actions(props: Props) {
     serverKey: () => (params.serverKey ? base64Encode(props.tree.serverKey()) : undefined),
   })
   onMount(() => props.tree.know(props.id))
-  const agent = useChatAgent(() => props.id)
+  const agent = () => agentOfSession(props.tree.serverKey(), props.id)
   const archived = createMemo(() => props.tree.isArchived(props.id))
   const busy = () => props.tree.busy(props.id)
   // Another window can archive or unarchive the session while its menu is open here: the menu keeps the action it

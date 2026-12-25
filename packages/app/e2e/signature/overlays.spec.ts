@@ -516,6 +516,19 @@ test.describe("signature overlays by keyboard", () => {
     await expect(trigger).toHaveText("Mode: Full access")
   })
 
+  test("a row reached by a key pressed while the menu opens keeps its fill", async ({ page }) => {
+    await open(page, "keys")
+    await page.getByTestId("keys-menu").focus()
+    // The second press goes out before the page has answered the first.
+    await Promise.all([page.keyboard.press("Enter"), page.keyboard.press("ArrowDown")])
+    const row = page.getByRole("menu", { name: "Mode", exact: true }).getByRole("menuitemradio", { name: "Plan" })
+    await expect(row).toBeFocused()
+    // The menu's own first focus has come and gone by then.
+    await timers(page)
+    await expect(row).toBeFocused()
+    expectColor(await row.evaluate((el) => getComputedStyle(el).backgroundColor), "rgba(255, 255, 255, 0.085)")
+  })
+
   test("ArrowRight opens a submenu, ArrowLeft closes it, and a pick closes only the submenu", async ({ page }) => {
     await open(page, "keys")
     const trigger = page.getByTestId("keys-menu")
@@ -525,6 +538,8 @@ test.describe("signature overlays by keyboard", () => {
     const row = menu.getByRole("menuitem", { name: "Density" })
     const sub = page.getByRole("menu", { name: "Density", exact: true })
     await expect(menu.getByRole("menuitemradio", { name: "Manual" })).toBeFocused()
+    // The menu's own first focus comes in a timer, and would shut a submenu opened before it.
+    await timers(page)
     for (const _ of [1, 2, 3]) await page.keyboard.press("ArrowDown")
     await expect(row).toBeFocused()
     await page.keyboard.press("ArrowRight")
@@ -901,3 +916,35 @@ test("a popover's field with an input method open keeps its Escape; the next one
   await expect(field).toHaveCount(0)
   await expect(page.getByTestId("keys-search")).toBeFocused()
 })
+
+for (const { name, demo, opener, by, role } of [
+  { name: "a popover opened by key", demo: "keys", opener: "keys-popover", by: "Enter", role: "dialog" },
+  { name: "a popover opened by click", demo: "keys", opener: "keys-popover", by: "click", role: "dialog" },
+  { name: "a dialog", demo: "dialog", opener: undefined, by: undefined, role: "dialog" },
+  { name: "a question", demo: "question", opener: "ask", by: "Enter", role: "alertdialog" },
+] as const)
+  test(`${name} leaves the focus on the button a person has reached while it opens`, async ({ page }) => {
+    // The person is there after the surface has asked for its first focus and before the timer that gives it.
+    await page.addInitScript(() => {
+      const reach = (event: Event) => {
+        const surface = event.target
+        if (!(surface instanceof HTMLElement)) return
+        queueMicrotask(() => {
+          const buttons = [...surface.querySelectorAll<HTMLElement>("button")]
+          const button = buttons.find((item) => item.textContent === "Save") ?? buttons.at(-1)
+          button?.setAttribute("data-reached", "")
+          button?.focus()
+        })
+      }
+      document.addEventListener("focusScope.autoFocusOnMount", reach, { capture: true, once: true })
+    })
+    await page.goto(fixture(demo))
+    if (opener && by === "Enter") await page.getByTestId(opener).press("Enter")
+    if (opener && by === "click") await page.getByTestId(opener).click()
+    const reached = page.getByRole(role).locator("[data-reached]")
+    await expect(reached).toBeVisible()
+    // The surface's own first focus has come and gone by then.
+    for (const _ of [1, 2, 3])
+      await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => setTimeout(done))))
+    await expect(reached).toBeFocused()
+  })

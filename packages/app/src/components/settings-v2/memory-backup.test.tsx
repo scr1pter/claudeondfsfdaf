@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, mock, test } from "bun:test"
+import { afterAll, afterEach, beforeEach, describe, expect, mock, test } from "bun:test"
 import { createRequire } from "node:module"
 import type { ModelPlanStatus } from "@vectordevai/core/model-plan-status"
 import type { JSX } from "solid-js"
@@ -35,7 +35,8 @@ const storage: unknown[][] = []
 let Backup: typeof SettingsMemoryBackup
 const cleanups: (() => void)[] = []
 
-beforeAll(async () => {
+// At the top of the file, not in a hook: a busy machine may need longer to load the app than a hook has.
+{
   Bun.plugin({
     name: "memory backup Solid DOM fixture",
     setup(build) {
@@ -65,7 +66,7 @@ beforeAll(async () => {
   }))
   mock.module("@vectordevai/ui/v2/switch-v2", () => ({ Switch: () => null }))
   Backup = (await import("./memory-backup")).SettingsMemoryBackup
-})
+}
 
 beforeEach(() => {
   localStorage.clear()
