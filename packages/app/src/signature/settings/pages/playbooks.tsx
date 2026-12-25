@@ -74,7 +74,7 @@ export function WorkflowSections() {
 }
 
 function Workflows(props: {
-  config: Config
+  config: Config & { locked?: readonly string[] }
   confirm: (title: string, apply: () => void) => void
   save: (patch: Config) => Promise<void>
 }) {
@@ -92,12 +92,20 @@ function Workflows(props: {
       title="vxs.settings.playbooks.workflows"
       description={language.t("vxs.settings.playbooks.workflows.text")}
     >
+      <Show when={form.fixed()}>
+        {(by) => <SettingsNote kind="text">{language.t(`vxs.settings.playbooks.fixed.${by()}`)}</SettingsNote>}
+      </Show>
       <SettingsRow
         title={language.t("vxs.settings.playbooks.switch")}
         description={language.t("vxs.settings.playbooks.switch.text")}
       >
         {(row) => (
-          <SettingsSwitch {...row} checked={form.settings().enabled} disabled={form.saving()} onChange={form.toggle} />
+          <SettingsSwitch
+            {...row}
+            checked={form.settings().enabled}
+            disabled={form.saving() || !!form.fixed()}
+            onChange={form.toggle}
+          />
         )}
       </SettingsRow>
       <Show when={form.settings().enabled}>
@@ -111,6 +119,7 @@ function Workflows(props: {
               value={form.settings().mode}
               options={MODE_OPTIONS}
               menuWidth={260}
+              disabled={!!form.fixed()}
               busy={form.saving()}
               onChange={form.pickMode}
             />

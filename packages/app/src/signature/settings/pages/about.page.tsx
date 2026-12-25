@@ -246,7 +246,10 @@ export default defineSettingsPage({
   ...settingsEntry("about"),
   component: AboutPage,
   search: [
-    { section: "vxs.settings.about.update", keywords: ["update", "version", "restart", "release", "installers"] },
+    {
+      section: "vxs.settings.about.update",
+      keywords: ["update", "upgrade", "version", "restart", "release", "changelog", "installers"],
+    },
     { section: "vxs.settings.about.license", keywords: ["license", "terms"] },
     { section: "vxs.settings.about.third", keywords: ["third-party", "notices", "open source"] },
   ],

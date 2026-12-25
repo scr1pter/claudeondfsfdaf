@@ -35,6 +35,8 @@ export function useAutomationForm(props: {
   now?: Accessor<Date>
   /** The model an automation in a folder runs on, once it is known. */
   modelIn?: (directory: string) => ReturnType<typeof automationModel> | undefined
+  /** Why no run can continue this session, once that is known. */
+  heldIn?: (session: AutomationSession) => string | undefined
   onCreate: (input: AutomationInput) => Promise<boolean>
 }) {
   const [title, setTitle] = createSignal(props.seed?.title ?? "")
@@ -145,8 +147,17 @@ export function useAutomationForm(props: {
     const fresh = drafts().find((target) => target.enabled && !target.sessionId)
     return fresh && !github.enabled ? props.modelIn?.(fresh.directory) : undefined
   })
-  /** The model used last cannot run it: what it takes instead, or why it cannot be made (`stops`). */
+  const held = createMemo(() => {
+    if (github.enabled) return undefined
+    return drafts()
+      .flatMap((target) => (target.enabled && props.sessions.find((item) => item.id === target.sessionId)) || [])
+      .map((session) => props.heldIn?.(session))
+      .find((words) => words)
+  })
+  /** Its model cannot run it: what it takes instead of the one used last, or why it cannot be made (`stops`). */
   const modelNote = createMemo(() => {
+    const stopped = held()
+    if (stopped) return { words: stopped, stops: true }
     const choice = model()
     const words = choice && heldWords(choice, language.t)
     return words ? { words, stops: !choice.model } : undefined

@@ -47,14 +47,19 @@ describe("AnthropicPlugin", () => {
     }),
   )
 
-  it.effect("ignores non-Anthropic providers", () =>
+  it.effect("ignores non-Anthropic providers, with Anthropic's package too", () =>
     Effect.gen(function* () {
       const catalog = yield* Catalog.Service
-      yield* catalog.transform((catalog) => catalog.provider.update(ProviderV2.ID.openai, () => {}))
+      const compatible = ProviderV2.ID.make("compatible")
+      yield* catalog.transform((catalog) => {
+        catalog.provider.update(ProviderV2.ID.openai, () => {})
+        catalog.provider.update(compatible, (draft) => {
+          draft.api = { type: "aisdk", package: "@ai-sdk/anthropic", url: "https://compatible.example/v1" }
+        })
+      })
       yield* addPlugin()
-      expect(
-        required(yield* catalog.provider.get(ProviderV2.ID.openai)).request.headers["anthropic-beta"],
-      ).toBeUndefined()
+      for (const id of [ProviderV2.ID.openai, compatible])
+        expect(required(yield* catalog.provider.get(id)).request.headers["anthropic-beta"]).toBeUndefined()
     }),
   )
 

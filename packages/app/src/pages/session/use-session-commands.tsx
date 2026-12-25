@@ -17,6 +17,7 @@ import { useSync } from "@/context/sync"
 import { useTerminal } from "@/context/terminal"
 import { showToast } from "@/utils/toast"
 import { useSignature } from "@/signature/flag"
+import { MessageOrder } from "@vectordevai/core/session/message-order"
 import { findLast } from "@vectordevai/core/util/array"
 import { createSessionTabs } from "@/pages/session/helpers"
 import { putBack, stillWaits } from "@/components/prompt-input/submit"
@@ -36,6 +37,7 @@ import { makeEventListener } from "@solid-primitives/event-listener"
 import { usePlatform } from "@/context/platform"
 import { useServerSDK } from "@/context/server-sdk"
 import { ServerConnection } from "@/context/server"
+import { messagePlace, selectVisibleUserMessages } from "@/pages/session/timeline/model"
 import { useFollowups } from "@/features/followup/followup-queue"
 import { beforeStop } from "@/features/followup/unread"
 import { useBackgroundTasks } from "@/features/background-tasks/use-background-tasks"
@@ -132,9 +134,7 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
   }
   const userMessages = () => messages().filter((m) => m.role === "user") as UserMessage[]
   const visibleUserMessages = () => {
-    const revert = info()?.revert?.messageID
-    if (!revert) return userMessages()
-    return userMessages().filter((m) => m.id < revert)
+    return selectVisibleUserMessages(userMessages(), info()?.revert?.messageID)
   }
 
   const showAllFiles = () => {
@@ -391,10 +391,10 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
     const directory = sdk().directory
     const promptSession = prompt.capture()
     const revert = info()?.revert?.messageID
-    const messages = userMessages()
+    const messages = userMessages().toSorted(MessageOrder.compare)
     // The last one has not left yet: stopped, it goes back into its box by itself.
     if (messages.some((item) => stillWaits(item.id))) return stopWaits(sessionID)
-    const message = findLast(messages, (x) => !revert || x.id < revert)
+    const message = selectVisibleUserMessages(messages, revert).at(-1)
     if (!message) return
     const parts = sync().data.part[message.id]
     const held = revert ? takenBefore(messages) : []
@@ -414,7 +414,7 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
         if (!parts) return
         putBack(promptSession, takenBack(parts, { directory }), held, parts, ran)
       },
-      updateViewport: () => setActiveMessage(findLast(messages, (x) => x.id < message.id)),
+      updateViewport: () => setActiveMessage(selectVisibleUserMessages(messages, message.id).at(-1)),
     })
   }
 
@@ -424,13 +424,14 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
     const halt = halting(sessionID)
     const owner = sessionOwnership.capture()
     const client = sdk().client
-    const messages = userMessages()
+    const messages = userMessages().toSorted(MessageOrder.compare)
     const promptSession = prompt.capture()
 
     const revertMessageID = info()?.revert?.messageID
     if (!revertMessageID) return
 
-    const next = messages.find((x) => x.id > revertMessageID)
+    const place = messagePlace(messages, revertMessageID)
+    const next = messages.find((x) => place(x) > 0)
     const held = next ? [] : takenBefore(messages)
     const ran = { before: next ? [] : ranBefore(messages) }
     const files = await askUndoFiles({ client, sessionID, messageID: next?.id, pending: true, undo: false })
@@ -442,7 +443,7 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
         prompt: promptSession,
         request: () => client.session.unrevert({ sessionID, ...files }),
         updatePrompt: (promptSession) => putBack(promptSession, undefined, held, [], ran),
-        updateViewport: () => setActiveMessage(findLast(messages, (x) => x.id >= revertMessageID)),
+        updateViewport: () => setActiveMessage(findLast(messages, (x) => place(x) >= 0)),
       })
       return
     }
@@ -452,7 +453,7 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
       prompt: promptSession,
       request: () => client.session.revert({ sessionID, messageID: next.id, ...files }),
       updatePrompt: () => undefined,
-      updateViewport: () => setActiveMessage(findLast(messages, (x) => x.id < next.id)),
+      updateViewport: () => setActiveMessage(selectVisibleUserMessages(messages, next.id).at(-1)),
     })
   }
 

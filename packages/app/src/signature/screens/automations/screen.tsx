@@ -111,7 +111,7 @@ export function AutomationsScreen() {
   let sending: Promise<boolean> | undefined
   const create = async (input: AutomationInput) => {
     const before = records().map((record) => record.id)
-    sending = list()?.create(input)
+    sending = list()?.create(input, sources.sessions())
     const made = await sending
     sending = undefined
     if (!made) return false
@@ -257,6 +257,7 @@ export function AutomationsScreen() {
                   draft={state.draft}
                   refused={refused()}
                   modelIn={(directory) => list()?.modelIn(directory)}
+                  heldIn={(session) => list()?.heldIn(session)}
                   fill={state.fill}
                   onWritten={(written) => setState("written", written)}
                   onCancel={closeForm}

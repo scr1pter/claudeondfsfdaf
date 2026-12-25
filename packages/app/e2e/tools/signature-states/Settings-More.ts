@@ -179,6 +179,8 @@ const states: BoardStates = {
       "github-preview": {
         ...step("preview"),
         actions: [
+          { do: "click", selector: `[data-vxs-github] [data-vxs-settings="select"]` },
+          { do: "click", selector: `[data-vxs-settings="select-menu"] [data-vxs="menu-item"]:first-child` },
           {
             do: "type",
             selector: `[data-vxs-github] input[placeholder="provider/model"]`,

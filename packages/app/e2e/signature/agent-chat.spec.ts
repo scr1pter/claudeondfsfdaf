@@ -308,6 +308,40 @@ for (const cutShort of ["failed", "stopped"] as const)
     await expect(notice(page).getByRole("button", { name: "Review & merge" })).toBeVisible()
   })
 
+test("an agent whose merge was refused is still done: its work waits for review, and nothing runs again", async ({
+  page,
+}) => {
+  await open(page, { status: "failed", mergeFailure: "conflict", error: "auth.ts has a conflict" })
+  await expect(notice(page)).toHaveAttribute("data-agent-state", "review")
+  await expect(notice(page).getByRole("button", { name: "Review & merge" })).toBeVisible()
+  await expect(notice(page).getByRole("button", { name: "Run again" })).toHaveCount(0)
+})
+
+test("a failed agent says why", async ({ page }) => {
+  const reason = "Spend limit reached: $0.42 spent today against the limit of $0.40."
+  await open(page, { status: "failed", changedFilesCount: 0, changedFiles: [], diff: "", error: reason })
+  await expect(notice(page)).toContainText("Run it again")
+  await expect(notice(page).getByText(reason, { exact: true })).toBeVisible()
+})
+
+test("a task of a coordinated run is not run by itself: its line opens the run", async ({ page }) => {
+  await open(page, { status: "failed", swarmRole: "worker", swarmRunId: "run_1", error: "Model unavailable" })
+  await expect(notice(page)).toContainText("Its coordinated run can take up the task again")
+  await expect(notice(page).getByRole("button", { name: "Run again" })).toHaveCount(0)
+  await expect(notice(page).getByRole("button", { name: "Review & merge" })).toHaveCount(0)
+  await notice(page).getByRole("button", { name: "Open run" }).click()
+  await expect(page.getByRole("dialog", { name: "Coordinated runs" })).toBeVisible()
+})
+
+test("the earlier chat of an agent that ran again takes no message", async ({ page }) => {
+  await open(page, { isolatedPath: OWN, agentSessionId: "ses_installer" }, { held: true })
+  await page.evaluate(() => (window as unknown as { answerList: () => void }).answerList())
+  await expect(notice(page)).toHaveText(
+    "An agent wrote this chat, and it cannot be continued here. For more work, start a new session.",
+  )
+  await expect(box(page)).toHaveCount(0)
+})
+
 test("opened from the sidebar, an agent's chat knows its agent too", async ({ page }) => {
   await open(page, { isolatedPath: OWN }, { held: true, sidebar: true })
   await page.evaluate(() => (window as unknown as { answerList: () => void }).answerList())

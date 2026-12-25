@@ -4,7 +4,7 @@ import { InstanceState } from "@/effect/instance-state"
 import { FSUtil } from "@vectordevai/core/fs-util"
 import { Ripgrep } from "@vectordevai/core/ripgrep"
 import { WebFence } from "@vectordevai/core/research/fence"
-import { assertExternalDirectoryEffect, readPatterns } from "./external-directory"
+import { assertExternalDirectoryEffect, readPatterns, withoutDenied } from "./external-directory"
 import { ProcessIsolation } from "@vectordevai/core/process-isolation"
 import { heldReason, holdbackLines, holdbackText } from "@vectordevai/core/review/holdback"
 import { holdbackSpelling } from "@vectordevai/core/review/permission"
@@ -156,12 +156,17 @@ export const GrepTool = Tool.define(
                     resources: resources(spelled, search),
                   },
                 ]
-              : (yield* ripgrep.find({
-                  cwd,
-                  pattern: params.include ?? "*",
-                  hidden: true,
-                  limit: Number.MAX_SAFE_INTEGER,
-                })).map((entry) => ({
+              : (yield* withoutDenied(
+                  ctx,
+                  search,
+                  yield* ripgrep.find({
+                    cwd,
+                    pattern: params.include ?? "*",
+                    hidden: true,
+                    limit: Number.MAX_SAFE_INTEGER,
+                  }),
+                  (entry) => [path.resolve(spelled, entry.path), path.resolve(cwd, entry.path)],
+                )).map((entry) => ({
                   file: `./${entry.path}`,
                   resources: resources(path.resolve(spelled, entry.path), path.resolve(cwd, entry.path)),
                 }))

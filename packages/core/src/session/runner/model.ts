@@ -14,7 +14,7 @@ import * as AnthropicMessages from "@vectordevai/llm/protocols/anthropic-message
 import * as OpenAICompatibleChat from "@vectordevai/llm/protocols/openai-compatible-chat"
 import * as OpenAIResponses from "@vectordevai/llm/protocols/openai-responses"
 import { Auth, type AnyRoute } from "@vectordevai/llm/route"
-import { Context, Effect, Layer, Option, Schema, Stream } from "effect"
+import { Context, Effect, Layer, Option, Predicate, Schema, Stream } from "effect"
 import { produce } from "immer"
 import { AgentV2 } from "../../agent"
 import { AgentApi } from "../../agent-api"
@@ -34,7 +34,7 @@ import { ConfigProviderOptionsV1 } from "../../v1/config/provider-options"
 import { freeModelRoute } from "./free-model-route"
 import { ModelOptions } from "./model-options"
 import { modelPlanRoute } from "./model-plan-route"
-import { carriesKey, Catalog } from "../../catalog"
+import { Catalog } from "../../catalog"
 import { Credential } from "../../credential"
 import { Integration } from "../../integration"
 import { ModelV2 } from "../../model"
@@ -306,7 +306,19 @@ const apiKey = (model: ModelV2.Info, credential?: Credential.Value) => {
   if (credential?.type === "key") return Auth.value(credential.key)
   if (credential?.type === "oauth") return Auth.value(credential.access)
   const value = model.request.body.apiKey ?? model.api.settings?.apiKey
-  if (typeof value === "string") return Auth.value(value)
+  // An empty one, such as a variable that is not set leaves, says that the server asks for none.
+  if (typeof value === "string" && value) return Auth.value(value)
+}
+
+/**
+ * The environment's key of the providers whose loader on the other engine reads it before the saved one. Cloudflare's
+ * does so only where the address asks for an account.
+ */
+export const environmentKey = (model: ModelV2.Info) => {
+  if (model.providerID === "cloudflare-workers-ai" && model.api.url?.includes("${CLOUDFLARE_ACCOUNT_ID}"))
+    return process.env.CLOUDFLARE_API_KEY
+  if (model.providerID === "snowflake-cortex")
+    return process.env.SNOWFLAKE_CORTEX_TOKEN ?? process.env.SNOWFLAKE_CORTEX_PAT
 }
 
 /** What a request says beside what the catalog has of its model. */
@@ -458,25 +470,27 @@ const spoken = (model: ModelV2.Info, options: Readonly<Record<string, unknown>>)
 }
 
 // An agent's sampling fields have a place of their own (ModelOptions.lower), and an agent names no key and no address.
-const NOT_MERGED = ["temperature", "top_p", "apiKey", "baseURL"]
+const NOT_MERGED = ["temperature", "top_p", "option_sampling", "apiKey", "baseURL"]
 
 // Each of these wins over the ones before it: what a chat says by default, the model's own options, the agent's.
-const withOptions = (model: ModelV2.Info, asked: Asked) =>
-  produce(model, (draft) => {
+const withOptions = (model: ModelV2.Info, asked: Asked) => {
+  const own = asked.agent?.request.body ?? {}
+  return produce(model, (draft) => {
     Object.assign(
       draft.request.body,
       mergeJsonRecords(
         spoken(model, asked.known?.defaults.options ?? {}),
         model.request.body,
-        spoken(
-          model,
-          Object.fromEntries(
-            Object.entries(asked.agent?.request.body ?? {}).filter(([key]) => !NOT_MERGED.includes(key)),
-          ),
-        ),
+        spoken(model, Object.fromEntries(Object.entries(own).filter(([key]) => !NOT_MERGED.includes(key)))),
+        model.api.type === "aisdk" &&
+          model.api.package === "@ai-sdk/openai-compatible" &&
+          Predicate.isObject(own.option_sampling)
+          ? own.option_sampling
+          : undefined,
       ),
     )
   })
+}
 
 const accountNames = Object.values(AgentApi.ACCOUNT_VALUES)
 
@@ -708,11 +722,14 @@ export const locationLayer = Layer.effect(
         const provider = yield* catalog.provider.get(selected.providerID)
         const integrationID = provider?.integrationID ?? Integration.ID.make(selected.providerID)
         const connection = yield* integrations.connection.active(integrationID)
+        // A key in the settings, an empty one too, wins over the one saved in the app and the environment's, as on the
+        // other engine. A sign-in header the settings write goes beside the key.
+        const carried = typeof (selected.request.body.apiKey ?? selected.api.settings?.apiKey) === "string"
         const credential =
-          // A key in the settings wins over the one saved in the app and the environment's, as on the other engine.
-          connection && !((connection.type === "env" || Credential.isAppKey(connection.id)) && carriesKey(selected))
+          connection && !((connection.type === "env" || Credential.isAppKey(connection.id)) && carried)
             ? yield* integrations.connection.resolve(connection)
             : undefined
+        const first = carried ? undefined : environmentKey(selected)
         if (config?.current && connection?.type === "credential" && credential?.type === "key") {
           const current = yield* config
             .current({ providerID: selected.providerID, integrationID, key: credential.key })
@@ -734,7 +751,8 @@ export const locationLayer = Layer.effect(
         return yield* resolve(
           { ...session, model: { id: selected.id, providerID: selected.providerID, variant: level } },
           selected,
-          credential,
+          // The account saved beside the other key still says which address is asked.
+          first ? { ...(credential?.type === "key" ? credential : {}), type: "key", key: first } : credential,
           // Read as each request is sent. The owner's acceptance never covers a guest's input.
           guests
             .marked(session.id)

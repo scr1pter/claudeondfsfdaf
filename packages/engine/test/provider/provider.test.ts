@@ -88,6 +88,9 @@ const list = Provider.use.list()
 
 const languageBaseURL = (language: unknown) => (language as { config: { baseURL: string } }).config.baseURL
 
+const languageHeaders = (language: unknown) =>
+  (language as { config: { headers: () => Record<string, string | undefined> } }).config.headers()
+
 const it = testEffect(LayerNode.compile(LayerNode.group([Provider.node, Env.node, Plugin.node])))
 const experimentalModels = testEffect(providerLayer({ enableExperimentalModels: true }))
 
@@ -2128,6 +2131,48 @@ it.instance("Google Vertex: keeps regional Claude endpoints unchanged", () =>
       "https://europe-west1-aiplatform.googleapis.com/v1/projects/test-project/locations/europe-west1/publishers/anthropic/models",
     )
   }),
+)
+
+for (const [name, variables, key] of [
+  ["any of the keys Google lists reaches it", { GEMINI_API_KEY: "listed" }, "listed"],
+  [
+    "the key Google's SDK reads itself comes before the others",
+    { GEMINI_API_KEY: "listed", GOOGLE_API_KEY: "maps", GOOGLE_GENERATIVE_AI_API_KEY: "own" },
+    "own",
+  ],
+] as const)
+  it.instance(name, () =>
+    Effect.gen(function* () {
+      yield* Effect.forEach(Object.entries(variables), ([name, value]) => set(name, value))
+      const provider = yield* Provider.Service
+      const model = yield* provider.getModel(ProviderV2.ID.google, ModelV2.ID.make("gemini-2.5-flash"))
+      expect(languageHeaders(yield* provider.getLanguage(model))["x-goog-api-key"]).toBe(key)
+    }),
+  )
+
+it.instance(
+  "a provider that has no key is asked without one, whoever makes its SDK",
+  () =>
+    Effect.gen(function* () {
+      yield* set("ANTHROPIC_API_KEY", "anthropic's")
+      yield* set("OPENAI_API_KEY", "openai's")
+      const provider = yield* Provider.Service
+      const headers = (providerID: string, modelID: string) =>
+        provider.getModel(ProviderV2.ID.make(providerID), ModelV2.ID.make(modelID)).pipe(
+          Effect.flatMap((model) => provider.getLanguage(model)),
+          Effect.map(languageHeaders),
+        )
+      expect((yield* headers("minimax", "MiniMax-M2"))["x-api-key"]).toBe("")
+      expect((yield* headers("perplexity-agent", "perplexity/sonar")).authorization).toBe("Bearer")
+      expect((yield* headers("anthropic", "claude-haiku-4-5"))["x-api-key"]).toBe("anthropic's")
+      expect((yield* headers("openai", "gpt-5.2-pro")).authorization).toBe("Bearer openai's")
+    }),
+  {
+    trusted: true,
+    config: {
+      provider: { minimax: { options: { timeout: 1000 } }, "perplexity-agent": { options: { timeout: 1000 } } },
+    },
+  },
 )
 
 it.instance("cloudflare-ai-gateway credentials alone do not enable an unbundled catalog SDK", () =>
