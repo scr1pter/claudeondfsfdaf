@@ -1436,8 +1436,7 @@ function landing() {
   const follow = (file: string): string | undefined => {
     try {
       const parent = path.dirname(file)
-      if (process.platform === "win32" || parent === file || lstatSync(file, { throwIfNoEntry: false }))
-        return FSUtil.realpath(file)
+      if (parent === file || lstatSync(file, { throwIfNoEntry: false })) return FSUtil.realpath(file)
       const folder = lands(parent)
       return folder && path.join(folder, path.basename(file))
     } catch {
@@ -2241,15 +2240,19 @@ const scanner = Effect.gen(function* () {
     return FSUtil.normalizePath(file)
   })
 
-  const resolvePath = Effect.fnUntraced(function* (text: string, root: string, shell: string) {
-    if (process.platform === "win32") {
-      if (Shell.posix(shell) && text.startsWith("/") && FSUtil.windowsPath(text) === text) {
-        const file = yield* cygpath(shell, text)
-        if (file) return file
-      }
-      return FSUtil.normalizePath(path.resolve(root, FSUtil.windowsPath(text)))
+  // A path as it is named: a link on its way is not followed.
+  const namedPath = Effect.fnUntraced(function* (text: string, root: string, shell: string) {
+    if (process.platform !== "win32") return path.resolve(root, text)
+    if (Shell.posix(shell) && text.startsWith("/") && FSUtil.windowsPath(text) === text) {
+      const file = yield* cygpath(shell, text)
+      if (file) return file
     }
-    return path.resolve(root, text)
+    return path.resolve(root, FSUtil.windowsPath(text))
+  })
+
+  // The same as Windows spells what is there.
+  const resolvePath = Effect.fnUntraced(function* (text: string, root: string, shell: string) {
+    return FSUtil.normalizePath(yield* namedPath(text, root, shell))
   })
 
   const argPath = Effect.fnUntraced(function* (arg: string, cwd: string, ps: boolean, shell: string) {
@@ -2262,12 +2265,18 @@ const scanner = Effect.gen(function* () {
   })
 
   // The path a word names once its shell has read it (see shellWord), or nothing when the scan cannot know it.
-  const wordPath = Effect.fnUntraced(function* (text: string, cwd: string, ps: boolean, shell: string) {
+  const wordPath = Effect.fnUntraced(function* (
+    text: string,
+    cwd: string,
+    ps: boolean,
+    shell: string,
+    resolve: typeof namedPath = resolvePath,
+  ) {
     const file = text && prefix(text)
     if (!file || dynamic(file, ps, Shell.name(shell) === "cmd")) return
     const next = ps ? provider(file) : file
     if (!next) return
-    return yield* resolvePath(next, cwd, shell)
+    return yield* resolve(next, cwd, shell)
   })
 
   // Whether git, started in cwd, finds a work tree that holds every path. check-ignore refuses a path outside the
@@ -2562,8 +2571,19 @@ const scanner = Effect.gen(function* () {
     // Where a command stands once the line is in `at`: a link that leads outside is the folder it leads to.
     const led = (at: string) => {
       const target = lands(at)
-      return target && !containsPath(target, folder) ? target : at
+      return target && !containsPath(target, folder) ? target : FSUtil.normalizePath(at)
     }
+    // As the shell names it: `cd ..` goes back over a link by the way it came.
+    const towards = (to: string, from: string) => wordPath(shellWord(to, from, ps, shell), from, ps, shell, namedPath)
+    // As resolvePath, for the many names of a long line: what lies in a folder that is not there has one spelling.
+    const there = new Map<string, boolean>()
+    const seenPath: typeof namedPath = Effect.fnUntraced(function* (text, root, shell) {
+      const file = yield* namedPath(text, root, shell)
+      if (process.platform !== "win32") return file
+      const parent = path.dirname(file)
+      if (!there.has(parent)) there.set(parent, kindOf(parent) !== undefined)
+      return there.get(parent) ? FSUtil.normalizePath(file) : file
+    })
     const directories = new Map<string, FSUtil.DirEntry[]>()
     const entries = Effect.fnUntraced(function* (folder: string) {
       const before = directories.get(folder)
@@ -2582,7 +2602,6 @@ const scanner = Effect.gen(function* () {
       changes.map((item) => item.node),
     )
     const stood = new Map<number, string | undefined>()
-    // As the shell names it: `cd ..` goes back over a link by the way it came.
     const stands: (node: Node) => Effect.Effect<string | undefined> = Effect.fnUntraced(function* (node) {
       if (renamed || scan.enters || process.env.CDPATH) return undefined
       if (stood.has(node.id)) return stood.get(node.id)
@@ -2600,7 +2619,7 @@ const scanner = Effect.gen(function* () {
       const at = !last
         ? from
         : from && to && others.length === 0 && !to.includes(UNKNOWN)
-          ? yield* argPath(to, from, ps, shell)
+          ? yield* towards(to, from)
           : undefined
       stood.set(node.id, at)
       return at
@@ -2677,9 +2696,7 @@ const scanner = Effect.gen(function* () {
           // An empty variable leaves `cd` on its own.
           const to = arg || (written.startsWith('"') ? "." : "~")
           const stood = yield* stands(item.node)
-          const next = yield* Effect.forEach(stood ? [stood] : [cwd, places.last], (from) =>
-            argPath(to, from, ps, shell),
-          )
+          const next = yield* Effect.forEach(stood ? [stood] : [cwd, places.last], (from) => towards(to, from))
           for (const folder of next) if (folder) places.all.add(led(folder))
           const spreads = yield* spread(to, item.node)
           for (const folder of spreads) places.all.add(folder)
@@ -2818,7 +2835,8 @@ const scanner = Effect.gen(function* () {
       if (word && (places.lost || /[*?[]/.test(word) || !(yield* wordPath(word, cwd, ps, shell))))
         return yield* readTarget(word)
       for (const item of words) {
-        for (const resolved of yield* placed(item, wordPath, node)) {
+        const at: typeof wordPath = (text, from) => wordPath(text, from, ps, shell, seenPath)
+        for (const resolved of yield* placed(item, at, node)) {
           const opened = lands(resolved)
           if (!opened) continue
           const target = [...new Set([resolved, opened])]
@@ -2887,7 +2905,7 @@ const scanner = Effect.gen(function* () {
       win,
       complete,
       read: (text) => shellWord(text, cwd, ps, shell),
-      path: (text, from) => resolvePath(text, from, shell),
+      path: (text, from) => namedPath(text, from, shell),
       lands,
       entries,
     })
