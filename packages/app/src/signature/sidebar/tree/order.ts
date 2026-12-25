@@ -17,7 +17,9 @@ export function provideTreeOrder(tree: Tree) {
       tree.strip.rows(),
       hosts().flatMap((host) =>
         tree.view().group === "project"
-          ? host.groups.filter((group) => group.label || group.expanded).flatMap((group) => tree.list(group).rows)
+          ? host.groups
+              .filter((group) => group.label || group.expanded)
+              .flatMap((group) => tree.list(group, "keys").rows)
           : tree.sections(host.groups.flatMap((group) => group.sessions)).flatMap((section) => section.rows),
       ),
     ),

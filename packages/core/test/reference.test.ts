@@ -1,5 +1,5 @@
 import { describe, expect } from "bun:test"
-import { Effect, Exit, Layer, Scope } from "effect"
+import { Effect, Exit, Layer, Logger, Scope } from "effect"
 import { AppNodeBuilder } from "@vectordevai/core/effect/app-node-builder"
 import { LayerNode } from "@vectordevai/core/effect/layer-node"
 import { AbsolutePath } from "@vectordevai/core/schema"
@@ -91,5 +91,40 @@ describe("Reference", () => {
 
       expect((yield* references.list()).map((item) => item.name).toSorted()).toEqual(Object.keys(configured).toSorted())
     }).pipe(Effect.scoped, Effect.provide(referenceLayer)),
+  )
+
+  it.live("names a repository without the user part of its address, listed and in the log", () =>
+    Effect.gen(function* () {
+      const server = yield* Effect.acquireRelease(
+        Effect.sync(() =>
+          Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("", { status: 404 }) }),
+        ),
+        (server) => Effect.promise(() => server.stop(true)),
+      )
+      const lines: string[] = []
+      const failed = Promise.withResolvers<void>()
+      const references = yield* Reference.Service
+      const add = (name: string, repository: string) =>
+        references.transform((editor) => editor.add(name, Reference.GitSource.make({ type: "git", repository })))
+      yield* Effect.gen(function* () {
+        yield* add("private", `http://someone:in-the-address@127.0.0.1:${server.port}/owner/repo.git`)
+        yield* Effect.promise(() => failed.promise)
+      }).pipe(
+        Effect.provide(
+          Logger.layer([
+            Logger.map(Logger.formatLogFmt, (line) => {
+              lines.push(line)
+              if (line.includes("failed to materialize reference")) failed.resolve()
+            }),
+          ]),
+        ),
+      )
+
+      expect((yield* references.list()).map((item) => item.source)).toEqual([
+        { type: "git", repository: `http://127.0.0.1:${server.port}/owner/repo.git` },
+      ])
+      expect(lines.join("\n")).toContain(`127.0.0.1:${server.port}/owner/repo`)
+      expect(lines.join("\n")).not.toContain("in-the-address")
+    }).pipe(Effect.scoped, Effect.provide(AppNodeBuilder.build(Reference.node))),
   )
 })

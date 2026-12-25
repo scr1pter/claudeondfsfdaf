@@ -1,3 +1,4 @@
+import { ServerConnection } from "@/context/server"
 import type { AutomationRecord, Recurrence } from "./schedule-model"
 
 // A repository an automation can run in.
@@ -37,6 +38,11 @@ export type AutomationsApi = {
   // rather than let pause silently do nothing.
   setPaused?: (id: string, paused: boolean) => Promise<AutomationRecord | undefined>
   remove: (id: string) => Promise<AutomationRecord[]>
+}
+
+/** The server every run happens on: this computer's own engine, whichever one the app has selected. */
+export function automationsServer(servers: ServerConnection.Any[]) {
+  return servers.find(ServerConnection.builtin) ?? servers.find((server) => ServerConnection.local(server))
 }
 
 export function automationsApi() {

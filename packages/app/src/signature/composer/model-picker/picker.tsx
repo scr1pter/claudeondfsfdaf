@@ -60,12 +60,17 @@ export function SignatureModelPicker(props: ComponentProps<typeof ModelSelectorP
   // What to do once the popover has gone from the page: a dialog opened earlier would lose the focus to its closing.
   // `returning` is the frame in which the message box takes the focus after that.
   const after: { run?: () => void; returning?: boolean } = {}
+  const toSearch = () => {
+    const search = surface()?.querySelector("input")
+    search?.focus({ preventScroll: true })
+    return !!search && document.activeElement === search
+  }
   const change = (value: boolean) => {
     if (value) after.run = undefined
     setOwn(value)
     props.onOpenChange?.(value)
-    // Kobalte gives the search the focus in a timer after the list is drawn, and the next key can come before that.
-    if (value) surface()?.querySelector("input")?.focus({ preventScroll: true })
+    // The next key can come before the timer in which Kobalte gives the search the focus.
+    if (value) toSearch()
   }
   const leave = (run: () => void) => {
     after.run = run
@@ -77,10 +82,11 @@ export function SignatureModelPicker(props: ComponentProps<typeof ModelSelectorP
     const from = anchor.getBoundingClientRect()
     const box = chip() ? composerBox(anchor)?.getBoundingClientRect() : undefined
     const top = Math.min(from.top, box?.top ?? from.top)
+    const over = top - (document.querySelector("[data-vector-native-window-chrome]")?.clientHeight ?? 0)
     const under = window.innerHeight - from.bottom
     setNudge(chip() ? from.left - Math.round(from.left) : 0)
-    setBelow(top < ROOM && under > top)
-    setRoom((below() ? under : top) - 2 * GAP)
+    setBelow(over < ROOM && under > over)
+    setRoom((below() ? under : over) - 2 * GAP)
     return { x: from.left, y: top, width: from.width, height: from.bottom - top }
   }
   // Kobalte places the picker by the height it has before its anchor is asked for: the height is there first.
@@ -130,6 +136,8 @@ export function SignatureModelPicker(props: ComponentProps<typeof ModelSelectorP
             "max-height": chip() ? `${Math.min(HEIGHT, room())}px` : undefined,
             "z-index": props.overlayZIndex ?? (layer() > LAYER ? layer() + 1 : undefined),
           }}
+          // The search has the focus at once: Kobalte's timer would take it back from whatever was pressed since.
+          onOpenAutoFocus={(event: Event) => toSearch() && event.preventDefault()}
           onCloseAutoFocus={() => {
             // The focus is back on the trigger first, so whatever comes next has a place to return it to. A picker that
             // was opened again meanwhile keeps the focus: without it, it would close at once.

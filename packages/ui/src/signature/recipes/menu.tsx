@@ -131,7 +131,10 @@ function useNav(open: Accessor<boolean>, parent?: { set(next: Nav): void }) {
         true,
       ),
     focus: (event: FocusEvent) => {
-      if (!touched && event.target !== event.currentTarget) set("key")
+      if (touched || event.target === event.currentTarget) return
+      // A menu can put the focus on its checked row itself. Opened with the pointer it draws no fill there (the boards
+      // show the check alone) until a key is pressed.
+      set((event.target as Element).matches(":focus-visible") ? "key" : "rest")
     },
     pointer: () => {
       touched = true

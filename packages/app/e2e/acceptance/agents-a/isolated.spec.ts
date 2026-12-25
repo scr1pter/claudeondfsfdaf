@@ -73,8 +73,9 @@ test("Review shows an isolated subagent's change and Merge brings it into the re
   await expect(worktree).toContainText("+from the isolated helper")
   expect(existsSync(path.join(project, "feature.txt"))).toBe(false)
 
-  // Merge is armed by its first click and runs on the second.
+  // Merge is armed by its first click and runs on the second, which counts once the button could be read.
   await worktree.getByRole("button", { name: "Merge", exact: true }).click()
+  await page.waitForTimeout(500)
   await worktree.getByRole("button", { name: "Confirm merge", exact: true }).click()
   await expect(worktree).toContainText("Merged 1 file.")
   expect(await readFile(path.join(project, "feature.txt"), "utf8")).toBe("from the isolated helper\n")
@@ -85,6 +86,7 @@ test("Discard drops an isolated subagent's change", async ({ page, model }) => {
   const { project, root, worktree } = await isolatedHelper(page, model, "isolated-discard")
 
   await worktree.getByRole("button", { name: "Discard", exact: true }).click()
+  await page.waitForTimeout(500)
   await worktree.getByRole("button", { name: "Confirm discard", exact: true }).click()
   await expect(worktree).toContainText("Discarded its changes.")
   await expect.poll(async () => (await taskList(root, project)).tasks[0].isolation?.state).toBe("discarded")

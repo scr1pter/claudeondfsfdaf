@@ -179,6 +179,7 @@ export interface Interface {
    * same about that provider now. A person who moves a provider changes the address and then saves the new key.
    */
   readonly current?: ConfigSettled.Settings["current"]
+  readonly model?: ConfigSettled.Settings["model"]
   /** Why no agent may work on these settings: a file of them cannot be read, or says something Vector does not take. */
   readonly problem?: string
 }
@@ -207,11 +208,12 @@ const layer = Layer.effect(
         executable: () => true,
         executablePath: (_entry, input) => input,
         trust: () => Effect.promise(() => WorkspaceTrust.status(global.state, settled.trust)),
-        outdated: () => Effect.promise(() => outdated(global.state, settled.trust, settled.trusted)),
+        outdated: settled.outdated,
         approve: () => Effect.promise(() => WorkspaceTrust.approve(global.state, settled.trust)),
         ceiling: (agent) => ceiling(settled.ceiling, agent),
         allowed: handover.allowed,
         current: settled.current,
+        model: settled.model,
       })
     }
     const scopes = new WeakMap<Entry, Scope>()

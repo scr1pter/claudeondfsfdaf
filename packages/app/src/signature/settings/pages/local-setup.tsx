@@ -11,6 +11,7 @@ import type { Loosening } from "@/features/local/allow-dialog"
 import {
   ADMIN,
   CHECK_RESULT,
+  DEFINITION,
   LOCKED,
   NOT_ENCRYPTED,
   ROLES,
@@ -64,6 +65,8 @@ export function LocalSetup(props: {
   confirm: (input: Loosening) => Promise<boolean>
   onDone: (status?: LocalStatus) => void
   onClose: () => void
+  /** No Settings page underneath: it says itself what is asked, and what Vector Local covers. */
+  alone?: boolean
 }) {
   const ctx = useFrameContext()
   const words = useServerWords()
@@ -241,7 +244,7 @@ export function LocalSetup(props: {
               </p>
             </Show>
             {/* The board draws a computer whose servers were found. Another address can be read after looking again. */}
-            <Show when={!state.finding && (again() || state.found.length === 0)}>
+            <Show when={props.alone || (!state.finding && (again() || state.found.length === 0))}>
               <p data-part="muted">
                 {ctx.t("vxs.settings.local.setup.asks", {
                   computer: props.reader.remote() ?? ctx.t("vxs.settings.local.setup.computer"),
@@ -437,6 +440,9 @@ export function LocalSetup(props: {
               <dt>{ctx.t("vxs.settings.local.web")}</dt>
               <dd>{WEB_ACCESS.find((item) => item.id === state.web)?.label}</dd>
             </dl>
+            <Show when={props.alone}>
+              <p data-part="quiet">{curly(DEFINITION)}</p>
+            </Show>
             <p data-part="quiet">{ADMIN}</p>
             <Show when={setup.locked()}>
               <p data-part="quiet">{LOCKED}</p>

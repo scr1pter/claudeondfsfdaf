@@ -13,7 +13,11 @@ import { WebSocketTracker } from "@vectordevai/server/websocket-tracker"
 import { PublicApi } from "./routes/instance/httpapi/public"
 import type { CorsOptions } from "@vectordevai/server/cors"
 import { lazy } from "@/util/lazy"
-import { assertSecurityEnvironment } from "@vectordevai/core/flag/security"
+import {
+  assertOwnerPassword,
+  assertSecurityEnvironment,
+  nameIgnoredGuestPassword,
+} from "@vectordevai/core/flag/security"
 import { InstallationLocal } from "@vectordevai/core/installation/version"
 import { ServerAuth } from "./auth"
 import { assertListenSecurity, guardedHostname, isLoopback } from "./listen-policy"
@@ -97,7 +101,9 @@ export async function listen(opts: ListenOptions): Promise<Listener> {
       Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv())),
     ),
   )
+  assertOwnerPassword(Option.getOrUndefined(auth.password))
   assertListenSecurity(opts, auth)
+  nameIgnoredGuestPassword()
   const preferencesPath =
     isLoopback(opts.hostname) && Option.getOrElse(auth.password, () => "") !== ""
       ? opts.everywherePreferencesPath

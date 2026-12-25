@@ -1,5 +1,5 @@
-// The hidden sidebar's chrome (FRAME 3.11; Chat 384-389): Show sidebar, Back and Forward at the window's top left,
-// beside the traffic lights. The frame draws them, so they are there on every route; the header keeps their room.
+// The hidden sidebar's chrome (FRAME 3.11; Chat 384-389): Show sidebar, Back and Forward at the shell's top left.
+// The frame draws them, so they are there on every route; the header keeps their room.
 // Back and Forward follow the same history as the sidebar's chrome row (sidebar/top/history.ts), also while the
 // sidebar is a rail or hidden, so they know when there is somewhere to go. An update that waits to be installed puts a
 // dot on Show sidebar, where Update is.

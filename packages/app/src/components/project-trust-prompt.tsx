@@ -67,7 +67,7 @@ export function ProjectTrustPrompt() {
           }),
         }),
       )
-    // An invited guest's approval is refused, so the guest is told who decides instead of being asked.
+    // Anybody else's approval is refused, so who is not the owner is told who decides instead of being asked.
     if (projectTrustHostDecides(current) && trust.tell(directory.scope, current.workspace))
       untrack(() =>
         showToast({
@@ -98,7 +98,7 @@ export function ProjectTrustPrompt() {
 
 /**
  * "Trust this project…" in a project's menu, shown only while the engine ignores that project's own settings and this
- * client may approve (never for an invited guest). The status is read when the menu opens, so a closed menu costs
+ * client may approve (only the owner's may). The status is read when the menu opens, so a closed menu costs
  * nothing.
  */
 export function ProjectTrustMenuItem(props: { server: ServerConnection.Any; directory: string; open: boolean }) {

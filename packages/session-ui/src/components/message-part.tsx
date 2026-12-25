@@ -1712,7 +1712,12 @@ PART_MAPPING["tool"] = function ToolPartDisplay(props) {
               return (
                 <ToolErrorCard
                   tool={part().tool}
-                  title={refused()?.title}
+                  title={
+                    refused()?.title ??
+                    (vxs() && (part().tool === "edit" || part().tool === "write")
+                      ? i18n.t(`ui.messagePart.title.${part().tool as "edit" | "write"}`)
+                      : undefined)
+                  }
                   error={error()}
                   defaultOpen={props.defaultOpen}
                   open={controlledOpen()}

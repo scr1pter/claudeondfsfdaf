@@ -17,6 +17,7 @@ import {
   appendTaskConflicts,
   appendTaskContinuation,
   mergeTaskBoard,
+  readyForReview,
   promotableAgents,
   promotesBatch,
   stoppableAgents,
@@ -634,7 +635,9 @@ export function createBackgroundTasks(input: BackgroundTasksInput): BackgroundTa
     if (!root) return
     const at = Date.now()
     const next = { ...dismissed() }
-    for (const card of finished()) next[card.key] = Math.max(at, card.endedAt ?? 0)
+    // What nobody has reviewed yet is not put away with the rest.
+    for (const card of finished().filter((card) => !readyForReview(card)))
+      next[card.key] = Math.max(at, card.endedAt ?? 0)
     setDismissed(next)
     saveDismissed(root, next)
   }

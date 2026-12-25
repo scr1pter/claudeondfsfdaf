@@ -1,5 +1,15 @@
 import { Popover, usePopoverContext } from "@kobalte/core/popover"
-import { createEffect, createMemo, mergeProps, onCleanup, Show, splitProps, type ComponentProps, type ParentProps } from "solid-js"
+import {
+  createEffect,
+  createMemo,
+  mergeProps,
+  onCleanup,
+  Show,
+  splitProps,
+  untrack,
+  type ComponentProps,
+  type ParentProps,
+} from "solid-js"
 import { dismissWhile, leaveOnClose } from "./closing"
 import { overDialog } from "./over-dialog"
 
@@ -93,13 +103,16 @@ export function VxsPopoverContent(props: VxsPopoverContentProps) {
       data-over-dialog={overDialog()}
       data-flush={local.flush ? "" : undefined}
       style={{ ...(typeof local.style === "object" ? local.style : {}), ...(local.width ? { width: `${local.width}px` } : {}) }}
+      // Kobalte asks inside an effect of its own, which must not run again for what is read here: it would give the
+      // focus back to the trigger.
       onOpenAutoFocus={(event: Event) => {
-        local.onOpenAutoFocus?.(event)
+        untrack(() => local.onOpenAutoFocus?.(event))
         if (event.defaultPrevented || !pointer || !(event.currentTarget instanceof HTMLElement)) return
         // A text field takes the focus either way: it shows a caret, not a ring.
         if (stops(event.currentTarget)[0]?.matches("input, textarea, [contenteditable]")) return
         event.preventDefault()
-        event.currentTarget.focus({ preventScroll: true })
+        const surface = event.currentTarget
+        untrack(() => surface.focus({ preventScroll: true }))
       }}
       onCloseAutoFocus={(event: Event) => {
         local.onCloseAutoFocus?.(event)

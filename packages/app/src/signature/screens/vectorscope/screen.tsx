@@ -186,7 +186,6 @@ function Screen(props: { state: VectorscopeState }) {
         closeLabel={language.t("vxs.vectorscope.close")}
         closeTitle={language.t("vxs.vectorscope.close.tip")}
         onClose={leave.run}
-        windows={ctx.platform.desktop && ctx.platform.os === "windows"}
       >
         <Show when={busy()}>
           {(text) => (
