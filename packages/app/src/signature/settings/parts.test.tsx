@@ -55,8 +55,13 @@ afterAll(() => {
 })
 
 const settled = (time = 100) => new Promise((resolve) => setTimeout(resolve, time))
-const key = (name: string) =>
-  document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true }))
+const key = (name: string) => {
+  const event = new KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true })
+  // A browser names the event it is handling, which tells the menu what opened it. Happy DOM does not.
+  Object.assign(window, { event })
+  document.activeElement!.dispatchEvent(event)
+  Object.assign(window, { event: undefined })
+}
 
 test("a list keeps the focus on its row when its options are read again while it is open", async () => {
   const host = document.createElement("div")
