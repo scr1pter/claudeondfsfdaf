@@ -336,6 +336,16 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
             Wildcard.match(pattern, rule.pattern),
         ),
       ),
+    heldRules: (permission) =>
+      Effect.succeed(
+        (input.planning ? PlanGuard.own : (rules: PermissionV1.Ruleset) => rules)(
+          Permission.merge(input.agent.permission, input.session.permission ?? []),
+        ).filter(
+          (rule) =>
+            Wildcard.match(permission, rule.permission) &&
+            (rule.action === "deny" || (rule.action === "ask" && rule.pattern !== "*")),
+        ),
+      ),
     ask: (req) =>
       Effect.gen(function* () {
         // Stop answers only the questions that are open by then, so a call still at work asks nothing after it.

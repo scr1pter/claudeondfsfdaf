@@ -75,6 +75,15 @@ html[data-shell="signature"] [data-component="vxs-mode-segment"][aria-pressed="t
   color: var(--vxs-text);
 }
 
+/* Larger click targets: the track grows with its 42 px segments. */
+html[data-shell="signature"][data-vector-larger-targets="true"] [data-vxs-part="mode-switch"] {
+  height: 46px;
+}
+
+html[data-shell="signature"][data-vector-larger-targets="true"] [data-vxs-part="mode-switch"] [data-slot="thumb"] {
+  height: 42px;
+}
+
 /* Verbs (FRAME 3.2): six rows from the row recipe, 2 px apart. */
 html[data-shell="signature"] [data-vxs-part="sidebar-verbs"] {
   position: relative;
@@ -141,6 +150,10 @@ html[data-shell="signature"] [data-vxs-part="live"] [data-slot="head"] {
   gap: 6px;
   height: 24px;
   padding: 0 0 0 5px;
+}
+
+html[data-shell="signature"][data-vector-larger-targets="true"] [data-vxs-part="live"] [data-slot="head"] {
+  height: 42px;
 }
 
 html[data-shell="signature"] [data-vxs-part="live"] [data-slot="head"] [data-slot="title"] {

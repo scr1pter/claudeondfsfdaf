@@ -9,6 +9,7 @@ import { makeGlobalNode } from "../effect/app-node"
 import { EventV2 } from "../event"
 import { EventTable } from "../event/sql"
 import { optional } from "@vectordevai/schema/schema"
+import { Identifier } from "../id/id"
 import { SessionV1 } from "../v1/session"
 import { SessionSchema } from "../session/schema"
 import { SessionMessage } from "../session/message"
@@ -309,8 +310,8 @@ function endingAt(local: Local, id: string): Local {
   }
   const last = local.messages.find((message) => message.info.id === id)
   if (!last) throw missing()
-  // This history is ordered by message id, and the sender's own clock makes a user message's id: a clock that runs fast
-  // or slow would misplace it among the answers. The engine's own time decides here, then the id, then the reply link.
+  // The sender's own clock makes a user message's id: a clock that runs fast or slow would misplace it among the
+  // answers. The engine's own time decides here, then the id, then the reply link.
   // A user message must also stand before the end's own by id, the order the app shows: one that was queued early and
   // sent late, came from a second device, or was sent while the end was being written, is below it for the person who
   // picks the end.
@@ -320,7 +321,10 @@ function endingAt(local: Local, id: string): Local {
   const place = (message: Legacy["messages"][number]) => message.info.time.created
   const kept = local.messages
     .filter((message) => place(message) < place(last) || (place(message) === place(last) && message.info.id <= id))
-    .filter((message) => message.info.role !== "user" || message.info.id <= asked)
+    .filter(
+      (message) =>
+        message.info.role !== "user" || message.info.id <= asked || Identifier.compare(message.info.id, asked) < 0,
+    )
     .toSorted((a, b) => place(a) - place(b) || (a.info.id < b.info.id ? -1 : 1))
   const dropped = new Set(
     local.messages.filter((message) => !kept.includes(message)).map((message): string => message.info.id),
@@ -398,14 +402,13 @@ const layer = Layer.effect(
               .select()
               .from(MessageTable)
               .where(eq(MessageTable.session_id, sessionID))
-              .orderBy(asc(MessageTable.id))
+              .orderBy(asc(MessageTable.time_created), asc(MessageTable.id))
               .all()
               .pipe(Effect.orDie)
             const parts = yield* db
               .select()
               .from(PartTable)
               .where(eq(PartTable.session_id, sessionID))
-              .orderBy(asc(PartTable.id))
               .all()
               .pipe(Effect.orDie)
             return { row, privacy, guestInput, usage, native, messages, parts }
@@ -492,6 +495,7 @@ const layer = Layer.effect(
             info: { ...message.data, id: message.id, sessionID },
             parts: read.parts
               .filter((part) => part.message_id === message.id)
+              .toSorted((a, b) => Identifier.compare(a.id, b.id))
               .map((part) =>
                 MemoryWords.leaving({ ...part.data, id: part.id, messageID: message.id, sessionID } as SessionV1.Part),
               ),

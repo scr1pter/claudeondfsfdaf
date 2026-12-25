@@ -22,6 +22,7 @@ export const tree = {
   "vxs.tree.more": "More",
   "vxs.tree.moreFor": "More for {{name}}",
   "vxs.tree.fold.more": "Show {{count}} more",
+  "vxs.tree.fold.session": "Show 1 session",
   "vxs.tree.fold.sessions": "Show {{count}} sessions",
   "vxs.tree.fold.rest": "Show more",
   "vxs.tree.fold.restSessions": "Show sessions",

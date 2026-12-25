@@ -233,15 +233,20 @@ html[data-shell="signature"] .vxs-runs [data-part="workspace-review"] {
 html[data-shell="signature"] .vxs-runs [data-part="workspace-review"]:hover {
   background: #302f35;
 }
+/* Its own plain :focus too: given back by script after the mouse, the focus is not :focus-visible. */
 html[data-shell="signature"]
   .vxs-runs
-  [data-part="workspace"]:is(:hover, :focus-visible, :has(:focus-visible))
+  [data-part="workspace"]:is(:hover, :focus-visible, :has(:focus-visible, [data-part="workspace-review"]:focus))
   [data-part="workspace-review"] {
   opacity: 1;
 }
 html[data-shell="signature"]
   .vxs-runs
-  [data-part="workspace"][data-review]:is(:hover, :focus-visible, :has(:focus-visible))
+  [data-part="workspace"][data-review]:is(
+    :hover,
+    :focus-visible,
+    :has(:focus-visible, [data-part="workspace-review"]:focus)
+  )
   [data-part="diff-count"] {
   opacity: 0;
 }

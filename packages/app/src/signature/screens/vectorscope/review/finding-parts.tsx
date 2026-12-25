@@ -16,6 +16,7 @@ import { REMEMBER_COPY, type ReviewFindingView } from "@/features/pull-requests/
 import { DISMISS_REASONS, REMEMBER, type FixStatus } from "@/features/pull-requests/finding-actions"
 import { oneClick, oneKey } from "@/utils/one-press"
 import { ChatComment, ChatWand, Check, Comment, Orbit, Rules, Wand, Workspace } from "../icons"
+import { adrift } from "../parts"
 
 /** Text a reviewer wrote, with its `code` set apart. */
 export function Ticked(props: { text: string }) {
@@ -48,14 +49,12 @@ export function Suggestion(props: { fix: NonNullable<ReviewFindingView["fix"]> }
 
 /**
  * The card changes its shape, so the button that was pressed is gone: the keyboard goes on from the one in its place,
- * or from `gone` when the whole card went. A person who has gone on to something else by then stays there. The screen's
- * own pane is no such place: it takes a keyboard that has nowhere to go, and can be a moment sooner.
+ * or from `gone` when the whole card went. A person who has gone on to something else by then stays there.
  */
 export function followFinding(card: () => HTMLElement | undefined, part: string, gone?: () => HTMLElement | null) {
   requestAnimationFrame(() => {
     const at = document.activeElement
-    const kept = at && at !== document.body && !at.matches('[data-vxs-part="vs-pane"]') && !at.closest('[role="menu"]')
-    if (kept && !card()?.contains(at)) return
+    if (!adrift() && !card()?.contains(at) && !at?.closest('[role="menu"]')) return
     const next = card()?.isConnected ? card()!.querySelector<HTMLElement>(`[data-vxs-part="${part}"]`) : gone?.()
     next?.focus({ preventScroll: true })
   })

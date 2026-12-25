@@ -112,7 +112,11 @@ export default defineSettingsPage({
   ...settingsEntry("appearance"),
   component: AppearancePage,
   search: [
-    { section: "vxs.settings.appearance.window", keywords: ["glass"] },
+    // The redesign has one look; who asks for a theme finds what can be changed about it here.
+    {
+      section: "vxs.settings.appearance.window",
+      keywords: ["glass", "theme", "dark mode", "light mode", "color", "colour"],
+    },
     {
       section: "vxs.settings.appearance.window",
       row: "vxs.settings.appearance.frame",

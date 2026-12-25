@@ -315,8 +315,13 @@ export function RemoveButton(props: {
   )
 }
 
-/** Inside the dialog, so its cleanup runs as the dialog leaves the page. */
+/** Inside the dialog, so its cleanup runs as the dialog leaves the page. What the person went on to keeps the focus. */
 export function FocusAfter(props: { target: () => HTMLElement | undefined }) {
-  onCleanup(() => setTimeout(() => props.target()?.focus({ preventScroll: true })))
+  onCleanup(() =>
+    setTimeout(() => {
+      if (document.activeElement && document.activeElement !== document.body) return
+      props.target()?.focus({ preventScroll: true })
+    }),
+  )
   return null
 }

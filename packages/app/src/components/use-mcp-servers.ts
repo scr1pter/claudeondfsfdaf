@@ -57,13 +57,15 @@ export function useMcpServers() {
     event.preventDefault()
     const command = splitCommandLine(form.localCommand.trim())
     if (!form.localName.trim() || command.length === 0 || add.isPending) return
+    const sent = { localName: form.localName, localCommand: form.localCommand }
     const ok = await addServer(form.localName.trim(), {
       type: "local",
       command,
       enabled: true,
       timeout: 120_000,
     })
-    if (!ok) return
+    // A first start can take a minute: what was typed meanwhile is the next server's.
+    if (!ok || form.localName !== sent.localName || form.localCommand !== sent.localCommand) return
     setForm({ localName: "", localCommand: "" })
   }
 
@@ -80,6 +82,7 @@ export function useMcpServers() {
       })
       return
     }
+    const sent = { remoteName: form.remoteName, remoteUrl: form.remoteUrl, remoteAuth: form.remoteAuth }
     const ok = await addServer(form.remoteName.trim(), {
       type: "remote",
       url: form.remoteUrl.trim(),
@@ -87,7 +90,8 @@ export function useMcpServers() {
       headers: auth ? { Authorization: `Bearer {env:${auth}}` } : undefined,
       timeout: 120_000,
     })
-    if (!ok) return
+    if (!ok || form.remoteName !== sent.remoteName || form.remoteUrl !== sent.remoteUrl) return
+    if (form.remoteAuth !== sent.remoteAuth) return
     setForm({ remoteName: "", remoteUrl: "", remoteAuth: "" })
   }
 
