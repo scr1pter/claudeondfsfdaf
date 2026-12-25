@@ -725,6 +725,76 @@ for (const name of ["vector.json", "vector.jsonc"])
   )
 
 for (const name of ["vector.json", "vector.jsonc"])
+  it.effect(`keeps every note in ${name} beside a setting that the file names more than once`, () =>
+    withGlobalConfig({ config: {}, name }, ({ dir }) =>
+      Effect.gen(function* () {
+        const file = path.join(dir, name)
+        const text = (first: string, last: string) => `{
+  "$schema": "https://vectordev.ai/config.json",
+  ${first}
+  "permission": {
+    // Never push: Anna asked for it.
+    "bash": { "git push *": "deny" }
+  }${last}
+}
+`
+        // The last one of the file has no comma of its own.
+        yield* FSUtil.use.writeFileString(
+          file,
+          text(`// First try.\n  "model": "a/one", // Slow.`, `,\n  // The one that works.\n  "model": "a/two" // Good.`),
+        )
+        yield* Config.use.updateGlobal({ model: "a/three" })
+        const saved = yield* FSUtil.use.readFileString(file)
+        expect(ConfigParse.jsonc(saved, file)).toMatchObject({
+          model: "a/three",
+          permission: { bash: { "git push *": "deny" } },
+        })
+        expect(saved.match(/"model"/g)).toHaveLength(1)
+        for (const note of ["First try.", "Slow.", "Never push: Anna asked for it.", "The one that works.", "Good."])
+          expect(saved).toContain(`// ${note}`)
+
+        // Three of them, with commas after each, and one is a list of its own.
+        yield* FSUtil.use.writeFileString(
+          file,
+          text(
+            `"model": "a/one",\n  "agent": { "build": { "model": "a/x" } }, // Old.\n  "model": "a/two" /* No. */, // Nor this.`,
+            `,\n  "agent": {\n    // Mine.\n    "build": { "model": "a/y" },\n    "plan": { "model": "a/z" },\n  },\n  "model": "a/three",`,
+          ),
+        )
+        yield* Config.use.updateGlobal({ model: "a/four", agent: { build: { model: "a/four" } } })
+        const again = yield* FSUtil.use.readFileString(file)
+        expect(ConfigParse.jsonc(again, file)).toMatchObject({
+          model: "a/four",
+          agent: { build: { model: "a/four" }, plan: { model: "a/z" } },
+          permission: { bash: { "git push *": "deny" } },
+        })
+        for (const note of ["// Old.", "/* No. */", "// Nor this.", "// Mine.", "// Never push: Anna asked for it."])
+          expect(again).toContain(note)
+      }),
+    ),
+  )
+
+for (const name of ["vector.json", "vector.jsonc"])
+  it.effect(`takes the only setting out of its block in ${name}, a comma after it or not`, () =>
+    withGlobalConfig({ config: {}, name }, ({ dir }) =>
+      Effect.gen(function* () {
+        const file = path.join(dir, name)
+        for (const comma of ["", ",", " /* Room. */ ,"]) {
+          yield* FSUtil.use.writeFileString(
+            file,
+            `{ // Mine.\n  "username": "me",\n  "compaction": { "max_context": 100000${comma} }\n}\n`,
+          )
+          yield* Config.use.updateGlobal({ compaction: { max_context: undefined } })
+          const saved = yield* FSUtil.use.readFileString(file)
+          expect(ConfigParse.jsonc(saved, file)).toMatchObject({ username: "me", compaction: {} })
+          expect(saved).not.toContain("max_context")
+          expect(saved).toContain("// Mine.")
+        }
+      }),
+    ),
+  )
+
+for (const name of ["vector.json", "vector.jsonc"])
   it.effect(`saves settings in ${name} where a switch or nothing stood`, () =>
     withGlobalConfig({ config: { formatter: true }, name }, ({ dir }) =>
       Effect.gen(function* () {

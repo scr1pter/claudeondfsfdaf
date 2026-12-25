@@ -63,7 +63,11 @@ function parseLayout(raw: string): Layout {
   }
 }
 
-const [store, setStore] = createStore<Layout & { reveal?: RevealTarget }>({ ...loadLayout(), reveal: undefined })
+const [store, setStore] = createStore<Layout & { reveal?: RevealTarget; crowded: boolean }>({
+  ...loadLayout(),
+  reveal: undefined,
+  crowded: false,
+})
 
 let nonce = 0
 
@@ -89,7 +93,10 @@ const place = () => (storage()?.getItem(LAYOUT_KEY) ? {} : { floating: loadLayou
 
 export const backgroundTasksPane = {
   opened: () => store.open,
-  floating: () => store.floating,
+  floating: () => store.floating || store.crowded,
+  /** The row has no room for it beside the chat, so it floats (the new design; session.tsx says so). */
+  crowded: () => store.crowded,
+  setCrowded: (crowded: boolean) => setStore("crowded", crowded),
   expanded: () => store.expanded,
   open: () => update({ ...place(), open: true }),
   close: () => update({ open: false }),
@@ -109,12 +116,16 @@ export const backgroundTasksPane = {
    * conversation width in session.tsx. Undefined while closed or floating.
    */
   dockedReserve(): string | undefined {
-    if (!store.open || store.floating) return undefined
+    if (!store.open || store.floating || store.crowded) return undefined
     return store.expanded ? EXPANDED_RESERVE : DOCKED_RESERVE
   },
   /** The same in px, in a window this wide. */
   dockedWidth(windowWidth: number) {
-    if (!store.open || store.floating) return 0
+    return store.floating || store.crowded ? 0 : this.wantedWidth(windowWidth)
+  },
+  /** What it takes, or would take, docked. */
+  wantedWidth(windowWidth: number) {
+    if (!store.open) return 0
     return store.expanded ? Math.min(720, Math.max(320, windowWidth * 0.46)) : 320
   },
 }

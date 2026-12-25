@@ -1037,9 +1037,11 @@ const layer = Layer.effect(
             )
             // A fork keeps the request shape of its first own message (5.E.3), and its prefix while it runs.
             const shaped = yield* shape(value, session.id)
+            // A steer or a summary can have gone before it while it waited, and it is answered only after them.
+            const messageID = MessageID.after(yield* sessions.newestMessageID(session.id))
             const result = yield* ops.prompt({
               sessionID: session.id,
-              messageID: entry.id,
+              messageID,
               agent: record.agent,
               ...shaped.request,
               ...(kept ? { format: kept } : {}),
@@ -1067,7 +1069,7 @@ const layer = Layer.effect(
                 schema: value.structured.schema,
                 mode: value.fork ? "text" : "tool",
                 ...(kept ? { format: kept } : {}),
-                since: entry.id,
+                since: messageID,
                 result,
                 attempt: record.attempt,
               })).json

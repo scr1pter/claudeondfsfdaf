@@ -697,7 +697,7 @@ describe("tool.shell permissions", () => {
                 ["while read line; do echo $line; done < .env.production", ".env.production"],
                 // cd adds no shell pattern of its own, but the substitution still reads the file. To cmd that is a
                 // folder's name and reads nothing (below); what reads a file there is a program that comes with Git.
-                sh() === "cmd" ? ["sh -c 'cat .env'", "cat .env"] : ['cd "$(<.env)"', ".env"],
+                sh() === "cmd" ? ["sh -c 'cat .env'", ".env"] : ['cd "$(<.env)"', ".env"],
               ] as const)
           for (const [command, file] of cases) {
             requests.length = 0
@@ -3380,40 +3380,36 @@ describe("tool.shell what always-allow saves", () => {
           for (const command of commands) {
             const first = (yield* asks(`${command} src/notes.txt`)).at(-1)!.always
             expect([name, command, first]).toEqual([name, command, [`${command.split(" ")[0]} *`]])
-            const full = path.join(directory, "src/notes.txt")
-            for (const file of ["src/notes.txt", "./src/notes.txt", full, "new.txt"])
-              expect([name, command, file, yield* asked(`${command} ${file}`, first)]).toEqual([
-                name,
-                command,
+            const files = [
+              // PowerShell writes its drives of variables and functions with a `:` too (`Env:`), and to bash a `\` is
+              // no part of a name. So with a full path of Windows a line is not of plain words, and only its own answer
+              // counts for it.
+              ...["src/notes.txt", "./src/notes.txt", path.join(directory, "src/notes.txt"), "new.txt"].map((file) => ({
                 file,
-                // PowerShell writes its drives of variables and functions with a `:` too (`Env:`), and to bash a `\` is
-                // no part of a name. So with a full path of Windows a line is not of plain words, and only its own
-                // answer counts for it.
-                file.includes(":") ? ["bash"] : [],
-              ])
-            for (const file of [".env", "./.env", "envlink", "server.key", "src/credentials"])
-              expect([name, command, file, yield* asked(`${command} ${file}`, first)]).toEqual([
-                name,
-                command,
+                asks: file.includes(":") ? ["bash"] : [],
+              })),
+              ...[".env", "./.env", "envlink", "server.key", "src/credentials"].map((file) => ({
                 file,
-                ["read"],
-              ])
-            for (const file of [
-              path.join(outside, "away.txt"),
-              "../away.txt",
-              "filelink",
-              "dirlink/away.txt",
-              "src/../../away.txt",
-              '"$FILE"',
-              "src/*.txt",
-              "~/away.txt",
-            ])
-              expect([name, command, file, yield* asked(`${command} ${file}`, first)]).toEqual([
-                name,
-                command,
-                file,
-                expect.arrayContaining(["bash"]),
-              ])
+                asks: ["read"],
+              })),
+              ...[
+                path.join(outside, "away.txt"),
+                "../away.txt",
+                "filelink",
+                "dirlink/away.txt",
+                "src/../../away.txt",
+                '"$FILE"',
+                "src/*.txt",
+                "~/away.txt",
+              ].map((file) => ({ file, asks: expect.arrayContaining(["bash"]) })),
+            ]
+            // Each line starts its shell, which takes PowerShell a while.
+            const found = yield* Effect.forEach(
+              files,
+              ({ file }) => asked(`${command} ${file}`, first).pipe(Effect.map((asks) => ({ file, asks }))),
+              { concurrency: 6 },
+            )
+            expect([name, command, found]).toEqual([name, command, files])
           }
         }),
       ),

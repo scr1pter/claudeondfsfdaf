@@ -1,5 +1,6 @@
 export * as ConfigCompanyRules from "./company-rules"
 
+import { holdbackSpelling } from "@vectordevai/core/review/permission"
 import { ConfigPermissionV1 } from "@vectordevai/core/v1/config/permission"
 import { Wildcard } from "@vectordevai/core/util/wildcard"
 import { mapValues, omit } from "remeda"
@@ -18,7 +19,10 @@ export function over(rules: Rules, company: Rules): Rules {
   return held(joined(apart(rules, company), company, true), company, ["ask", "deny"])
 }
 
-/** The rules of a company's earlier file with those of a later one over them, which has the say on what both name. */
+/**
+ * Rules with later ones of the same owner over them, which have the say on what both name: a company's later file over
+ * its earlier one, or a mode over the agent of its name.
+ */
 export function later(rules: Rules, company: Rules): Rules {
   return held(joined(apart(rules, company), company, false), company, ["ask", "deny"])
 }
@@ -45,8 +49,8 @@ function apart(rules: Rules, company: Rules): Rules {
       if (!wider.some((name) => says(rules[name]!, ["ask", "deny"]))) return []
     } else if (!says(rules[tool]!, ["deny"]) || !adds) return []
     // Behind a rule for some of these tools it would have the say over that one.
-    const between = at === -1 ? [] : names.slice(at + 1, last)
-    if (between.some((name) => !wider.includes(name) && Wildcard.overlap(name, tool)?.length !== 0)) return []
+    const others = names.slice(at + 1, last).filter((name) => at !== -1 || says(rules[name]!, ["deny"]))
+    if (others.some((name) => !wider.includes(name) && Wildcard.overlap(name, tool)?.length !== 0)) return []
     const all = wider
       .map((name) => patterns(rules[name]!))
       .reduce((own, next) => ({ ...omit(own, Object.keys(next)), ...next }))
@@ -72,7 +76,8 @@ const joined = (rules: Rules, company: Rules, refusals: boolean): Rules =>
 const stricter = (refusals: boolean) => (own: Action, company: Action) => (refusals && own === "deny" ? own : company)
 
 // The last rule that fits counts, so the company's go last, in its order. One goes before the first rule it would lift:
-// one that refuses, if `refusals` stay, and for a key that is named already also a later one that asks.
+// one that refuses, if `refusals` stay, and for a key that is named already also a later one that asks. Capitals make no
+// difference here, since a rule that refuses to read a file or asks for it means the file in any case.
 function placed<T extends Rule>(
   rules: Record<string, T>,
   company: Record<string, T>,
@@ -86,14 +91,22 @@ function placed<T extends Rule>(
   }
   const stays = (name: string) =>
     !Object.hasOwn(company, name) || (refusals && rules[name] === "deny" && company[name] !== "deny")
-  const strict = (actions: readonly Action[]) =>
-    names.flatMap((name, at) => (says(rules[name]!, actions) ? [{ name, at }] : []))
+  const places = new Map(names.map((name, at) => [name, at]))
+  const strict = (actions: readonly Action[]) => {
+    const found = names.flatMap((name, at) => (says(rules[name]!, actions) ? [{ name, at }] : []))
+    const sharing = Wildcard.sharing(found.map((item) => holdbackSpelling(item.name)))
+    return (name: string, from: number) =>
+      sharing(holdbackSpelling(name))
+        .map((at) => found[at]!)
+        .find(
+          (next) =>
+            next.at > from && Wildcard.overlap(holdbackSpelling(name), holdbackSpelling(next.name))?.length !== 0,
+        )?.at
+  }
   const [refusing, asking] = [strict(refusals ? ["deny"] : []), strict(["ask", "deny"])]
   const lifted = (name: string) => {
-    const from = names.indexOf(name)
-    return (from === -1 ? refusing : asking).find(
-      (next) => next.at > from && Wildcard.overlap(name, next.name)?.length !== 0,
-    )?.at
+    const at = places.get(name)
+    return at === undefined ? refusing(name, -1) : asking(name, at)
   }
   const before = Map.groupBy(
     Object.keys(company).filter((name) => !stays(name)),
@@ -136,7 +149,7 @@ function held(rules: Rules, company: Rules, actions: readonly Action[]): Rules {
       )
       .toSorted((a, b) => a.place - b.place)
       .flatMap((rule) =>
-        (Wildcard.overlap(rule.pattern, item.pattern) ?? [item.pattern]).map((pattern) => ({
+        part(rule.pattern, item).map((pattern) => ({
           ...item,
           pattern,
           action: rule.action,
@@ -153,6 +166,17 @@ function held(rules: Rules, company: Rules, actions: readonly Action[]): Rules {
     if (typeof rule === "string" && kept.length === 1) return kept[0]!.action
     return Object.fromEntries(kept.map((item) => [item.pattern, item.action]))
   }) as Rules
+}
+
+// The part of a rule that another one's pattern names. One that asks to read a file or refuses it means the file in any
+// case, so also where this rule spells it with capitals.
+function part(pattern: string, item: { tool: string; pattern: string }) {
+  const named = Wildcard.overlap(pattern, item.pattern) ?? [item.pattern]
+  const folded = holdbackSpelling(item.pattern)
+  if (folded === item.pattern || Wildcard.covers(pattern, item.pattern) || !Wildcard.match("read", item.tool))
+    return named
+  if (Wildcard.covers(pattern, folded)) return [item.pattern]
+  return [...named, ...(Wildcard.overlap(pattern, folded) ?? [folded])]
 }
 
 const listed = (rules: Rules) =>
