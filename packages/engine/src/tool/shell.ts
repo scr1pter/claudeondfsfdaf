@@ -184,6 +184,10 @@ type Part = {
 }
 
 type OutsideName = CommandScan.Line["names"][number]
+/**
+ * The folders a shell may be in, `last` the likeliest. `lost`: a change of folder led where only a run of it tells.
+ */
+export type Standing = { readonly folders: readonly string[]; readonly last: string; readonly lost: boolean }
 /** `unknown`: a word may name any folder, as only a run of the line tells what it is. */
 type OutsideNames = { readonly names: readonly OutsideName[]; readonly unknown: boolean }
 
@@ -219,6 +223,8 @@ type Scan = {
   reaches?: boolean
   /** The folders the line may be in by the time a command of it runs. */
   from?: (node: Node) => Effect.Effect<readonly string[]>
+  /** Where the line may leave its shell. */
+  leaves?: Standing
   /** The whole line, where "always" is saved and answered only by that, with the folder (ShellPermission.ask). */
   exact?: string
   /** Vercel and Supabase CLI calls that act on a cloud account, by permission pattern. */
@@ -2077,6 +2083,9 @@ const described = (scan: Scan, cwd: string, directory: string) => {
   }
 }
 
+const both = (one: Scan["names"], other: Scan["names"]): Scan["names"] =>
+  Effect.zipWith(one, other, (a, b) => ({ names: [...a.names, ...b.names], unknown: a.unknown || b.unknown }))
+
 // What the rules that hold a folder say of all that the line names outside.
 const heldOutside = Effect.fnUntraced(function* (ctx: Tool.Context, names: Scan["names"]) {
   const rules = ctx.heldRules ? yield* ctx.heldRules("external_directory") : []
@@ -2697,7 +2706,7 @@ const scanner = Effect.gen(function* () {
       return instance.files?.some((rule) => Wildcard.match(name, rule)) ?? false
     }
     // Where a plain word is looked for: the command's folder and each one it changes to, from there and from the last.
-    const places = { all: new Set([cwd]), last: cwd, lost: false, unknown: false }
+    const places = { all: new Set([cwd]), last: cwd, lost: false, unknown: false, untold: false }
     // fish changes to a folder whose name stands alone, and so do zsh and bash where they are set to, unless a program
     // has that name.
     const enters = Effect.fnUntraced(function* (tokens: readonly string[]) {
@@ -2836,6 +2845,7 @@ const scanner = Effect.gen(function* () {
         for (const arg of complete(written)) {
           if (arg.startsWith(UNKNOWN)) places.unknown = true
           if (arg.includes(UNKNOWN)) places.lost = true
+          if (arg.includes(UNKNOWN)) places.untold = true
           if (arg.includes(UNKNOWN)) continue
           // An empty variable leaves `cd` on its own.
           const to = arg || (written.startsWith('"') ? "." : "~")
@@ -3180,8 +3190,21 @@ const scanner = Effect.gen(function* () {
         search,
         handed(item.node, cwd, ps, shell, settings, input.behind)?.word,
       ]
-      for (const [index, arg] of item.command.entries())
-        if (index > 0 && !texts.includes(index)) yield* askedRead(arg.text, item.node)
+      // The stars of an editor's text (`sed 's/.*env.*//'`) are no wildcard.
+      const script = SCRIPTS.has(path.basename(cmd ?? ""))
+        ? item.command.findIndex((arg, index) => index > 0 && !arg.text.startsWith("-"))
+        : -1
+      for (const [index, arg] of item.command.entries()) {
+        if (index === 0 || texts.includes(index)) continue
+        if (index !== script || !/[*?[]/.test(arg.text) || bare(arg.text) !== "") yield* askedRead(arg.text, item.node)
+        else
+          yield* Effect.forEach(
+            bashWord(arg.text)
+              .split(/[\s;{}]+/)
+              .filter((text) => text && !/[*?[]/.test(text)),
+            (text) => askedRead(text, item.node),
+          )
+      }
 
       // A file a command writes by name asks what the edit tool asks, as a redirect's does, so the edit rules and the
       // prompt guard see it, under PowerShell and cmd as under bash. A copy into a folder writes each source's name
@@ -3443,6 +3466,7 @@ const scanner = Effect.gen(function* () {
 
     // What a command does with input that is not part of its text is known only for those that print whatever they get.
     // With any other, nothing of the line is saved. bash's `coproc` takes its input from the rest of the line.
+    scan.leaves = { folders: [...places.all], last: places.last, lost: places.untold }
     scan.from = (node) => stands(node).pipe(Effect.map((folder) => (folder ? [folder] : [...places.all])))
     const open = (item: (typeof list)[number]) => item.cmd === "coproc" || input.fed(item.node)
     if (!list.some((item) => open(item) && !BashArity.always(item.tokens, ps))) return scan
@@ -3487,6 +3511,7 @@ const scanner = Effect.gen(function* () {
         scan.git.push(...inner.git)
         scan.gitReads.push(...inner.gitReads)
         scan.fed ||= inner.fed
+        scan.names = both(scan.names, inner.names)
       }
     }
     return scan
@@ -3570,6 +3595,9 @@ export const ShellPermission = Effect.gen(function* () {
         // An earlier line may have changed the shell that reads this one (Scan.lasting): every "always" was for the
         // shell as it started.
         readonly changed?: boolean
+        // Where the shell that reads the line may be by now, if not in `cwd`: what the line names there counts for the
+        // rules that hold a folder.
+        readonly standing?: Standing
         // The caller's own ask, made after every refusal (the guest guards above and the ownership check) and before
         // the shell's asks, so a refused line asks nothing: the terminal's ask to run outside the shell sandbox.
         readonly first?: Omit<PermissionV1.Request, "id" | "sessionID" | "tool">
@@ -3608,6 +3636,33 @@ export const ShellPermission = Effect.gen(function* () {
           const place = { ...instance, files: held.flatMap((rule) => (rule.pattern === "*" ? [] : [rule.pattern])) }
           const scan = yield* lines.read(tree.rootNode, input.cwd, ps, input.shell, place, input.changed)
           if (!containsPath(input.cwd, instance)) scan.dirs.add(input.cwd)
+          if (input.standing) {
+            const { standing } = input
+            const reads = yield* Effect.forEach(standing.folders, (folder) =>
+              folder === input.cwd
+                ? Effect.succeed(scan)
+                : lines.read(tree.rootNode, folder, ps, input.shell, instance, input.changed),
+            )
+            const opened = reads.flatMap((read) =>
+              read === scan
+                ? []
+                : [...read.dirs].map((dir) => ({ path: dir, folder: dir, through: false, all: false })),
+            )
+            const names = reads.map((read) =>
+              read === scan
+                ? read.names
+                : read.names.pipe(
+                    Effect.map((found) => ({ ...found, names: found.names.map((name) => ({ ...name, all: false })) })),
+                  ),
+            )
+            scan.names = names.reduce(both, Effect.succeed({ names: opened, unknown: standing.lost }))
+            const left = reads.flatMap((read) => read.leaves ?? [])
+            scan.leaves = {
+              folders: [...new Set(left.flatMap((item) => item.folders))],
+              last: reads[standing.folders.indexOf(standing.last)]?.leaves?.last ?? standing.last,
+              lost: standing.lost || left.some((item) => item.lost),
+            }
+          }
           const line = PermissionPolicy.trimmed(input.command)
           // `cd` to the folder the line starts in changes nothing.
           const words =
