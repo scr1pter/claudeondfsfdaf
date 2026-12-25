@@ -180,6 +180,18 @@ test("what find starts is held to the folders it goes through, not to all that l
     expect(await read("bash", command, beside)).toEqual({ command, asked: true, unread: false })
 })
 
+test("each name of a PowerShell list is held on another computer as on this one", async () => {
+  for (const command of [
+    "Get-Content 'src\\a.ts','\\\\srv\\share\\private\\a.txt'",
+    "gc ('src\\a.ts', '\\\\srv\\share\\private\\a.txt')",
+    "Copy-Item -Path 'src\\a.ts','\\\\srv\\share\\private\\a.txt' -Destination src",
+    "Remove-Item @('src\\a.ts','//srv/share/private/a.txt')",
+  ])
+    expect(await read("pwsh", command, PRIVATE)).toEqual({ command, asked: true, unread: false })
+  for (const command of ["Get-Content 'src\\a.ts','\\\\srv\\share\\open\\a.txt'", "gc ('src\\a.ts', 'src\\b.ts')"])
+    expect(await read("pwsh", command, PRIVATE)).toEqual({ command, asked: false, unread: false })
+})
+
 test("a word of cmd is read with its variables filled in, and one that only a run tells is not known", async () => {
   for (const [command, held] of [
     ["type %SHARE%\\private\\a.txt", PRIVATE],
