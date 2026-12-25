@@ -506,6 +506,29 @@ test("documents: a link that goes only after a slow answer still hands the focus
   await expect(page.getByRole("tab", { name: "Code links" })).toBeFocused()
 })
 
+test("documents: a switch pressed while a menu still fades keeps the focus, also while it saves", async ({ page }) => {
+  await open(page, { tab: "Documents" })
+  await page.emulateMedia({ reducedMotion: "no-preference" })
+  await page.addStyleTag({ content: '[role="menu"] { animation-duration: 1500ms !important; }' })
+  const actions = brain(page).getByRole("button", { name: "More actions for Codium tiers v3.pdf" })
+  await actions.press("Enter")
+  const chooser = page.waitForEvent("filechooser")
+  await page.getByRole("menuitem", { name: "Replace…" }).press("Enter")
+  await chooser
+  await expect(actions).toBeFocused()
+  const helpers = brain(page).getByRole("switch", { name: "Use Codium for Brain helpers" })
+  // Longer than the menu fades.
+  await page.route(/\/memory\//, async (route) => {
+    if (route.request().method() !== "GET") await page.locator('[role="menu"]').waitFor({ state: "detached" })
+    await route.fallback()
+  })
+  await helpers.press("Space")
+  await expect(page.locator('[role="menu"]')).toHaveCount(1)
+  await expect(page.locator('[role="menu"]')).toHaveCount(0)
+  await expect(helpers).toBeChecked()
+  await expect(helpers).toBeFocused()
+})
+
 test("documents: by keyboard, Replace asks for a file, and a control that is used up hands the focus on", async ({
   page,
 }) => {
