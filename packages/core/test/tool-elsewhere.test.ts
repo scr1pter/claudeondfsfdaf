@@ -167,6 +167,7 @@ describe("a file on another computer", () => {
           directory: folder,
           resource: `${folder}/*`,
           requested: "//server/share/open/*",
+          files: ["//server/share/open/a.txt", `${folder}/a.txt`],
           save: `${folder}/*`,
         },
         ...(settle ? { settle } : {}),
