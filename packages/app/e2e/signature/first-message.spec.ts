@@ -62,11 +62,19 @@ const ofPage = (url: string) => new URL(url).searchParams.has("directory")
  * reads zero data retention for the first time then: that read is answered after the session was made. With `late` or
  * `hold` the session's messages wait for the test; with `hold` the session itself does too. `refuse` fails the message,
  * `unread` every read of the session's messages. `retention`: the engine has zero data retention from the start, and it
- * is off.
+ * is off. `modes`: it keeps how each session asks, and is told before a message goes out.
  */
 async function open(
   page: Page,
-  input: { on: boolean; late?: boolean; hold?: boolean; refuse?: boolean; unread?: boolean; retention?: boolean },
+  input: {
+    on: boolean
+    late?: boolean
+    hold?: boolean
+    refuse?: boolean
+    unread?: boolean
+    retention?: boolean
+    modes?: boolean
+  },
 ) {
   const setup = scenario({})
   const engine = { reloaded: false, told: false }
@@ -81,7 +89,10 @@ async function open(
       ...setup,
       mock: {
         ...setup.mock,
-        capabilities: () => ({ zeroDataRetention: !!input.retention || engine.reloaded }),
+        capabilities: () => ({
+          zeroDataRetention: !!input.retention || engine.reloaded,
+          permissionMode: !!input.modes,
+        }),
         eventRetry: 200,
         events: () => {
           if (!engine.reloaded || engine.told) return []
@@ -208,6 +219,30 @@ for (const on of [true, false]) {
     await expect(box(page)).toHaveText(
       "Then name the file after the day it was made, and tell me what you did with the rest of it",
     )
+    await expect(box(page)).toBeFocused()
+  })
+
+  // The engine is told how the session asks before the message leaves the draft's box. The page can change before that.
+  test(`${design}: typed on in the session's page, words from the draft's box stand in front`, async ({ page }) => {
+    const { messages, made } = await open(page, { on, hold: true, modes: true })
+    const mode = Promise.withResolvers<void>()
+    await page.route(/\/session\/ses_new\/mode(?:\?|$)/, async (route) => {
+      await mode.promise
+      await route.fulfill(json(session()))
+    })
+    await send(page)
+    await page.keyboard.type("Then name the file ")
+    const asked = page.waitForRequest(/\/session\/ses_new\/mode(?:\?|$)/)
+    made.resolve()
+    messages.resolve()
+    await asked
+    await expect(page).toHaveURL(/\/session\/ses_new$/)
+    await expect(box(page)).toHaveText("")
+    await page.keyboard.type("after the day it was made, ")
+    mode.resolve()
+    await expect(box(page)).toHaveText("Then name the file after the day it was made,")
+    await page.keyboard.type("and tell me")
+    await expect(box(page)).toHaveText("Then name the file after the day it was made, and tell me")
     await expect(box(page)).toBeFocused()
   })
 

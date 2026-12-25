@@ -20,6 +20,7 @@ export function createPromptSubmissionState(input: {
   let cleared: Prompt | undefined
   // What the person wrote on behind the message while it was on its way, now without the message.
   let continued: string | undefined
+  let refused = false
 
   return {
     prompt: input.prompt,
@@ -31,9 +32,9 @@ export function createPromptSubmissionState(input: {
      */
     clear(options?: { keep?: boolean }): { left?: Prompt; used: boolean } {
       const now = initial.current()
-      const refused = around(now, input.prompt, (fronts.get(initial) ?? 0) - front)
-      const behind = refused || same(now, input.prompt) ? undefined : without(now, input.prompt)
-      const words = same(now, input.prompt) ? undefined : (refused ?? behind ?? now)
+      const beside = around(now, input.prompt, (fronts.get(initial) ?? 0) - front)
+      const behind = beside || same(now, input.prompt) ? undefined : without(now, input.prompt)
+      const words = same(now, input.prompt) ? undefined : (beside ?? behind ?? now)
       const left = words && !blank(words) ? words : undefined
       const there = target.current()
       const used = initial !== target && !blank(there) && !same(there, input.prompt)
@@ -48,7 +49,8 @@ export function createPromptSubmissionState(input: {
     },
     /**
      * The box a new session was started from stays on screen until the session's page is drawn. What it holds by then
-     * goes into the session's box, behind anything that is in it. False: it held no words.
+     * goes into the session's box: behind the first message, if that came back, and in front of anything else, which was
+     * typed on there since. False: it held no words.
      */
     carry() {
       if (initial === target) return false
@@ -58,8 +60,15 @@ export function createPromptSubmissionState(input: {
         .filter((item) => !sent.has(item.key))
         .forEach(target.context.add)
       if (!initial.dirty()) return false
-      const next = target.dirty() ? inFront(target.current(), initial.current()) : initial.current()
-      target.set(next, promptWords(next).length)
+      const words = initial.current()
+      const typed = target.dirty() && !refused ? target.current() : undefined
+      const behind = target.dirty() ? inFront(target.current(), words) : words
+      const next = typed ? inFront(words, typed, "") : behind
+      // A message can be on its way from the session's box already.
+      if (typed) cameInFront(target, typed, next)
+      // The caret stays with what is typed now.
+      const after = typed ? promptWords(typed).length - (target.cursor() ?? promptWords(typed).length) : 0
+      target.set(next, promptWords(next).length - after)
       initial.reset()
       return true
     },
@@ -75,6 +84,7 @@ export function createPromptSubmissionState(input: {
       context: (ContextItem & { key: string })[]
       joined?: boolean
     } {
+      refused = true
       const now = target.current()
       const own = { target, prompt: input.prompt, context: input.context }
       // A picture that stood beside a command stayed there, and comes back with it.

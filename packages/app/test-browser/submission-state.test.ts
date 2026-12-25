@@ -89,17 +89,19 @@ describe("the message box around a send", () => {
     ])
   })
 
-  test("leaves what was written in the new session's box before the draft's was emptied", () => {
-    for (const written of ["first task", "first task, quickly"]) {
+  // Typed without a pause: the draft's page had the first half, the session's the rest.
+  test("puts what the draft's box still held in front of what was typed on in the new session's", () => {
+    for (const written of ["first task", "first task, then the sec"]) {
       const { box, state } = sent(typed("first task"))
       const session = createPromptState()
       state.retarget(session.capture())
-      session.set(typed("second task"))
+      session.set(typed("ond task"), 3)
       box.set(typed(written))
       state.clear()
       state.carry()
       expect(text(box.current())).toBe("")
-      expect(text(session.current())).toBe(written === "first task" ? "second task" : "second task\n, quickly")
+      expect(text(session.current())).toBe(written === "first task" ? "ond task" : ", then the second task")
+      expect(session.cursor()).toBe(written === "first task" ? 3 : ", then the second".length)
     }
   })
 

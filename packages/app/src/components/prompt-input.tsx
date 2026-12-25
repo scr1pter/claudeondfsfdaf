@@ -1248,11 +1248,15 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
 
   const renderEditorWithCursor = (parts: Prompt) => {
     const cursor = currentCursor()
+    const held = promptWords(parsePromptFromDOM(editorRef))
     const empty = !editorRef.textContent?.replace(/\u200B/g, "")
     renderEditor(parts)
     // Written in the other copy of the app, in front of this one: the caret is where it was left there. So it is for
-    // words that come into an empty box, as those typed while a first message opened its session: more may follow them.
-    const there = empty || !document.hasFocus() ? prompt.cursor() : undefined
+    // words that come into an empty box, or in front of what it holds, as those typed while a first message opened its
+    // session: more may follow them.
+    const words = promptWords(parts)
+    const front = words !== held && words.endsWith(held)
+    const there = empty || front || !document.hasFocus() ? prompt.cursor() : undefined
     if (cursor !== null) setCursorPosition(editorRef, there ?? cursor)
   }
 
