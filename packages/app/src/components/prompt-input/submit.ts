@@ -1,3 +1,4 @@
+import { madeForLaunch } from "@/signature/data/session-title"
 import { completionPolicy } from "@/features/judge/verified-completion"
 import type { Message, Part, Session } from "@vectordevai/sdk/v2/client"
 import { showToast } from "@/utils/toast"
@@ -380,6 +381,13 @@ export async function sendFollowupDraft(input: FollowupSendInput) {
       if (!(await wait()) || input.stop?.aborted) {
         setIdle()
         return false
+      }
+      // Only a message writes its agent and model into the session. A command would leave one that was made for an
+      // agent's launch out of the lists.
+      const session = input.sync.session.get(input.draft.sessionID)
+      if (madeForLaunch(session)) {
+        const { vector: _, ...metadata } = session?.metadata ?? {}
+        await input.client.session.update({ sessionID: input.draft.sessionID, metadata }).catch(() => undefined)
       }
       await input.client.session.shell({
         sessionID: input.draft.sessionID,

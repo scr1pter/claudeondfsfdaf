@@ -10,10 +10,10 @@ test("the engine's name for a session without a title is not shown, and any othe
 })
 
 test("a session is left out of a list only while it does nothing but hold a launched agent", () => {
-  const session = { title: engine, metadata: LAUNCH_ONLY, time: { created: 5, updated: 5 } }
+  const session = { title: engine, metadata: LAUNCH_ONLY, time: { created: 5, updated: 3250 } }
   expect(launchOnly(session)).toBe(true)
   expect(launchOnly({ ...session, title: "News" })).toBe(false)
-  expect(launchOnly({ ...session, time: { created: 5, updated: 6 } })).toBe(false)
+  expect(launchOnly({ ...session, agent: "build", model: { id: "m", providerID: "p" } })).toBe(false)
   expect(launchOnly({ ...session, metadata: undefined })).toBe(false)
   expect(launchOnly({ ...session, metadata: { vector: { kind: "parallel-agent" } } })).toBe(false)
 })

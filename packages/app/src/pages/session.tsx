@@ -49,6 +49,7 @@ import { handFocus } from "@/signature/frame/hand-focus"
 import { setPanelFacts } from "@/signature/session/panel-slots"
 import { RouteStage } from "@/signature/frame/route-stage"
 import { giveToBox } from "@/signature/composer/keep-keyboard"
+import { agentSource } from "@/signature/data/agent-folders"
 import { SignatureHeader } from "@/signature/header"
 import { isBrowserShot } from "@/signature/screens/browser/steps"
 import { SessionNotFound } from "@/signature/screens/session-tools/not-found"
@@ -2833,7 +2834,11 @@ export default function Page() {
       <SessionTaskCommands />
       <SessionRouteFrame>
         <Show when={signature()} fallback={<SessionHeader />}>
-          <SignatureHeader kind="session" title={info()?.title} project={getFilename(sdk().directory)} />
+          <SignatureHeader
+            kind="session"
+            title={info()?.title}
+            project={getFilename(agentSource(info()) ?? sdk().directory)}
+          />
         </Show>
         <div
           ref={split}

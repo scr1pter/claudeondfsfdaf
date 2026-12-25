@@ -170,7 +170,7 @@ function engine(
       part: {},
       config: {},
     },
-    session: { optimistic: { add: () => undefined, remove: () => undefined } },
+    session: { get: () => undefined, optimistic: { add: () => undefined, remove: () => undefined } },
   }
   // session_status as the server sync holds it, and every write to it in order.
   const statuses: Record<string, string> = {}
