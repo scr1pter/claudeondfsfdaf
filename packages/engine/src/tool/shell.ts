@@ -1585,13 +1585,30 @@ function kindOf(file: string) {
 }
 
 // Where a path lands once the links on its way are followed, also where nothing is there yet. Undefined where they lead
-// in a circle. Each folder on the way is looked up once.
+// in a circle. Each folder on the way is looked up once, and nothing in one that is not there.
 function landing() {
   const found = new Map<string, string | undefined>()
+  const folders = new Map<string, boolean>()
+  const exists = (file: string) => {
+    try {
+      return lstatSync(file, { throwIfNoEntry: false }) !== undefined
+    } catch {
+      // It may not be looked at, and what lies in it still opens.
+      return true
+    }
+  }
+  // Whether the folder a file would lie in is there.
+  const there = (file: string): boolean => {
+    const folder = path.dirname(file)
+    if (folder === file) return true
+    const known = folders.get(folder) ?? (there(folder) && exists(folder))
+    folders.set(folder, known)
+    return known
+  }
   const follow = (file: string): string | undefined => {
     try {
       const parent = path.dirname(file)
-      if (parent === file || lstatSync(file, { throwIfNoEntry: false })) return FSUtil.realpath(file)
+      if (parent === file || (there(file) && lstatSync(file, { throwIfNoEntry: false }))) return FSUtil.realpath(file)
       const folder = lands(parent)
       return folder && path.join(folder, path.basename(file))
     } catch {
@@ -1602,7 +1619,9 @@ function landing() {
     if (!found.has(file)) found.set(file, follow(file))
     return found.get(file)
   }
-  return lands
+  // A path as Windows spells what is there.
+  const spelled = (file: string) => (process.platform === "win32" && there(file) ? FSUtil.normalizePath(file) : file)
+  return { lands, spelled }
 }
 
 // The words of a change of folder, also of one the shell is told to run as its own command (`command cd src`).
@@ -2418,14 +2437,12 @@ const scanner = Effect.gen(function* () {
     return FSUtil.normalizePath(yield* namedPath(text, root, shell))
   })
 
-  const argPath = Effect.fnUntraced(function* (arg: string, cwd: string, ps: boolean, shell: string) {
-    return yield* wordPath(shellWord(arg, cwd, ps, shell), cwd, ps, shell)
-  })
+  const argPath: typeof wordPath = (arg, cwd, ps, shell, resolve) =>
+    wordPath(shellWord(arg, cwd, ps, shell), cwd, ps, shell, resolve)
 
   // The path a command writes to, with bash's and zsh's leading `$HOME` expanded (see targetWord).
-  const targetPath = Effect.fnUntraced(function* (arg: string, cwd: string, ps: boolean, shell: string) {
-    return yield* wordPath(targetWord(arg, cwd, ps, shell), cwd, ps, shell)
-  })
+  const targetPath: typeof wordPath = (arg, cwd, ps, shell, resolve) =>
+    wordPath(targetWord(arg, cwd, ps, shell), cwd, ps, shell, resolve)
 
   // The path a word names once its shell has read it (see shellWord), or nothing when the scan cannot know it.
   const wordPath = Effect.fnUntraced(function* (
@@ -2739,7 +2756,7 @@ const scanner = Effect.gen(function* () {
             word.replace(/(?<=\/)\x01|\x01(?=\/)/g, "*").replaceAll(LISTED, ""),
           )
         : [text]
-    const lands = landing()
+    const { lands, spelled } = landing()
     const real = (item: string | undefined) => item && (lands(item) ?? item)
     const folder = {
       ...instance,
@@ -2749,19 +2766,12 @@ const scanner = Effect.gen(function* () {
     // Where a command stands once the line is in `at`: a link that leads outside is the folder it leads to.
     const led = (at: string) => {
       const target = lands(at)
-      return target && !containsPath(target, folder) ? target : FSUtil.normalizePath(at)
+      return target && !containsPath(target, folder) ? target : spelled(at)
     }
     // As the shell names it: `cd ..` goes back over a link by the way it came.
     const towards = (to: string, from: string) => wordPath(shellWord(to, from, ps, shell), from, ps, shell, namedPath)
-    // As resolvePath, for the many names of a long line: what lies in a folder that is not there has one spelling.
-    const there = new Map<string, boolean>()
-    const seenPath: typeof namedPath = Effect.fnUntraced(function* (text, root, shell) {
-      const file = yield* namedPath(text, root, shell)
-      if (process.platform !== "win32") return file
-      const parent = path.dirname(file)
-      if (!there.has(parent)) there.set(parent, kindOf(parent) !== undefined)
-      return there.get(parent) ? FSUtil.normalizePath(file) : file
-    })
+    // As resolvePath, for the many names of a long line.
+    const spelledPath: typeof namedPath = (text, root, shell) => namedPath(text, root, shell).pipe(Effect.map(spelled))
     const directories = new Map<string, FSUtil.DirEntry[]>()
     const entries = Effect.fnUntraced(function* (folder: string) {
       const before = directories.get(folder)
@@ -2806,7 +2816,7 @@ const scanner = Effect.gen(function* () {
     const placed = Effect.fnUntraced(function* (text: string, at: typeof wordPath, node?: Node) {
       const folder = node && (yield* stands(node))
       const files = yield* Effect.forEach(folder ? [led(folder)] : places.all, (visited) =>
-        at(text, visited, ps, shell),
+        at(text, visited, ps, shell, spelledPath),
       )
       return [...new Set(files.filter((file) => file !== undefined))]
     })
@@ -3034,8 +3044,7 @@ const scanner = Effect.gen(function* () {
       if (word && (places.lost || /[*?[]/.test(word) || !(yield* wordPath(word, cwd, ps, shell))))
         return yield* readTarget(word)
       for (const item of words) {
-        const at: typeof wordPath = (text, from) => wordPath(text, from, ps, shell, seenPath)
-        for (const resolved of yield* placed(item, at, node)) {
+        for (const resolved of yield* placed(item, wordPath, node)) {
           const opened = lands(resolved)
           if (!opened) continue
           const target = [...new Set([resolved, opened])]
