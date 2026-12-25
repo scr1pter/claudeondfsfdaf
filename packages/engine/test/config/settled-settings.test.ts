@@ -56,6 +56,31 @@ const second = <A, E, R>(directory: string, effect: Effect.Effect<A, E, R>) =>
     ),
   )
 
+type Shape = {
+  name: string
+  own: Settings
+  /** What VECTOR_PERMISSION holds. */
+  variable?: unknown
+  company?: Settings
+  /** A second file of the company's, read after the first. */
+  later?: Settings
+  named?: Settings
+  repository?: Settings
+  trusted?: boolean
+  agent?: string
+  asked: Effects
+  /** The answers where a name in capitals is the one in small letters, for rules that hold both. */
+  folded?: Effects
+}
+
+// On Windows such rules say what they say elsewhere with small letters alone.
+const spelled = (shape: Shape): Shape[] => {
+  if (!shape.folded) return [shape]
+  if (process.platform === "win32") return [{ ...shape, asked: shape.folded }]
+  const small = JSON.parse(JSON.stringify({ company: shape.company, asked: shape.folded }).toLowerCase())
+  return [shape, { ...shape, ...small, name: `${shape.name}, all in small letters` }]
+}
+
 // What both engines answer an agent that asks for each of these.
 const answers = Effect.fnUntraced(function* (directory: string, asked: Effects, name = "build") {
   const ordinary = yield* Agent.Service.use((agents) => agents.get(name)).pipe(provideInstance(directory))
@@ -200,7 +225,7 @@ describe("the settings both engines answer from", () => {
     }).pipe(Effect.scoped),
   )
 
-  for (const shape of [
+  const shapes: Shape[] = [
     {
       name: "a blanket allow",
       own: { permission: "allow" },
@@ -1513,6 +1538,12 @@ describe("the settings both engines answer from", () => {
         ["read", "config/.env", "ask"],
         ["read", "secrets/a", "deny"],
       ],
+      folded: [
+        ["read", "docs/private/a", "allow"],
+        ["read", "docs/a", "allow"],
+        ["read", "config/.env", "allow"],
+        ["read", "secrets/a", "deny"],
+      ],
     },
     {
       name: "a question of the person's about files beside a company's refusal and its allow in capitals",
@@ -1521,6 +1552,10 @@ describe("the settings both engines answer from", () => {
       asked: [
         ["read", "docs/keys/a", "deny"],
         ["read", "docs/a", "ask"],
+      ],
+      folded: [
+        ["read", "docs/keys/a", "allow"],
+        ["read", "docs/a", "allow"],
       ],
     },
     {
@@ -1570,21 +1605,15 @@ describe("the settings both engines answer from", () => {
         ["read", "docs/a", "ask"],
         ["bash", "ls", "ask"],
       ],
+      folded: [
+        ["read", "Secrets/a", "allow"],
+        ["read", "secrets/a", "allow"],
+        ["read", "docs/a", "ask"],
+        ["bash", "ls", "ask"],
+      ],
     },
-  ] satisfies {
-    name: string
-    own: Settings
-    /** What VECTOR_PERMISSION holds. */
-    variable?: unknown
-    company?: Settings
-    /** A second file of the company's, read after the first. */
-    later?: Settings
-    named?: Settings
-    repository?: Settings
-    trusted?: boolean
-    agent?: string
-    asked: Effects
-  }[]) {
+  ]
+  for (const shape of shapes.flatMap(spelled)) {
     it.live(`hold in both for ${shape.name}`, () =>
       Effect.gen(function* () {
         const root = yield* tmpdirScoped()
