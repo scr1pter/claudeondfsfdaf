@@ -4,6 +4,7 @@ import { holdbackSpelling } from "@vectordevai/core/review/permission"
 import { ConfigPermissionV1 } from "@vectordevai/core/v1/config/permission"
 import { Wildcard } from "@vectordevai/core/util/wildcard"
 import { sortBy } from "remeda"
+import { Permission } from "@/permission"
 import { UNREAD } from "@/tool/shell/unread"
 
 type Rules = ConfigPermissionV1.Info
@@ -63,6 +64,66 @@ export function ceiling(rules: Rules, company: Rules, before: Rules = {}): Rules
         theirs.filter((item) => item.action !== "deny"),
         tool,
         { all: Object.keys(before).length > 0 },
+      ),
+    ),
+  )
+}
+
+/** One owner's rules, those for one agent behind those for every agent, with what a `later` file excepts from them. */
+type Owner = { rules: Rules[]; later?: Rules[] }
+
+/**
+ * The last of the rules, which are given in the order they count, with what each owner refuses behind it wherever a rule
+ * after the first ones allows or asks. What an owner excepts from its own refusals is answered as it was before.
+ */
+export function held(rules: Rules[], owners: Owner[]): Rules {
+  const [first, ...after] = rules.map(listed)
+  const others = owners.map((owner) => [
+    ...owner.rules.flatMap(listed),
+    ...(owner.later ?? []).flatMap(listed).filter((item) => item.action !== "deny"),
+  ])
+  // Files have an entry in any case, since a refusal means them in more than one spelling.
+  const all = [...rules, ...owners.flatMap((owner) => [...owner.rules, ...(owner.later ?? [])]), { read: {} }]
+  return object(
+    entries(all, {}, (_own, _theirs, tool) => {
+      const named = (items: Item[]) => items.filter((item) => Wildcard.covers(item.tool, tool))
+      return others.reduce(
+        (done, owner) => {
+          const later = [...after.slice(0, -1).flatMap(named), ...done]
+          const lifts = later.filter((item) => item.action !== "deny")
+          const before = lasting([...named(first!), ...later])
+          const again = where(named(owner), lifts, tool).flatMap((own) =>
+            refused(own, before, tool, { answered: true }),
+          )
+          // A question about files means them in any case, so what is refused of them with capitals stands behind it.
+          const asked = tool === "read" ? again.filter((item) => item.action === "ask") : []
+          const hidden = asked.length === 0 ? [] : [...unlifted(before, tool)]
+          return [
+            ...done,
+            ...again,
+            ...hidden.filter((rule) =>
+              asked.some((item) => Wildcard.covers(folded(item.pattern), folded(rule.pattern))),
+            ),
+          ]
+        },
+        named(after.at(-1)!),
+      )
+    }),
+  )
+}
+
+// The rules one by one, their folders spelled as they are asked about.
+const listed = (rules: Rules): Item[] =>
+  Permission.fromConfig(rules).map((rule) => ({ tool: rule.permission, pattern: rule.pattern, action: rule.action }))
+
+// The rules for what each of the others names as well. Beside many others and for files they stay whole.
+function where(own: Item[], others: Item[], tool: string) {
+  if (others.length === 0 || own.every((item) => item.action !== "deny")) return []
+  if (others.length > 50 || tool === "read") return [own]
+  return others.map((other) =>
+    own.flatMap((item) =>
+      reach(item, tool).flatMap((pattern) =>
+        (Wildcard.overlap(pattern, other.pattern) ?? [pattern]).map((part) => ({ ...item, pattern: part })),
       ),
     ),
   )
@@ -191,7 +252,13 @@ const strictest = (items: Item[]): Action =>
 
 // What the person's rules refuse, in their order, with the later ones that except something from it. In what those
 // name, the company's answer counts again. With `asks`, what they ask about is kept as well, and with `all` every rule.
-function refused(own: Item[], company: Item[], tool: string, keep: { all?: boolean; asks?: boolean } = {}) {
+// With `answered`, the others' rules have the person's own among them already, and say alone what holds there.
+function refused(
+  own: Item[],
+  company: Item[],
+  tool: string,
+  keep: { all?: boolean; asks?: boolean; answered?: boolean } = {},
+) {
   if (own.length === 0) return []
   const reached = own.flatMap((item, at) => reach(item, tool).map((pattern) => ({ at, pattern: folded(pattern) })))
   const near = Wildcard.sharing(reached.map((item) => item.pattern))
@@ -202,7 +269,10 @@ function refused(own: Item[], company: Item[], tool: string, keep: { all?: boole
     })
   const names = new Map(own.map((item, at) => [key(item), at]).toReversed() as [string, number][])
   const theirs = company.flatMap((item) =>
-    reach(item, tool).map((pattern) => ({ ...known({ ...item, pattern }), named: names.get(key(item)) ?? own.length })),
+    reach(item, tool).map((pattern) => ({
+      ...known({ ...item, pattern }),
+      named: (keep.answered ? undefined : names.get(key(item))) ?? own.length,
+    })),
   )
   const beside = Wildcard.sharing(theirs.map((item) => item.small))
   // The first of the others' rules after which a question of theirs may stay.
@@ -226,7 +296,7 @@ function refused(own: Item[], company: Item[], tool: string, keep: { all?: boole
         ? { ...rule, action: item.action }
         : rule
     })
-    return [own[at]!, ...answers(item, rules, tool)]
+    return [...(keep.answered ? [] : [own[at]!]), ...answers(item, rules, tool)]
   })
 }
 
