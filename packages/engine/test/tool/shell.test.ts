@@ -802,9 +802,9 @@ describe("tool.shell permissions", () => {
             'cat "$DIR/FILE"',
             "cd conf && cat FILE",
             "cat < FILE",
+            "python3 -c \"open('FILE').read()\"",
             // No question for .env here either.
             "NAME=FILE node index.js",
-            "python3 -c \"open('FILE').read()\"",
           ]
           const files = [
             ".env",
@@ -822,7 +822,7 @@ describe("tool.shell permissions", () => {
           const found = yield* asked(names.flatMap((name) => places.map((place) => place.replace("FILE", name))))
           if (Object.keys(found).length === 0) return
           const quiet = places.filter((place) => found[place.replace("FILE", ".env")].length === 0)
-          expect(quiet).toEqual(places.slice(-2))
+          expect(quiet).toEqual(places.slice(-1))
           for (const name of names)
             expect({ name, quiet: places.filter((place) => found[place.replace("FILE", name)].length === 0) }).toEqual({
               name,
