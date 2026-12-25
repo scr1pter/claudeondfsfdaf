@@ -649,11 +649,15 @@ function groups(messages: readonly SessionV1.WithParts[]) {
       // The summary replaced the message that opened this request: the request goes on from what the compaction
       // recorded, with every message after its opening that is still in view.
       const joined = list.filter((group) => group.messages[0]!.info.id > carried.opened)
+      // Its steps the summary kept word for word come before any message that opens a group.
+      const kept = sorted
+        .slice(0, sorted.indexOf(list[0]?.messages[0] ?? message))
+        .filter((item) => item.info.id > carried.opened && !quiet(item))
       return [
         ...list.filter((group) => group.messages[0]!.info.id < carried.opened),
         {
           users: joined.flatMap((group) => group.users),
-          messages: [...joined.flatMap((group) => group.messages), message],
+          messages: [...kept, ...joined.flatMap((group) => group.messages), message],
           closed: false,
           carried,
         },

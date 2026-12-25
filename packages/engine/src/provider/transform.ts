@@ -941,6 +941,20 @@ function wrapInSapModelParams(variants: Record<string, Record<string, any>>): Re
   return Object.fromEntries(Object.entries(variants).map(([k, v]) => [k, { modelParams: v }]))
 }
 
+/** The thinking budget in a request's options, by whether the package adds it to the reply limit or it counts within. */
+export function thinkingBudget(options: Record<string, unknown>) {
+  const read = (value: unknown, key: string) => {
+    const budget = isRecord(value) ? value[key] : undefined
+    return typeof budget === "number" ? budget : 0
+  }
+  const sap = isRecord(options.modelParams) ? options.modelParams.thinking : undefined
+  return {
+    beside: read(options.thinking, "budgetTokens") + read(options.reasoningConfig, "budgetTokens"),
+    within:
+      read(options.thinking, "budget_tokens") + read(sap, "budget_tokens") + read(options.reasoning, "max_tokens"),
+  }
+}
+
 function googleThinkingVariants(model: Pick<Traits, "api">): Record<string, Record<string, any>> {
   const id = model.api.id.toLowerCase()
   if (id.includes("2.5")) {
@@ -1581,6 +1595,17 @@ export function reasoningContextBody(
   return JSON.stringify({ ...parsed, reasoning: { ...parsed.reasoning, context } })
 }
 
+// Whether a model's reasoning can be switched off, by its catalog entry or its name. For a model the catalog does not
+// know, a Claude's version tells it, and an OpenAI model's release date, but not on OpenRouter, which refuses a wrong guess.
+function canStopReasoning(model: Provider.Model) {
+  const id = model.api.id.toLowerCase()
+  if ([model.efforts, namedReasoningEfforts(id)].some((efforts) => efforts?.includes("none"))) return true
+  if (model.efforts) return false
+  if (claudeVersion(model)) return !anthropicAlwaysThinks(model)
+  if (model.api.npm === "@openrouter/ai-sdk-provider" || !/(?:^|[/.])gpt-/.test(id)) return false
+  return openaiReasoningEfforts(id, model.release_date).includes("none")
+}
+
 export function smallOptions(model: Provider.Model) {
   // A free model that may reason or not runs a title, a summary or a greeting without reasoning. The free proxy passes
   // OpenRouter's `reasoning` object through and drops `reasoning_effort`, so this is the shape that reaches the model.
@@ -1588,15 +1613,21 @@ export function smallOptions(model: Provider.Model) {
   const openai =
     model.providerID === "openai" || model.api.npm === "@ai-sdk/openai" || model.api.npm === "@ai-sdk/github-copilot"
   // Reasoning is switched off only where the model's name or its catalog entry says it can be. Any other model runs at
-  // the weakest effort listed, and at its default where none is.
-  const named = namedReasoningEfforts(model.api.id.toLowerCase())
-  if (model.efforts && !model.efforts.includes("none") && !named?.includes("none"))
-    return { ...(openai ? { store: false } : {}), ...weakestSetting(model, named ?? model.efforts) }
+  // the weakest effort listed, or the weakest usual one where none is.
+  const stops = canStopReasoning(model)
+  if (model.efforts && !stops)
+    return {
+      ...(openai ? { store: false } : {}),
+      ...weakestSetting(model, namedReasoningEfforts(model.api.id.toLowerCase()) ?? model.efforts),
+    }
   // Effort-style variants list their weakest effort first. Budget-style ones start at "high", a 16K thinking
   // budget that a title or summary does not need, so small calls run those models at their default instead.
   const [name, weakest] = Object.entries(model.variants ?? {})[0] ?? []
-  const small = weakest && name !== "high" ? weakest : {}
+  // For a model the catalog does not know, "none" is only one of the usual efforts. Copilot's come from its own list.
+  const guessed = name === "none" && !stops && model.api.npm !== "@ai-sdk/github-copilot"
+  const small = (guessed && model.variants?.low) || (weakest && name !== "high" ? weakest : {})
   if (openai) return { store: false, ...small }
+  if (!stops && model.capabilities.reasoning) return small
   if (model.providerID === "openrouter" || model.providerID === "llmgateway") {
     if (
       model.providerID === "openrouter" &&
@@ -1633,13 +1664,14 @@ const REASONING_EFFORT_SDKS = [
 // the model has none for it.
 function weakestSetting(model: Provider.Model, efforts: readonly string[]): Record<string, any> {
   const effort = efforts[0]
-  if (!effort) return {}
-  if (model.variants?.[effort]) return model.variants[effort]
-  if (model.api.npm === "@openrouter/ai-sdk-provider") return { reasoning: { effort } }
-  if (REASONING_EFFORT_SDKS.includes(model.api.npm)) return { reasoningEffort: effort }
+  if (effort && model.variants?.[effort]) return model.variants[effort]
+  if (effort && model.api.npm === "@openrouter/ai-sdk-provider") return { reasoning: { effort } }
+  if (effort && REASONING_EFFORT_SDKS.includes(model.api.npm)) return { reasoningEffort: effort }
   // Variants that start at "high" are thinking budgets, which a small request does not need.
-  const offered = efforts.find((item) => model.variants?.[item])
-  return offered && offered !== "high" ? (model.variants?.[offered] ?? {}) : {}
+  const usual = ["minimal", "low", "medium"].find(
+    (item) => model.variants?.[item] && (!effort || efforts.includes(item)),
+  )
+  return usual ? (model.variants?.[usual] ?? {}) : {}
 }
 
 /**
@@ -1700,10 +1732,11 @@ export function defaultEffort(model: Provider.Model): Level {
   return "medium"
 }
 
-// A Claude thinks unasked from version 5 on: Opus and Haiku 5.5 and everything from 5.6 at medium, the rest at high.
+// A Claude thinks unasked from version 5 on, and so does Mythos Preview: Opus and Haiku 5.5 and everything from 5.6 at
+// medium, the rest at high.
 function claudeDefault(model: Pick<Traits, "id" | "api">): Level {
   const claude = claudeVersion(model)
-  if (!claude || claude.version < 500) return "off"
+  if (!claude || (claude.version < 500 && !claude.preview)) return "off"
   if (["fable", "mythos"].includes(claude.family) || claude.version < 505) return "high"
   return claude.family === "sonnet" && claude.version === 505 ? "high" : "medium"
 }

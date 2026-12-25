@@ -675,6 +675,7 @@ export const TerminalTool = Tool.define<
                 shell,
                 changed: changed.has(info.id) || !own(info, ctx) || (yield* pty.typed(info.id)),
                 unread: !line.exact || recalled || reader === "foreign" || (manual && line.quoted === true),
+                uncommented: reader === "shell" && Shell.name(shell) === "zsh",
                 standing: from,
                 // A word of an unknown line that tab completion may have finished as a cloud CLI's name (`verc` and
                 // tab).

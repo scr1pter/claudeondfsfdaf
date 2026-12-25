@@ -9,6 +9,7 @@ import type { MessageV2 } from "../message-v2"
 import type { Provider } from "@/provider/provider"
 import { ProviderTransform } from "@/provider/transform"
 import { BrainDistill } from "@vectordevai/core/brain/distill"
+import { HEADROOM } from "../overflow"
 import { SystemPrompt } from "../system"
 import { InstallationVersion } from "@vectordevai/core/installation/version"
 import { Effect, Record } from "effect"
@@ -33,6 +34,7 @@ type PrepareInput = {
   readonly system: string[]
   readonly messages: ModelMessage[]
   readonly small?: boolean
+  readonly room?: number
   // Reasoning effort from the request's task size. The user's own pick wins, except that a greeting ("off") never
   // reasons at whatever effort the user chose for real work.
   readonly effort?: TaskSize.Effort
@@ -304,6 +306,17 @@ export const prepare = Effect.fn("LLMRequestPrep.prepare")(function* (input: Pre
       params.options.instructions = instructions.join("\n")
       params.options.systemMessageMode = "developer"
     }
+  }
+
+  // A provider that counts the reply it is asked for as part of the window refuses one there is no room for.
+  // A thinking budget comes on top of the limit with the packages of Anthropic and Bedrock; elsewhere it is part of the
+  // limit, which is refused when it is no larger.
+  if (input.room !== undefined && params.maxOutputTokens !== undefined) {
+    const budget = ProviderTransform.thinkingBudget(params.options)
+    params.maxOutputTokens = Math.min(
+      params.maxOutputTokens,
+      Math.max(input.room - budget.beside, budget.within + HEADROOM),
+    )
   }
 
   // Provider hooks may omit a normal task's limit. An automatic title must keep its smaller ceiling afterwards.

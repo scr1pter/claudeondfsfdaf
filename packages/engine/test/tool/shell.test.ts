@@ -1561,6 +1561,7 @@ describe("tool.shell permissions", () => {
                           ["mi -Path a.txt -Destination b.txt", ["b.txt"]],
                           // Into a folder, each source keeps its name.
                           ["Copy-Item a.txt,c.txt out", ["out/a.txt", "out/c.txt"]],
+                          ["Copy-Item 'a.txt','c.txt' out", ["out/a.txt", "out/c.txt"]],
                           ["Get-Date | Tee-Object -FilePath log.txt", ["log.txt"]],
                           ["Get-Date | tee -Append log.txt", ["log.txt"]],
                           ["Get-Date | Tee-Object -Variable now", undefined],
