@@ -1,5 +1,6 @@
 // The whole app on a stand-in for the desktop, whose built-in engine stops when the page says so. ?server=other makes
-// another computer's server the active one, and ?stop=now stops the engine as soon as the app listens for it.
+// another computer's server the active one, ?stop=now stops the engine as soon as the app listens for it, and ?os=windows
+// makes the stand-in a Windows one.
 // window.engine.stop() is the desktop's report; window.engine.restarts counts what Restart asked of it.
 import { render } from "solid-js/web"
 import { AppBaseProviders, AppInterface } from "../../src/app"
@@ -17,7 +18,7 @@ const listeners = new Set<() => void>()
 window.engine = { stop: () => listeners.forEach((listener) => listener()), restarts: 0 }
 
 const platform: Platform = {
-  platform: "web",
+  ...(query.get("os") === "windows" ? { platform: "desktop", os: "windows" } : { platform: "web" }),
   openLink() {},
   back() {},
   forward() {},

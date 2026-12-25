@@ -472,7 +472,7 @@ html[data-shell="signature"] [data-vxs-part="sidebar-slot"] {
  */
 html[data-shell="signature"] [data-vxs-part="sidebar-resize"] {
   position: fixed;
-  top: 0;
+  top: var(--vector-native-chrome-height, 0px);
   bottom: 0;
   z-index: 50;
   width: 6px;

@@ -205,7 +205,6 @@ export function AutomationsScreen() {
         closeLabel={ctx.t("vxs.automations.close")}
         closeTitle={`${ctx.t("vxs.automations.close")}  Esc`}
         onClose={close.run}
-        windows={ctx.platform.desktop && ctx.platform.os === "windows"}
       >
         <Show when={supported && !state.form && !close.leaving()}>
           <VxsButton

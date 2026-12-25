@@ -89,7 +89,7 @@ html[data-shell="signature"] [data-vxs-settings="nav"] {
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
-  background: var(--vxs-sidebar-fill);
+  background: var(--vxs-sidebar-shine) var(--vxs-sidebar-fill);
   backdrop-filter: var(--vxs-sidebar-blur);
   -webkit-backdrop-filter: var(--vxs-sidebar-blur);
   box-shadow: inset -1px 0 0 var(--vxs-edge);
@@ -108,7 +108,7 @@ html[data-shell="signature"] [data-vxs-settings="nav"] [data-part="chrome"] {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 8px 0 calc(78px / var(--vxs-lights-zoom, 1));
+  padding: 0 8px 0 13px;
   app-region: drag;
 }
 
@@ -782,7 +782,7 @@ html[data-shell="signature"] [data-vxs-settings="nav"][data-over] {
   position: absolute;
   inset: 0 auto 0 0;
   width: min(300px, 100%);
-  background: var(--vxs-sidebar);
+  background: var(--vxs-sidebar-shine) var(--vxs-sidebar);
 }
 
 html[data-shell="signature"] [data-vxs-settings="nav"][data-over] + [data-vxs-settings="body"] {

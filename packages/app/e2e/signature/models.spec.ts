@@ -892,6 +892,24 @@ for (const width of [228, 460])
     expect(await picker.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
   })
 
+test("flag on: in a low window of the desktop app the picker ends under the strip that moves the window", async ({
+  page,
+}) => {
+  await open(page, {}, { width: 1100, height: 480 })
+  await page.evaluate(() => {
+    document.documentElement.setAttribute("data-vector-native-chrome", "windows")
+    document.documentElement.style.setProperty("--vector-native-chrome-height", "40px")
+    const strip = document.createElement("div")
+    strip.dataset.vectorNativeWindowChrome = ""
+    document.body.append(strip)
+  })
+  const picker = await openPicker(page)
+  await settled(picker)
+  await expect.poll(async () => (await picker.boundingBox())!.y).toBeGreaterThanOrEqual(48)
+  await expect(searchOf(picker)).toBeInViewport({ ratio: 1 })
+  await expect(picker.getByRole("button", { name: "Manage models…" })).toBeInViewport({ ratio: 1 })
+})
+
 test("flag on: on the New session page the picker opens on the side of the box with more room", async ({ page }) => {
   await open(page, {}, { route: "new-session" })
   const picker = await openPicker(page)

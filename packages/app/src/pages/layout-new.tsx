@@ -5607,7 +5607,7 @@ export default function NewLayout(props: ParentProps) {
       }}
     >
       <div data-vector-pointer-glow aria-hidden="true" />
-      {/* Kept under the flag too: it renders a 0 px header, the title strip (0 tall for Signature) and the back,
+      {/* Kept under the flag too: it renders a 0 px header, the strip under the window's own buttons and the back,
           forward and tab commands. */}
       <Titlebar />
       <PromptTrustBanner target={heldFilesTarget} />
@@ -5618,7 +5618,7 @@ export default function NewLayout(props: ParentProps) {
         class="flex-1 min-h-0 min-w-0 overflow-x-hidden flex flex-col items-start contain-strict"
         classList={{ "transition-[padding] duration-200": !navigationResizing() && !signature() }}
         style={{
-          // Signature: the sidebar is on every route, Home included (264 / 52 / 0).
+          // Signature: the sidebar is on every route, Home included (300 / 52 / 0).
           "padding-left": signature()
             ? `${shellSidebar.column()}px`
             : navUnlocked() && navigationVisible()

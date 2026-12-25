@@ -17,7 +17,7 @@ html[data-shell="signature"][data-vxs-cover="window"]
   > [data-component="prompt-trust-banner"]
   ~ [data-vxs-stage] {
   position: absolute;
-  inset: 0;
+  inset: var(--vector-native-chrome-height, 0px) 0 0;
 }
 
 html[data-shell="signature"][data-vxs-cover="window"] [data-vxs-shell] > [data-component="prompt-trust-banner"] {

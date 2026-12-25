@@ -405,8 +405,8 @@ test("flag on, hidden: Show sidebar, Back and Forward sit in row 1's room with t
       const { x, y, width, height } = node.getBoundingClientRect()
       return { x, y, width, height }
     })
-  expect(await rect('[data-vxs-part="hidden-chrome"]')).toEqual({ x: 78, y: 8, width: 84, height: 28 })
-  expect(await rect('[data-vxs-part="header-sidebar-room"]')).toEqual({ x: 78, y: 8, width: 84, height: 28 })
+  expect(await rect('[data-vxs-part="hidden-chrome"]')).toEqual({ x: 12, y: 8, width: 84, height: 28 })
+  expect(await rect('[data-vxs-part="header-sidebar-room"]')).toEqual({ x: 12, y: 8, width: 84, height: 28 })
   const button = (name: string) => group.getByRole("button", { name })
   expect(
     await group

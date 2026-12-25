@@ -9,8 +9,8 @@ import { seedSignature } from "./flag"
 
 const SIDEBAR_KEY = "vector.global.dat:shell.sidebar"
 const FRAME_KEY = "vector.shell.window-frame.v1"
-const TINT = { vibrancy: [32, 31, 36, 219], mica: [32, 31, 36, 214] } as const
-const SOLID = [32, 31, 36, 255]
+const TINT = { vibrancy: [33, 30, 43, 219], mica: [33, 30, 43, 214] } as const
+const SOLID = [33, 30, 43, 255]
 
 type Mode = "expanded" | "rail" | "hidden"
 type Material = "vibrancy" | "mica" | "solid"
@@ -91,12 +91,12 @@ const styles = (page: Page) =>
     return { background: sidebar.backgroundColor, filter: sidebar.backdropFilter }
   })
 
-// The left edge has no text or row in it.
-const EDGE: [number, number] = [2, 600]
+// The left edge has no text or row in it, and halfway down nothing of the glow at the sidebar's top and foot.
+const EDGE: [number, number] = [2, 450]
 
 for (const material of ["vibrancy", "mica"] as const) {
   for (const [mode, width] of [
-    ["expanded", 383],
+    ["expanded", 300],
     ["rail", 52],
   ] as const) {
     test(`${material}, ${mode}: the sidebar alone lets the wallpaper through, by its tint`, async ({ page }) => {
@@ -122,24 +122,24 @@ test("solid paints the sidebar and everything else, without a filter", async ({ 
   const found = await seen(page, [EDGE])
   expect(found.box).toBeUndefined()
   expectColour(found.points[0], SOLID)
-  expect(await styles(page)).toEqual({ background: "rgb(32, 31, 36)", filter: "none" })
+  expect(await styles(page)).toEqual({ background: "rgb(33, 30, 43)", filter: "none" })
 })
 
 test("the web build keeps its own fill and blur and is opaque", async ({ page }) => {
   await open(page)
   await expect(page.locator("html")).not.toHaveAttribute("data-vxs-material")
-  expect(await styles(page)).toEqual({ background: "rgba(32, 31, 36, 0.86)", filter: "blur(20px) saturate(1.15)" })
+  expect(await styles(page)).toEqual({ background: "rgba(33, 30, 43, 0.86)", filter: "blur(20px) saturate(1.15)" })
   expect((await seen(page)).box).toBeUndefined()
   // The page's own word, before the window's: today's solid set.
   await page.evaluate(() => document.documentElement.setAttribute("data-vxs-glass", "off"))
-  expect(await styles(page)).toEqual({ background: "rgb(32, 31, 36)", filter: "none" })
+  expect(await styles(page)).toEqual({ background: "rgb(33, 30, 43)", filter: "none" })
 })
 
 for (const route of ["home", "new-session"] as const)
   test(`${route}: the wallpaper stays inside the sidebar`, async ({ page }) => {
     await open(page, { route })
     await wear(page, "vibrancy")
-    expect((await seen(page)).box).toEqual({ left: 0, top: 0, right: 383, bottom: 860 })
+    expect((await seen(page)).box).toEqual({ left: 0, top: 0, right: 300, bottom: 860 })
   })
 
 test("full views, the palette and the quick tour show no wallpaper beside the sidebar", async ({ page }) => {
@@ -152,16 +152,31 @@ test("full views, the palette and the quick tour show no wallpaper beside the si
     }, `/place/${place}`)
     await expect(page.locator("[data-vxs-stage]")).toBeVisible()
     await page.waitForTimeout(300)
-    expect((await seen(page)).box, place).toEqual({ left: 0, top: 0, right: 383, bottom: 860 })
+    expect((await seen(page)).box, place).toEqual({ left: 0, top: 0, right: 300, bottom: 860 })
   }
   const mod = await page.evaluate(() => (/(Mac|iPhone|iPad)/.test(navigator.platform) ? "Meta" : "Control"))
   await page.keyboard.press(`${mod}+k`)
   await expect(page.getByPlaceholder("Search files, commands, and sessions")).toBeVisible()
-  expect((await seen(page)).box, "palette").toEqual({ left: 0, top: 0, right: 383, bottom: 860 })
+  expect((await seen(page)).box, "palette").toEqual({ left: 0, top: 0, right: 300, bottom: 860 })
   await page.getByPlaceholder("Search files, commands, and sessions").fill("Take the tour")
   await page.getByRole("dialog").getByText("Take the tour", { exact: true }).click()
   await expect(page.locator("[data-vxs-tour]")).toBeVisible()
-  expect((await seen(page)).box, "tour").toEqual({ left: 0, top: 0, right: 383, bottom: 860 })
+  expect((await seen(page)).box, "tour").toEqual({ left: 0, top: 0, right: 300, bottom: 860 })
+})
+
+test("the strip of the desktop app is solid, and the wallpaper starts under it", async ({ page }) => {
+  await open(page)
+  await wear(page, "mica")
+  await page.evaluate(() => {
+    document.documentElement.setAttribute("data-vector-native-chrome", "windows")
+    document.documentElement.style.setProperty("--vector-native-chrome-height", "40px")
+    const strip = document.createElement("div")
+    strip.dataset.vectorNativeWindowChrome = ""
+    document.body.append(strip)
+  })
+  const found = await seen(page, [[100, 20]])
+  expect(found.box).toEqual({ left: 0, top: 40, right: 300, bottom: 860 })
+  expectColour(found.points[0], [19, 15, 34, 255])
 })
 
 test("the window follows a sidebar that is hidden and shown again", async ({ page }) => {
@@ -173,20 +188,20 @@ test("the window follows a sidebar that is hidden and shown again", async ({ pag
   expect((await seen(page)).box).toBeUndefined()
   await page.keyboard.press(`${mod}+b`)
   await expect(page.locator("[data-vxs-sidebar]")).toBeVisible()
-  expect((await seen(page)).box).toEqual({ left: 0, top: 0, right: 383, bottom: 860 })
+  expect((await seen(page)).box).toEqual({ left: 0, top: 0, right: 300, bottom: 860 })
 })
 
 test("inset card: the sidebar and the strip are one surface, and the card stays painted", async ({ page }) => {
   await open(page, { inset: true })
   await wear(page, "vibrancy")
   // In the sidebar, on its edge, in the strip, in the card's round corner, and in the card.
-  const found = await seen(page, [EDGE, [382, 600], [900, 3], [384, 9], [900, 60]])
+  const found = await seen(page, [EDGE, [299, 600], [900, 3], [301, 9], [900, 60]])
   expect(found.box).toEqual({ left: 0, top: 0, right: 1360, bottom: 860 })
   for (const point of found.points.slice(0, 4)) expectColour(point, TINT.vibrancy)
   expect(found.points[4][3]).toBe(255)
 
   await wear(page, "solid")
-  const solid = await seen(page, [EDGE, [382, 600], [900, 3], [384, 9]])
+  const solid = await seen(page, [EDGE, [299, 600], [900, 3], [301, 9]])
   expect(solid.box).toBeUndefined()
   for (const point of solid.points) expectColour(point, SOLID)
 })
@@ -209,7 +224,7 @@ test("a bar above the stage is painted, flush and inset", async ({ page }) => {
   const at = await bar.boundingBox()
   const middle: [number, number] = [1000, Math.round(at!.y + 3)]
   const flush = await seen(page, [middle])
-  expect(flush.box).toEqual({ left: 0, top: 0, right: 383, bottom: 860 })
+  expect(flush.box).toEqual({ left: 0, top: 0, right: 300, bottom: 860 })
   await page.evaluate(() => document.documentElement.setAttribute("data-vxs-window", "inset"))
   const inset = await seen(page, [middle])
   expectColour(inset.points[0], flush.points[0])
@@ -237,11 +252,11 @@ test("over Settings, a bar that comes late starts at the navigation's edge, also
     return [box.x, box.x + box.width]
   }
   await expect(bar).toBeVisible()
-  await expect.poll(place).toEqual([383, 1360])
+  await expect.poll(place).toEqual([300, 1360])
   await page.setViewportSize({ width: 700, height: 860 })
   await expect.poll(place).toEqual([52, 700])
   await page.setViewportSize({ width: 1360, height: 860 })
-  await expect.poll(place).toEqual([383, 1360])
+  await expect.poll(place).toEqual([300, 1360])
 })
 
 test.describe("where translucency would hurt, the sidebar is solid under a material too", () => {
@@ -259,7 +274,7 @@ test.describe("where translucency would hurt, the sidebar is solid under a mater
       for (const colorScheme of ["dark", "light"] as const) {
         await page.emulateMedia({ colorScheme })
         expect((await seen(page)).box).toBeUndefined()
-        expect((await styles(page)).background).toBe("rgb(32, 31, 36)")
+        expect((await styles(page)).background).toBe("rgb(33, 30, 43)")
       }
     })
 
@@ -274,7 +289,7 @@ test.describe("where translucency would hurt, the sidebar is solid under a mater
       for (const material of ["vibrancy", "mica"] as const) {
         await wear(page, material)
         expect((await seen(page)).box).toBeUndefined()
-        expect((await styles(page)).background).toBe("rgb(32, 31, 36)")
+        expect((await styles(page)).background).toBe("rgb(33, 30, 43)")
       }
       const token = await page.evaluate(() =>
         getComputedStyle(document.documentElement).getPropertyValue("--vxs-text-3"),
@@ -369,7 +384,7 @@ test("on a light system the tint is stronger", async ({ page }) => {
   await page.emulateMedia({ colorScheme: "light" })
   await open(page)
   await wear(page, "vibrancy")
-  expectColour((await seen(page, [EDGE])).points[0], [32, 31, 36, 242])
+  expectColour((await seen(page, [EDGE])).points[0], [33, 30, 43, 242])
   await wear(page, "mica")
-  expectColour((await seen(page, [EDGE])).points[0], [32, 31, 36, 242])
+  expectColour((await seen(page, [EDGE])).points[0], [33, 30, 43, 242])
 })
