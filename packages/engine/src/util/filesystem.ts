@@ -6,6 +6,7 @@ import { Readable } from "stream"
 import { pipeline } from "stream/promises"
 import { Glob } from "@vectordevai/core/util/glob"
 import { FSUtil } from "@vectordevai/core/fs-util"
+import { NetworkPath } from "@vectordevai/core/network-path"
 import { fileURLToPath } from "url"
 
 // Fast sync version for metadata checks
@@ -200,11 +201,12 @@ export async function findUp(
   }
 
   const targets = Array.isArray(target) ? target : [target]
+  const skip = NetworkPath.skip([start])
   const result = []
   for (const dir of options?.rootFirst ? dirs.toReversed() : dirs) {
     for (const item of targets) {
       const search = join(dir, item)
-      if (await exists(search)) result.push(search)
+      if (!skip(search) && (await exists(search))) result.push(search)
     }
   }
   return result
@@ -212,11 +214,12 @@ export async function findUp(
 
 export async function* up(options: { targets: string[]; start: string; stop?: string }) {
   const { targets, start, stop } = options
+  const skip = NetworkPath.skip([start])
   let current = start
   while (true) {
     for (const target of targets) {
       const search = join(current, target)
-      if (await exists(search)) yield search
+      if (!skip(search) && (await exists(search))) yield search
     }
     if (stop === current) break
     const parent = dirname(current)

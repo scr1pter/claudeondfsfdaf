@@ -48,6 +48,7 @@ const it = testEffect(
         PermissionV2.node,
         Layer.mock(PermissionV2.Service, {
           deniedResources: (input) => Effect.sync(() => denied(input)),
+          allowedResources: () => Effect.succeed([]),
           assert: (input) =>
             Effect.suspend(() =>
               denied(input).length === 0 ? Effect.void : Effect.fail(new PermissionV2.DeniedError({ rules })),

@@ -524,6 +524,23 @@ describe("PermissionV2", () => {
     }),
   )
 
+  it.effect("names what a rule or an earlier always lets through, and asks nothing", () =>
+    Effect.gen(function* () {
+      yield* setup([{ action: "external_directory", resource: "/shared/open/*", effect: "allow" }])
+      const saved = yield* PermissionSaved.Service
+      yield* saved.add({ projectID: Project.ID.global, action: "external_directory", resources: ["/shared/kept/*"] })
+      const service = yield* PermissionV2.Service
+      const input = assertion({
+        action: "external_directory",
+        resources: ["/shared/*", "/shared/open/*", "/shared/kept/*", "/shared/other/*"],
+      })
+      expect(yield* service.allowedResources!(input)).toEqual(["/shared/open/*", "/shared/kept/*"])
+      yield* setRules([{ action: "external_directory", resource: "/shared/kept/*", effect: "deny" }])
+      expect(yield* service.allowedResources!(input)).toEqual([])
+      expect(yield* service.list()).toEqual([])
+    }),
+  )
+
   it.effect("refuses at once what it would ask in the desktop app, where no window shows its questions", () =>
     Effect.gen(function* () {
       yield* setup([

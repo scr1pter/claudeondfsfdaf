@@ -1,6 +1,6 @@
 export * as NetworkWord from "./network-word"
 
-import path from "path"
+import { NetworkPath } from "@vectordevai/core/network-path"
 
 // `//host/share/file`, also in Windows' long form. `\\?\C:\file` and `\\.\pipe\name` are on this computer.
 const SHARED = /^[\\/]{2}(?:[?.][\\/]+UNC[\\/]+|(?![?.][\\/]))[^\\/]+[\\/]+[^\\/]/i
@@ -26,8 +26,19 @@ export function kind(input: Input) {
   if ((input.platform ?? process.platform) !== "win32") return undefined
   const shared = SHARED.test(input.item)
   if (!shared && !(input.posix && /^\/\/[^/]/.test(input.item))) return undefined
-  const root = (file: string) => path.win32.parse(path.win32.normalize(file)).root.toLowerCase()
-  if (shared && input.folders.some((folder) => root(folder) === root(input.item))) return undefined
+  if (shared && !NetworkPath.elsewhere(input.item, input.folders, "win32")) return undefined
   if (!shared || ADDRESS.test(input.word.slice(0, input.word.length - input.item.length))) return "address"
   return "file"
+}
+
+// Two slashes in a text, but for those of a drive (`C:\\work`).
+const DOUBLED = /(?<!(?:^|[\s"'`=(,;])[a-z]:)[\\/]{2}(?=\S)/gi
+
+/** Whether a text names a file on another computer, wherever in it (`reads //host/share/file`, `!//host/share/file`). */
+export function within(input: Omit<Input, "item">) {
+  return [...input.word.matchAll(DOUBLED)].some((match) => {
+    const item = input.word.slice(match.index)
+    // An address has no backslashes (`/log:\\host\share\file`).
+    return kind({ ...input, item, word: item.startsWith("/") ? input.word : item }) === "file"
+  })
 }

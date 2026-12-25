@@ -1574,6 +1574,8 @@ describe("the scan core's bash tool gets", () => {
         await fs.symlink(path.join(real, "src", "locked"), path.join(real, "kept"), "junction")
       })
       const scan = yield* CommandScan.Service
+      const win = process.platform === "win32"
+      const other = slashed(yield* Effect.promise(() => fs.realpath(path.join(root, "other"))))
       for (const [project, name] of [
         [real, slashed(alias)],
         [alias, slashed(real)],
@@ -1588,10 +1590,11 @@ describe("the scan core's bash tool gets", () => {
             [`ls ${name} ${name}/src/`]: {},
             // What a link in the project leads to is held by the names of both.
             [`echo x > ${name}/kept/a.ts`]: { writes: ["kept/a.ts", "src/locked/a.ts"] },
-            // Beside the project and behind a link out of it nothing is the project's.
-            [`cd ${name} && cat ../other/b.txt`]: { directories: [`${path.posix.dirname(name)}/other`] },
-            [`cat ${name}/../other/b.txt`]: { directories: [`${path.posix.dirname(name)}/other`] },
-            [`echo x > ${name}/out/b.txt`]: { directories: [`${name}/out`] },
+            // Beside the project and behind a link out of it nothing is the project's. Windows names a folder by where it
+            // really is.
+            [`cd ${name} && cat ../other/b.txt`]: { directories: [win ? other : `${path.posix.dirname(name)}/other`] },
+            [`cat ${name}/../other/b.txt`]: { directories: [win ? other : `${path.posix.dirname(name)}/other`] },
+            [`echo x > ${name}/out/b.txt`]: { directories: [win ? other : `${name}/out`] },
           },
           pwsh: {
             [`Copy-Item notes.txt ${name}/src/locked`]: { writes: ["src/locked/notes.txt"] },
@@ -1852,6 +1855,16 @@ console.log(JSON.stringify(await Effect.runPromise(read.pipe(Effect.provide(Laye
     "read d < where.txt; sed -n 1p $d/a.txt",
     "read d < where.txt; sed -es/a/b/ $d/a.txt",
     "read d < where.txt; sed --expression=1p $d/a.txt",
+    // In Git Bash what follows the first slash may be a drive.
+    ...(process.platform === "win32"
+      ? [
+          "cat /$NOWHERE/a.txt",
+          "cat /c$NOWHERE/a.txt",
+          "read d < where.txt; tar czf a.tgz /$d/b",
+          "cat /$(ls | head -1)/a.txt",
+          "cd /$NOWHERE && cat a.txt",
+        ]
+      : []),
   ]
   // Lines of ordinary work, for which no folder outside counts.
   const PLAIN = [
@@ -1964,9 +1977,13 @@ console.log(JSON.stringify(await Effect.runPromise(read.pipe(Effect.provide(Laye
           command,
           unread: EngineCommandScan.UNREAD,
         })
-      // Where the line stands is the folder a link leads to, for what it writes there as well.
+      // Where the line stands is the folder a link leads to, for what it writes there as well. On Windows the name of
+      // the link counts beside it.
       for (const [command, writes] of [
-        ["cd link && ls > a", [path.join(root, "a")]],
+        [
+          "cd link && ls > a",
+          [...(process.platform === "win32" ? [path.join(folder, "link/a")] : []), path.join(root, "a")],
+        ],
         ["cd link && ls > ../a", [path.join(path.dirname(root), "a")]],
         ["cd link && cd .. && ls > a", [path.join(folder, "a")]],
         ["cd $HOME && ls > a", [path.join(home, "a")]],
@@ -2603,8 +2620,10 @@ console.log(JSON.stringify(await Effect.runPromise(read.pipe(Effect.provide(Laye
       })
       // The files a rule names are those of that folder as well.
       const asked = yield* beside()
-      expect((yield* asked("env -C .. sh -c 'cat private/b.txt'")).read.reads).toEqual(["../private/b.txt"])
-      expect((yield* asked("env -C src sh -c 'echo x > a.ts'")).read.writes).toEqual(["a.ts", "src/a.ts"])
+      expect((yield* asked("env -C .. sh -c 'cat private/b.txt'")).read.reads.map(slashed)).toEqual([
+        "../private/b.txt",
+      ])
+      expect((yield* asked("env -C src sh -c 'echo x > a.ts'")).read.writes.map(slashed)).toEqual(["a.ts", "src/a.ts"])
     }),
   )
 
@@ -2850,7 +2869,7 @@ console.log(JSON.stringify(await Effect.runPromise(read.pipe(Effect.provide(Laye
         const outcome = (line: string) =>
           scan
             .read({
-              command: line.replaceAll("{outside}", outside),
+              command: line.replaceAll("{outside}", slashed(outside)),
               cwd: folder,
               shell: "/bin/bash",
               directory: folder,

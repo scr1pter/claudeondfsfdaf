@@ -37,9 +37,25 @@ export namespace FSUtil {
     readonly ensureDir: (path: string) => Effect.Effect<void, Error>
     readonly writeWithDirs: (path: string, content: string | Uint8Array, mode?: number) => Effect.Effect<void, Error>
     readonly readDirectoryEntries: (path: string) => Effect.Effect<DirEntry[], Error>
-    readonly findUp: (target: string, start: string, stop?: string) => Effect.Effect<string[], Error>
-    readonly up: (options: { targets: string[]; start: string; stop?: string }) => Effect.Effect<string[], Error>
-    readonly globUp: (pattern: string, start: string, stop?: string) => Effect.Effect<string[], Error>
+    /** `skip`: a name that nothing may look for. */
+    readonly findUp: (
+      target: string,
+      start: string,
+      stop?: string,
+      skip?: (file: string) => boolean,
+    ) => Effect.Effect<string[], Error>
+    readonly up: (options: {
+      targets: string[]
+      start: string
+      stop?: string
+      skip?: (file: string) => boolean
+    }) => Effect.Effect<string[], Error>
+    readonly globUp: (
+      pattern: string,
+      start: string,
+      stop?: string,
+      skip?: (file: string) => boolean,
+    ) => Effect.Effect<string[], Error>
     readonly glob: (pattern: string, options?: Glob.Options) => Effect.Effect<string[], Error>
     readonly globMatch: (pattern: string, filepath: string) => boolean
   }
@@ -136,12 +152,17 @@ export namespace FSUtil {
       // Windows writes one folder with either slash, so the two are compared as paths, not as text.
       const isStop = (folder: string, stop?: string) => !!stop && pathResolve(folder) === pathResolve(stop)
 
-      const findUp = Effect.fn("FileSystem.findUp")(function* (target: string, start: string, stop?: string) {
+      const findUp = Effect.fn("FileSystem.findUp")(function* (
+        target: string,
+        start: string,
+        stop?: string,
+        skip?: (file: string) => boolean,
+      ) {
         const result: string[] = []
         let current = start
         while (true) {
           const search = join(current, target)
-          if (yield* fs.exists(search)) result.push(search)
+          if (!skip?.(search) && (yield* fs.exists(search))) result.push(search)
           if (isStop(current, stop)) break
           const parent = dirname(current)
           if (parent === current) break
@@ -150,13 +171,18 @@ export namespace FSUtil {
         return result
       })
 
-      const up = Effect.fn("FileSystem.up")(function* (options: { targets: string[]; start: string; stop?: string }) {
+      const up = Effect.fn("FileSystem.up")(function* (options: {
+        targets: string[]
+        start: string
+        stop?: string
+        skip?: (file: string) => boolean
+      }) {
         const result: string[] = []
         let current = options.start
         while (true) {
           for (const target of options.targets) {
             const search = join(current, target)
-            if (yield* fs.exists(search)) result.push(search)
+            if (!options.skip?.(search) && (yield* fs.exists(search))) result.push(search)
           }
           if (isStop(current, options.stop)) break
           const parent = dirname(current)
@@ -166,11 +192,16 @@ export namespace FSUtil {
         return result
       })
 
-      const globUp = Effect.fn("FileSystem.globUp")(function* (pattern: string, start: string, stop?: string) {
+      const globUp = Effect.fn("FileSystem.globUp")(function* (
+        pattern: string,
+        start: string,
+        stop?: string,
+        skip?: (file: string) => boolean,
+      ) {
         const result: string[] = []
         let current = start
         while (true) {
-          const matches = yield* glob(pattern, { cwd: current, absolute: true, include: "file", dot: true }).pipe(
+          const matches = yield* glob(pattern, { cwd: current, absolute: true, include: "file", dot: true, skip }).pipe(
             Effect.catch(() => Effect.succeed([] as string[])),
           )
           // By name: a folder lists its files in another order on every disk.

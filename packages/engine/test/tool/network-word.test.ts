@@ -36,6 +36,26 @@ describe("a word that names another computer on Windows", () => {
     expect(kind("//server/other/key", undefined, { folders })).toBe("file")
   })
 
+  test("a text names a file on a share wherever in it, and a web address is none there too", () => {
+    const within = (word: string) =>
+      NetworkWord.within({ word, posix: true, folders: ["C:\\work\\project"], platform: "win32" })
+    for (const word of [
+      "//server/share/key",
+      "reads \\\\server\\share\\key",
+      "!//server/share/key",
+      "--exclude=//server/share/key",
+      "s#a#//server/share/key#",
+      "see https://example.com/a and //server/share/key",
+      "file:////server/share/key",
+      "/log:\\\\server\\share\\key",
+      "copy C:\\\\work\\key \\\\server\\share\\key",
+    ])
+      expect(within(word), word).toBe(true)
+    for (const word of ["", "key", "a//b", "// a/b", "/c/work/key", "C:\\\\work\\key", "see https://example.com/a/b"])
+      expect(within(word), word).toBe(false)
+    expect(NetworkWord.within({ word: "//server/share/key", posix: true, folders: [], platform: "linux" })).toBe(false)
+  })
+
   test("elsewhere such a word is a path like any other", () => {
     expect(
       NetworkWord.kind({ word: "//a/b", item: "//a/b", posix: true, folders: ["/work"], platform: "linux" }),

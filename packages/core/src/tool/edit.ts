@@ -136,12 +136,11 @@ const layer = Layer.effectDiscard(
                   })
                 }
 
-                const target = yield* unableToEdit(mutation.resolve({ path: input.path, kind: "file" }))
-                yield* unableToEdit(
+                const [target] = yield* unableToEdit(
                   ExternalDirectory.assert(
                     permission,
                     { sessionID: context.sessionID, agent: context.agent, source: permissionSource },
-                    [target],
+                    [yield* unableToEdit(mutation.resolve({ path: input.path, kind: "file" }))],
                   ),
                 )
 

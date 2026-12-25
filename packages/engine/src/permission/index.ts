@@ -565,6 +565,15 @@ function within(rule: PermissionV1.Rule, part: PermissionV1.Rule): PermissionV1.
 }
 
 /** The tools no call of which would be allowed or asked for, so the model is not offered them. */
+/** Every rule that denies this permission, or that asks about something it names. */
+export function held(ruleset: PermissionV1.Ruleset, permission: string) {
+  return ruleset.filter(
+    (rule) =>
+      Wildcard.match(permission, rule.permission) &&
+      (rule.action === "deny" || (rule.action === "ask" && rule.pattern !== "*")),
+  )
+}
+
 export function disabled(tools: string[], ruleset: PermissionV1.Ruleset): Set<string> {
   const edits = ["edit", "write", "apply_patch"]
   const reads = ["list_mcp_resources", "list_mcp_resource_templates", "read_mcp_resource"]

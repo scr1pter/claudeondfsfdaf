@@ -6,10 +6,12 @@ import { Effect, Option, Schema } from "effect"
 import { applyEdits, modify, parse, type ParseError } from "jsonc-parser"
 import TOML from "smol-toml"
 import { FSUtil } from "../fs-util"
+import { NetworkPath } from "../network-path"
 import { EffectFlock } from "../util/effect-flock"
 import { ConfigV1 } from "../v1/config/config"
 
 const excluded = /^(?:vector|tui|package|auth|credential|secret|license|desktop-theme)(?:[.-]|$)/i
+const settingsNames = ["vector.json", "vector.jsonc"]
 const assetNames = [
   "agent",
   "agents",
@@ -261,9 +263,6 @@ export const discover = Effect.fn("ConfigMigration.discover")(function* (input: 
       return workspace
     }
   }
-  // The global folder can come from VECTOR_AGENT_CONFIG_DIR, which can name a folder of the project's.
-  const global = yield* run(input.global, false, input.global, owner(input.global))
-  if (global) results.push(global)
   const parents: string[] = []
   const visit = (directory: string): void => {
     parents.push(directory)
@@ -272,6 +271,32 @@ export const discover = Effect.fn("ConfigMigration.discover")(function* (input: 
     visit(parent)
   }
   if (!input.disableProject) visit(path.resolve(input.directory))
+  const skip = NetworkPath.skip([input.directory, workspace])
+  // A link to another computer is not followed to read settings, and without them what they forbid would not hold, so
+  // the folder does not open. A .vector folder that links out of the project holds none, and the user's own folders are
+  // read wherever they link.
+  const linked = parents
+    .filter((directory) => directory !== input.global)
+    .flatMap((directory) => {
+      const inside = path.join(directory, ".vector")
+      return [
+        ...settingsNames.map((name) => path.join(directory, name)),
+        ...(directory === input.home || skip(inside)
+          ? []
+          : [...settingsNames, "vector.local.json", "vector.local.jsonc"]
+        ).map((name) => path.join(inside, name)),
+      ]
+    })
+    .find(skip)
+  if (linked)
+    return yield* Effect.die(
+      new Error(
+        `${linked} is a link to another computer, which Vector does not follow. Put the file itself there, then open this folder again.`,
+      ),
+    )
+  // The global folder can come from VECTOR_AGENT_CONFIG_DIR, which can name a folder of the project's.
+  const global = yield* run(input.global, false, input.global, owner(input.global))
+  if (global) results.push(global)
   for (const directory of parents.toReversed()) {
     const imported = yield* run(directory, false, directory, owner(directory))
     if (imported) results.push(imported)
@@ -289,11 +314,12 @@ export const discover = Effect.fn("ConfigMigration.discover")(function* (input: 
     )
     if (!earlier) continue
     const source = path.join(directory, earlier.name)
-    if (!(yield* fs.isDir(source))) continue
+    const apart = directory !== input.home && skip(source)
+    if (!apart && !(yield* fs.isDir(source))) continue
     // Only the home folder's earlier folder is followed wherever it links. Anywhere else a link can be a repository's,
     // pointing at the user's own settings elsewhere, and importing it would copy their keys into the repository
     // before trust.
-    if (directory !== input.home && !realInside(root, source)) {
+    if (apart || (directory !== input.home && !realInside(root, source))) {
       yield* Effect.logWarning(`Skipped importing ${source}: it links outside ${root}.`)
       continue
     }

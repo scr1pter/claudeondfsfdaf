@@ -7,6 +7,7 @@ import { Global } from "@vectordevai/core/global"
 import { unique } from "remeda"
 import { Effect } from "effect"
 import { FSUtil } from "@vectordevai/core/fs-util"
+import { NetworkPath } from "@vectordevai/core/network-path"
 import { ConfigImport } from "./import-settings"
 
 /** One physical scope for discovery and trust: Windows short names and directory links must not split its inputs. */
@@ -43,6 +44,7 @@ export const files = Effect.fn("ConfigPaths.projectFiles")(function* (
     targets: [`${name}.jsonc`, `${name}.json`],
     start: directory,
     stop: worktree,
+    skip: NetworkPath.skip([directory]),
   })).toReversed()
 })
 
@@ -57,6 +59,7 @@ export const directories = Effect.fn("ConfigPaths.directories")(function* (direc
           targets: [".vector"],
           start: directory,
           stop: worktree,
+          skip: NetworkPath.skip([directory]),
         })
       : []),
     ...(yield* afs.up({

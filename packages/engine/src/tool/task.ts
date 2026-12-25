@@ -39,6 +39,7 @@ import { EffectBridge } from "@/effect/bridge"
 import { InstanceState } from "@/effect/instance-state"
 import { disposing } from "@/effect/instance-registry"
 import { FSUtil } from "@vectordevai/core/fs-util"
+import { NetworkPath } from "@vectordevai/core/network-path"
 import { RuntimeFlags } from "@/effect/runtime-flags"
 import { Database } from "@vectordevai/core/database/database"
 import { Provider } from "@/provider/provider"
@@ -820,6 +821,18 @@ export const TaskTool = Tool.define(
               )
             return []
           }
+          if (
+            params.owned_paths?.some(
+              (owned) =>
+                NetworkPath.away(path.resolve(instance.directory, normalizedPath(owned)), [
+                  instance.directory,
+                  instance.worktree,
+                ]) !== undefined,
+            )
+          )
+            throw new Error(
+              "owned_paths name files and folders of this project, and one of these is on another computer.",
+            )
           const canonical = (owned: string) =>
             normalizedPath(
               path.relative(

@@ -48,7 +48,13 @@ import { ComputerScreens } from "@/computer/screens"
 import { ComputerGeneric } from "@/computer/generic"
 import { Computer } from "@vectordevai/schema/computer"
 import { Hands } from "@vectordevai/schema/hands"
-import { assertExternalDirectoryEffect, heldLink, readPatterns, readsUnasked } from "@/tool/external-directory"
+import {
+  assertElsewhere,
+  assertExternalDirectoryEffect,
+  heldLink,
+  readPatterns,
+  readsUnasked,
+} from "@/tool/external-directory"
 import type { Tool } from "@/tool/tool"
 import { ReviewMcp } from "@/review/mcp"
 import { MCP } from "../mcp"
@@ -71,8 +77,8 @@ import { LLM } from "./llm"
 import { Shell } from "@vectordevai/core/shell"
 import { ShellID } from "@/tool/shell/id"
 import { FSUtil } from "@vectordevai/core/fs-util"
+import { NetworkPath } from "@vectordevai/core/network-path"
 import { Token } from "@vectordevai/core/util/token"
-import { Wildcard } from "@vectordevai/core/util/wildcard"
 import { Truncate } from "@/tool/truncate"
 import { Image } from "@/image/image"
 import { decodeDataUrl } from "@/util/data-url"
@@ -861,6 +867,11 @@ const layer = Layer.effect(
             ? path.join(os.homedir(), name.slice(2))
             : path.resolve(ctx.worktree, name)
 
+          // The Read tool asks about a file on another computer before anything looks for it.
+          if (NetworkPath.away(filepath, [ctx.directory, ctx.worktree]) !== undefined) {
+            parts.push({ type: "file", url: pathToFileURL(filepath).href, filename: name, mime: "text/plain" })
+            return
+          }
           const info = yield* fsys.stat(filepath).pipe(Effect.option)
           if (Option.isNone(info)) {
             const found = yield* agents.get(name)
@@ -2338,6 +2349,7 @@ const layer = Layer.effect(
           // subagent brief or a guest goes through the Read tool's workspace boundary and read permission.
           const attachedByUser = options?.userFile?.(part.url) === true
           const instance = yield* InstanceState.context
+          const ruleset = Permission.merge(ag.permission, current.permission ?? [])
           const askRead = (
             request: Parameters<Tool.Context["ask"]>[0],
             link?: ReturnType<typeof heldLink>,
@@ -2347,7 +2359,7 @@ const layer = Layer.effect(
                 ...request,
                 metadata: { ...request.metadata, ...(link ? { link } : {}) },
                 sessionID: input.sessionID,
-                ruleset: Permission.merge(ag.permission, current.permission ?? []),
+                ruleset,
               })
               .pipe(Effect.orDie)
           switch (url.protocol) {
@@ -2406,7 +2418,10 @@ const layer = Layer.effect(
             case "file:": {
               yield* Effect.logInfo("file", { mime: part.mime })
               const filepath = fileURLToPath(part.url)
-              const mime = (yield* fsys.isDir(filepath)) ? "application/x-directory" : part.mime
+              // Nothing looks for a file on another computer before the person allowed it, unless they attached it.
+              const unseen =
+                !attachedByUser && NetworkPath.away(filepath, [instance.directory, instance.worktree]) !== undefined
+              const mime = !unseen && (yield* fsys.isDir(filepath)) ? "application/x-directory" : part.mime
 
               const { read } = yield* registry.named()
               const controller = new AbortController()
@@ -2436,8 +2451,31 @@ const layer = Layer.effect(
                 assertReadable: (request) =>
                   access.read(request.files, { ancestors: request.recursive }).pipe(Effect.orDie),
                 assertOutput: (value) => access.output(value).pipe(Effect.asVoid, Effect.orDie),
+                deniedResources: (request) =>
+                  Effect.succeed(
+                    request.patterns.filter(
+                      (pattern) => Permission.evaluate(request.permission, pattern, ruleset).action === "deny",
+                    ),
+                  ),
+                allowedResources: (request) =>
+                  Effect.filter(request.patterns, (pattern) =>
+                    permission.canAllow
+                      ? permission.canAllow({
+                          sessionID: input.sessionID,
+                          permission: request.permission,
+                          patterns: [pattern],
+                          always: [pattern],
+                          metadata: {},
+                          ruleset,
+                        })
+                      : Effect.succeed(false),
+                  ),
+                heldRules: (name) => Effect.succeed(Permission.held(ruleset, name)),
                 ask: (request) => {
-                  const link = heldLink(instance.worktree, filepath)
+                  const link =
+                    unseen && request.permission === "external_directory"
+                      ? undefined
+                      : heldLink(instance.worktree, filepath)
                   return attachedByUser && !link ? Effect.void : askRead(request, link)
                 },
               }
@@ -2452,7 +2490,7 @@ const layer = Layer.effect(
                   const filePathURI = part.url.split("?")[0]
                   let start = parseInt(range.start)
                   let end = range.end ? parseInt(range.end) : undefined
-                  if (start === end && !planning) {
+                  if (start === end && !planning && !unseen) {
                     const symbols = yield* lsp.documentSymbol(filePathURI).pipe(Effect.catch(() => Effect.succeed([])))
                     for (const symbol of symbols) {
                       let r: LSP.Range | undefined
@@ -2587,8 +2625,9 @@ const layer = Layer.effect(
               // Binary attachments skip the Read tool's text handling, never its boundary: the same
               // outside-directory and read permission checks run before any byte leaves the disk.
               const bytes = yield* Effect.gen(function* () {
+                const asked = yield* assertElsewhere(readContext, filepath, { bypass: attachedByUser, kind: "file" })
                 yield* access.read([filepath]).pipe(Effect.orDie)
-                yield* assertExternalDirectoryEffect(readContext, filepath, { bypass: attachedByUser })
+                yield* assertExternalDirectoryEffect(readContext, filepath, { bypass: attachedByUser, asked })
                 yield* readContext.ask({
                   permission: "read",
                   patterns: readPatterns(instance.worktree, filepath),
@@ -5754,11 +5793,7 @@ const layer = Layer.effect(
       // Shell snippets belong to the command template: an argument never creates a new snippet, and inside one each
       // argument is a quoted literal, so it cannot become shell syntax.
       const held = (permission: string) =>
-        (planning ? PlanGuard.own(snippetRuleset) : snippetRuleset).filter(
-          (rule) =>
-            Wildcard.match(permission, rule.permission) &&
-            (rule.action === "deny" || (rule.action === "ask" && rule.pattern !== "*")),
-        )
+        Permission.held(planning ? PlanGuard.own(snippetRuleset) : snippetRuleset, permission)
       const shellOutputs = yield* Effect.gen(function* () {
         if (prepared.shellCommands.length === 0) return []
         const shellTool = (yield* registry.all()).find((item) => item.id === ShellID.ToolID)

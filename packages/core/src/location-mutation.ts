@@ -5,6 +5,7 @@ import path from "path"
 import { Context, Effect, Layer, Schema } from "effect"
 import { FSUtil } from "./fs-util"
 import { Location } from "./location"
+import { NetworkPath } from "./network-path"
 
 export const Kind = Schema.Literals(["file", "directory"])
 export type Kind = typeof Kind.Type
@@ -16,7 +17,10 @@ export type Kind = typeof Kind.Type
  */
 export const ResolveInput = Schema.Struct({
   path: Schema.String,
-  /** Selects the external approval boundary; it does not validate the target type. */
+  /**
+   * Selects the external approval boundary; it does not validate the target type. Without one, a name on another
+   * computer counts as a file and as a folder.
+   */
   kind: Kind.pipe(Schema.optional),
 })
 export type ResolveInput = typeof ResolveInput.Type
@@ -35,11 +39,13 @@ export interface ExternalDirectoryAuthorization {
   /** The same boundary under the name the caller used, which differs where a link leads there. */
   readonly requested: string
   readonly save: string
+  /** The name itself as a folder, where it may be one and nothing has looked. */
+  readonly itself?: string
 }
 
 export const externalDirectoryPermission = (input: ExternalDirectoryAuthorization) => ({
   action: input.action,
-  resources: [input.resource],
+  resources: [input.resource, ...(input.itself ? [input.itself] : [])],
   save: [input.save],
 })
 
@@ -49,6 +55,11 @@ export interface Target {
   /** Permission resource: Location-relative for internal paths, canonical for external paths. */
   readonly resource: string
   readonly externalDirectory?: ExternalDirectoryAuthorization
+  /**
+   * What is really there, for a name on another computer. Windows signs in there to look, so nothing does before the
+   * name is allowed (`ExternalDirectory.assert`), and until then the target is the name as text.
+   */
+  readonly settle?: Effect.Effect<Target, PathError | FSUtil.Error>
 }
 
 export interface Interface {
@@ -125,6 +136,28 @@ const layer = Layer.effect(
       const lexicallyInternal = FSUtil.contains(location.directory, absolute)
       if (relative && !lexicallyInternal) return yield* new PathError({ path: input.path, reason: "relative_escape" })
 
+      const away = NetworkPath.away(absolute, [location.directory, locationRoot])
+      if (away === undefined) return yield* settle(input, absolute, lexicallyInternal)
+      if (lexicallyInternal) return yield* new PathError({ path: input.path, reason: "location_escape" })
+      const folder = input.kind === "directory" ? away : NetworkPath.parent(away)
+      const named = NetworkPath.short(absolute)
+      const itself = slash(NetworkPath.within(away))
+      return {
+        canonical: away,
+        resource: slash(away),
+        externalDirectory: {
+          action: "external_directory",
+          directory: folder,
+          resource: slash(NetworkPath.within(folder)),
+          requested: slash(path.join(input.kind === "file" ? path.dirname(named) : named, "*")),
+          // The narrower of the two, so that a yes to one folder is not one to those beside it.
+          ...(input.kind ? { save: slash(NetworkPath.within(folder)) } : { save: itself, itself }),
+        },
+        settle: settle(input, absolute, lexicallyInternal),
+      } satisfies Target
+    })
+
+    const settle = Effect.fnUntraced(function* (input: ResolveInput, absolute: string, lexicallyInternal: boolean) {
       const resolved = yield* resolvePath(absolute)
       if (lexicallyInternal && !FSUtil.contains(locationRoot, resolved.canonical)) {
         return yield* new PathError({ path: input.path, reason: "location_escape" })
