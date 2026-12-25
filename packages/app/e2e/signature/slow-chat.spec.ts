@@ -423,6 +423,31 @@ test("a chat whose folder is not there says so when the app starts on it, comes 
   await expect(missing).toHaveCount(0)
 })
 
+test("a chat opened from the list while its folder is not there comes with another try", async ({ page }) => {
+  const target = TARGETS[0]!
+  const { read } = await open(page, target.id)
+  read.answer.resolve()
+  const folder = { away: true }
+  await page.route(new RegExp(`/session/${target.id}/message(?:\\?|$)`), (route) =>
+    folder.away
+      ? route.fulfill({
+          status: 500,
+          headers: { "access-control-allow-origin": "*" },
+          json: { name: "DirectoryUnavailableError", data: { message: "The requested directory is unavailable." } },
+        })
+      : route.fallback(),
+  )
+  await row(page, target.id).click()
+  const missing = page.locator("[data-vxs-session-missing]")
+  await expect(missing.getByRole("heading")).toHaveText("This chat’s folder can’t be found")
+  await missing.getByRole("button", { name: "Try again" }).click()
+  await expect(missing.getByRole("heading")).toBeVisible()
+  folder.away = false
+  await missing.getByRole("button", { name: "Try again" }).click()
+  await expect(question(page, LAST)).toBeVisible()
+  await expect(missing).toHaveCount(0)
+})
+
 test("one message that comes by itself is not taken for the conversation", async ({ page }) => {
   const target = TARGETS[0]!
   const items = questions(target.id)

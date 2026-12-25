@@ -2800,6 +2800,7 @@ export default function Page() {
         error={error}
         sessionID={params.id}
         serverKey={params.serverKey ? requireServerKey(params.serverKey) : undefined}
+        onRetry={timeline.retry}
       />
     )
   }
