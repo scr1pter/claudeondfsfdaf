@@ -21,6 +21,7 @@ import { OffInLocal } from "@/features/local/off-in-local"
 import { popularProviders, useProviders } from "@/hooks/use-providers"
 import { brandProviderName } from "@/utils/provider-brand"
 import { onCodiumChange } from "@/vector-account"
+import { oneClick, oneKey } from "@/utils/one-press"
 import { signatureSample } from "../../data/sample"
 import { useFrameContext } from "../../frame/frame-context"
 import { defineSettingsPage, type SettingsSearchEntry } from "../../registry/settings-pages"
@@ -214,7 +215,8 @@ function Connected() {
                     aria-label={ctx.t("vxs.settings.providers.disconnectNamed", {
                       provider: brandProviderName(item.id, item.name),
                     })}
-                    onClick={() => void disconnect(item)}
+                    onKeyDown={oneKey}
+                    onClick={oneClick(() => void disconnect(item))}
                   >
                     {language.t("common.disconnect")}
                   </VxsButton>

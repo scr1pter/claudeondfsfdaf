@@ -11,6 +11,7 @@ import { useLanguage } from "@/context/language"
 import { usePlatform } from "@/context/platform"
 import { useServerSync } from "@/context/server-sync"
 import { formatServerError } from "@/utils/server-errors"
+import { oneClick, oneKey } from "@/utils/one-press"
 import { signatureSample } from "../../data/sample"
 import { useFrameContext } from "../../frame/frame-context"
 import { useShellLinks } from "../../frame/link-store"
@@ -42,7 +43,6 @@ import {
   type SiteAccess,
 } from "./browser-model"
 import { LocalServers } from "./browser-servers"
-import { onePress } from "./one-press"
 import { useStopWorkQuestion } from "./stop-work"
 
 function BrowserPage() {
@@ -222,7 +222,8 @@ function Access() {
                       size={24}
                       aria-label={ctx.t("vxs.settings.browser.site.removeNamed", { host: site().host })}
                       disabled={!loaded() || !mayRemove()}
-                      onClick={onePress(() =>
+                      onKeyDown={oneKey}
+                      onClick={oneClick(() =>
                         save(
                           sitePatch(rules(), key, "removed"),
                           ctx.t("vxs.settings.browser.site.removed", { host: site().host }),

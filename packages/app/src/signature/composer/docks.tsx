@@ -13,6 +13,7 @@ import { commandPermissionScope, shownPatterns } from "@/pages/session/composer/
 import { useSync } from "@/context/sync"
 import { stripSubagentSuffix } from "@/features/background-tasks/subagent-model"
 import { PausedGlyph } from "@/signature/screens/browser/glyphs"
+import { oneClick } from "@/utils/one-press"
 import { giveFocus } from "./docks-session"
 import { keepKeyboard } from "./keep-keyboard"
 
@@ -178,7 +179,7 @@ export function SignatureQueueDock(props: {
               label={language.t("vxs.composer.queue.remove")}
               title={language.t("vxs.composer.queue.remove")}
               disabled={props.sending === item.id}
-              onClick={() => props.onDelete(item.id)}
+              onClick={oneClick(() => props.onDelete(item.id))}
             >
               <svg
                 width="14"
