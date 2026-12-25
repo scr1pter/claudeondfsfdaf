@@ -276,6 +276,36 @@ test("with Preview closed, the indicator names the agent's page; Stop closes its
   await sendPrompt(page, "Open the local shop again")
   await waitForReply(page, "The shop is open again.")
   await expect(indicator).toContainText("Shop")
+
+  // "x" puts only the indicator away: the browser stays open, and its next page does not bring the indicator again.
+  const before = await commands()
+  await indicator.getByRole("button", { name: "Dismiss", exact: true }).click()
+  await expect(indicator).toBeHidden()
+  await model.queue(
+    { tools: [{ name: "browser", input: { action: "open_url", url: `${shop}?page=2` } }] },
+    { text: "The next page is open." },
+  )
+  await sendPrompt(page, "Open its next page")
+  await waitForReply(page, "The next page is open.")
+  await expect(indicator).toBeHidden()
+  expect((await commands()).slice(before.length)).not.toContain("closeBrowser")
+
+  // Once that browser has closed, a new one says so again, and Show opens Preview on it.
+  await page.evaluate(
+    (contextId) =>
+      (window as unknown as { api: { runBrowserAgent(input: unknown): Promise<unknown> } }).api.runBrowserAgent({
+        contextId,
+        command: "closeBrowser",
+      }),
+    sessionID,
+  )
+  await model.queue(
+    { tools: [{ name: "browser", input: { action: "open_url", url: shop } }] },
+    { text: "The shop is open once more." },
+  )
+  await sendPrompt(page, "Open the local shop once more")
+  await waitForReply(page, "The shop is open once more.")
+  await expect(indicator).toContainText("Shop")
   await indicator.getByRole("button", { name: "Show", exact: true }).click()
   await expect(page.getByRole("textbox", { name: "Browser address" })).toHaveValue(shop)
   await expect.poll(commands).toContain("attach")

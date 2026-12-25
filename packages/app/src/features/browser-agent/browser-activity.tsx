@@ -1,21 +1,32 @@
 import { For, Show, createMemo, createSignal, onCleanup, onMount } from "solid-js"
+import { IconButton } from "@vectordevai/ui/icon-button"
 import { useLanguage } from "@/context/language"
-import { OPEN_PREVIEW, activityLabel, applyActivity, stopBrowser, visibleActivity } from "./activity"
+import { OPEN_PREVIEW, activityLabel, applyActivity, keepClosed, stopBrowser, visibleActivity } from "./activity"
 import { browserAgentApi, type BrowserAgentActivity } from "./types"
+
+/** Kept while the app runs: another page and back does not bring a closed indicator again. */
+const [closed, setClosed] = createSignal<ReadonlySet<string>>(new Set())
 
 /**
  * The indicator that the agent drives a browser no Preview shows: Preview closed, or a helper's browser, which no
  * Preview shows. "Show" opens Preview on the session's own browser; "Stop" closes the browser, its tabs and their
- * pages. The desktop announces every agent browser's activity to every main window; elsewhere this shows nothing.
+ * pages; "x" puts only the indicator away. The desktop announces every agent browser's activity to every main window; elsewhere this shows nothing.
  */
 export function BrowserActivity(props: { sessionID?: string; parentOf: (sessionID: string) => string | undefined }) {
   const language = useLanguage()
   const [open, setOpen] = createSignal<ReadonlyMap<string, BrowserAgentActivity>>(new Map())
   onMount(() => {
-    const remove = browserAgentApi()?.onBrowserAgentActivity?.((event) => setOpen((current) => applyActivity(current, event)))
+    const remove = browserAgentApi()?.onBrowserAgentActivity?.((event) => {
+      setOpen((current) => applyActivity(current, event))
+      setClosed((current) => keepClosed(current, event))
+    })
     onCleanup(() => remove?.())
   })
-  const items = createMemo(() => (props.sessionID ? visibleActivity(open(), props.sessionID, props.parentOf) : []))
+  const items = createMemo(() =>
+    props.sessionID
+      ? visibleActivity(open(), props.sessionID, props.parentOf).filter((item) => !closed().has(item.activity.contextId))
+      : [],
+  )
   const stop = (contextId: string) => void stopBrowser(browserAgentApi(), contextId)
   return (
     <Show when={items().length > 0}>
@@ -57,6 +68,13 @@ export function BrowserActivity(props: { sessionID?: string; parentOf: (sessionI
               >
                 {language.t("browser.activity.stop")}
               </button>
+              <IconButton
+                icon="close-small"
+                variant="ghost"
+                class="-mr-1.5 h-5 w-5 shrink-0"
+                onClick={() => setClosed((current) => new Set([...current, item.activity.contextId]))}
+                aria-label={language.t("common.dismiss")}
+              />
             </div>
           )}
         </For>
