@@ -105,7 +105,7 @@ export type BrowserTab = {
   landings: number
   /** Whether the debugger holds every file chooser its page opens (interceptFileChoosers); it is not driven otherwise. */
   chooser: boolean
-  /** Whether the page is kept from printing, as its debugger was last told, under a key of this tab's (holdTab). */
+  /** Whether the page is kept from printing and copying, as its debugger was last told, under a key of this tab's (holdTab). */
   hold?: { readonly key: string; readonly held: boolean; readonly set: Promise<string | undefined> }
   /** The user keeps this page to themselves: no command of the agent's reads, captures or uses it until they share it. */
   private?: boolean
@@ -671,11 +671,11 @@ function safeUrl(rawUrl: string, allowExternal = false) {
 
 // Installed in each page's own world when its document is ready: page errors, and the JavaScript dialogs it opens.
 // Dialogs are off in this browser (alert returns, confirm answers false and prompt null at once), so what a page asked
-// is kept for the report instead. Its print is held earlier, before its scripts (holdPage).
+// is kept for the report instead. Its print and its copying are held earlier, before its scripts (holdPage).
 const PAGE_ISSUE_HOOK = `(() => {
   if (window.__vectorAgentIssueHook) return true;
   window.__vectorAgentIssueHook = true;
-  window.__vectorAgentIssues = [];
+  window.__vectorAgentIssues ??= [];
   window.__vectorAgentDialogs ??= [];
   const push = (message) => {
     try {
@@ -1484,11 +1484,12 @@ function interceptFileChoosers(context: BrowserContext, tab: BrowserTab) {
 }
 
 /**
- * Keeps a tab's page from printing, or lets it (holdPage). A page Vector opened or was the last to use is held: a print
- * dialog would come up over whatever the user does, also out of the hidden park window, and hold every command until
- * somebody answers it. Once the user uses the page, its print is theirs. Set over the debugger, so it is there before
- * any script of a page or its frames; those of other sites run in their own process and are not held, as with file
- * choosers. Awaited before what could make the page print, and by nothing that leaves a page that does not answer.
+ * Keeps a tab's page from printing and copying, or lets it (holdPage). A page Vector opened or was the last to use is
+ * held: a print dialog would come up over whatever the user does, also out of the hidden park window, and hold every
+ * command until somebody answers it, and what the user copied elsewhere would give way to what the page chose. Once the
+ * user uses the page, both are theirs. Set over the debugger, so it is there before any script of a page or its frames;
+ * those of other sites run in their own process and are not held, as with file choosers. Awaited before what could make
+ * the page do either, and by nothing that leaves a page that does not answer.
  */
 function holdTab(tab: BrowserTab, held: boolean) {
   const before = tab.hold

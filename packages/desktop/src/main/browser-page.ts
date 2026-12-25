@@ -606,21 +606,35 @@ export async function pressHeld(win: Window, ref: string, before: ClickPoint, po
 }
 
 /**
- * Holds a page's own print, which opens the system's dialog and stops the page until somebody answers it. It runs in
- * the page's own world, before its scripts in every document, and again with the same key to hold or free the page,
- * which never learns that key. What the page asked for meanwhile is kept with its other dialogs (PAGE_ISSUE_HOOK).
+ * Holds what a page's script may do with a click as its leave and what reaches past the page: print, which opens the
+ * system's dialog and stops the page until somebody answers it, and execCommand's copy and cut, which change the user's
+ * clipboard and ask nobody (navigator.clipboard asks, and is refused). It runs in the page's own world, before its
+ * scripts in every document, and again with the same key to hold or free the page, which never learns that key. What the
+ * page tried meanwhile is kept with its other dialogs and errors (PAGE_ISSUE_HOOK). The user's own copy keys and menu
+ * come by none of this.
  */
 export function holdPage(win: Window, key: string, held: boolean): void {
   type Held = Window & {
     readonly __vectorHold?: (given: string, held: boolean) => void
     __vectorAgentDialogs?: unknown[]
+    __vectorAgentIssues?: unknown[]
+    readonly Document: typeof Document
   }
   const page = win as Held
   if (page.__vectorHold) return page.__vectorHold(key, held)
   const state = { held }
-  // Taken before the page's scripts, which could replace it to get at the print it is given.
+  // Taken before the page's scripts, which could replace them to get at what they are given.
   const { apply } = Reflect
+  const { toLowerCase } = String.prototype
   const { print } = win
+  const { execCommand } = page.Document.prototype
+  const keep = (list: "__vectorAgentDialogs" | "__vectorAgentIssues", entry: unknown) => {
+    try {
+      // A frame's goes to its page, which the report reads. One of another site has no way there.
+      const top = win.top as Held
+      top[list] = [...(top[list] ?? []), entry].slice(-20)
+    } catch {}
+  }
   Object.defineProperty(win, "__vectorHold", {
     value: (given: string, next: boolean) => {
       if (given === key) state.held = next
@@ -628,12 +642,23 @@ export function holdPage(win: Window, key: string, held: boolean): void {
   })
   win.print = () => {
     if (!state.held) return apply(print, win, [])
-    try {
-      // A frame's goes to its page, whose dialogs the report reads. One of another site has no way there.
-      const top = win.top as Held
-      const dialog = { type: "print", message: "", url: win.location.href, at: new Date().toISOString() }
-      top.__vectorAgentDialogs = [...(top.__vectorAgentDialogs ?? []), dialog].slice(-20)
-    } catch {}
+    keep("__vectorAgentDialogs", {
+      type: "print",
+      message: "",
+      url: win.location.href,
+      at: new Date().toISOString(),
+    })
+  }
+  page.Document.prototype.execCommand = function (this: Document, command: string, ui?: boolean, value?: string) {
+    // Read once: a page may give an object that names another command the next time.
+    const name = `${command}`
+    const read = apply(toLowerCase, name, [])
+    if (!state.held || (read !== "copy" && read !== "cut")) return apply(execCommand, this, [name, ui, value])
+    keep(
+      "__vectorAgentIssues",
+      "The page tried to change the clipboard. Vector never lets a page do that for a step of its own.",
+    )
+    return false
   }
 }
 

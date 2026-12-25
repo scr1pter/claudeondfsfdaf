@@ -37,12 +37,25 @@ describe("holdPage", () => {
   // A page of its own, with the browser's own print, as the function finds it before any of the page's scripts.
   const opened = () => {
     const printed: string[] = []
+    const ran: unknown[][] = []
+    class Document {
+      execCommand(...input: unknown[]) {
+        ran.push(input)
+        return true
+      }
+    }
     const win: Record<string, unknown> = {
+      Document,
+      document: new Document(),
       location: { href: "https://shop.example/invoice" },
       print: () => void printed.push("system dialog"),
     }
     win.top = win
-    return { win: win as unknown as Window & { __vectorAgentDialogs?: unknown[] }, printed }
+    return {
+      win: win as unknown as Window & { __vectorAgentDialogs?: unknown[]; __vectorAgentIssues?: unknown[] },
+      printed,
+      ran,
+    }
   }
   const hold = inPage(holdPage)
 
@@ -63,8 +76,27 @@ describe("holdPage", () => {
     expect(printed).toHaveLength(1)
   })
 
+  test("a held page's script copies and cuts nothing, and says so in the report, until it is freed", () => {
+    const { win, ran } = opened()
+    hold(win, "key", true)
+    // Named as a page may name it, an object that says it only when asked a second time included.
+    const said = { count: 0 }
+    const sly = { toString: () => (said.count++ === 0 ? "bold" : "copy") } as unknown as string
+    expect(["copy", "Copy", "cut"].map((command) => win.document.execCommand(command))).toEqual([false, false, false])
+    expect(win.document.execCommand(sly)).toBe(true)
+    expect(win.document.execCommand("insertText", false, "x")).toBe(true)
+    expect(ran.map((input) => input[0])).toEqual(["bold", "insertText"])
+    expect(ran[1]).toEqual(["insertText", false, "x"])
+    expect(win.__vectorAgentIssues).toEqual(
+      Array(3).fill("The page tried to change the clipboard. Vector never lets a page do that for a step of its own."),
+    )
+    hold(win, "key", false)
+    expect(win.document.execCommand("copy")).toBe(true)
+    expect(ran.at(-1)?.[0]).toBe("copy")
+  })
+
   test("a page cannot free itself", () => {
-    const { win, printed } = opened()
+    const { win, printed, ran } = opened()
     hold(win, "key", true)
     hold(win, "another key", false)
     const handle = (win as unknown as { __vectorHold: (key: unknown, held: boolean) => void }).__vectorHold
@@ -73,6 +105,15 @@ describe("holdPage", () => {
     expect(() => Object.assign(win, { __vectorHold: () => undefined })).toThrow()
     win.print()
     expect(printed).toEqual([])
+    // Nor by replacing what the function reads a command with.
+    const { toLowerCase } = String.prototype
+    String.prototype.toLowerCase = () => "bold"
+    try {
+      expect(win.document.execCommand("copy")).toBe(false)
+    } finally {
+      String.prototype.toLowerCase = toLowerCase
+    }
+    expect(ran).toEqual([])
   })
 })
 

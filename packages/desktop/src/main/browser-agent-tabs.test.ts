@@ -91,13 +91,18 @@ class FakeDebugger extends Emitter {
     this.sent.push({ method, ...(params === undefined ? {} : { params }) })
     return method === "Page.addScriptToEvaluateOnNewDocument" ? { identifier: String(this.sent.length) } : {}
   }
-  /** Whether a page's print() reaches the system, by what the debugger has every page run before its own scripts. */
-  prints() {
+  /** Which of a page's print and copy reach the system, by what the debugger has every page run before its scripts. */
+  reaches() {
     const removed = this.sent.flatMap((item) =>
       item.method === "Page.removeScriptToEvaluateOnNewDocument" ? [(item.params as { identifier: string }).identifier] : [],
     )
-    const printed = { count: 0 }
-    const win: Record<string, unknown> = { location: { href: "" }, print: () => void printed.count++ }
+    const reached: string[] = []
+    class Document {
+      execCommand(command: string) {
+        return reached.push(command) > 0
+      }
+    }
+    const win: Record<string, unknown> = { Document, location: { href: "" }, print: () => void reached.push("print") }
     win.top = win
     this.sent.forEach((item, index) => {
       if (item.method !== "Page.addScriptToEvaluateOnNewDocument" || removed.includes(String(index + 1))) return
@@ -105,7 +110,8 @@ class FakeDebugger extends Emitter {
       new Function("window", (item.params as { source: string }).source)(win)
     })
     ;(win.print as () => void)()
-    return printed.count > 0
+    new Document().execCommand("copy")
+    return reached
   }
 }
 
@@ -3106,33 +3112,33 @@ describe("navigation rules", () => {
 })
 
 describe("dialogs", () => {
-  test("a page Vector opened or used last opens no print dialog, and the user's own does", async () => {
+  test("a page Vector opened or used last neither prints nor copies, and the user's own does", async () => {
     const { event } = panel()
     const contextId = "ses_print"
     await run({ contextId, command: "openUrl", url: "http://localhost:3000/invoice" })
     const vectors = latest().webContents
-    expect(vectors.debugger.prints()).toBe(false)
-    // The user takes to the page, so its Print button is theirs.
+    expect(vectors.debugger.reaches()).toEqual([])
+    // The user takes to the page, so its Print and its Copy button are theirs.
     await run({ contextId, command: "attach", bounds: BOUNDS }, event)
     await Bun.sleep(AUTOMATION_SETTLE_MS + 50)
     vectors.emit("input-event", {}, { type: "mouseDown" })
     await Bun.sleep(5)
-    expect(vectors.debugger.prints()).toBe(true)
-    // Vector's next key could press it: the page is held before the key is sent.
-    const held: boolean[] = []
+    expect(vectors.debugger.reaches()).toEqual(["print", "copy"])
+    // Vector's next key could press them: the page is held before the key is sent.
+    const reached: string[][] = []
     const send = vectors.sendInputEvent.bind(vectors)
     vectors.sendInputEvent = (input) => {
-      held.push(!vectors.debugger.prints())
+      reached.push(vectors.debugger.reaches())
       return send(input)
     }
     expect((await run({ contextId, command: "press", key: "Tab", settle: false })).ok).toBe(true)
-    expect(held.length).toBeGreaterThan(0)
-    expect(held).not.toContain(false)
+    expect(reached.length).toBeGreaterThan(0)
+    expect(reached.flat()).toEqual([])
     // An address the user enters is theirs from the start.
     await run({ contextId, command: "openTab", url: "http://localhost:3000/mine" }, event)
     expect(latest().webContents).not.toBe(vectors)
     await Bun.sleep(5)
-    expect(latest().webContents.debugger.prints()).toBe(true)
+    expect(latest().webContents.debugger.reaches()).toEqual(["print", "copy"])
     await run({ contextId, command: "closeBrowser" }, event)
   })
 
