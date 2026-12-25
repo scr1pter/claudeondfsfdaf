@@ -3,7 +3,7 @@
 `browser-agent`, `browser-guards`, `inspect`, `preview` and `preview-inspect` in `packages/app/e2e/acceptance/browser-research`:
 25 tests, run with `VECTOR_E2E_DESIGN=new` and `old`, Chromium 147 and the real Electron.
 
-Before the repairs: 25 of 25 in the old design, 12 of 25 in the new one.
+Before the repairs: 25 of 25 in the old design, 12 of 25 in the new one. Now: 25 of 25 in both.
 
 ## Fault found and repaired
 
