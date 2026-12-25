@@ -1160,6 +1160,7 @@ jobs:
   windows-arm64-helper:
     name: Verify the final ARM64 helper and actual packed Main pins
     needs: [prepare, windows]
+    if: ${{ !cancelled() && needs.prepare.result == 'success' && needs.windows.result == 'success' }}
     runs-on: windows-11-arm
     timeout-minutes: 15
     permissions:

@@ -33,6 +33,8 @@ const expression = (value: string, dryRun: boolean, secrets: object = {}, prerel
 
 test("only a trial run makes the Windows installer without the Mac helper, and a release needs every part", () => {
   const windows = job("windows")
+  // One line and nothing after it: GitHub takes an expression with a line break behind it for a text, which is always true.
+  expect(String(windows.if)).toMatch(/^\$\{\{[^\n]*\}\}$/)
   const runs = (dryRun: boolean, results: Record<string, string>, cancelled = false) =>
     runInNewContext(
       String(windows.if).replace(/^\s*\$\{\{([\s\S]*)\}\}\s*$/, "$1"),
@@ -58,6 +60,9 @@ test("only a trial run makes the Windows installer without the Mac helper, and a
   const restore = steps(windows).find((step) => step.name === "Restore the exact tested native Windows helper source")
   expect(restore?.run).toContain("--required")
   expect(job("mac").if).toBeUndefined()
+  expect(job("windows-arm64-helper").if).toBe(
+    "${{ !cancelled() && needs.prepare.result == 'success' && needs.windows.result == 'success' }}",
+  )
   expect(job("release").if).toBe("${{ !inputs.dry_run }}")
   for (const name of ["mac", "windows", "windows-arm64-helper", "linux"]) expect(job("release").needs).toContain(name)
 })
