@@ -2327,6 +2327,31 @@ test("hold - the sites an agent refuses are repeated once beside a company's lis
   ).toEqual(["allow", "deny", "deny", "allow", "deny"])
 })
 
+test("hold - sites an agent refuses and allows in turn are not repeated for each site of a company's list", () => {
+  const list = (name: string, count: number, action: "allow" | "deny") =>
+    Object.fromEntries(
+      Array.from({ length: count }, (_, at) => [
+        [`https://${name}${at}.example/*`, action],
+        [`https://*.${name}${at}.example/*`, action],
+      ]).flat(),
+    )
+  const company = Permission.fromConfig({ browser_external: { "*": "deny", ...list("site", 100, "allow") } })
+  const own = Permission.fromConfig({
+    browser_external: { ...list("own", 20, "deny"), ...list("open", 20, "allow"), ...list("last", 20, "deny") },
+  })
+  const rules = Permission.hold(Permission.merge(Permission.fromConfig({ "*": "allow" }), company, own), company)
+  expect(rules.length).toBeLessThan(1500)
+  expect(
+    [
+      "https://site9.example/a",
+      "https://own7.example/a",
+      "https://a.last7.example/a",
+      "https://a.own7.example/b.site9.example/c",
+      "https://open7.example/a",
+    ].map((url) => Permission.evaluate("browser_external", url, rules).action),
+  ).toEqual(["allow", "deny", "deny", "deny", "deny"])
+})
+
 test("hold - an agent's rules for a folder with capitals stay where a company asks for it in small letters", () => {
   const company = Permission.fromConfig({ read: { "*.key": "deny", "notes/*": "ask" } })
   const own = { "Notes/Private/*": "deny", "Notes/Public/*": "allow", "Notes/Public/*.txt": "deny" } as const
