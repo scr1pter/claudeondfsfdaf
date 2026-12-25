@@ -3,6 +3,7 @@ export * as Tool from "./tool"
 import { ToolDefinition, ToolFailure, ToolOutput, type ToolCall } from "@vectordevai/llm"
 import { Effect, JsonSchema, Schema } from "effect"
 import type { AgentV2 } from "../agent"
+import { PermissionV2 } from "../permission"
 import type { SessionMessage } from "../session/message"
 import type { SessionSchema } from "../session/schema"
 
@@ -27,6 +28,10 @@ export interface Definition<Input extends SchemaType<any>, Output extends Schema
 export type AnyTool = Definition<any, any>
 export const Failure = ToolFailure
 export type Failure = ToolFailure
+
+/** A tool's own words for what went wrong, unless it was a question nobody could answer: that gives its own reason. */
+export const failure = (message: string) => (error: unknown) =>
+  new ToolFailure({ message: error instanceof PermissionV2.UnansweredError ? error.message : message })
 
 export class RegistrationError extends Schema.TaggedErrorClass<RegistrationError>()("Tool.RegistrationError", {
   name: Schema.String,

@@ -33,7 +33,7 @@ import { ServerScope } from "@/utils/server-scope"
 import { listSwarmWorkers } from "@/utils/swarm-workers"
 import { samePolledRecords, sameWorkspaceRevisions } from "@/utils/workspace-revisions"
 import { Persist, persisted } from "@/utils/persist"
-import { modelDisplayName } from "@/utils/provider-brand"
+import { brandProviderName, modelDisplayName } from "@/utils/provider-brand"
 import { ModelPlanStatus } from "@vectordevai/core/model-plan-status"
 import { onCodiumChange, codiumTurnEnded } from "@/vector-account"
 import { watchUsageAlerts } from "@/components/codium-usage-alert"
@@ -59,6 +59,8 @@ import { deepLinkSessions, takeDeepLinks } from "./layout/deep-links"
 import { toaster } from "@kobalte/core/toast"
 import { setV2Toast, showToast, ToastRegion } from "@/utils/toast"
 import { connectedProviders, useProviders } from "@/hooks/use-providers"
+import { agentProviders, withheldProviders } from "@/features/agents/agent-models"
+import { unusedByAgents } from "@/features/agents/agent-settings"
 import { hostedServer, lacksSize, modelReady } from "@/features/local/local-model"
 import { listedModels, useModels } from "@/context/models"
 import { ModelSelectorPopoverV2, type ModelSelectorModelState } from "@/components/dialog-select-model"
@@ -867,11 +869,12 @@ export default function NewLayout(props: ParentProps) {
   }
   // What the launcher starts works on this computer, so it takes the models connected there, whichever server is
   // open. Today's app takes the open server's.
-  const launchProviders = createMemo(() =>
+  const launchConnected = createMemo(() =>
     signature() && agentEngine().key !== server.key
       ? connectedProviders(agentEngine().sync.data.provider)
       : byokProviders.connected(),
   )
+  const launchProviders = createMemo(() => agentProviders(launchConnected()))
   const launchModels = createMemo(() => listedModels(launchProviders()))
   const parallelModelState: ModelSelectorModelState = {
     list: launchModels,
@@ -883,6 +886,14 @@ export default function NewLayout(props: ParentProps) {
       setParallelProvider(key.providerID)
       setParallelModel(key.modelID)
     },
+    withheld: () =>
+      withheldProviders(launchConnected()).map((item) => ({
+        id: item.id,
+        name: brandProviderName(item.id, item.name),
+        why: item.some
+          ? language.t("vxs.models.withheld.some", { count: item.some })
+          : language.t(`vxs.models.withheld.${item.reason}`),
+      })),
   }
   // The models picked for each external agent, newest first: the picker lists them under Recently used, and a new
   // agent of that runtime starts on the first. Host locally keeps its terminal agents' picks here too. The model one
@@ -5480,6 +5491,11 @@ export default function NewLayout(props: ParentProps) {
       checkHosts: async () => void (await detectExternalRuntimes({ refresh: true })),
       openHosts: openHostLocally,
       providerReady: () => parallelModelOptions().length > 0,
+      unused: () => {
+        const folder = activeWorkspaceScope().sourcePath
+        const sync = agentEngine().sync
+        return unusedByAgents(sync.data.config, folder ? sync.child(folder, { bootstrap: false })[0].config : undefined)
+      },
       model: parallelModelState,
       hostModel: launchModelState,
       compare: { get: parallelCompareRuntimes, set: setParallelCompareRuntimes },

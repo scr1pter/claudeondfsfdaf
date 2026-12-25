@@ -2921,8 +2921,10 @@ const layer = Layer.effect(
       yield* awaitMessageClock(sent.messageID)
       const store = storeMessage(sent, options)
       // One that does something to the plan is stored before the next reads the conversation: of two windows that
-      // approve one plan, one is refused.
-      const { session, input, joined, arm, human, message } = yield* PlanMessage.carries(sent.parts)
+      // approve one plan, one is refused. A request is held against no version of it, and what it brings along can take
+      // its time, so nothing waits for one.
+      const decides = PlanMessage.carries(sent.parts) && PlanMessage.opOf(sent.parts)?.op !== "request"
+      const { session, input, joined, arm, human, message } = yield* decides
         ? deciding.withLock(sent.sessionID)(store)
         : store
 

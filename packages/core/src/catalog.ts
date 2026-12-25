@@ -45,6 +45,16 @@ export const PolicyActions = Schema.Literals(["provider.use"])
 // The headers a V1 config's options.apiKey becomes for OpenAI, Anthropic, Google and Azure.
 const KEY_HEADERS = new Set(["authorization", "x-api-key", "x-goog-api-key", "api-key"])
 
+/**
+ * Whether a provider or model carries a key itself, such as one its config or a plugin set: in the request body, an SDK
+ * setting or an auth header, the places v1/config/provider-options.ts puts a V1 config's options.apiKey.
+ */
+export function carriesKey(item: Pick<ProviderV2.Info, "api" | "request">) {
+  if (typeof item.request.body.apiKey === "string") return true
+  if (typeof item.api.settings?.apiKey === "string") return true
+  return Object.keys(item.request.headers).some((name) => KEY_HEADERS.has(name.toLowerCase()))
+}
+
 export const Event = Catalog.Event
 
 type Data = {
@@ -106,11 +116,7 @@ const layer = Layer.effect(
       const provider = record.provider
       if (provider.disabled) return false
       if (record.configured) return true
-      // A key the provider carries itself, such as one a plugin set: in the request body, an SDK setting or an auth
-      // header, the places v1/config/provider-options.ts puts a V1 config's options.apiKey.
-      if (typeof provider.request.body.apiKey === "string") return true
-      if (typeof provider.api.settings?.apiKey === "string") return true
-      if (Object.keys(provider.request.headers).some((name) => KEY_HEADERS.has(name.toLowerCase()))) return true
+      if (carriesKey(provider)) return true
       if (integration?.connections.length) return true
       return provider.integrationID === undefined && !integration
     }
