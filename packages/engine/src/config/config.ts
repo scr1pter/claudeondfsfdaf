@@ -3279,7 +3279,9 @@ const layer = Layer.effect(
           const now = WorkspaceTrust.unavailableReason(s.trust) === undefined ? yield* reread(s) : undefined
           if (now && now.trust.fingerprint !== s.trust.fingerprint) {
             const approved = yield* Effect.promise(() => WorkspaceTrust.status(Global.Path.state, now.trust))
-            if (known.trusted || approved.trusted || !WorkspaceTrust.hasInputs(s.trust)) {
+            // With none on either side there is nothing an answer could be about.
+            const none = !WorkspaceTrust.hasInputs(s.trust) || !WorkspaceTrust.hasInputs(now.trust)
+            if (known.trusted || approved.trusted || none) {
               s.trust = now.trust
               s.trustInputs = now.inputs
             }

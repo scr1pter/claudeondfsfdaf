@@ -188,6 +188,21 @@ describe("a repository's settings change while it is open", () => {
     }),
   )
 
+  it.live("back on a branch without settings the memory is held no longer, and nothing is asked", () =>
+    Effect.gen(function* () {
+      const directory = yield* folder()
+      expect((yield* running(directory)).held).toBe(false)
+      yield* write(directory, denies)
+      expect(yield* trust(directory)).toMatchObject({ trusted: false, settings: true })
+      expect((yield* running(directory)).held).toBe(true)
+      yield* Effect.promise(() => fs.rm(path.join(directory, "vector.json")))
+      expect(yield* trust(directory)).toMatchObject({ settings: false })
+      expect((yield* running(directory)).held).toBe(false)
+      yield* write(directory, denies)
+      expect((yield* running(directory)).held).toBe(true)
+    }),
+  )
+
   it.live("with --pure the person's own tools work in a repository they trusted, and none of its settings load", () =>
     Effect.gen(function* () {
       const [directory, other] = [yield* folder(denies), yield* folder(denies)]
