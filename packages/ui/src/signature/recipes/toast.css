@@ -193,7 +193,7 @@ html[data-shell="signature"] [data-vxs="toast"]:where([data-described]) [data-vx
   margin-top: -4px;
 }
 
-html[data-shell="signature"] [data-vxs="toast"]:where([data-described]) [data-vxs="toast-close"] svg {
+html[data-shell="signature"] [data-vxs="toast"]:where([data-described]) [data-vxs="toast-close"] [data-part="glyph"] {
   width: 12px;
   height: 12px;
 }

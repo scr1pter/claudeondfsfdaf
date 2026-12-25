@@ -109,7 +109,7 @@ function Launcher(props: OverlayProps) {
   )
 
   const blocked = () => {
-    if (ctx.bridge.workspaces.busy()) return true
+    if (ctx.bridge.workspaces.busy() || form().off()) return true
     if (run()) return !form().providerReady()
     if (form().compare.get()) return form().compareRuntimes().length < 2
     if (installed() && form().runtime.get() === "vector") return true
@@ -202,6 +202,12 @@ function Launcher(props: OverlayProps) {
             </p>
           </Show>
         </VxsDialogBody>
+        {/* Outside the part that scrolls, beside the button it is about. */}
+        <Show when={form().off()}>
+          <p data-part="warning" role="status" data-vxs-launcher-off>
+            {form().off()}
+          </p>
+        </Show>
         <VxsDialogFooter>
           <VxsButton kind="ghost" onClick={() => props.close()}>
             {ctx.t("vxs.launcher.cancel")}

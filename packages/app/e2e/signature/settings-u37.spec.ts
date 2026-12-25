@@ -317,6 +317,33 @@ test("Appearance: every row changes the window and survive a reload", async ({ p
   await expect(strip).toHaveCount(0)
 })
 
+test("Escape leaves Settings also while the menu of a pick is still fading out", async ({ page }) => {
+  await open(page, "appearance")
+  await page.addStyleTag({ content: '[role="menu"][data-closed] { animation-duration: 20s !important }' })
+  await select(page, "When the sidebar is hidden").press("Enter")
+  await page.getByRole("menuitemradio", { name: "Show a slim rail", exact: true }).press("Enter")
+  await expect(page.locator('[role="menu"][data-closed]')).toHaveCount(1)
+  await expect(page.locator('[role="menu"] :focus')).toHaveCount(0)
+  await page.keyboard.press("Escape")
+  await expect(page.locator('[data-vxs-settings="root"]')).toHaveCount(0)
+})
+
+test("Space on a switch counts also when the menu before it goes while the key is down", async ({ page }) => {
+  await open(page, "general")
+  await page.addStyleTag({ content: '[role="menu"][data-closed] { animation-duration: 1s !important }' })
+  await select(page, "Follow-up behavior").press("Enter")
+  await page.getByRole("menuitemradio", { name: "Queue", exact: true }).press("Enter")
+  const crash = toggle(page, "Share crash diagnostics")
+  await crash.focus()
+  await page.keyboard.down("Space")
+  await expect(page.locator('[role="menu"][data-closed]')).toHaveCount(1)
+  await expect(page.locator('[role="menu"]')).toHaveCount(0)
+  await page.waitForTimeout(100)
+  await expect(crash).toBeFocused()
+  await page.keyboard.up("Space")
+  await expect(crash).toBeChecked()
+})
+
 test("Browser: each choice is a permission rule that survives a reload", async ({ page }) => {
   const app = await open(page, "browser")
   const rules = () => app.engine.config.permission as Record<string, Record<string, string> | string>

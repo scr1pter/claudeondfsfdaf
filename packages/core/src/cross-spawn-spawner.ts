@@ -437,7 +437,8 @@ export const make = Effect.gen(function* () {
         : yield* Effect.tryPromise({
             try: (signal) => GitPrograms.aside(() => program(command, opts), signal),
             catch: (error) => toPlatformError("spawn", toError(error), command),
-          })
+            // Nothing is started yet that would have to be stopped.
+          }).pipe(Effect.interruptible)
     const isolated = yield* Effect.try({
       try: () => {
         if (native) {

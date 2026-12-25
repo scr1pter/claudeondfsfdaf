@@ -11,6 +11,10 @@ export type BrowserAgentPageEvent = {
   loading: boolean
   /** The page has just crashed: it is blank until it is loaded again. */
   crashed?: boolean
+  /** The page did not load, and is blank: Chromium's code for why, and the address. */
+  failed?: { code: number; url: string }
+  /** Stopped after the user's own click or address: a download, or the camera, microphone or location. */
+  refused?: "download" | "device"
 }
 
 /**
