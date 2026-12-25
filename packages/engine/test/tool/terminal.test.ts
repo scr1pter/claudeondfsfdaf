@@ -1941,17 +1941,27 @@ describe("tool.terminal input safety", () => {
               return Exit.isSuccess(exit) ? "typed" : failure(exit)
             })
             const rejected = "Error: rejected external_directory"
-            for (const pattern of [`${held}/*`, held]) {
-              expect(yield* typed([`cd ${outside}`, "cat private/a.txt"], ruled(pattern))).toBe(rejected)
-              expect(yield* typed([`cd ${outside}`, "ls sub", "head -1 private/a.txt"], ruled(pattern))).toBe(rejected)
-              // Both in one call, and up from a folder below.
-              expect(yield* typed([`cd ${outside}\ncat private/a.txt`], ruled(pattern))).toBe(rejected)
-              expect(yield* typed([`cd ${outside}/public`, "cat ../private/a.txt"], ruled(pattern))).toBe(rejected)
-              expect(yield* typed([`cd ${outside}`, "grep -r text"], ruled(pattern))).toBe(rejected)
-              expect(yield* typed([`cd ${outside}`, "cat public/b.txt"], ruled(pattern))).toBe("typed")
-              expect(yield* typed(["cd sub", "ls ..", "cd ..", "cat private/a.txt"], ruled(pattern))).toBe("typed")
-            }
-            expect(yield* typed([`cd ${outside}`, "cat private/a.txt"], ruled())).toBe("typed")
+            const cases: { pattern?: string; lines: string[]; outcome: string }[] = [
+              ...[`${held}/*`, held].flatMap((pattern) => [
+                { pattern, lines: [`cd ${outside}`, "cat private/a.txt"], outcome: rejected },
+                { pattern, lines: [`cd ${outside}`, "ls sub", "head -1 private/a.txt"], outcome: rejected },
+                // Both in one call, and up from a folder below.
+                { pattern, lines: [`cd ${outside}\ncat private/a.txt`], outcome: rejected },
+                { pattern, lines: [`cd ${outside}/public`, "cat ../private/a.txt"], outcome: rejected },
+                { pattern, lines: [`cd ${outside}`, "grep -r text"], outcome: rejected },
+                { pattern, lines: [`cd ${outside}`, "cat public/b.txt"], outcome: "typed" },
+                { pattern, lines: ["cd sub", "ls ..", "cd ..", "cat private/a.txt"], outcome: "typed" },
+              ]),
+              { lines: [`cd ${outside}`, "cat private/a.txt"], outcome: "typed" },
+            ]
+            // Side by side, as most of the time goes to waiting.
+            expect(
+              yield* Effect.forEach(
+                cases,
+                (item) => typed(item.lines, ruled(item.pattern)).pipe(Effect.map((outcome) => ({ ...item, outcome }))),
+                { concurrency: 4 },
+              ),
+            ).toEqual(cases)
           }),
         ),
     )
@@ -1965,6 +1975,7 @@ describe("tool.terminal input safety", () => {
         mkdirSync(path.join(outside, ...deep, "private"), { recursive: true })
         writeFileSync(path.join(outside, ...deep, "private/a.txt"), "Nothing.\n")
         const tool = yield* init()
+        const shell = shellLike(directory, IDLE)
         const typed = Effect.fnUntraced(function* (held: string, calls: string[]) {
           const rules = [{ permission: "external_directory", pattern: `${held}/*`, action: "deny" as const }]
           const ctx: Tool.Context = {
@@ -1975,7 +1986,7 @@ describe("tool.terminal input safety", () => {
             }),
             heldRules: () => Effect.succeed(rules),
           }
-          const id = (yield* tool.execute({ action: "open", ...shellLike(directory, IDLE) }, context())).metadata.id
+          const id = (yield* tool.execute({ action: "open", ...shell }, context())).metadata.id
           const [last, ...before] = calls.toReversed()
           for (const text of before.toReversed()) yield* tool.execute({ action: "type", id, text, enter: true }, ctx)
           const exit = yield* tool.execute({ action: "type", id, text: last, enter: true }, ctx).pipe(Effect.exit)
@@ -1986,30 +1997,34 @@ describe("tool.terminal input safety", () => {
         const changes = [`cd ${outside}`, ...deep.map((name) => `cd ${name}`)]
         const held = path.join(outside, ...deep, "private")
         const five = path.join(outside, ...deep.slice(0, 5), "private")
-        for (const calls of [
-          [...changes.slice(0, 6), "cat private/a.txt"],
-          [[...changes.slice(0, 6), "cat private/a.txt"].join("\n")],
-          // One of them fails, so the shell stays where it was.
-          [...changes.slice(0, 6), "cd nowhere", "cat private/a.txt"],
-        ])
-          expect({ calls, outcome: yield* typed(five, calls) }).toEqual({ calls, outcome: rejected })
-        for (const calls of [
-          [...changes, "cat private/a.txt"],
-          [[...changes, "cat private/a.txt"].join("\n")],
-          [[...changes, "ls", "cd ..", `cd ${deep.at(-1)}`, "cat private/a.txt"].join("\n")],
-        ])
-          expect({ calls, outcome: yield* typed(held, calls) }).toEqual({ calls, outcome: rejected })
-        expect(yield* typed(held, [[...changes, "cat a.txt"].join("\n")])).toBe("typed")
-        // A folder that a line makes first is not there yet when the next one is typed.
-        for (const calls of [
-          [`cd ${outside}`, "mkdir new && cd new", "cat private/a.txt"],
-          [`cd ${outside}`, "cd nowhere", "mkdir new && cd new", "ls", "cat private/a.txt"],
-          [`cd ${outside}\nmkdir new\ncd new\ncat private/a.txt`],
-        ])
-          expect({ calls, outcome: yield* typed(path.join(outside, "new/private"), calls) }).toEqual({
-            calls,
-            outcome: rejected,
-          })
+        const cases = [
+          ...[
+            [...changes.slice(0, 6), "cat private/a.txt"],
+            [[...changes.slice(0, 6), "cat private/a.txt"].join("\n")],
+            // One of them fails, so the shell stays where it was.
+            [...changes.slice(0, 6), "cd nowhere", "cat private/a.txt"],
+          ].map((calls) => ({ held: five, calls, outcome: rejected })),
+          ...[
+            [...changes, "cat private/a.txt"],
+            [[...changes, "cat private/a.txt"].join("\n")],
+            [[...changes, "ls", "cd ..", `cd ${deep.at(-1)}`, "cat private/a.txt"].join("\n")],
+          ].map((calls) => ({ held, calls, outcome: rejected })),
+          { held, calls: [[...changes, "cat a.txt"].join("\n")], outcome: "typed" },
+          // A folder that a line makes first is not there yet when the next one is typed.
+          ...[
+            [`cd ${outside}`, "mkdir new && cd new", "cat private/a.txt"],
+            [`cd ${outside}`, "cd nowhere", "mkdir new && cd new", "ls", "cat private/a.txt"],
+            [`cd ${outside}\nmkdir new\ncd new\ncat private/a.txt`],
+          ].map((calls) => ({ held: path.join(outside, "new/private"), calls, outcome: rejected })),
+        ]
+        // Side by side, as most of the time goes to waiting.
+        expect(
+          yield* Effect.forEach(
+            cases,
+            (item) => typed(item.held, item.calls).pipe(Effect.map((outcome) => ({ ...item, outcome }))),
+            { concurrency: 4 },
+          ),
+        ).toEqual(cases)
       }),
     ),
   )
@@ -2057,6 +2072,16 @@ describe("tool.terminal input safety", () => {
         const rejected = "Error: rejected external_directory"
         const inside = (folder: string) => `(cd ${folder} && ls)`
         const maybe = (folder: string) => `[ -f nosuch ] && cd ${folder}`
+        // A call pauses once however many lines it types. The first and the last line each get one of their own.
+        const inCalls = (lines: readonly string[]) => {
+          const between = lines.slice(1, -1)
+          return [
+            lines[0],
+            between.slice(0, 9).join("\n"),
+            between.slice(9).join("\n"),
+            lines[lines.length - 1],
+          ].filter(Boolean)
+        }
         const cases = [
           [[`cd ${outside}`, ...enter(20, inside), cat], rejected],
           [[`cd ${outside}`, ...enter(17, (folder) => `echo "$(cd ${folder} && pwd)"`), cat], rejected],
@@ -2065,18 +2090,21 @@ describe("tool.terminal input safety", () => {
           [[`(cd ${outside} && ls)`, cat], "typed"],
         ] as const
         const calls = [
-          ...cases.flatMap(([lines, outcome]) => [[lines.join("\n")], [...lines]].map((calls) => ({ calls, outcome }))),
+          ...cases.flatMap(([lines, outcome]) => [
+            { calls: [lines.join("\n")], outcome },
+            { calls: inCalls(lines), outcome },
+          ]),
           // Of more folders than are kept, the ones outside stay.
           { calls: [[`cd ${outside}`, ...enter(17, maybe), cat].join("\n")], outcome: rejected },
           // Where there are more of those too, any folder may be the one.
-          { calls: [`cd ${outside}`, ...others.map(maybe), cat], outcome: "asked as written" },
+          { calls: inCalls([`cd ${outside}`, ...others.map(maybe), cat]), outcome: "asked as written" },
         ]
         // Side by side, as most of the time goes to waiting.
         expect(
           yield* Effect.forEach(
             calls,
             (item) => typed(item.calls).pipe(Effect.map((outcome) => ({ calls: item.calls, outcome }))),
-            { concurrency: 4 },
+            { concurrency: 6 },
           ),
         ).toEqual(calls)
       }),
@@ -2125,21 +2153,30 @@ describe("tool.terminal input safety", () => {
         const back = `[ -f nosuch ] && cd ${directory}`
         const cat = "cat private/a.txt"
         const rejected = "Error: rejected external_directory"
-        for (const calls of [
-          ["sleep 20", `cd ${outside}`, `(cd ${directory} && ls)`, cat],
-          ["sleep 20", `cd ${outside}`, back, cat],
-          ["x=$(sleep 20)", `cd ${outside}`, back, cat],
-          // `eval` runs a line in the shell itself.
-          ["sleep 20", `eval "cd ${outside}"`, cat],
-          ["sleep 20", `eval cd ${outside} && ls`, back, cat],
-          ...(process.platform === "linux" ? [["sleep 20 & wait", `cd ${outside}`, back, cat]] : []),
-        ])
-          expect({ calls, outcome: yield* run(calls, {}) }).toEqual({ calls, outcome: rejected })
+        const cases: { calls: string[]; options: { quiet?: number }; outcome: string }[] = [
+          ...[
+            ["sleep 20", `cd ${outside}`, `(cd ${directory} && ls)`, cat],
+            ["sleep 20", `cd ${outside}`, back, cat],
+            ["x=$(sleep 20)", `cd ${outside}`, back, cat],
+            // `eval` runs a line in the shell itself.
+            ["sleep 20", `eval "cd ${outside}"`, cat],
+            ["sleep 20", `eval cd ${outside} && ls`, back, cat],
+            ...(process.platform === "linux" ? [["sleep 20 & wait", `cd ${outside}`, back, cat]] : []),
+          ].map((calls) => ({ calls, options: {}, outcome: rejected })),
+          // Where the shell has come to the end of them, the folder it is in is the only one.
+          { calls: [`cd ${outside}`, `cd ${directory}`, cat], options: { quiet: 1_000 }, outcome: "typed" },
+          { calls: [`cd ${outside}`, back, cat], options: { quiet: 1_000 }, outcome: rejected },
+        ]
+        // Side by side, as most of the time goes to waiting.
+        expect(
+          yield* Effect.forEach(
+            cases,
+            (item) => run(item.calls, item.options).pipe(Effect.map((outcome) => ({ ...item, outcome }))),
+            { concurrency: 4 },
+          ),
+        ).toEqual(cases)
         // Two calls of one message come before the shell has read the first.
         expect(yield* run([`cd "$(printf %s ${outside})"`, cat], { concurrency: 2 })).not.toBe("typed")
-        // Where the shell has come to the end of them, the folder it is in is the only one.
-        expect(yield* run([`cd ${outside}`, `cd ${directory}`, cat], { quiet: 1_000 })).toBe("typed")
-        expect(yield* run([`cd ${outside}`, back, cat], { quiet: 1_000 })).toBe(rejected)
       }),
     ),
   )
