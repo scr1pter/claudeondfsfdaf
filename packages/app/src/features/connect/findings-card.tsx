@@ -1,4 +1,4 @@
-import { For, Show, Suspense, createEffect, createMemo, createResource, onCleanup } from "solid-js"
+import { For, Show, Suspense, createEffect, createMemo, createRenderEffect, createResource, onCleanup } from "solid-js"
 import { createStore } from "solid-js/store"
 import { Dynamic } from "solid-js/web"
 import { useParams } from "@solidjs/router"
@@ -8,6 +8,7 @@ import { Button } from "@vectordevai/ui/button"
 import type { Connect } from "@vectordevai/schema/connect"
 import { useSDK } from "@/context/sdk"
 import { useServerSDK } from "@/context/server-sdk"
+import { useSignature } from "@/signature/flag"
 import { requestComposerPrompt } from "@/utils/composer-handoff"
 import { createConnectClient } from "./client"
 import {
@@ -39,6 +40,9 @@ function FindingsCard(props: ToolProps & { plain?: ToolComponent }) {
   const sdk = useSDK()
   const serverSDK = useServerSDK()
   const params = useParams()
+  const signature = useSignature()
+  // An effect waits while the first read holds the card back, so an update that came meanwhile was not heard.
+  const listens = signature() ? createRenderEffect : createEffect
   const client = createMemo(() => createConnectClient(sdk().client))
   const [state, setState] = createStore({ busy: false, error: "", epoch: Symbol(), wasOwned: false })
   let pending: AbortController | undefined
@@ -59,7 +63,9 @@ function FindingsCard(props: ToolProps & { plain?: ToolComponent }) {
       const run = await input.client
         .get(input.run, input.sessionID, AbortSignal.any([abort.signal, AbortSignal.timeout(30_000)]))
         .catch(() => {
-          if (input.epoch === state.epoch && input.client === client()) retire(input.client)
+          // A read that a newer one took the place of says nothing about whose the result is.
+          const replaced = signature() && abort.signal.aborted
+          if (!replaced && input.epoch === state.epoch && input.client === client()) retire(input.client)
           throw new Error("Connected review access could not be verified.")
         })
       if (disposed || abort.signal.aborted || input.epoch !== state.epoch || input.client !== client())
@@ -91,7 +97,7 @@ function FindingsCard(props: ToolProps & { plain?: ToolComponent }) {
       return
     return loaded.run
   }
-  createEffect(() => {
+  listens(() => {
     const server = serverSDK()
     const directory = sdk().directory
     const stop = server.event.listen((event) => {
@@ -106,7 +112,7 @@ function FindingsCard(props: ToolProps & { plain?: ToolComponent }) {
     })
     onCleanup(stop)
   })
-  createEffect(() => {
+  listens(() => {
     const active = sdk()
     const id = metadataRunID(props.metadata, props.sessionID)
     const sessionID = props.sessionID
