@@ -123,9 +123,12 @@ function Walkthrough(props: WalkthroughProps) {
   )
 
   onMount(() => {
-    // Focus that goes elsewhere while the tour comes: that is the place to go back to.
+    // Focus that goes elsewhere while the tour comes, as from a dialog that closes: that is the place to go back to. A
+    // place that stands stays it: New session gives its message box the focus late on a slow computer.
+    const stands = () =>
+      back?.checkVisibility() && !back.closest('[role="dialog"], [role="alertdialog"], [role="menu"]')
     const noteFocus = (event: FocusEvent) => {
-      if (event.target instanceof HTMLElement && !card?.contains(event.target)) back = event.target
+      if (event.target instanceof HTMLElement && !card?.contains(event.target) && !stands()) back = event.target
     }
     document.addEventListener("focusin", noteFocus)
     // Once per frame: the lit place is followed as the window changes, and focus that lands outside is taken in again.
