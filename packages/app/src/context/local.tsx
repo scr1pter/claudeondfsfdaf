@@ -303,9 +303,16 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
     }
 
     // A model zero data retention keeps off is not unavailable: it stays the choice and the composer's banner says why,
-    // so nothing is said until GET /zdr has answered.
+    // so nothing is said until GET /zdr has answered. Nor of a list that could not be read.
     createEffect(() => {
-      if (!sync().data.provider_ready || !savedReady() || !models.ready() || !zdr.settled()) return
+      if (
+        !sync().data.provider_ready ||
+        !sync().data.provider_loaded ||
+        !savedReady() ||
+        !models.ready() ||
+        !zdr.settled()
+      )
+        return
       const configured = sync().data.config.model?.split("/")
       const previous = unavailableModel(
         [

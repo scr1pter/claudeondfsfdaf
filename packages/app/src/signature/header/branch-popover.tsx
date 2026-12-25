@@ -149,6 +149,7 @@ export function BranchChip(props: { branch: string }) {
       <VxsPopoverTrigger
         as={VxsChip}
         kind="header"
+        icon="branch"
         chevron
         data-vxs-part="branch-chip"
         aria-busy={store.switching ? "true" : undefined}

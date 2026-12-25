@@ -6,15 +6,22 @@ export type EditedFile = { path: string; dir: string; name: string; added?: numb
 
 type DiffBlock = { path: string; lines: string[]; added: boolean; binary: boolean }
 
-/** A record's diff, one block per file. Desktop's block for a new, uncommitted file has a bare "@@" and no counts. */
+/**
+ * A record's diff, one block per file. Desktop's block for a new, uncommitted file has a bare "@@" and no counts. It
+ * writes "diff --vector" for a plain copy, which has no git.
+ */
 function diffBlocks(diff: string): DiffBlock[] {
   const lines = diff.split("\n")
-  const starts = lines.flatMap((line, index) => (line.startsWith("diff --git ") ? [index] : []))
+  const starts = lines.flatMap((line, index) => (/^diff --(git|vector) /.test(line) ? [index] : []))
   return starts.map((start, index) => {
     const block = lines.slice(start, starts[index + 1] ?? lines.length)
     const body = block.findIndex((line) => line.startsWith("@@"))
     const head = body < 0 ? block : block.slice(0, body)
-    const named = (mark: string) => head.find((line) => line.startsWith(mark))?.slice(mark.length).replace(/\t.*$/, "")
+    const named = (mark: string) =>
+      head
+        .find((line) => line.startsWith(mark))
+        ?.slice(mark.length)
+        .replace(/\t.*$/, "")
     return {
       path: unquoted(named("+++ b/") ?? named("--- a/") ?? block[0]!.match(/ b\/(.+)$/)?.[1] ?? ""),
       lines: block,
@@ -76,6 +83,7 @@ export async function rewindPatch(
   if (!blocks.length || !record.changedFiles.every((path) => paths.has(path))) return undefined
   const parts = await Promise.all(
     blocks.map(async (block) => {
+      if (block.lines[0]!.startsWith("diff --vector ")) return undefined
       if (block.binary || block.lines.some((line) => /^(rename|copy|similarity) /.test(line))) return undefined
       if (!block.added) return reversed(block.lines)
       const text = await read(block.path)
@@ -123,7 +131,8 @@ function reversed(lines: string[]) {
     })
   // Git reads "old mode" before "new mode".
   const modes = header.filter((line) => /^(old|new) mode /.test(line)).sort((a, b) => b.localeCompare(a))
-  const ordered = modes.length === 2 ? [header[0]!, ...modes, ...header.slice(1).filter((line) => !modes.includes(line))] : header
+  const ordered =
+    modes.length === 2 ? [header[0]!, ...modes, ...header.slice(1).filter((line) => !modes.includes(line))] : header
   return [...ordered, ...(body < 0 ? [] : reversedHunks(lines.slice(body)))].join("\n")
 }
 
@@ -131,7 +140,9 @@ function reversedHunks(text: string[]) {
   // Desktop trims the diff, so the last line of a file with Windows line endings has lost its "\r"; put it back.
   const crlf = text.length > 2 && text.slice(1, -1).every((line) => line.startsWith("@@") || line.endsWith("\r"))
   const end = crlf ? "\r" : ""
-  const lines = text.map((line, index) => (index === text.length - 1 && line && !line.endsWith("\r") ? line + end : line))
+  const lines = text.map((line, index) =>
+    index === text.length - 1 && line && !line.endsWith("\r") ? line + end : line,
+  )
   const starts = lines.flatMap((line, index) => (line.startsWith("@@") ? [index] : []))
   return starts.flatMap((start, index) => {
     const [header, ...body] = lines.slice(start, starts[index + 1] ?? lines.length)

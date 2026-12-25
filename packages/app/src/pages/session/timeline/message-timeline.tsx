@@ -112,6 +112,7 @@ type TimelineRowByTag<T extends TimelineRow.TimelineRow["_tag"]> = Extract<Timel
 const timelineFallbackItemSize = 60
 /** The transcript column (BLEND 4.7). One value: rows, docks and the composer read `--vxs-column`. */
 const vxsColumn = "720px"
+const clipsWithRoom = CSS.supports("overflow-clip-margin", "28px")
 const timelineCache = new Map<string, { measurements: VirtualItem[]; toolOpen: Record<string, boolean | undefined> }>()
 
 const taskDescription = (part: PartType, sessionID: string) => {
@@ -1333,6 +1334,17 @@ export function MessageTimeline(props: {
       const part = getMsgPart(value.group.ref.messageID, value.group.ref.partID)
       return part?.type === "tool" && ["edit", "write", "apply_patch"].includes(part.tool)
     }
+    // How far a row draws below itself in the new design; undefined where nothing does. What grew since the row was
+    // measured is cut off there, or a command's new lines would cover the row below until the next measure.
+    const hangs = () => {
+      const value = row()
+      if (!vxs() || !clipsWithRoom) return
+      // The time and Copy of a message and of an answer hang in the gap below it.
+      if (value._tag === "UserMessage") return 28
+      if (value._tag !== "AssistantPart") return
+      if (value.group.type !== "part") return 4
+      return getMsgPart(value.group.ref.messageID, value.group.ref.partID)?.type === "text" ? 28 : 4
+    }
     const [ready, setReady] = createSignal(initialItem.size <= timelineFallbackItemSize || !asyncFile())
     let contentMeasureFrame: number | undefined
 
@@ -1361,8 +1373,12 @@ export function MessageTimeline(props: {
           left: "0",
           width: "100%",
           height: `${item().size}px`,
-          // Signature: a message's hover row hangs into the 16 px gap below it, so these rows do not clip.
-          overflow: vxs() && (row()._tag === "UserMessage" || row()._tag === "AssistantPart") ? "visible" : "clip",
+          // A browser that cannot clip with room for what hangs below does not clip these rows at all.
+          overflow:
+            vxs() && !clipsWithRoom && (row()._tag === "UserMessage" || row()._tag === "AssistantPart")
+              ? "visible"
+              : "clip",
+          "overflow-clip-margin": hangs() === undefined ? undefined : `${hangs()}px`,
         }}
       >
         <div

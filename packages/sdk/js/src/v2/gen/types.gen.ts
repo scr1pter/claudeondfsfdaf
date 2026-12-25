@@ -3029,6 +3029,7 @@ export type Model = {
     [key: string]: string
   }
   release_date: string
+  efforts?: Array<string>
   variants?: {
     [key: string]: {
       [key: string]: unknown

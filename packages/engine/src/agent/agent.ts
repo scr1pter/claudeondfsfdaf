@@ -110,6 +110,8 @@ const PLAN_COMPUTER = {
   [PermissionPolicy.COMPUTER_INTERACT]: "deny",
   [PermissionPolicy.COMPUTER_SENSITIVE]: "deny",
 } as const satisfies Record<string, "deny">
+// Plan mode never types into a terminal either, whatever the user's rules allow.
+const PLAN_DENIES = { ...PLAN_COMPUTER, terminal_input: "deny" } as const satisfies Record<string, "deny">
 
 /** The computer asks an agent with its own tool list gets: all four when the list includes `computer`, else none. */
 export function computerAsks(tools: readonly string[]): Partial<typeof COMPUTER_ASKS> {
@@ -535,8 +537,6 @@ const layer = Layer.effect(
                 },
               }),
               user,
-              // After the user's rules: plan mode never types into a terminal, whatever they allow.
-              Permission.fromConfig({ terminal_input: "deny" }),
             ),
             mode: "primary",
             native: true,
@@ -958,7 +958,7 @@ const layer = Layer.effect(
         // No allow answers a computer ask, whoever wrote it (a wildcard such as "*": "allow" or a rule naming the
         // permission; user, repository or agent config): each allow that covers a computer permission is followed, at
         // its own place, by an ask for the same pattern, so a deny written after it still wins. Plan mode's denies come
-        // last, so no rule reopens interacting with the computer in plan mode.
+        // last, so no rule reopens interacting with the computer or typing into a terminal in plan mode.
         for (const [name, item] of Object.entries(agents)) {
           item.permission = Permission.merge(
             item.permission.flatMap((rule) =>
@@ -973,7 +973,7 @@ const layer = Layer.effect(
                     })),
                   ],
             ),
-            name === "plan" ? Permission.fromConfig(PLAN_COMPUTER) : [],
+            name === "plan" ? Permission.fromConfig(PLAN_DENIES) : [],
           )
         }
 

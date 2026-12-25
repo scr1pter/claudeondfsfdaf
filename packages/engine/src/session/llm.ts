@@ -315,7 +315,9 @@ const live: Layer.Layer<
       )
         Object.assign(prepared.headers, { [REQUEST_ID_HEADER]: input.requestID })
       const options =
-        input.thinking === false ? ProviderTransform.withoutThinking(prepared.params.options) : prepared.params.options
+        input.thinking === false
+          ? ProviderTransform.withoutThinking(prepared.params.options, input.model)
+          : prepared.params.options
       const toolChoice = ProviderTransform.toolChoice(input.model, options, input.toolChoice)
       input.chose?.(toolChoice)
 

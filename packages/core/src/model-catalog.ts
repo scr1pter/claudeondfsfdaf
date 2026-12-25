@@ -32,6 +32,7 @@ export type Provider = ModelCatalog.Provider
 
 export const Event = ModelCatalog.Event
 export const modeSupported = ModelCatalog.modeSupported
+export const efforts = ModelCatalog.efforts
 
 declare const VECTOR_MODEL_CATALOG: Record<string, Provider> | undefined
 

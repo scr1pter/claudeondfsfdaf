@@ -2796,8 +2796,13 @@ export default function Page() {
 
   const sessionErrorFallback = (error: unknown, reset: () => void) => {
     createEffect(on(sessionKey, reset, { defer: true }))
-    // The messages are asked for again once the server is back: what was wrong may be over.
-    createEffect(on(timeline.broken, (now, before) => before && !now && reset()))
+    // The messages are asked for again once the server is back: what was wrong may be over. That can be so before this
+    // runs for the first time, as it waits for a page that is still loading: it starts from what was wrong then.
+    createEffect((before: boolean) => {
+      const now = !!timeline.broken()
+      if (before && !now) reset()
+      return now
+    }, !!timeline.broken())
     return (
       <SessionErrorFallback
         error={error}
@@ -2805,8 +2810,9 @@ export default function Page() {
         serverKey={params.serverKey ? requireServerKey(params.serverKey) : undefined}
         onRetry={() => {
           // A folder that was away has not started, so its agents are read again too.
-          void serverSync().project.open(sdk().directory)
+          void serverSync().project.open(sdk().directory, { again: true })
           timeline.retry()
+          reset()
         }}
       />
     )

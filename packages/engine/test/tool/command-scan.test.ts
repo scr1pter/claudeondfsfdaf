@@ -627,8 +627,15 @@ describe("the scan core's bash tool gets", () => {
     "docker ps --filter 'name=*prod*'",
     "node -p \"require('./package.json').version\"",
     "python3 -c \"print('*' * 3)\"",
+    // Lists in quotes are text, however many and however long.
+    `gh pr create --title "Filters" --body "$(cat <<'EOF'\n${"- `{ page, limit }` in src/a.ts\n".repeat(8)}EOF\n)"`,
+    `git commit -m "$(cat <<'EOF'\nUse {id} here\n${"More about it.\n".repeat(400)}a/b, c\nEOF\n)"`,
+    `curl -d "${'{\\"page\\": $X, \\"limit\\": 9}'.repeat(8)}" http://localhost/api`,
   ]
   const opens = [
+    'cat ".e"{n,x}v',
+    'cat "$(echo src)"/../{a,.env}',
+    `gh pr create --body "$(cat {a,.env})"`,
     "git ls-files | grep -E '(^|/)\\.(env|pem)$' | xargs cat",
     "for i in {.env,b}; do cat $i; done",
     "sed -n '/a*b/r .env' notes.txt",

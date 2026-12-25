@@ -168,6 +168,8 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
   const away = new Set<string>()
   // Any other folder whose start failed since it is not there, as on a drive that is off: `open` starts it again.
   const unstarted = new Set<string>()
+  // Those the person asked for again while the start that is to fail was still on its way.
+  const again = new Set<string>()
   const lose = (directory: string) => {
     const key = directoryKey(directory)
     if (isManagedAgentWorkspacePath(directory)) {
@@ -182,13 +184,16 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
   /**
    * A person opened a chat in the folder, or has a message waiting for it. A worktree that did not load is asked for: it
    * is started again when it is back, and else the person hears that it is not there. Any other folder says so itself.
+   * `again`: its chat said that the folder is not there, and the person pressed "Try again".
    */
-  async function open(directory: string) {
+  async function open(directory: string, options?: { again?: boolean }) {
     const key = directoryKey(directory)
     // Before the projects are read nothing tells a worktree from another folder.
     await queryClient.ensureQueryData({ queryKey: [serverSDK.scope, "bootstrap"] }).catch(() => {})
     // If it is still not there, its start says so.
     if (unstarted.has(key)) return queue.push(directory)
+    if (options?.again && started.has(key) && children.children[key]?.[0].status !== "complete") again.add(key)
+    if (options?.again) void readMissing(key)
     if (!worktrees.has(key) || isManagedAgentWorkspacePath(directory)) return
     if (!away.has(key) && children.children[key]?.[0].status === "complete") return
     // Its start asks for the agents too: at the same time, the two share the request.
@@ -207,6 +212,16 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
       title: language.t("toast.project.reloadFailed.title", { project: getFilename(directory) }),
       description: formatServerError(answer.error, language.t),
     })
+  }
+  /** What the screen shows of the folder and never came. One still on its way may have been asked for too early. */
+  const readMissing = async (key: DirectoryKey) => {
+    const missing = {
+      type: "active" as const,
+      predicate: (query: { queryKey: readonly unknown[]; state: { data: unknown } }) =>
+        query.queryKey[0] === serverSDK.scope && query.queryKey[1] === key && query.state.data === undefined,
+    }
+    await queryClient.refetchQueries(missing, { cancelRefetch: false })
+    await queryClient.refetchQueries(missing, { cancelRefetch: false })
   }
   /** The engine read the folder: what it was not asked for while it was away is read now, if it had started up. */
   const found = (key: DirectoryKey) => {
@@ -365,6 +380,7 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
       activityRead.delete(key)
       started.delete(key)
       unstarted.delete(key)
+      again.delete(key)
       setUncounted(key, undefined)
       sdkCache.delete(key)
       estimated.delete(key)
@@ -637,6 +653,7 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
     // One that is still away tells so again.
     away.delete(key)
     unstarted.delete(key)
+    again.delete(key)
     children.pin(key)
     started.add(key)
     const promise = Promise.resolve().then(async () => {
@@ -668,6 +685,10 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
         session: { ...session, resolve: resolveAgain },
         onGone: () => {
           if (lose(directory)) return true
+          if (again.has(key)) {
+            queue.push(directory)
+            return true
+          }
           unstarted.add(key)
           return false
         },

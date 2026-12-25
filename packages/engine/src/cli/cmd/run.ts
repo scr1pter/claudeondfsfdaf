@@ -1066,7 +1066,11 @@ export const RunCommand = effectCmd({
               `Could not confirm cancellation of ${unconfirmed.length} background review(s). Check the server's connected runs.`,
             )
         }
-        async function loop(client: VectorClient, events: Awaited<ReturnType<typeof sdk.event.subscribe>>) {
+        async function loop(
+          client: VectorClient,
+          events: Awaited<ReturnType<typeof sdk.event.subscribe>>,
+          earlier: ReadonlySet<string>,
+        ) {
           const toggles = new Map<string, boolean>()
           // A step-finish part is written again once its snapshot lands; its usage was already in the first write.
           const finishedSteps = new Set<string>()
@@ -1249,6 +1253,8 @@ export const RunCommand = effectCmd({
                 }
                 continue
               }
+
+              if (earlier.has(part.messageID)) continue
 
               if (part.type === "tool" && (part.state.status === "completed" || part.state.status === "error")) {
                 if (emit("tool_use", { part: toolForOutput(part) })) continue
@@ -1447,7 +1453,18 @@ export const RunCommand = effectCmd({
                 exit: leave,
               })
             : undefined
-          const completed = loop(client, events)
+          // The replies a continued chat already holds. The engine can write their parts again, such as without thoughts
+          // a model refused, and they were shown when they were new.
+          const stored =
+            args.continue || args.session
+              ? await client.session.messages({ sessionID }).catch(() => undefined)
+              : undefined
+          const earlier = new Set(
+            (stored?.data ?? []).flatMap(({ info }) =>
+              info.role === "assistant" && info.time.completed ? [info.id] : [],
+            ),
+          )
+          const completed = loop(client, events, earlier)
             .catch((e) => {
               console.error(e)
               process.exitCode = 1
