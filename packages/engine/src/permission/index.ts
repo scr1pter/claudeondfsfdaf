@@ -194,8 +194,10 @@ const layer = Layer.effect(
         let needsAsk = PermissionPolicy.requiresApproval(request.permission, request.always, request.patterns)
         const asking: { pattern: string; named: boolean }[] = []
         const known = answered(request, approved)
+        // A question about a search can name tens of thousands of files.
+        const requested = new Set(request.patterns)
         const allowed = (pattern: string) =>
-          request.patterns.includes(pattern) ? known(pattern) : !request.metadata?.fed && remembered(pattern, approved)
+          requested.has(pattern) ? known(pattern) : !request.metadata?.fed && remembered(pattern, approved)
         // The rules for a file by name, which count here also where a later one asks for every file.
         const names = (written ?? ruleset).filter((rule) => rule.pattern !== "*")
 
@@ -221,7 +223,7 @@ const layer = Layer.effect(
         if (!needsAsk) return undefined
 
         const id = request.id ?? PermissionV1.ID.ascending()
-        const line = asking.find((item) => !request.patterns.includes(item.pattern))?.pattern
+        const line = asking.find((item) => !requested.has(item.pattern))?.pattern
         const info: PermissionV1.Request = {
           id,
           sessionID: request.sessionID,

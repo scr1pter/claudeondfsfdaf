@@ -10,7 +10,7 @@ import { Permission } from "../../src/permission"
 import { InstanceBootstrap } from "../../src/project/bootstrap"
 import { InstanceStore } from "../../src/project/instance-store"
 import { TestInstance, tmpdirScoped } from "../fixture/fixture"
-import { testEffect } from "../lib/effect"
+import { pollWithTimeout, testEffect } from "../lib/effect"
 import { MessageID, SessionID } from "../../src/session/schema"
 import { AppNodeBuilder } from "@vectordevai/core/effect/app-node-builder"
 import { LayerNode } from "@vectordevai/core/effect/layer-node"
@@ -1186,6 +1186,37 @@ it.instance(
       expect(secret.patterns).toEqual([".env"])
       yield* reply({ requestID: secret.id, reply: "reject" })
       yield* Fiber.await(again)
+    }),
+  { git: true },
+)
+
+it.instance(
+  "ask - a question about a search of tens of thousands of files is put, and answered, in seconds",
+  () =>
+    Effect.gen(function* () {
+      const permission = yield* Permission.Service
+      const files = Array.from({ length: 40_000 }, (_, index) => `../outside/folder-${index % 500}/file-${index}.ts`)
+      const search = ask({
+        sessionID: SessionID.make("session_large_search"),
+        permission: "read",
+        patterns: files,
+        metadata: {},
+        always: ["*"],
+        ruleset: Permission.fromConfig({ read: "ask" }),
+      })
+      // Every name looked for among all others would take many times as long.
+      const start = performance.now()
+      const first = yield* search.pipe(Effect.forkScoped)
+      const question = yield* pollWithTimeout(
+        permission.list().pipe(Effect.map((list) => list[0])),
+        "the question was not put",
+        "50 seconds",
+      )
+      expect(question.patterns).toHaveLength(files.length)
+      yield* reply({ requestID: question.id, reply: "always" })
+      yield* Fiber.join(first)
+      expect(yield* search).toBeUndefined()
+      expect(performance.now() - start).toBeLessThan(10_000)
     }),
   { git: true },
 )

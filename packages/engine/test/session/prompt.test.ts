@@ -5,6 +5,7 @@ import { Database } from "@vectordevai/core/database/database"
 import { EventTable } from "@vectordevai/core/event/sql"
 import { SessionEvent } from "@vectordevai/schema/session-event"
 import { LayerNode } from "@vectordevai/core/effect/layer-node"
+import { ConfigManaged } from "@vectordevai/core/config/managed"
 import { FreeModels } from "@vectordevai/core/free-models"
 import { FreeModelGuests } from "@vectordevai/core/free-model-guests"
 import { Computer } from "@vectordevai/schema/computer"
@@ -6244,6 +6245,51 @@ noLLMServer.instance(
       expect(exit.value.parts).toEqual([
         expect.objectContaining({ id, type: "text", text: expect.stringContaining("Read tool failed to read") }),
       ])
+    }),
+  { trusted: true, config: cfg },
+)
+
+noLLMServer.instance(
+  "a file part behind a link stays shut where the company refuses its folder, whatever the session allows",
+  () =>
+    Effect.gen(function* () {
+      yield* Effect.acquireRelease(
+        Effect.sync(() =>
+          ConfigManaged.useTestPolicies([
+            {
+              source: "policy",
+              text: JSON.stringify({ permission: { external_directory: { "*/private/*": "deny" } } }),
+            },
+          ]),
+        ),
+        () => Effect.sync(() => ConfigManaged.useTestPolicies(undefined)),
+      )
+      const { directory } = yield* TestInstance
+      const outside = yield* tmpdirScoped()
+      const afs = yield* FSUtil.Service
+      for (const folder of ["private", "shared"]) {
+        yield* afs.writeWithDirs(path.join(outside, folder, "a.txt"), `Words of ${folder}`)
+        yield* Effect.promise(() =>
+          symlink(path.join(outside, folder), path.join(directory, folder.slice(0, 2)), "junction"),
+        )
+      }
+      const session = yield* (yield* Session.Service).create({
+        permission: [{ permission: "*", pattern: "*", action: "allow" }],
+      })
+      const { parts } = yield* (yield* SessionPrompt.Service).prompt({
+        sessionID: session.id,
+        agent: "build",
+        model: ref,
+        noReply: true,
+        parts: ["pr", "sh"].map((link) => ({
+          type: "file" as const,
+          mime: "text/plain",
+          filename: "a.txt",
+          url: pathToFileURL(path.join(directory, link, "a.txt")).href,
+        })),
+      })
+      expect(JSON.stringify(parts)).toContain("Words of shared")
+      expect(JSON.stringify(parts)).not.toContain("Words of private")
     }),
   { trusted: true, config: cfg },
 )

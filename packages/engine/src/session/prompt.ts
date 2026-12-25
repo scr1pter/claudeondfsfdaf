@@ -2350,13 +2350,12 @@ const layer = Layer.effect(
           // subagent brief or a guest goes through the Read tool's workspace boundary and read permission.
           const attachedByUser = options?.userFile?.(part.url) === true
           const instance = yield* InstanceState.context
-          const ruleset = Permission.merge(ag.permission, current.permission ?? [])
+          const ruleset = Permission.joined(ag.permission, current.permission)
           const askRead = (
             request: Parameters<Tool.Context["ask"]>[0],
             link?: ReturnType<typeof heldLink>,
-          ) => {
-            const ruleset = Permission.joined(ag.permission, current.permission)
-            return permission
+          ) =>
+            permission
               .ask({
                 ...request,
                 patterns: [...request.patterns, ...wholePaths(instance, request, ruleset)],
@@ -2365,7 +2364,6 @@ const layer = Layer.effect(
                 ruleset,
               })
               .pipe(Effect.orDie)
-          }
           switch (url.protocol) {
             case "data:":
               if (part.mime === "text/plain") {
