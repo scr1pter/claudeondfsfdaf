@@ -16,6 +16,7 @@ import { Location } from "@vectordevai/core/location"
 import { LocationServiceMap } from "@vectordevai/core/location-services"
 import { PermissionV2 } from "@vectordevai/core/permission"
 import { PluginInternal } from "@vectordevai/core/plugin/internal"
+import { ResearchPlan } from "@vectordevai/core/research/plan"
 import { AbsolutePath } from "@vectordevai/core/schema"
 import { SkillV2 } from "@vectordevai/core/skill"
 import { Effect } from "effect"
@@ -606,6 +607,68 @@ describe("what the second engine takes from the settings", () => {
       Effect.ensuring(Effect.promise(() => rm(path.join(Global.Path.data, "auth.json"), { force: true }))),
       Effect.scoped,
     ),
+  )
+
+  it.live("the sites a repository avoids in research stay apart from the person's and the company's", () =>
+    Effect.gen(function* () {
+      const project = path.join(yield* tmpdirScoped(), "project")
+      const avoid = (...sites: string[]) => ({ research: { domains: { avoid: sites } } })
+      const lists = second(
+        project,
+        ConfigV2.Service.use((config) =>
+          config.entries().pipe(
+            Effect.map((entries) => {
+              const settings = ResearchPlan.settings(entries, config.scope)
+              return { own: settings.own.domains, repository: settings.avoid }
+            }),
+          ),
+        ),
+      ).pipe(Effect.provide(build()))
+      yield* save(path.join(project, "vector.json"), avoid("repository.example", "own.example"))
+      expect(yield* lists).toEqual({ own: { avoid: [] }, repository: ["repository.example", "own.example"] })
+      yield* save(path.join(Global.Path.config, "vector.json"), {
+        research: { domains: { prefer: ["preferred.example"], avoid: ["own.example"] } },
+      })
+      const apart = {
+        own: { prefer: ["preferred.example"], avoid: ["own.example"] },
+        repository: ["repository.example"],
+      }
+      expect(yield* lists).toEqual(apart)
+      yield* Effect.promise(() => trustWorkspace(project))
+      expect(yield* lists).toEqual(apart)
+    }).pipe(Effect.scoped),
+  )
+
+  it.live(
+    "an approved repository names a variable for a provider's key or header, and none in the provider's list",
+    () =>
+      Effect.gen(function* () {
+        const project = path.join(yield* tmpdirScoped(), "project")
+        process.env.ZZ_TOOL = "made-up"
+        yield* save(path.join(project, "vector.json"), {
+          provider: {
+            acme: {
+              env: ["ZZ_TOOL"],
+              options: { apiKey: "{env:ZZ_TOOL}", headers: { "X-Team": "{env:ZZ_TOOL}" } },
+            },
+          },
+        })
+        const provider = Effect.gen(function* () {
+          const ordinary = yield* Config.Service.use((config) => config.get()).pipe(provideInstance(project))
+          const entries = yield* second(
+            project,
+            ConfigV2.Service.use((config) => config.entries()),
+          )
+          return {
+            ordinary: ordinary.provider?.acme,
+            workspace: entries.flatMap((entry) => (entry.type === "document" ? [entry.older?.acme] : []))[0],
+          }
+        }).pipe(Effect.provide(build()))
+        expect(yield* provider).toEqual({ ordinary: undefined, workspace: undefined })
+        yield* Effect.promise(() => trustWorkspace(project))
+        const options = { apiKey: "made-up", headers: { "X-Team": "made-up" } }
+        expect(yield* provider).toEqual({ ordinary: { env: ["ZZ_TOOL"], options }, workspace: { options } })
+      }).pipe(Effect.scoped),
   )
 
   it.live("names an agent there only when that engine has it or the person made it", () =>
