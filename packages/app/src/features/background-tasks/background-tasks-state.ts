@@ -18,8 +18,11 @@ const DISMISSED_KEY = "vector.backgroundTasks.dismissed.v1:"
 const DISMISSED_LIMIT = 200
 
 /** Docked pane: a flush 320px column like the Changes panel, with no gap (see background-tasks.css). */
-const DOCKED_RESERVE = "320px"
+export const DOCKED_WIDTH = 320
+const DOCKED_RESERVE = `${DOCKED_WIDTH}px`
 const EXPANDED_RESERVE = "clamp(320px, 46vw, 720px)"
+/** The new design: no more than the chat can spare beside its least 280px (MIN_CHAT_WIDTH). tasks.css has the same. */
+const SPARED_RESERVE = "clamp(320px, min(calc(46vw / var(--vxs-zoom, 1)), calc(100% - 280px)), 720px)"
 
 type Layout = { open: boolean; floating: boolean; expanded: boolean }
 
@@ -94,6 +97,8 @@ const place = () => (storage()?.getItem(LAYOUT_KEY) ? {} : { floating: loadLayou
 export const backgroundTasksPane = {
   opened: () => store.open,
   floating: () => store.floating || store.crowded,
+  /** The person popped it out: their own choice, which is saved. */
+  poppedOut: () => store.floating,
   /** The row has no room for it beside the chat, so it floats (the new design; session.tsx says so). */
   crowded: () => store.crowded,
   setCrowded: (crowded: boolean) => setStore("crowded", crowded),
@@ -117,16 +122,13 @@ export const backgroundTasksPane = {
    */
   dockedReserve(): string | undefined {
     if (!store.open || store.floating || store.crowded) return undefined
-    return store.expanded ? EXPANDED_RESERVE : DOCKED_RESERVE
+    if (!store.expanded) return DOCKED_RESERVE
+    return readSignatureMirror() ? SPARED_RESERVE : EXPANDED_RESERVE
   },
   /** The same in px, in a window this wide. */
   dockedWidth(windowWidth: number) {
-    return store.floating || store.crowded ? 0 : this.wantedWidth(windowWidth)
-  },
-  /** What it takes, or would take, docked. */
-  wantedWidth(windowWidth: number) {
-    if (!store.open) return 0
-    return store.expanded ? Math.min(720, Math.max(320, windowWidth * 0.46)) : 320
+    if (!store.open || store.floating || store.crowded) return 0
+    return store.expanded ? Math.min(720, Math.max(DOCKED_WIDTH, windowWidth * 0.46)) : DOCKED_WIDTH
   },
 }
 

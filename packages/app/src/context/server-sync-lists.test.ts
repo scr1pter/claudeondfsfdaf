@@ -1,5 +1,5 @@
 import { afterEach, beforeAll, beforeEach, expect, mock, test } from "bun:test"
-import type { Event, Session } from "@vectordevai/sdk/v2/client"
+import type { Event, Project, Session } from "@vectordevai/sdk/v2/client"
 
 // The server's own context over a small engine that answers the real client, so what is counted is what would be sent.
 // Bun resolves Solid's server build, whose stores and effects do not react, so the browser build is named.
@@ -46,6 +46,7 @@ function engine(sessions: Session[]) {
   const state = {
     broken: [] as string[],
     gone: [] as string[],
+    projects: [] as Project[],
     /** By path: what answers instead. */
     answers: {} as Record<string, (() => Response | Promise<Response>) | undefined>,
   }
@@ -67,7 +68,8 @@ function engine(sessions: Session[]) {
           .slice(0, Number(url.searchParams.get("limit") ?? 100)),
       )
     }
-    if (["/permission", "/question", "/project", "/agent", "/command"].includes(url.pathname)) return Response.json([])
+    if (url.pathname === "/project") return Response.json(state.projects)
+    if (["/permission", "/question", "/agent", "/command"].includes(url.pathname)) return Response.json([])
     if (url.pathname === "/provider") return Response.json({ all: [], connected: [], default: {} })
     return Response.json({})
   }
@@ -108,7 +110,7 @@ afterEach(() => {
   toasts.length = 0
 })
 
-async function mount(from: ReturnType<typeof engine>) {
+async function mount(from: ReturnType<typeof engine>, options?: { silent?: boolean }) {
   const made: { sync?: Sync } = {}
   const root = document.createElement("div")
   cleanups.push(
@@ -126,7 +128,7 @@ async function mount(from: ReturnType<typeof engine>) {
     ),
   )
   await Bun.sleep(20)
-  from.connected()
+  if (!options?.silent) from.connected()
   return made.sync!
 }
 
@@ -207,33 +209,41 @@ test("a folder whose list never came is offered again, and read again only when 
   expect(count(sync, "/repo")).toBe(1)
 })
 
+// The folder the desktop copies a repository to for one agent.
+const AGENT = "/data/parallel-workspace-runs/6f1c1c0e-5a34-4d0e-9d53-0f0f6a4c1b11/workspace"
+
 test("a deleted agent folder is asked for once, holds nothing up and says nothing", async () => {
   localStorage.setItem("vector.signature.v1", "1")
-  const from = engine([session("ses_repo", "/repo"), session("ses_agent", "/agent")])
+  const from = engine([session("ses_repo", "/repo"), session("ses_agent", AGENT)])
   const sync = await mount(from)
-  hold(sync, ["/repo", "/agent"])
+  hold(sync, ["/repo", AGENT])
   await sync.project.watch("/repo")
-  await sync.project.watch("/agent")
+  await sync.project.watch(AGENT)
   // Something shows the folder's models, as its open chat does.
   solid.createRoot((dispose) => {
     cleanups.unshift(dispose)
-    solid.createMemo(() => ["/repo", "/agent"].map((directory) => sync.child(directory)[0].provider_loaded))
+    solid.createMemo(() => ["/repo", AGENT].map((directory) => sync.child(directory)[0].provider_loaded))
   })
   await Bun.sleep(100)
 
-  from.state.gone.push("/agent")
-  const asks = () => from.asked.filter((url) => url.searchParams.get("directory") === "/agent").length
+  from.state.gone.push(AGENT)
+  const asks = () => from.asked.filter((url) => url.searchParams.get("directory") === AGENT).length
   const reload = async () => {
     from.asked.length = 0
     from.emit("/repo", { type: "server.instance.disposed", properties: { directory: "/repo" } })
-    from.emit("/agent", { type: "server.instance.disposed", properties: { directory: "/agent" } })
+    from.emit(AGENT, { type: "server.instance.disposed", properties: { directory: AGENT } })
     await sync.updateConfig({})
     await Bun.sleep(300)
   }
   await reload()
   expect(asks()).toBeGreaterThan(0)
   await reload()
-  await sync.project.loadSessions("/agent", { refresh: true })
+  await sync.project.loadSessions(AGENT, { refresh: true })
+  // The chat of a merged agent is opened: it has the folder's commands and MCP servers on.
+  solid.createRoot((dispose) => {
+    cleanups.unshift(dispose)
+    solid.createMemo(() => sync.child(AGENT, { mcp: true }))
+  })
   // The query client would ask a failed one again after a second.
   await Bun.sleep(1_200)
   expect(asks()).toBe(0)
@@ -241,6 +251,183 @@ test("a deleted agent folder is asked for once, holds nothing up and says nothin
     true,
   )
   expect(toasts).toEqual([])
+  expect(sync.project.gone(AGENT)).toBe(true)
+})
+
+test("a message for a deleted agent folder does not wait for the folder's agents", async () => {
+  const from = engine([])
+  from.state.gone.push(AGENT)
+  const sync = await mount(from)
+  hold(sync, [AGENT])
+  await sync.project.loadSessions(AGENT)
+  expect(sync.project.gone(AGENT)).toBe(true)
+  expect(await Promise.race([sync.agentsSettled(AGENT).then(() => "settled"), Bun.sleep(500)])).toBe("settled")
+})
+
+// A plain folder, a second clone or a worktree on a drive that is not there yet: no repository's own folder, and not gone.
+test("a folder that is away for a moment is no deleted one, and its sessions come once it is back", async () => {
+  const from = engine([session("ses_drive", "/drive/notes")])
+  from.state.gone.push("/drive/notes")
+  const sync = await mount(from)
+  hold(sync, ["/drive/notes"])
+  await sync.project.loadSessions("/drive/notes")
+  expect(sync.project.gone("/drive/notes")).toBe(false)
+  expect(toasts.length).toBeGreaterThan(0)
+  from.state.gone.length = 0
+  await sync.project.loadSessions("/drive/notes", { refresh: true })
+  expect(count(sync, "/drive/notes")).toBe(1)
+})
+
+const project = (worktree: string, sandboxes: string[]) =>
+  ({ id: "p", worktree, vcs: "git", sandboxes, time: { created: 1, updated: 1 } }) as Project
+
+/** The repository and its worktrees are rows of the sidebar, and each has started up as when a chat in it was opened. */
+async function worktrees(sandboxes: string[], gone: string[]) {
+  localStorage.setItem("vector.signature.v1", "1")
+  const from = engine(["/repo", ...sandboxes].map((directory) => session(`ses_${directory.slice(1)}`, directory)))
+  from.state.projects = [project("/repo", sandboxes)]
+  from.state.gone.push(...gone)
+  const sync = await mount(from)
+  await Bun.sleep(50)
+  hold(sync, ["/repo", ...sandboxes])
+  await Promise.all(["/repo", ...sandboxes].map((directory) => sync.project.watch(directory)))
+  const asks = (directory: string) =>
+    from.asked.filter((url) => url.searchParams.get("directory") === directory).map((url) => url.pathname)
+  const save = async () => {
+    from.asked.length = 0
+    from.emit("global", { type: "global.disposed", properties: {} })
+    await sync.updateConfig({})
+    await Bun.sleep(300)
+  }
+  return { from, sync, asks, save }
+}
+
+test("worktrees that were deleted outside the app say nothing and are not asked for again at every save", async () => {
+  const trees = ["/tree1", "/tree2", "/tree3"]
+  const { from, sync, asks, save } = await worktrees(trees, trees)
+  // A chat of the repository is open: a folder that only has rows is not read again when settings are saved.
+  sync.child("/repo")
+  await Bun.sleep(100)
+  expect(toasts).toEqual([])
+  // What reads a repository's archived sessions hears that nothing is to be said, and may ask again.
+  expect(trees.map(sync.project.lose)).toEqual([true, true, true])
+  expect(trees.map(sync.project.gone)).toEqual([false, false, false])
+  await save()
+  expect(trees.flatMap(asks)).toEqual([])
+  expect(asks("/repo")).toContain("/agent")
+  // The engine leaves them out of its list once it looks, and their rows are still held.
+  from.state.projects = [project("/repo", [])]
+  await save()
+  await save()
+  expect(trees.flatMap(asks)).toEqual([])
+  expect(toasts).toEqual([])
+})
+
+test("a worktree that is deleted while its chat is open is asked for once and says nothing", async () => {
+  const { from, sync, asks, save } = await worktrees(["/tree1"], [])
+  sync.child("/tree1")
+  await Bun.sleep(100)
+  expect(sync.child("/tree1", { bootstrap: false })[0].status).toBe("complete")
+  from.state.gone.push("/tree1")
+  await save()
+  expect(asks("/tree1").length).toBeGreaterThan(0)
+  await save()
+  expect(asks("/tree1")).toEqual([])
+  expect(toasts).toEqual([])
+  // Its sessions stay, as the folder may come back.
+  expect(sync.child("/tree1", { bootstrap: false })[0].session.map((item) => item.id)).toEqual(["ses_tree1"])
+})
+
+test("a worktree that was away is whole again once its list can be read", async () => {
+  const { from, sync, asks, save } = await worktrees(["/tree1"], ["/tree1"])
+  // A chat in it is opened: that asks, and once the folder is back everything is read, though nothing opens it anew.
+  sync.child("/tree1")
+  await Bun.sleep(100)
+  expect(asks("/tree1")).toContain("/agent")
+  from.state.gone.length = 0
+  await save()
+  expect(asks("/tree1")).toEqual([])
+  await sync.project.watch("/tree1", { retry: true })
+  await Bun.sleep(300)
+  expect(count(sync, "/tree1")).toBe(1)
+  expect(asks("/tree1")).toContain("/agent")
+  expect(sync.child("/tree1", { bootstrap: false })[0].status).toBe("complete")
+  await save()
+  expect(asks("/tree1")).toContain("/agent")
+  expect(toasts).toEqual([])
+})
+
+test("a reconnect and a worktree made anew in its place ask for a missing worktree again", async () => {
+  const { from, asks, save } = await worktrees(["/tree1"], ["/tree1"])
+  await save()
+  expect(asks("/tree1")).toEqual([])
+  from.connected()
+  await Bun.sleep(300)
+  expect(asks("/tree1").length).toBeGreaterThan(0)
+  await save()
+  expect(asks("/tree1")).toEqual([])
+  from.state.gone.length = 0
+  from.emit("/tree1", { type: "worktree.ready", properties: { name: "tree1" } })
+  await save()
+  expect(asks("/tree1")).toContain("/agent")
+  expect(toasts).toEqual([])
+})
+
+test("a repository that is itself away still says so", async () => {
+  const { from, sync } = await worktrees([], ["/repo"])
+  expect(toasts.map((toast) => toast.title)).toEqual(["toast.session.listFailed.title"])
+  expect(sync.project.lose("/repo")).toBe(false)
+  // One project's worktree can be named as another's sandbox.
+  from.state.projects = [project("/other", ["/repo"]), project("/repo", [])]
+  from.emit("global", { type: "server.connected", properties: {} })
+  await Bun.sleep(100)
+  expect(sync.project.lose("/repo")).toBe(false)
+})
+
+test("a reload of the engine starts no folder that only has rows, but one where something runs", async () => {
+  localStorage.setItem("vector.signature.v1", "1")
+  const from = engine([session("ses_repo", "/repo"), session("ses_idle", "/idle"), session("ses_busy", "/busy")])
+  const sync = await mount(from)
+  const folders = ["/repo", "/idle", "/busy"]
+  hold(sync, folders)
+  solid.createRoot((dispose) => {
+    cleanups.unshift(dispose)
+    solid.createMemo(() => sync.child("/repo"))
+  })
+  await Promise.all(folders.map((directory) => sync.project.watch(directory)))
+  from.emit("/busy", {
+    type: "session.status",
+    properties: { sessionID: "ses_busy", status: { type: "busy" } },
+  })
+  // The reload counts as covered by a start that was just now.
+  await Bun.sleep(1_600)
+  from.asked.length = 0
+  folders.forEach((directory) => from.emit(directory, { type: "server.instance.disposed", properties: { directory } }))
+  from.emit("global", { type: "global.disposed", properties: {} })
+  await Bun.sleep(500)
+  const started = from.asked.filter((url) => url.pathname === "/agent").map((url) => url.searchParams.get("directory"))
+  expect([...new Set(started)].sort()).toEqual(["/busy", "/repo"])
+  expect(from.asked.filter((url) => url.searchParams.get("directory") === "/idle")).toEqual([])
+})
+
+test("a first connection that comes late starts no folder that only has rows, and reads what runs there", async () => {
+  localStorage.setItem("vector.signature.v1", "1")
+  const from = engine([session("ses_repo", "/repo"), session("ses_idle", "/idle")])
+  const sync = await mount(from, { silent: true })
+  hold(sync, ["/repo", "/idle"])
+  solid.createRoot((dispose) => {
+    cleanups.unshift(dispose)
+    solid.createMemo(() => sync.child("/repo"))
+  })
+  await Promise.all(["/repo", "/idle"].map((directory) => sync.project.watch(directory)))
+  await Bun.sleep(1_600)
+  from.asked.length = 0
+  from.connected()
+  await Bun.sleep(500)
+  const asked = (directory: string) =>
+    from.asked.filter((url) => url.searchParams.get("directory") === directory).map((url) => url.pathname)
+  expect(asked("/repo")).toContain("/agent")
+  expect(asked("/idle").sort()).toEqual(["/permission", "/question", "/session/status"])
 })
 
 async function until(check: () => boolean) {

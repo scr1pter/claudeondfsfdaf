@@ -396,11 +396,23 @@ const layer = Layer.effect(
 )
 
 function expand(pattern: string): string {
-  if (pattern.startsWith("~/")) return os.homedir() + pattern.slice(1)
+  if (pattern.startsWith("~/") || (process.platform === "win32" && pattern.startsWith("~\\")))
+    return os.homedir() + pattern.slice(1)
   if (pattern === "~") return os.homedir()
   if (pattern.startsWith("$HOME/")) return os.homedir() + pattern.slice(5)
   if (pattern.startsWith("$HOME")) return os.homedir() + pattern.slice(5)
   return pattern
+}
+
+// A folder in the one spelling folders are asked about: `~/private/`, `~//private` and `~/./private` are `~/private`.
+// Behind a wildcard the slash counts: `~/clients/*/` is what lies in each folder there, and `~/clients/*` all of it.
+// Behind `**` it does not, as that takes in the folder before it: `~/clients/**/` is all of `~/clients`.
+function folder(pattern: string) {
+  const slash = process.platform === "win32" ? "[\\\\/]" : "/"
+  const single = pattern.replace(new RegExp(`(?<=.)(${slash})(?:\\.?${slash})+`, "g"), "$1")
+  if (new RegExp(`${slash}\\*\\*${slash}$`).test(single)) return single.slice(0, -1)
+  if (new RegExp(`[*?][^\\\\/]*${slash}$`).test(single)) return `${single}*`
+  return /^(?:\w:)?[\\/]?$/.test(single) ? single : single.replace(new RegExp(`${slash}$`), "")
 }
 
 export function fromConfig(permission: ConfigPermissionV1.Info) {
@@ -411,7 +423,11 @@ export function fromConfig(permission: ConfigPermissionV1.Info) {
       continue
     }
     ruleset.push(
-      ...Object.entries(value).map(([pattern, action]) => ({ permission: key, pattern: expand(pattern), action })),
+      ...Object.entries(value).map(([pattern, action]) => ({
+        permission: key,
+        pattern: key === "external_directory" ? folder(expand(pattern)) : expand(pattern),
+        action,
+      })),
     )
   }
   return ruleset
@@ -428,7 +444,10 @@ export function merge(...rulesets: PermissionV1.Ruleset[]): PermissionV1.Rule[] 
 export function hold(rules: PermissionV1.Ruleset, company: PermissionV1.Ruleset): PermissionV1.Rule[] {
   const first = company.findIndex((rule) => rule.action === "deny")
   if (first === -1) return merge(rules)
-  const needed = finder(rules)
+  // What the agent refuses with no later rule of its own on the same is refused, whatever the company says: once at the
+  // end does for all parts.
+  const refused = lasting(rules)
+  const needed = finder(rules.filter((rule) => !refused.has(rule)))
   return merge(
     rules,
     company.slice(first).flatMap((part) => {
@@ -440,6 +459,35 @@ export function hold(rules: PermissionV1.Ruleset, company: PermissionV1.Ruleset)
         known.set(rule, left)
         return left
       })
+    }),
+    [...refused],
+  )
+}
+
+// The refusals that no later rule of the same list lifts for any call, in any letter case. A list of sites has hundreds
+// that have next to nothing in common, such as "https://*.one.example/*" and "https://*.two.example/*": there only a
+// rule for part of the same site or for more than it lifts one.
+function lasting(rules: PermissionV1.Ruleset) {
+  const others = rules.flatMap((rule, at) =>
+    rule.action === "deny" ? [] : [{ at, permission: rule.permission, pattern: holdbackSpelling(rule.pattern) }],
+  )
+  const sharing = Wildcard.sharing(others.map((other) => other.pattern))
+  const last = others.at(-1)?.at ?? -1
+  return new Set(
+    rules.filter((rule, at) => {
+      if (rule.action !== "deny") return false
+      if (at > last) return true
+      const own = holdbackSpelling(rule.pattern)
+      const near = sharing(own)
+        .map((place) => others[place]!)
+        .filter((other) => Wildcard.overlap(rule.permission, other.permission)?.length !== 0)
+      return near.every(
+        (other) =>
+          other.at < at ||
+          (near.length > 50
+            ? !Wildcard.covers(own, other.pattern) && !Wildcard.covers(other.pattern, own)
+            : Wildcard.overlap(own, other.pattern)?.length === 0),
+      )
     }),
   )
 }
