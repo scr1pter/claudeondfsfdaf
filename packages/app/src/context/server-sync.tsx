@@ -68,7 +68,7 @@ import { createSimpleContext } from "@vectordevai/ui/context"
 import { NormalizedProviderListResponse } from "@vectordevai/session-ui/context"
 import { createRefCountMap } from "@/utils/refcount"
 import { useGlobal } from "./global"
-import { ServerConnection, useServer } from "./server"
+import { isManagedAgentWorkspacePath, ServerConnection, useServer } from "./server"
 import { retry } from "@vectordevai/core/util/retry"
 import type { ServerScope } from "@/utils/server-scope"
 import { persisted } from "@/utils/persist"
@@ -153,13 +153,12 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
   // and those whose activity it has read.
   const watched = new Map<string, number>()
   const activityRead = new Set<string>()
-  // Folders the engine says are not there, as those of merged agents. Until the connection comes back nothing asks for
-  // them again. A repository itself is not among them: its drive can come back, and the person should hear of it.
+  // Agents' own folders the engine says are not there, as those of merged agents. Until the connection comes back nothing
+  // asks for them again. No other folder is among them: its drive can come back, and the person should hear of it.
   const [gone, setGone] = createStore<Record<string, boolean | undefined>>({})
   const lose = (directory: string) => {
-    const key = directoryKey(directory)
-    if (globalStore.project.some((project) => directoryKey(project.worktree) === key)) return false
-    setGone(key, true)
+    if (!isManagedAgentWorkspacePath(directory)) return false
+    setGone(directoryKey(directory), true)
     return true
   }
   // The folders the engine may have more sessions for than `sessionCount` says, or never answered for.
@@ -865,7 +864,11 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
     providersSettled: (directory: string) => settled(directory, (store) => store.provider_ready),
     /** The same for the project's agents. */
     agentsSettled: (directory: string) =>
-      settled(directory, (store) => store.agent_read === true || store.agent.length > 0),
+      settled(
+        directory,
+        // Nothing asks for those of a folder that is gone: a message sent there fails with words instead of waiting.
+        (store) => store.agent_read === true || store.agent.length > 0 || gone[directoryKey(directory)] === true,
+      ),
     // bootstrap,
     updateConfig: updateConfigMutation.mutateAsync,
     project: projectApi,
