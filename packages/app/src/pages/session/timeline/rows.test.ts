@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, mock, test } from "bun:test"
+import { describe, expect, mock, test } from "bun:test"
 import type { AssistantMessage, Part, UserMessage } from "@vectordevai/sdk/v2"
 import type { SessionReview } from "@/features/vectorscope/session-reviews-model"
 import { runningToolWords } from "../running-tool"
@@ -6,7 +6,8 @@ import { editedFiles, mergeEditedFiles } from "./edited-files"
 
 let Timeline: typeof import("./rows").Timeline
 
-beforeAll(async () => {
+// At the top of the file, not in a hook: a busy machine may need longer to load the app than a hook has.
+{
   // Bun loads Solid's server build, where the router and the tooltips' popper cannot load, and the markdown workers'
   // URLs are Vite imports. The rows use none of them.
   mock.module("../../../../../session-ui/src/components/markdown-shiki.worker.ts?worker&url", () => ({ default: "" }))
@@ -15,7 +16,7 @@ beforeAll(async () => {
   mock.module("@vectordevai/ui/tooltip", () => ({ Tooltip: () => undefined, TooltipKeybind: () => undefined }))
   mock.module("@vectordevai/ui/v2/tooltip-v2", () => ({ TooltipV2: () => undefined }))
   Timeline = (await import("./rows")).Timeline
-})
+}
 
 const path = (file: string) => file.replace("/repo/", "")
 const text = (id: string, start: number) =>

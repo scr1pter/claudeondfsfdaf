@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, describe, expect, mock, test } from "bun:test"
+import { afterAll, afterEach, describe, expect, mock, test } from "bun:test"
 import { createRequire } from "node:module"
 import { ZdrCopy } from "@vectordevai/core/zdr/copy"
 import { createVectorClient } from "@vectordevai/sdk/v2/client"
@@ -86,7 +86,8 @@ let Dialog: typeof DialogRunOnCloudComputer
 let Button: typeof HostedRunButton
 let hostedComputer: typeof useHostedComputer
 
-beforeAll(async () => {
+// At the top of the file, not in a hook: a busy machine may need longer to load the app than a hook has.
+{
   Bun.plugin({
     name: "hosted composer Solid DOM fixture",
     setup(build) {
@@ -144,7 +145,7 @@ beforeAll(async () => {
   Button = module.HostedRunButton
   Dialog = module.DialogRunOnCloudComputer
   hostedComputer = module.useHostedComputer
-})
+}
 
 afterEach(() => {
   for (const cleanup of cleanups.splice(0)) cleanup()

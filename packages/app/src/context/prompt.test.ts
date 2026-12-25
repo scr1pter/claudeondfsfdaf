@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, mock, test } from "bun:test"
+import { describe, expect, mock, test } from "bun:test"
 import { createRoot } from "solid-js"
 import { Hands } from "@vectordevai/schema/hands"
 import type { ComputerPart } from "./prompt"
@@ -7,7 +7,8 @@ let createPromptState: typeof import("./prompt").createPromptState
 let isPromptEqual: typeof import("./prompt").isPromptEqual
 let contextItemKey: typeof import("./prompt").contextItemKey
 
-beforeAll(async () => {
+// At the top of the file, not in a hook: a busy machine may need longer to load the app than a hook has.
+{
   // These tests exercise prompt data, without mounting a router or the surrounding application providers.
   mock.module("@solidjs/router", () => ({
     useBeforeLeave: () => undefined,
@@ -21,7 +22,7 @@ beforeAll(async () => {
   createPromptState = prompt.createPromptState
   isPromptEqual = prompt.isPromptEqual
   contextItemKey = prompt.contextItemKey
-})
+}
 
 const feature = (): ComputerPart => ({
   type: "computer",

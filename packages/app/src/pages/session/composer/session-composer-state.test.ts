@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, mock, test } from "bun:test"
+import { describe, expect, mock, test } from "bun:test"
 import type { PermissionRequest, QuestionRequest, Session } from "@vectordevai/sdk/v2/client"
 import { sessionPermissionRequest, sessionQuestionRequest } from "./session-request-tree"
 
@@ -6,7 +6,8 @@ let todoDockAtBoundary: typeof import("./session-composer-state").todoDockAtBoun
 let todoState: typeof import("./session-composer-state").todoState
 
 // The router registers browser event handlers when it loads, which solid's server build rejects outside a browser.
-beforeAll(async () => {
+// At the top of the file, not in a hook: a busy machine may need longer to load the app than a hook has.
+{
   mock.module("@solidjs/router", () => ({
     useNavigate: () => () => undefined,
     useParams: () => ({}),
@@ -16,7 +17,7 @@ beforeAll(async () => {
   const mod = await import("./session-composer-state")
   todoDockAtBoundary = mod.todoDockAtBoundary
   todoState = mod.todoState
-})
+}
 
 const session = (input: { id: string; parentID?: string }) =>
   ({

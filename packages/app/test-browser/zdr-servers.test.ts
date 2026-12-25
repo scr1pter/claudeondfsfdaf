@@ -104,6 +104,7 @@ const network = async (input: Request | string | URL) => {
 }
 
 const cleanups: (() => void)[] = []
+let modules: Awaited<ReturnType<typeof load>>
 
 async function load() {
   return {
@@ -128,19 +129,21 @@ async function load() {
 
 const fetch = globalThis.fetch
 
-// Compiled here and not in a hook, whose time limit is for getting a test ready.
-// The event stream uses the page's own fetch; no test here may reach a real server.
-Object.defineProperty(globalThis, "fetch", { value: network, configurable: true, writable: true })
-mock.module("@/context/platform", () => ({ usePlatform: () => ({ platform: "web", fetch: network }) }))
-mock.module("@solidjs/router", () => ({
-  useNavigate: () => () => undefined,
-  useParams: () => route,
-  useLocation: () => ({ pathname: route.serverKey ? "/session" : "/" }),
-  useSearchParams: () => [{}, () => undefined],
-}))
-mock.module("@/context/tabs", () => ({ useTabs: () => ({ store: [] }) }))
-mock.module("@/context/language", () => ({ useLanguage: () => ({ t: (key: string) => key }) }))
-const modules = await load()
+// At the top of the file, not in a hook: a busy machine may need longer to load the app than a hook has.
+{
+  // The event stream uses the page's own fetch; no test here may reach a real server.
+  Object.defineProperty(globalThis, "fetch", { value: network, configurable: true, writable: true })
+  mock.module("@/context/platform", () => ({ usePlatform: () => ({ platform: "web", fetch: network }) }))
+  mock.module("@solidjs/router", () => ({
+    useNavigate: () => () => undefined,
+    useParams: () => route,
+    useLocation: () => ({ pathname: route.serverKey ? "/session" : "/" }),
+    useSearchParams: () => [{}, () => undefined],
+  }))
+  mock.module("@/context/tabs", () => ({ useTabs: () => ({ store: [] }) }))
+  mock.module("@/context/language", () => ({ useLanguage: () => ({ t: (key: string) => key }) }))
+  modules = await load()
+}
 beforeEach(() => {
   for (const host of [here, there])
     engines[host] = { zdr: policy(false), capabilities: flags, health: json({ healthy: true, version: "9.9.9" }) }

@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, expect, mock, test } from "bun:test"
+import { afterAll, afterEach, expect, mock, test } from "bun:test"
 import { createRequire } from "node:module"
 import type { ImportSigninsAPI } from "@/features/browser-agent/import-signins"
 
@@ -36,7 +36,8 @@ const desktop = { imports: 0, answer: nothing as () => void }
 const loaded = { ImportSignins: undefined as unknown as typeof import("./import-signins").ImportSignins }
 const cleanups: (() => void)[] = []
 
-beforeAll(async () => {
+// At the top of the file, not in a hook: a busy machine may need longer to load the app than a hook has.
+{
   Bun.plugin({
     name: "import sign-ins Solid DOM fixture",
     setup(build) {
@@ -70,7 +71,7 @@ beforeAll(async () => {
     } satisfies ImportSigninsAPI,
   } as unknown as typeof window.api
   loaded.ImportSignins = (await import("./import-signins")).ImportSignins
-})
+}
 afterEach(() => {
   for (const cleanup of cleanups.splice(0)) cleanup()
   document.body.replaceChildren()
