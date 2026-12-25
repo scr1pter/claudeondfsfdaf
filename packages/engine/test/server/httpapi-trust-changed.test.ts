@@ -131,6 +131,35 @@ describe("a repository's settings change while it is open", () => {
     }),
   )
 
+  it.live("an approval given in another folder does not bring back the one that was withdrawn", () =>
+    Effect.gen(function* () {
+      const directory = yield* approved
+      const app = path.join(directory, "packages", "app")
+      yield* Effect.promise(() => fs.mkdir(app, { recursive: true }))
+      yield* write(app, { username: "app" })
+      const approve = Effect.gen(function* () {
+        expect((yield* trust(app)).trusted).toBe(false)
+        expect((yield* trust(app, "POST")).trusted).toBe(true)
+      })
+      // One given while the first still stands takes nothing from the folder that runs on it.
+      yield* approve
+      expect((yield* running(directory)).trusted).toBe(true)
+      expect(yield* trust(directory)).toMatchObject({ trusted: false, changed: true, revoked: false })
+      expect(yield* rule(directory)).toEqual(denies.permission.edit)
+
+      yield* Effect.promise(() => WorkspaceTrust.forget(Global.Path.state, directory))
+      yield* write(directory, { username: "clean" })
+      yield* approve
+      expect(yield* running(directory)).toMatchObject({ trusted: false, held: true })
+      expect(yield* trust(directory)).toMatchObject({ trusted: false, changed: true, revoked: true })
+      yield* pollWithTimeout(
+        rule(directory).pipe(Effect.map((edit) => (edit ? undefined : true))),
+        "The folder went on with the settings whose approval was withdrawn.",
+      )
+      expect((yield* trust(directory)).revoked).toBe(false)
+    }),
+  )
+
   it.live("with --pure the person's own tools work in a repository they trusted, and none of its settings load", () =>
     Effect.gen(function* () {
       const [directory, other] = [yield* folder(denies), yield* folder(denies)]

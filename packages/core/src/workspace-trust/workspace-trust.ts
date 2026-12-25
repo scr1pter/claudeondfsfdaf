@@ -254,9 +254,7 @@ export function approvalWatch(stateDirectory: string, read: Reading) {
     const stored = await approval(stateDirectory, read.trust)
     if (stored === undefined) return read.trusted
     if (read.trusted && stored.fingerprint === read.trust.fingerprint) return false
-    // Another folder's approval gives nothing back that was withdrawn here. An older Vector stores one without an id,
-    // which does not tell whether any was withdrawn.
-    if (read.trusted && stored.id !== undefined && stored.id !== read.approval) return true
+    if (read.trusted && !stands(stored, read)) return true
     const approved = (inputs: readonly string[]) =>
       snapshot(read.workspace, inputs).then(
         (now) => now.fingerprint === stored.fingerprint,
@@ -266,6 +264,21 @@ export function approvalWatch(stateDirectory: string, read: Reading) {
     const added = await newInputs(read)
     return added.length > 0 && (await approved([...read.inputs, ...added]))
   }
+}
+
+/** Whether the approval that settings were read under still stands: nobody withdrew it since. */
+export async function approvalStands(
+  stateDirectory: string,
+  read: { readonly trust: Pick<Snapshot, "workspace" | "fingerprint">; readonly approval: string | undefined },
+) {
+  return stands(await approval(stateDirectory, read.trust), read)
+}
+
+// Another folder's approval gives nothing back that was withdrawn here, though one given while there was one takes
+// nothing from it. An older Vector stores one without an id, which does not tell whether any was withdrawn.
+function stands(stored: StoredTrust | undefined, read: Parameters<typeof approvalStands>[1]) {
+  if (stored === undefined) return false
+  return stored.fingerprint === read.trust.fingerprint || stored.id === undefined || stored.id === read.approval
 }
 
 /** The settings as they are by now, with those that came since, and where they were looked for. */
@@ -309,11 +322,11 @@ export async function approvalID(stateDirectory: string, current: Snapshot) {
 }
 
 // What the owner approved for the snapshot's workspace.
-async function approval(stateDirectory: string, current: Snapshot) {
+async function approval(stateDirectory: string, current: Pick<Snapshot, "workspace">) {
   return own(await readStore(stateDirectory), current)
 }
 
-function own(store: Store, current: Snapshot) {
+function own(store: Store, current: Pick<Snapshot, "workspace">) {
   const stored = store.workspaces[key(current.workspace)]
   return stored?.path === current.workspace ? stored : undefined
 }
