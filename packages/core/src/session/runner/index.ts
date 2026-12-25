@@ -24,7 +24,10 @@ export type RunError =
  * The settings this folder was opened with hold no longer, so the message about to be answered was not sent. It stays
  * recorded: the folder has to open anew and run the Session again there.
  */
-export class OutdatedError extends Schema.TaggedErrorClass<OutdatedError>()("SessionRunner.OutdatedError", {}) {}
+export class OutdatedError extends Schema.TaggedErrorClass<OutdatedError>()("SessionRunner.OutdatedError", {
+  /** The turn had begun: its message is out of the queue, and the next run answers it before it takes another. */
+  began: Schema.Boolean,
+}) {}
 
 /** Runs one local continuation from already-recorded Session history. */
 export interface Interface {
@@ -36,7 +39,7 @@ export interface Interface {
      * The folder was opened anew for this run, which goes on from the one an OutdatedError ended. What is still wrong
      * with its settings is the answer then.
      */
-    readonly reopened?: boolean
+    readonly reopened?: Pick<OutdatedError, "began">
   }) => Effect.Effect<void, RunError | OutdatedError>
 }
 
