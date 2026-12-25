@@ -3,7 +3,6 @@ import { LayerNode } from "@vectordevai/core/effect/layer-node"
 import { httpClient } from "@vectordevai/core/effect/app-node-platform"
 import { serviceUse } from "@vectordevai/core/effect/service-use"
 import path from "path"
-import { execFile } from "node:child_process"
 import { createHash } from "node:crypto"
 import { fileURLToPath, pathToFileURL } from "url"
 import os from "os"
@@ -14,6 +13,7 @@ import { Flag } from "@vectordevai/core/flag/flag"
 import { Auth } from "../auth"
 import { Teams } from "@vectordevai/core/teams"
 import { Env } from "../env"
+import { Git } from "@/git"
 import { applyEdits, createScanner, findNodeAtLocation, format, modify, parse, parseTree } from "jsonc-parser"
 import { InstallationLocal } from "@vectordevai/core/installation/version"
 import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, watch, writeFileSync } from "fs"
@@ -22,7 +22,7 @@ import { isRecord } from "@/util/record"
 import { FSUtil } from "@vectordevai/core/fs-util"
 import { Redaction } from "@vectordevai/core/redaction"
 import { InstanceState } from "@/effect/instance-state"
-import { Context, Duration, Effect, Fiber, Layer, Option, RcMap, Schema, Semaphore } from "effect"
+import { Context, Duration, Effect, Fiber, Layer, Option, RcMap, Schema, Semaphore, Stream } from "effect"
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/unstable/http"
 import { EffectFlock } from "@vectordevai/core/util/effect-flock"
 import { Wildcard } from "@vectordevai/core/util/wildcard"
@@ -1627,7 +1627,11 @@ function heldChanges(
  * out: without them it holds other settings than the approved ones. Only what git ignores in both places is written, so
  * none of it shows as a change of the agent. Answers with the files it wrote.
  */
-async function copyIgnored(parent: WorkspaceTrust.Snapshot, child: WorkspaceTrust.Snapshot) {
+async function copyIgnored(
+  parent: WorkspaceTrust.Snapshot,
+  child: WorkspaceTrust.Snapshot,
+  ignoredByGit: (directory: string, files: readonly string[]) => Promise<ReadonlySet<string>>,
+) {
   const missing = WorkspaceTrust.missingFrom(parent, child).filter(
     (item) => !lstatSync(path.join(child.workspace, item.file), { throwIfNoEntry: false }),
   )
@@ -1669,31 +1673,6 @@ async function copyIgnored(parent: WorkspaceTrust.Snapshot, child: WorkspaceTrus
         LOCAL_CONFIG_FILES.some((name) => name === path.basename(item.file)) ? 0o600 : item.mode & 0o777,
       )
   return written
-}
-
-/** Which of these files, by their path in the folder, git keeps out of its work tree there: ignored, and not tracked. */
-function ignoredByGit(directory: string, files: readonly string[]) {
-  return new Promise<Set<string>>((resolve) => {
-    if (files.length === 0) return resolve(new Set())
-    const child = execFile(
-      "git",
-      ["-c", "core.fsmonitor=false", "check-ignore", "-z", "--stdin"],
-      { cwd: directory, windowsHide: true, timeout: 10_000, maxBuffer: 16 * 1024 * 1024 },
-      (_, stdout) =>
-        resolve(
-          new Set(
-            stdout
-              .split("\0")
-              .filter(Boolean)
-              .map((file) => path.normalize(file)),
-          ),
-        ),
-    )
-    // Git can end before it has read the list, as outside a repository.
-    child.stdin?.on("error", () => {})
-    // A name that starts with a colon would be a pattern.
-    child.stdin?.end(files.map((file) => `./${file.split(path.sep).join("/")}\0`).join(""))
-  })
 }
 
 const TaskSource = Schema.fromJsonString(Schema.Struct({ parentDirectory: Schema.String }))
@@ -2191,6 +2170,7 @@ const layer = Layer.effect(
     // An organization's config is the remote-config source's, so Vector Local decides each read of it.
     const http = EgressHttpClient.make(yield* HttpClient.HttpClient)
     const flock = yield* EffectFlock.Service
+    const git = yield* Git.Service
     // Edits to the files Vector Local reads apply, or are held, while this layer is up.
     yield* Effect.acquireRelease(Effect.sync(watchLocal), (stop) => Effect.sync(stop))
 
@@ -3254,7 +3234,29 @@ const layer = Layer.effect(
       )
     })
 
+    // Which of these files, by their path in the folder, git keeps out of its work tree there: ignored, and not tracked.
+    const ignoredByGit = Effect.fnUntraced(function* (directory: string, files: readonly string[]) {
+      if (files.length === 0) return new Set<string>()
+      const result = yield* git.run(["check-ignore", "-z", "--stdin"], {
+        cwd: directory,
+        // A name that starts with a colon would be a pattern.
+        stdin: Stream.make(
+          new TextEncoder().encode(files.map((file) => `./${file.split(path.sep).join("/")}\0`).join("")),
+        ),
+      })
+      if (result.exitCode !== 0 || result.truncated) return new Set<string>()
+      return new Set(
+        result
+          .text()
+          .split("\0")
+          .filter(Boolean)
+          .map((file) => path.normalize(file)),
+      )
+    })
+
     const inheritTrust = Effect.fn("Config.inheritTrust")(function* (directory: string) {
+      const run = Effect.runPromiseWith(yield* Effect.context())
+      const ignored = (folder: string, files: readonly string[]) => run(ignoredByGit(folder, files))
       const opened = (yield* InstanceState.context).directory
       return yield* InstanceState.useEffect(state, (s) =>
         Effect.tryPromise({
@@ -3286,7 +3288,7 @@ const layer = Layer.effect(
             // Or the ones approved since, which the folder loads once its own work ends. Either has to have the approval.
             for (const parent of [s.trustedSnapshot, s.trust]) {
               if (!parent || !(await WorkspaceTrust.status(Global.Path.state, parent)).trusted) continue
-              const added = await copyIgnored(parent, await WorkspaceTrust.snapshot(directory, inputs))
+              const added = await copyIgnored(parent, await WorkspaceTrust.snapshot(directory, inputs), ignored)
               const child = await WorkspaceTrust.snapshot(directory, inputs)
               const read = top.length === inputs.length ? child : await WorkspaceTrust.snapshot(directory, top)
               if (await WorkspaceTrust.inherit(Global.Path.state, parent, child, read)) return true
@@ -3498,6 +3500,7 @@ export const node = LayerNode.make({
     RuntimeFlags.node,
     httpClient,
     EffectFlock.node,
+    Git.node,
   ],
 })
 
