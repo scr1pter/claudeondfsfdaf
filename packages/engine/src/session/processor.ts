@@ -350,6 +350,11 @@ const layer = Layer.effect(
               aborted,
             })
 
+      const refusesThoughts = (e: unknown) => {
+        const error = parse(e).data
+        return "message" in error && ProviderError.refusesThoughts(error)
+      }
+
       // The hash of the step's opening snapshot, taking one if this step has none yet.
       const opened = Effect.fnUntraced(function* () {
         if (ctx.snapshot) return ctx.snapshot
@@ -1025,6 +1030,11 @@ const layer = Layer.effect(
             )
             if (
               !ctx.assistantMessage.summary &&
+              // A finished answer needs no more room, and the next message compacts before its own request. One that was
+              // cut off goes on behind the summary.
+              (value.reason === "tool-calls" ||
+                value.reason === "length" ||
+                ctx.stepTools.some((item) => !item.providerExecuted)) &&
               isOverflow({ cfg: yield* config.get(), tokens: usage.tokens, model: ctx.model })
             ) {
               ctx.needsCompaction = true
@@ -1304,7 +1314,7 @@ const layer = Layer.effect(
         let messages = streamInput.messages
         let unsigned = false
         // The model refused thoughts it signed behind another history. All of them go, from this request and from what is
-        // stored, so that the next step is not refused again.
+        // stored, so that the next step is not refused again. A Stop in between leaves the rest for the next refusal.
         const unsign = Effect.gen(function* () {
           unsigned = true
           messages = ProviderTransform.unsigned(messages)
@@ -1316,12 +1326,19 @@ const layer = Layer.effect(
               ? message.parts
               : [],
           )
+          yield* forks.refused(ctx.sessionID)
           for (const part of parts) {
-            const bare = MessageV2.unsigned(part)
-            if (bare !== part) yield* session.updatePart(bare)
+            if (MessageV2.unsigned(part) === part) continue
+            // Read again, since a background agent can write its state on its card meanwhile.
+            const fresh = yield* session.getPart({
+              sessionID: part.sessionID,
+              messageID: part.messageID,
+              partID: part.id,
+            })
+            if (fresh) yield* session.updatePart(MessageV2.unsigned(fresh))
           }
           yield* Effect.logInfo("signed thoughts refused, sent again without them", { "session.id": ctx.sessionID })
-        }).pipe(Effect.uninterruptible)
+        })
         // Says that the turn waits for the model server, once it has waited a moment, and that it no longer does.
         const tellWaits = Effect.gen(function* () {
           if (!(yield* Queue.take(turns))) return
@@ -1374,43 +1391,57 @@ const layer = Layer.effect(
               }
               if (lease) attempt = { cost: 0, context: 0, cached: 0, complete: false }
               observe = lease?.observe
+              const send = Effect.suspend(() =>
+                llm
+                  .stream({
+                    ...streamInput,
+                    messages,
+                    model,
+                    // Hidden SDK retries would bypass the per-attempt admission boundary.
+                    ...(admission ? { retries: 0 } : {}),
+                    ...(lease?.reviewFirstRequest ? { reviewFirstRequest: lease.reviewFirstRequest } : {}),
+                    tools: lease?.tools
+                      ? Object.fromEntries(Object.entries(tools).filter(([name]) => lease.tools?.includes(name)))
+                      : tools,
+                    accepted: () => {
+                      // Successful HTTP acceptance can precede the SDK's first step-start chunk.
+                      ctx.started ??= new Usage({})
+                      streamInput.accepted?.()
+                    },
+                    started: (usage) => {
+                      ctx.started = Usage.from(usage)
+                      if (attempt)
+                        observe?.(
+                          attempt.cost +
+                            Session.getUsage({
+                              model: ctx.model,
+                              usage: ctx.started,
+                              metadata: ctx.started.providerMetadata,
+                            }).cost,
+                        )
+                    },
+                  })
+                  .pipe(
+                    Stream.tap((event) => handleEvent(event)),
+                    Stream.takeUntil(() => ctx.needsCompaction),
+                    Stream.runDrain,
+                    (drained) => (line ? Effect.raceFirst(drained, tellWaits) : drained),
+                  ),
+              )
               yield* restore(
-                Effect.suspend(() =>
-                  llm
-                    .stream({
-                      ...streamInput,
-                      messages,
-                      model,
-                      // Hidden SDK retries would bypass the per-attempt admission boundary.
-                      ...(admission ? { retries: 0 } : {}),
-                      ...(lease?.reviewFirstRequest ? { reviewFirstRequest: lease.reviewFirstRequest } : {}),
-                      tools: lease?.tools
-                        ? Object.fromEntries(Object.entries(tools).filter(([name]) => lease.tools?.includes(name)))
-                        : tools,
-                      accepted: () => {
-                        // Successful HTTP acceptance can precede the SDK's first step-start chunk.
-                        ctx.started ??= new Usage({})
-                        streamInput.accepted?.()
-                      },
-                      started: (usage) => {
-                        ctx.started = Usage.from(usage)
-                        if (attempt)
-                          observe?.(
-                            attempt.cost +
-                              Session.getUsage({
-                                model: ctx.model,
-                                usage: ctx.started,
-                                metadata: ctx.started.providerMetadata,
-                              }).cost,
-                          )
-                      },
-                    })
-                    .pipe(
-                      Stream.tap((event) => handleEvent(event)),
-                      Stream.takeUntil(() => ctx.needsCompaction),
-                      Stream.runDrain,
-                      (drained) => (line ? Effect.raceFirst(drained, tellWaits) : drained),
-                    ),
+                send.pipe(
+                  // Sent again under the same admission: the provider refused the request before it did or billed
+                  // anything, and a review's report gets one attempt only.
+                  Effect.catchCauseIf(
+                    (cause) => !unsigned && !Cause.hasInterrupts(cause) && refusesThoughts(Cause.squash(cause)),
+                    () =>
+                      Effect.gen(function* () {
+                        yield* unsign
+                        const stop = yield* guard.stopped(ctx.sessionID)
+                        if (stop) return yield* stopTurn(stop)
+                        yield* send
+                      }),
+                  ),
                 ),
               ).pipe(
                 Effect.onExit((exit) =>
@@ -1448,14 +1479,6 @@ const layer = Layer.effect(
               (cause) => !Cause.hasInterruptsOnly(cause),
               (cause) => Effect.fail(Cause.squash(cause)),
             ),
-            Effect.retry({
-              while: (e) => {
-                const error = parse(e).data
-                if (unsigned || !("message" in error) || !ProviderError.refusesThoughts(error))
-                  return Effect.succeed(false)
-                return unsign.pipe(Effect.as(true))
-              },
-            }),
             Effect.retry(
               SessionRetry.policy({
                 provider: input.model.providerID,

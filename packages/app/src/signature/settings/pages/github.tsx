@@ -963,11 +963,20 @@ function Run(props: { run: AgentRun; disabled: boolean; onProposals?: () => void
   )
 }
 
+/**
+ * The task of a run that has not started, by folder, repository and account: one Escape or a press beside the dialog
+ * closes it, and opened again the words are there. They live as long as the window.
+ */
+const drafts = new Map<string, string>()
+
 function RunDialog(props: { cwd: string; status: AgentsStatus; onClose: () => void }) {
   const language = useLanguage()
   const id = createUniqueId()
   const run = useAgentsRun(props)
   const state = () => run.state
+  const draft = [props.cwd, props.status.repositoryId, props.status.authorityId].join("\n")
+  run.setState("prompt", drafts.get(draft) ?? "")
+  createEffect(() => state().dispatched && drafts.delete(draft))
   return (
     <VxsDialog
       open
@@ -1028,7 +1037,10 @@ function RunDialog(props: { cwd: string; status: AgentsStatus; onClose: () => vo
               maxlength={12000}
               value={state().prompt}
               disabled={state().busy}
-              onInput={(event) => run.setState("prompt", event.currentTarget.value)}
+              onInput={(event) => {
+                run.setState("prompt", event.currentTarget.value)
+                drafts.set(draft, event.currentTarget.value)
+              }}
             />
             <Show when={run.brainAvailable()}>
               <Check

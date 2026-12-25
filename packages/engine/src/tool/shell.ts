@@ -181,6 +181,8 @@ const SWITCHES = new Set(["-confirm", "-debug", "-force", "-nonewline", "-recurs
 type Part = {
   type: string
   text: string
+  /** What of it stands outside quotes, where bash makes words of a list in braces. */
+  open?: string
 }
 
 type OutsideName = CommandScan.Line["names"][number]
@@ -280,7 +282,7 @@ function isWord(node: Node) {
   return ARGUMENTS.has(node.type) || node.type === "variable_assignment" || node.type.endsWith("_redirect")
 }
 
-function parts(node: Node) {
+function parts(node: Node): Part[] {
   const out: Part[] = []
   for (let i = 0; i < node.childCount; i++) {
     const child = node.child(i)
@@ -294,7 +296,7 @@ function parts(node: Node) {
       continue
     }
     if (!ARGUMENTS.has(child.type)) continue
-    out.push({ type: child.type, text: child.text })
+    out.push({ type: child.type, text: child.text, open: unquoted(child) })
   }
   // bash passes the words after a redirect's file to the command (`cat 2>/dev/null .env` reads `.env`), but the grammar
   // keeps them with the redirect.
@@ -308,6 +310,13 @@ function parts(node: Node) {
         : [],
     ),
   ]
+}
+
+// What of a bash word stands outside its quotes. What runs in it is read as a command of its own.
+function unquoted(node: Node): string {
+  if (/(?:string|substitution)$/.test(node.type)) return ""
+  if (node.type !== "concatenation") return bare(node.text)
+  return node.children.map((child) => (child ? unquoted(child) : "")).join("")
 }
 
 function source(node: Node) {
@@ -2795,7 +2804,7 @@ const scanner = Effect.gen(function* () {
       const tokens = words.map((item) => item.text)
       const joined = tokens[0] === undefined ? undefined : glued(tokens[0], shellKind)
       const command = joined
-        ? [joined.name, joined.rest].map((text) => ({ type: "word", text })).concat(words.slice(1))
+        ? [joined.name, joined.rest].map((text): Part => ({ type: "word", text })).concat(words.slice(1))
         : words
       // PowerShell runs `Microsoft.PowerShell.Management\Get-Content` and its alias `gc` as Get-Content, cmd runs
       // `ty^pe` as `type`, and bash runs `c''at` as `cat`.
@@ -2827,7 +2836,7 @@ const scanner = Effect.gen(function* () {
         item,
         {
           ...item,
-          command: [...item.command.slice(0, 1), ...words.map((text) => ({ type: "word", text }))],
+          command: [...item.command.slice(0, 1), ...words.map((text): Part => ({ type: "word", text }))],
           tokens: [...item.tokens.slice(0, 1), ...words],
         },
       ]
@@ -3120,9 +3129,9 @@ const scanner = Effect.gen(function* () {
     })
     // A list in braces names each of its files (`{src/a.ts,.env}`, `{a,b}/.env*`). A row alone is numbers or single
     // letters (`{1..5}`).
-    const askedRead = Effect.fnUntraced(function* (text: string, node?: Node) {
+    const askedRead = Effect.fnUntraced(function* (text: string, node?: Node, open = bare(text)) {
       if (!win && /^\{[^{},]*\.\.[^{},]*\}$/.test(text)) return
-      const names = !win && /\{.*[,/]|\/.*\}/s.test(bare(text)) ? braces(text) : [text]
+      const names = !win && /\{.*[,/]|\/.*\}/s.test(open) ? braces(text) : [text]
       // One that names more than are looked at leaves the line to be approved as written.
       if (names.length === 0 || names.length >= MOST_BRACES) unread(scan, root.text)
       yield* Effect.forEach(names, (item) => askedWord(item, node), { discard: true })
@@ -3387,7 +3396,8 @@ const scanner = Effect.gen(function* () {
         : -1
       for (const [index, arg] of item.command.entries()) {
         if (index === 0 || texts.includes(index)) continue
-        if (index !== script || !/[*?[]/.test(arg.text) || bare(arg.text) !== "") yield* askedRead(arg.text, item.node)
+        if (index !== script || !/[*?[]/.test(arg.text) || bare(arg.text) !== "")
+          yield* askedRead(arg.text, item.node, arg.open)
         else
           yield* Effect.forEach(
             bashWord(arg.text)

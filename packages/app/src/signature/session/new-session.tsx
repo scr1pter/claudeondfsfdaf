@@ -2,7 +2,7 @@
 // Terminal button, the dot field, the brand tile and the headline, the composer the page hands in, and the recent
 // projects under it. While the setup card shows, the column starts higher and scrolls as one, and the card stands
 // where the recent projects are not needed yet. The logic stays in pages/new-session.tsx; the look is new-session.css.
-import { For, Show, type JSX, type ParentProps } from "solid-js"
+import { createSignal, For, onMount, Show, type JSX, type ParentProps } from "solid-js"
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { VxsChip } from "@vectordevai/ui/signature/recipes/chip"
 import type { PromptProject, PromptProjectController } from "@/components/prompt-project-selector"
@@ -94,6 +94,10 @@ function Screen(props: Parameters<typeof SignatureNewSession>[0]) {
     },
   ])
 
+  // The card is built once the page has landed. The models are often read while the change of page is still under way,
+  // and what is built in that moment can miss it: step 1 said "done" over the buttons that sign in, and stayed so.
+  const [landed, setLanded] = createSignal(false)
+  onMount(() => setLanded(true))
   return (
     <NewSessionStage
       label={language.t(props.setup ? "vxs.new.setup.region" : "vxs.frame.newSession")}
@@ -116,7 +120,7 @@ function Screen(props: Parameters<typeof SignatureNewSession>[0]) {
           {language.t("vxs.header.terminal")}
         </VxsChip>
       }
-      card={<Show when={props.setup}>{props.card}</Show>}
+      card={<Show when={props.setup && landed()}>{props.card}</Show>}
       after={
         <Show when={!props.setup}>
           <Recents projects={props.projects} known={props.known} home={props.home} />

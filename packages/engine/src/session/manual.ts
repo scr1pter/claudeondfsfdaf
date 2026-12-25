@@ -91,9 +91,13 @@ export const rules = Effect.fn("Manual.rules")(function* (input: {
   ruleset: PermissionV1.Ruleset
 }) {
   const permission = input.request.permission
-  const allowed = input.request.patterns.filter(
-    (pattern) => Permission.evaluate(permission, pattern, input.ruleset).action === "allow",
-  )
+  const answers = input.request.patterns.map((pattern) => ({
+    pattern,
+    action: Permission.evaluate(permission, pattern, input.ruleset).action,
+  }))
+  // One that is refused refuses them all. A question about another (`rm *`) could cover it.
+  if (answers.some((answer) => answer.action === "deny")) return input.ruleset
+  const allowed = answers.filter((answer) => answer.action === "allow").map((answer) => answer.pattern)
   if (allowed.length === 0 || (yield* mode(input.sessions, input.session)) !== "manual") return input.ruleset
   const global = yield* input.config.getGlobal()
   const own = Permission.fromConfig({ ...global.permission })

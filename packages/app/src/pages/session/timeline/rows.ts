@@ -69,8 +69,13 @@ export namespace Timeline {
     const interrupted = interruptedMessageIndex !== -1
     const failed = assistantMessages.find((m) => m.error && m.error.name !== "MessageAbortedError")
     const error = failed?.error
-    // A compaction that failed or was stopped replaced nothing: the model still gets the whole conversation.
-    const compacted = !failed && !interrupted && userParts.some((p) => p.type === "compaction")
+    // Until its summary is written, a compaction has replaced nothing, nor has one that failed or was stopped: the model
+    // still gets the whole conversation.
+    const compacted =
+      !failed &&
+      !interrupted &&
+      userParts.some((p) => p.type === "compaction") &&
+      assistantMessages.some((m) => m.summary && m.finish)
 
     const assistantPartRefs = assistantMessages.flatMap((message, messageIndex) =>
       getMessageParts(message.id)
