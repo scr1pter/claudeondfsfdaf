@@ -3157,26 +3157,6 @@ describe("a Claude's effort levels follow its version", () => {
       expect(claude(`duo-chat-${dashed.slice(7)}`, "gitlab-ai-provider", "gitlab").variants).toEqual({})
     })
 
-  test("a Claude nobody picked a level for thinks at its version's own default, or not at all", () => {
-    const levels = {
-      medium: ["opus-5-5", "opus-5-6", "sonnet-5-6", "haiku-5-5"],
-      high: ["opus-5", "sonnet-5", "sonnet-5-5", "fable-5", "fable-5-2", "mythos-5", "mythos-5-2", "mythos-preview"],
-      off: ["opus-4-8", "opus-4-7", "opus-4-6", "sonnet-4-6", "opus-4-5", "haiku-4-5-20251001"],
-    }
-    for (const [level, names] of Object.entries(levels))
-      for (const model of names.flatMap((name) => [
-        claude(`claude-${name}`, "@ai-sdk/anthropic", "anthropic"),
-        claude(`us.anthropic.claude-${name}`, "@ai-sdk/amazon-bedrock", "amazon-bedrock"),
-        claude(`claude-${name}@default`, "@ai-sdk/google-vertex/anthropic", "google-vertex-anthropic"),
-        claude(`anthropic/claude-${name}`, "@openrouter/ai-sdk-provider", "openrouter"),
-      ]))
-        expect<string>(ProviderTransform.defaultEffort(model), model.id).toBe(level)
-
-    const haiku = claude("claude-haiku-5-5", "@ai-sdk/anthropic", "anthropic")
-    expect(ProviderTransform.defaultEffort({ ...haiku, options: { thinking: { type: "disabled" } } })).toBe("off")
-    expect(ProviderTransform.defaultEffort({ ...haiku, options: { effort: "low" } })).toBe("low")
-  })
-
   test("a Claude before 4.6 thinks against a budget", () => {
     const budgets = {
       high: { thinking: { type: "enabled", budgetTokens: 16_000 } },

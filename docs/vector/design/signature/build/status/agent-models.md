@@ -57,7 +57,3 @@ These matter only for a conversation from before 14 August that got messages bet
 - `task-size.ts` 651 and 653: a request that a summary carried on is known by its id alone, because its message is no longer in view.
 
 **October 2028:** the repairs above hold then too. Desktop `computer-grants.ts` keeps the highest id it has seen while the app runs, so an app left open over that hour asks for a restart.
-
-## After the release
-
-- A subagent's brief that names another model and the effort `default` is answered with "above your own" when that model's own default is higher than the parent's level, for example Sonnet 5.5 under Opus 5.6. A brief without an effort runs at that same default (engine `agent/subagent-model.ts`, `fits`), so `default` could always be allowed.
