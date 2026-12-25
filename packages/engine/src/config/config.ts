@@ -831,9 +831,10 @@ export interface Interface {
   readonly trust: () => Effect.Effect<TrustStatus>
   /**
    * Whether the settings on disk are now approved, so a reload loads them trusted: settings changed since they were
-   * loaded are not approved, as nobody was shown them, unless they were approved before.
+   * loaded are not approved, as nobody was shown them, unless they were approved before. `asked` is the fingerprint of
+   * the ones somebody was asked about, and only those are approved then.
    */
-  readonly approve: () => Effect.Effect<boolean>
+  readonly approve: (asked?: string) => Effect.Effect<boolean>
   /**
    * Withdraws the workspace's approval, and the copies isolated task checkouts made of it. The folder keeps the settings
    * it loaded until it reloads. Whether there was an approval to withdraw.
@@ -3254,7 +3255,7 @@ const layer = Layer.effect(
       }
     }
 
-    const approve = Effect.fn("Config.approve")(function* () {
+    const approve = Effect.fn("Config.approve")(function* (asked?: string) {
       // A defect, which POST /config/trust answers with its bodiless 400; `vector trust approve` refuses first.
       if (yield* jobCheckout()) return yield* Effect.die(new Error(JOB_CHECKOUT_REFUSAL))
       return yield* InstanceState.useEffect(state, (s) =>
@@ -3266,10 +3267,11 @@ const layer = Layer.effect(
           // every approval would be refused again.
           if (WorkspaceTrust.unavailableReason(s.trust) === undefined) {
             const current = yield* reread(s)
-            if (current?.trust.fingerprint !== s.trust.fingerprint) {
-              if (!current) return false
-              s.trust = current.trust
-              s.trustInputs = current.inputs
+            if (!current) return false
+            const reported = s.trust.fingerprint
+            s.trust = current.trust
+            s.trustInputs = current.inputs
+            if (current.trust.fingerprint !== (asked ?? reported)) {
               // Files approved before as they are now, such as a trusted branch checked out again, need no approval but
               // still the reload that loads them: the status now says trusted, so no client offers another approval.
               return (yield* Effect.promise(() => WorkspaceTrust.status(Global.Path.state, current.trust))).trusted

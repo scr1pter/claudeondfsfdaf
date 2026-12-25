@@ -108,6 +108,8 @@ export function ProjectTrustPrompt() {
         workspace: current.workspace,
         repository: parent && (parent.name || getFilename(parent.worktree) || parent.worktree),
         prompt,
+        fingerprint: current.fingerprint,
+        settled: () => status.state === "ready" && status()?.trusted === true,
         rememberDismissal: true,
       })
     })
@@ -147,6 +149,7 @@ export function ProjectTrustMenuItem(props: { server: ServerConnection.Any; dire
             ask({
               ...target(),
               workspace: current().workspace,
+              fingerprint: current().fingerprint,
               // Opened by hand, so it asks the first-time question unless the project was trusted before.
               prompt: projectTrustQuestion(current(), trust.answer(target().scope, current().workspace)),
             })
@@ -197,7 +200,14 @@ export function useProjectTrustBeforeLaunch() {
     const prompt = projectTrustPrompt(status, record)
     if (!prompt) return
     await new Promise<void>((resolve) => {
-      const opened = ask({ ...input, workspace: status.workspace, prompt, rememberDismissal: true, onEnd: resolve })
+      const opened = ask({
+        ...input,
+        workspace: status.workspace,
+        prompt,
+        fingerprint: status.fingerprint,
+        rememberDismissal: true,
+        onEnd: resolve,
+      })
       if (!opened) resolve()
     })
   }
@@ -222,12 +232,16 @@ export function useProjectTrustDialog() {
     /** The repository this workspace folder belongs to, when it is not that repository's own folder. */
     repository?: string
     prompt: ProjectTrustPrompt
+    /** The version of the settings it asks about. */
+    fingerprint?: string
+    /** The settings are trusted meanwhile, as the approved ones came back: there is nothing left to ask. */
+    settled?: () => boolean
     rememberDismissal?: boolean
     /** Once it is answered, or gone. */
     onEnd?: () => void
   }) => {
     if (!trust.claim(input.scope, input.workspace)) return false
-    const state = { trusted: false, released: false }
+    const state = { trusted: false, released: false, asked: input.fingerprint }
     // Runs on close and again when the dialog is disposed; only the first may release, or a later claim on the same
     // repository would be dropped.
     const release = () => {
@@ -237,12 +251,14 @@ export function useProjectTrustDialog() {
       input.onEnd?.()
     }
     const approve = async () => {
-      const status = await trust.approve(input.client, input.scope)
+      const status = await trust.approve(input.client, input.scope, state.asked)
       if (status?.trusted) {
         state.trusted = true
         return true
       }
-      // An answer that is not trusted is a refusal, not a failure: the settings changed after Vector read them.
+      // An answer that is not trusted is a refusal, not a failure: the settings changed after Vector read them. The
+      // message says so, and pressing Trust again is about the changed ones.
+      if (status) state.asked = status.fingerprint
       showToast({
         variant: "error",
         title: language.t(status ? "project.trust.approve.changed" : "project.trust.approve.failed"),
@@ -258,6 +274,11 @@ export function useProjectTrustDialog() {
           name={input.repository ?? (getFilename(input.workspace) || input.workspace)}
           folder={input.repository === undefined ? undefined : input.workspace}
           changed={input.prompt === "changed"}
+          settled={() => {
+            if (!input.settled?.()) return false
+            state.trusted = true
+            return true
+          }}
           onTrust={approve}
           onDispose={release}
         />
@@ -292,6 +313,7 @@ function DialogProjectTrust(props: {
   /** Set for an agent or parallel workspace, which is trusted apart from the repository `name` it belongs to. */
   folder?: string
   changed: boolean
+  settled: () => boolean
   onTrust: () => Promise<boolean>
   onDispose: () => void
 }) {
@@ -306,6 +328,10 @@ function DialogProjectTrust(props: {
     state.open = false
     // dialog.show() disposes a dialog it replaces without calling its onClose.
     props.onDispose()
+  })
+
+  createEffect(() => {
+    if (props.settled() && !pending() && state.open) dialog.close()
   })
 
   const trust = () => {

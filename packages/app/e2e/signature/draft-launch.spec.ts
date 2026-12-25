@@ -157,12 +157,17 @@ const launch = async (page: Page, on: boolean) => {
 const look = (page: Page) => page.evaluate(() => window.dispatchEvent(new Event("focus")))
 /** The repository's settings are trusted, until `change` puts others there. */
 const trusted = async (page: Page) => {
-  const state = { reads: 0, approvals: 0, trusted: true, change: () => void (state.trusted = false) }
+  const state = {
+    reads: 0,
+    approvals: [] as (string | null)[],
+    trusted: true,
+    change: () => void (state.trusted = false),
+  }
   await page.route(
     (url) => url.pathname === "/config/trust",
     (route) => {
       if (route.request().method() === "POST") {
-        state.approvals++
+        state.approvals.push(new URL(route.request().url()).searchParams.get("fingerprint"))
         state.trusted = true
       }
       state.reads++
@@ -173,6 +178,7 @@ const trusted = async (page: Page) => {
           ignored: !state.trusted,
           trusted: state.trusted,
           changed: !state.trusted,
+          fingerprint: state.trusted ? "approved" : "changed",
         },
         headers: { "access-control-allow-origin": "*" },
       })
@@ -367,7 +373,7 @@ for (const on of [true, false]) {
     expect(await launched(page)).toEqual([])
     await question.getByRole("button", { name: "Trust this repository" }).click()
     await expect.poll(() => launched(page)).toEqual(["ses_open"])
-    expect(repository.approvals).toBe(1)
+    expect(repository.approvals).toEqual(["changed"])
   })
 
   test(`${design}, the launcher says that agents go without a repository's settings nobody trusted, and starts them`, async ({
@@ -386,7 +392,7 @@ for (const on of [true, false]) {
     await expect(launcher).toContainText("work without its rules")
     await launcher.getByRole("button", { name: /^Launch/ }).click()
     await expect.poll(() => launched(page)).toEqual(["ses_open"])
-    expect(repository.approvals).toBe(0)
+    expect(repository.approvals).toEqual([])
   })
 
   test(`${design}, a message sent asks about settings of the repository that changed since they were trusted`, async ({
