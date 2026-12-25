@@ -1,6 +1,6 @@
 import { Effect, Exit, Fiber, Option, Stream } from "effect"
 import os from "os"
-import { createWriteStream, lstatSync, readlinkSync, statSync } from "node:fs"
+import { createWriteStream, statSync } from "node:fs"
 import * as Tool from "./tool"
 import path from "path"
 import { containsPath, type InstanceContext } from "../project/instance-context"
@@ -11,6 +11,7 @@ import { Language, type Node } from "web-tree-sitter"
 
 import { AgentV2 } from "@vectordevai/core/agent"
 import { FSUtil } from "@vectordevai/core/fs-util"
+import { NetworkPath } from "@vectordevai/core/network-path"
 import { PermissionV2 } from "@vectordevai/core/permission"
 import { ASKED_FILES, ASKED_WORDS, ENV_FILES } from "@vectordevai/core/review/permission"
 import { Config } from "@/config/config"
@@ -1591,69 +1592,21 @@ function kindOf(file: string) {
 }
 
 // What the scan of a line looks up on the disk. A name on another computer is never looked for: Windows would sign in
-// there before anyone allowed the line. What is on the way is looked up once, and nothing in a folder that is not there.
+// there before anyone allowed the line.
 function lookups(instance: Pick<ScanPlace, "directory" | "worktree">) {
-  const folders = [instance.directory, instance.worktree]
-  const found = new Map<string, string | undefined>()
-  const seen = new Map<string, { there: boolean; away?: string }>()
-  // Whether a name is there, before a link of that name is followed. `away`: where it lies on another computer, which a
-  // link may lead to as well.
-  const at = (file: string): { there: boolean; away?: string } => {
-    const before = seen.get(file)
-    if (before) return before
-    const parent = path.dirname(file)
-    const above = NetworkWord.elsewhere(file, folders)
-      ? { there: false, away: file }
-      : parent === file
-        ? { there: true }
-        : at(parent)
-    const state =
-      above.away && above.away !== file
-        ? { there: false, away: path.join(above.away, path.basename(file)) }
-        : above.away || !above.there || parent === file
-          ? above
-          : entry(file, parent)
-    seen.set(file, state)
-    return state
+  const found = NetworkPath.lookups([instance.directory, instance.worktree])
+  const away = (file: string) => found.away(file) !== undefined
+  return {
+    lands: found.lands,
+    away,
+    // What is there under a name, links followed.
+    kind: (file: string) => (away(file) ? "away" : kindOf(file)),
+    // A path as Windows spells what is there.
+    spelled: (file: string) =>
+      process.platform === "win32" && !away(file) && found.there(path.dirname(file))
+        ? FSUtil.normalizePath(file)
+        : file,
   }
-  const entry = (file: string, parent: string) => {
-    try {
-      const own = lstatSync(file, { throwIfNoEntry: false })
-      if (process.platform !== "win32" || !own?.isSymbolicLink()) return { there: own !== undefined }
-      // Links may lead in a circle.
-      seen.set(file, { there: true })
-      const to = readlinkSync(file).replace(/^\\\?\?\\/, "\\\\?\\")
-      return { there: true, away: at(path.resolve(lands(parent) ?? parent, to)).away }
-    } catch {
-      // It may not be looked at, and what lies in it still opens.
-      return { there: true }
-    }
-  }
-  const follow = (file: string): string | undefined => {
-    try {
-      const parent = path.dirname(file)
-      if (parent === file || at(file).there) return FSUtil.realpath(file)
-      const folder = lands(parent)
-      return folder && path.join(folder, path.basename(file))
-    } catch {
-      return undefined
-    }
-  }
-  // Where a path lands once the links on its way are followed, also where nothing is there yet. Undefined where they
-  // lead in a circle.
-  const lands = (file: string) => {
-    const away = at(file).away
-    if (away) return away
-    if (!found.has(file)) found.set(file, follow(file))
-    return found.get(file)
-  }
-  const away = (file: string) => at(file).away !== undefined
-  // What is there under a name, links followed.
-  const kind = (file: string) => (away(file) ? "away" : kindOf(file))
-  // A path as Windows spells what is there.
-  const spelled = (file: string) =>
-    process.platform === "win32" && !away(file) && at(path.dirname(file)).there ? FSUtil.normalizePath(file) : file
-  return { lands, away, kind, spelled }
 }
 
 // The words of a change of folder, also of one the shell is told to run as its own command (`command cd src`).
@@ -2461,7 +2414,7 @@ const scanner = Effect.gen(function* () {
   const cygpath = Effect.fn("ShellTool.cygpath")(function* (shell: string, text: string) {
     const key = JSON.stringify([shell, text])
     const spelled = (file: string) =>
-      NetworkWord.elsewhere(file, []) ? path.resolve(file) : FSUtil.normalizePath(file)
+      NetworkPath.elsewhere(file, []) ? path.resolve(file) : FSUtil.normalizePath(file)
     const known = mounted.get(key)
     if (known) return spelled(known)
     const lines = yield* spawner
@@ -2695,7 +2648,7 @@ const scanner = Effect.gen(function* () {
           .replace(/^\/proc\/(?:self|thread-self)\/(?:cwd|root(?=\/))/, (link) => (link.endsWith("cwd") ? "." : ""))
           // The value of an option or an assignment: `--chdir=/x`, `-C/x`, `if=/x`, `@/x`, `file:///x`.
           .replace(/^(?:-{1,2}[\w-]*|[\w-]+=|--[\w-]+=|@|file:\/\/)(?=[~/.\\]|\w:[\\/])/, "")
-          .replace(/^[\\/]{2}[?.][\\/].*/s, (file) => NetworkWord.short(file)),
+          .replace(/^[\\/]{2}[?.][\\/].*/s, (file) => NetworkPath.short(file)),
       )
     const whole = input.words.flatMap((word) =>
       input

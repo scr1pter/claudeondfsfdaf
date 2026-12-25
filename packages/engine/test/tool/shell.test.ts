@@ -1,12 +1,10 @@
 import { PermissionV1 } from "@vectordevai/core/v1/permission"
 import { PermissionPolicy } from "@vectordevai/schema/permission-policy"
-import { describe, expect, mock, spyOn, test } from "bun:test"
+import { describe, expect, test } from "bun:test"
 import { LayerNode } from "@vectordevai/core/effect/layer-node"
 import { Cause, Deferred, Effect, Exit, Layer, Stream } from "effect"
 import { ChildProcessSpawner } from "effect/unstable/process"
 import type * as Scope from "effect/Scope"
-import childProcess from "node:child_process"
-import nodeFs from "node:fs"
 import fs from "fs/promises"
 import os from "os"
 import path from "path"
@@ -27,6 +25,7 @@ import { CrossSpawnSpawner } from "@vectordevai/core/cross-spawn-spawner"
 import { FSUtil } from "@vectordevai/core/fs-util"
 import { Plugin } from "../../src/plugin"
 import { awaitWithTimeout, testEffect } from "../lib/effect"
+import { filesystem, noted, there } from "../../../core/test/lib/looked-for"
 import { Tool } from "@/tool/tool"
 import { RuntimeFlags } from "@/effect/runtime-flags"
 import { InstanceState } from "@/effect/instance-state"
@@ -50,6 +49,7 @@ const shellLayer = Layer.mergeAll(
       ComputerSession.node,
       Session.node,
     ]),
+    [[FSUtil.node, filesystem]],
   ),
   testInstanceStoreLayer,
 )
@@ -4210,42 +4210,6 @@ describe("tool.shell truncation", () => {
 // Windows signs in to another computer with the person's account to look for a file there, so before a line is allowed
 // nothing may look for one: neither the scan nor a program it starts.
 describe("tool.shell before a line that names another computer is allowed", () => {
-  // Every name that goes to the disk or to a program in the meantime, behind the function that got it.
-  const noted = <A, E, R>(names: string[], self: Effect.Effect<A, E, R>) => {
-    const modules = [
-      ["node:fs", { ...nodeFs }],
-      ["node:fs/promises", { ...fs }],
-    ] as const
-    const note = (by: string, args: unknown[]) =>
-      names.push(...args.flat().flatMap((arg) => (typeof arg === "string" ? [`${by} ${arg}`] : [])))
-    const watched = (value: unknown, by: string): unknown =>
-      typeof value === "function"
-        ? new Proxy(value, {
-            apply: (target, self, args) => {
-              note(by, args)
-              return Reflect.apply(target, self, args)
-            },
-            get: (target, key) =>
-              key === "native" ? watched(Reflect.get(target, key), key) : Reflect.get(target, key),
-          })
-        : value
-    return Effect.acquireUseRelease(
-      Effect.sync(() => {
-        for (const [name, own] of modules) {
-          const all = Object.fromEntries(Object.entries(own).map(([key, value]) => [key, watched(value, key)]))
-          void mock.module(name, () => ({ ...all, default: all }))
-        }
-        return spyOn(childProcess, "spawn")
-      }),
-      () => self,
-      (started) =>
-        Effect.sync(() => {
-          for (const call of started.mock.calls) note("spawn", call.slice(0, 2))
-          started.mockRestore()
-          for (const [name, own] of modules) void mock.module(name, () => ({ ...own, default: own }))
-        }),
-    )
-  }
   // What the line's first question is, and what was looked for until then.
   const before = Effect.fnUntraced(function* (args: Tool.InferParameters<typeof ShellTool>) {
     const names: string[] = []
@@ -4370,13 +4334,6 @@ describe("tool.shell before a line that names another computer is allowed", () =
           expect((yield* before({ command: "git diff src/noted.txt b" })).names).toContain("spawn check-ignore")
           if (process.platform !== "win32") return
           const host = (line: string) => line.replaceAll("{host}", "made-up-host")
-          // What goes through the link looks there, too.
-          const there = (names: readonly string[]) =>
-            names.filter(
-              (name) =>
-                /[\\/]{2}(?:[?.][\\/]+UNC[\\/]+)?made-up-host/i.test(name) ||
-                (/[\\/]link(?:[\\/]|$)/.test(name) && !/^(?:lstat|readlink)\w* .*[\\/]link$/.test(name)),
-            )
           for (const command of [...ADDRESSES.all, ...ADDRESSES[kind]].map(host)) {
             const { names, asked } = yield* before({ command })
             expect({ command, names: there(names) }).toEqual({ command, names: [] })
