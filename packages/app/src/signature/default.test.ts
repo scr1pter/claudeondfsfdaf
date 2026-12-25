@@ -48,10 +48,7 @@ for (const channel of ["beta", "prod", "latest", "dev", undefined])
       env: { ...process.env, VECTOR_CHANNEL: channel, VITE_VECTOR_CHANNEL: undefined },
       stderr: "pipe",
     })
-    const [output, problem] = await Promise.all([
-      new Response(child.stdout).text(),
-      new Response(child.stderr).text(),
-    ])
+    const [output, problem] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text()])
     expect(await child.exited, problem).toBe(0)
     expect(JSON.parse(output.trim().split("\n").at(-1)!)).toEqual({
       untouched: all(true),
