@@ -1218,6 +1218,12 @@ for (const [what, waits] of WAITS)
     expect(sent).toEqual([])
     expect(paths.filter((path) => /\/(question|permission|permissions)\//.test(path))).toEqual([])
 
+    // A reload loses neither the findings nor what they wait for.
+    await page.reload()
+    await expect(queued).toBeVisible()
+    await page.waitForTimeout(500)
+    expect(sent).toEqual([])
+
     app.setup.mock.questions = []
     app.setup.mock.permissions = []
     if (waits.questions)
