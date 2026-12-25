@@ -1,19 +1,39 @@
-import { expect, test } from "bun:test"
+import { expect, setSystemTime, test } from "bun:test"
 import { Identifier } from "./id"
 
-test("an id made after another one sorts behind it, also when that one came from a clock ahead of this device's", () => {
-  const fresh = Identifier.ascending("message")
-  const time = (at: number) => (BigInt(at) * 0x1000n).toString(16).slice(-12).padStart(12, "0")
-  const ahead = `msg_${time(Date.now() + 30_000)}zzzzzzzzzzzzzz`
-  const next = Identifier.after("message", ahead)
-  expect(next > ahead).toBe(true)
-  // Right behind it: the engine refuses an id of a later time than its own.
-  expect(next.slice(4, 14)).toBe(ahead.slice(4, 14))
-  expect(next).toHaveLength(ahead.length)
-  expect(Identifier.after("message", next) > next).toBe(true)
-  for (const last of [fresh, undefined, "msg_1"]) {
-    const id = Identifier.after("message", last)
-    expect(id > fresh).toBe(true)
-    expect(id < ahead).toBe(true)
+// The engine takes a message for answered once a reply sorts after it, so a new message's ID never sorts before the last.
+const at = (time: number, run: () => string) => {
+  setSystemTime(time)
+  try {
+    return run()
+  } finally {
+    setSystemTime()
   }
+}
+const message = (time: number) => ({ id: at(time, () => Identifier.ascending("message")) })
+
+test("a new message has the clock's ID where that sorts after the last one", () => {
+  const now = Date.UTC(2026, 11, 25)
+  const last = message(now - 60_000)
+  const id = at(now, () => Identifier.next([last]))
+  expect(id > last.id).toBe(true)
+  expect(id.slice(0, 13)).toBe(message(now).id.slice(0, 13))
+  expect(Identifier.next(undefined)).toStartWith("msg_")
+  expect(Identifier.next([])).toHaveLength(30)
+})
+
+test("on a device that is behind, a new message still comes after the last one, and the next after that", () => {
+  const now = Date.UTC(2026, 11, 25)
+  const last = message(now)
+  const first = at(now - 600_000, () => Identifier.next([last]))
+  const second = at(now - 600_000, () => Identifier.next([last, { id: first }]))
+  expect([second, last.id, first].toSorted()).toEqual([last.id, first, second])
+  expect(first).toMatch(/^msg_[0-9a-f]{12}[0-9A-Za-z]{14}$/)
+})
+
+test("in a conversation from before the time in an ID started over, a new message comes last", () => {
+  const last = message(Date.UTC(2026, 6, 20))
+  const now = Date.UTC(2026, 11, 25)
+  expect(message(now).id < last.id).toBe(true)
+  expect(at(now, () => Identifier.next([last])) > last.id).toBe(true)
 })

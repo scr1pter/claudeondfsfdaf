@@ -2450,6 +2450,8 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   // Mirrors the submit guard: with no connected provider, a send points here instead of failing.
   const needsModel = createMemo(() => sync().data.provider_loaded && props.controls.model.selection.list().length === 0)
   const [modelStartNudge, setModelStartNudge] = createSignal(0)
+  // The question whether a free model may train on the message is open: the message waits for the person, not to go.
+  const [trainingAsked, setTrainingAsked] = createSignal(false)
 
   /** False when the queue did not take the message, so its words stay. The queue says why itself; without one, this does. */
   const enqueue = (draft: FollowupDraft) => {
@@ -2563,8 +2565,9 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
         return freeModelTrainingGate({
           model,
           consent: () => client.provider.freeModels.consent().then((result) => result.data?.training === true),
-          ask: () =>
-            new Promise<boolean>((resolve) =>
+          ask: () => {
+            setTrainingAsked(true)
+            return new Promise<boolean>((resolve) =>
               dialog.show(
                 () => {
                   // Also when another dialog takes its place, which closes nothing: the send must not wait for ever.
@@ -2582,7 +2585,8 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                 },
                 () => resolve(false),
               ),
-            ),
+            ).finally(() => setTrainingAsked(false))
+          },
           accept: () =>
             acceptFreeModelTraining(client.provider.freeModels, (description) =>
               showToast({ title: "Nothing was sent", description, variant: "error" }),
@@ -2592,7 +2596,9 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     })
   const { abort } = submission
   // Esc and Ctrl+G stop what runs, or a message that still waits to go to a conversation where nothing does.
-  const stoppable = () => working() || (!!props.controls.session.id && (!!early() || submission.sending?.() === true))
+  const stoppable = () =>
+    working() ||
+    (!!props.controls.session.id && !trainingAsked() && (!!early() || submission.sending?.() === true))
   const stopHere = () => (working() ? void abort() : stopWaits(props.controls.session.id!))
   // The new design's button does the same for such a message; today's only says that it is busy.
   const stopsWait = () => signature() && !working() && stoppable()

@@ -96,6 +96,9 @@ export function useLocalSetup(props: {
   const unlocked = (roles: Partial<Record<Role, string>>): Partial<Record<Role, string>> =>
     Object.fromEntries(ROLES.filter((role) => !roleKept(role.id)).map((role) => [role.id, roles[role.id]]))
 
+  // The servers the person read by their address. A search looks at the usual ports of one computer alone, so one that
+  // does not find them says nothing about them.
+  const byAddress = new Set<string>()
   const find = async () => {
     const current = client()
     if (!current) return
@@ -104,9 +107,16 @@ export function useLocalSetup(props: {
       .detect({}, { throwOnError: false })
       .catch((cause: unknown) => ({ error: cause, data: undefined }))
     const found = result.data ?? []
-    setState({ finding: false, found, chosen: found.map((server) => server.origin) })
+    const kept = state.found.filter(
+      (server) => byAddress.has(server.origin) && !found.some((item) => item.origin === server.origin),
+    )
+    setState({
+      finding: false,
+      found: [...found, ...kept],
+      chosen: [...found, ...kept.filter((server) => state.chosen.includes(server.origin))].map((item) => item.origin),
+    })
     if (!result.data) return say(refusalText(result.error))
-    if (found.length === 0) await recommend()
+    if (state.found.length === 0) await recommend()
   }
 
   const recommend = async () => {
@@ -127,6 +137,7 @@ export function useLocalSetup(props: {
     setState("reading", false)
     const server = result.data?.server
     if (!server) return say(result.data?.message ?? refusalText(result.error))
+    byAddress.add(server.origin)
     setState({
       found: [...state.found.filter((item) => item.origin !== server.origin), server],
       chosen: [...new Set([...state.chosen, server.origin])],

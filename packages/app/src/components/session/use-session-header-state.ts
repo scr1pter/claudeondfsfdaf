@@ -30,10 +30,11 @@ export function useChangedFiles(sessionID: () => string | undefined) {
     queryKey: [...vcsKey(sdk().directory, sync().data.vcs), "count"] as const,
     enabled: !!sessionID() && sync().project?.vcs === "git",
     refetchOnMount: true,
+    // Without the line counts, which start one git per new file, and only one read at a time: a newer one ends the older.
     // A checkout that cannot be read has no list either; the pane says why.
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       sdk()
-        .client.vcs.status()
+        .client.vcs.status({ stats: false }, { signal })
         .then(
           (result) => result.data?.length ?? 0,
           () => 0,
