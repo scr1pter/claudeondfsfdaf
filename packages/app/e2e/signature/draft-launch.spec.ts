@@ -96,7 +96,8 @@ async function open(
         const json = list.map((id) => ({
           ...session(id, "New session - 2026-12-25T04:55:09.359Z"),
           time: { created: began, updated: began },
-          ...(id === "ses_made" ? { metadata } : {}),
+          // The desktop writes to it when the agent ends.
+          ...(id === "ses_made" ? { metadata, time: { created: began, updated: began + 3_245 } } : {}),
         }))
         return route.fulfill({ json, headers })
       })

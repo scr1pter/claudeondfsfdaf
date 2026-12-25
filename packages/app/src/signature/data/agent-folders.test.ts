@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { agentFolders, agentRepository, noteAgentFolders } from "./agent-folders"
+import { agentFolders, agentRepository, agentSource, noteAgentFolders } from "./agent-folders"
 
 test("the copy an agent works in is its repository's until the agent is merged", () => {
   const record = {
@@ -33,4 +33,11 @@ test("a copy a group shares stays its repository's while one agent of the group 
   expect(agentFolders("/repo")).toEqual(["/copies/shared"])
   noteAgentFolders([discarded, { ...open, mergeState: "merged" }])
   expect(agentFolders("/repo")).toEqual([])
+})
+
+test("an agent's session names its repository, and any other session none", () => {
+  expect(agentSource({ metadata: { vector: { kind: "parallel-agent", sourcePath: "/repo" } } })).toBe("/repo")
+  expect(agentSource({ metadata: { vector: { kind: "agent-launch" } } })).toBeUndefined()
+  expect(agentSource({})).toBeUndefined()
+  expect(agentSource(undefined)).toBeUndefined()
 })
