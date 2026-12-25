@@ -2548,6 +2548,7 @@ const scanner = Effect.gen(function* () {
     /** `from`: the folder the word is surely read in. Without one it may be any of the places. */
     // `script`: text for the command itself, such as what sed and awk do, which names a file only where it is spelled out.
     // `lists`: the program goes by folders, so a word is one rather than an option of Windows (`//c`).
+    // `beside`: a word that find reads where it found something, which counts only for what is there.
     words: {
       text: string
       from?: string
@@ -2556,6 +2557,7 @@ const scanner = Effect.gen(function* () {
       links: boolean
       lists: boolean
       script: boolean
+      beside?: boolean
     }[]
     places: string[]
     /** A change of folder leads where only a run of the line tells. */
@@ -2599,6 +2601,7 @@ const scanner = Effect.gen(function* () {
         lists?: boolean
         script?: boolean
         opens?: boolean
+        beside?: boolean
       },
       start?: number,
     ) => Effect.Effect<void> = Effect.fnUntraced(function* (text, from, word, start = 0) {
@@ -2638,6 +2641,7 @@ const scanner = Effect.gen(function* () {
       // What only the shell completes may be anything from there on, and so may what lies on another computer.
       if (!known && !input.lookup.away(place)) return
       const named = place
+      if (word.beside && !read(named).there) return
       // Nothing lies in a folder that is not there, so no link leads out from it.
       if (containsPath(named, input.instance) && !read(from).there) return
       if (loose && (named === path.parse(named).root || !read(named).there)) return
@@ -2732,7 +2736,7 @@ const scanner = Effect.gen(function* () {
     for (const [index, from] of input.places.entries()) {
       for (const word of whole)
         if (index === 0 || (!word.from && !path.isAbsolute(word.text)))
-          yield* look(word.text, word.from ?? from, { ...word, whole: true })
+          yield* look(word.text, word.from ?? from, { ...word, whole: !word.beside })
       for (const text of new Set(partial))
         if (index === 0 || !path.isAbsolute(text)) yield* look(text, from, { whole: false, through: false })
     }
@@ -2749,6 +2753,32 @@ const scanner = Effect.gen(function* () {
     // A line that names more than can be looked up may name any folder.
     return { names: [...found.values()], unknown: unknown || listed.looks > MOST_LOOKS }
   })
+
+  // What a command that find starts names from where something was found: `find a -exec cat {}/../b +`, and each word of
+  // `find a -execdir cat b ;`, which runs in the folder of what was found. That is `a`, one below it, or the one it is in.
+  const besides = (program: { name: string; rest: string[]; exec: number }) => {
+    if (program.name !== "find" || program.exec === -1) return []
+    const given = program.rest.slice(0, program.exec).filter((word) => !/^-(?:[HLP]|O\d)$/.test(word))
+    const end = given.findIndex((word) => /^(?:-|\\?[(!])/.test(word))
+    const starts = given.slice(0, end === -1 ? undefined : end)
+    const dir = program.rest.some((word) => /^-(?:exec|ok)dir$/.test(word))
+    const words = program.rest.slice(program.exec + 1).flatMap((word) => [word, ...word.split(/[\s;&|()<>=]+/)])
+    return [...new Set(words)].flatMap((word) => {
+      const own = /^\{\}[\\/]+/.exec(word)?.[0]
+      if (!own && (!dir || /^(?:$|[-~$+/\\]|\{\}$)/.test(word))) return []
+      const text = word.slice(own?.length ?? 0)
+      const up = /^(?:\.\.?(?:[\\/]+|$))*/.exec(text)?.[0] ?? ""
+      const name = text.slice(up.length)
+      const most = up.split(/[\\/]+/).filter((part) => part === "..").length + (own ? 0 : 1)
+      // A name that is not there yet counts by the folder it is put in.
+      const names = /[^\\/][\\/]+[^\\/]/.test(name) ? [name, path.dirname(name)] : [name]
+      return (starts.length ? starts : ["."]).flatMap((start) =>
+        Array.from({ length: most + 1 }, (_, index) =>
+          names.map((item) => `${start}/${"../".repeat(index)}${item}`),
+        ).flat(),
+      )
+    })
+  }
 
   const collect = Effect.fn("ShellTool.collect")(function* (
     root: Node,
@@ -3227,6 +3257,7 @@ const scanner = Effect.gen(function* () {
           return {
             name,
             rest,
+            exec,
             sought: searched(run),
             says: rest.some((word) => DEEP.test(word) || deep?.test(word)),
             // `find . -exec rm -Rf {} +` follows no link.
@@ -3275,7 +3306,8 @@ const scanner = Effect.gen(function* () {
             ? says
             : HERE.has(name) && !(["ack", "ag", "rg"].includes(name) && input.fed(item.node))
         })
-        return (links && named < 1) || here ? [...words, { ...at, text: ".", script: false }] : words
+        const all = (links && named < 1) || here ? [...words, { ...at, text: ".", script: false }] : words
+        return [...all, ...programs.flatMap(besides).map((text) => ({ ...at, text, script: false, beside: true }))]
       }),
       places: [...places.all],
       lost: places.unknown,

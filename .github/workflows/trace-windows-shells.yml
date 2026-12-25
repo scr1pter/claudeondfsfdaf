@@ -1,4 +1,4 @@
-# Temporary: the shell, permission and Git tests alone on GitHub's Windows machine. It is taken out again and joined nowhere.
+# Temporary: the shell and permission tests alone on GitHub's Windows machine. It is taken out again and joined nowhere.
 name: Windows shell tests (temporary)
 
 on:
