@@ -12,6 +12,8 @@ export function StartupCrash(props: {
   version?: string
   /** What went wrong with the last button. */
   problem?: string
+  /** Asks once more for what failed, without a restart. */
+  onRetry?: () => void
   onRestart: () => void
   onExportLogs?: () => void
   /** Sends the error to the crash reports. Left out while those are off. */
@@ -94,7 +96,14 @@ export function StartupCrash(props: {
         </VxsButton>
       </div>
       <div data-part="actions">
-        <VxsButton kind="primary" onClick={() => props.onRestart()}>
+        <Show when={props.onRetry}>
+          {(run) => (
+            <VxsButton kind="primary" onClick={() => run()()}>
+              {language.t("vxs.notFound.again")}
+            </VxsButton>
+          )}
+        </Show>
+        <VxsButton kind={props.onRetry ? "secondary" : "primary"} onClick={() => props.onRestart()}>
           {language.t("error.page.action.restart")}
         </VxsButton>
         <Show when={props.onExportLogs}>

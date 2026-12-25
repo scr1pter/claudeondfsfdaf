@@ -7,10 +7,14 @@ import {
   Model,
   TransportReason,
   InvalidRequestReason,
+  LLMRequest,
   type LLMClientShape,
-  type LLMRequest,
 } from "@vectordevai/llm"
+import * as AnthropicMessages from "@vectordevai/llm/protocols/anthropic-messages"
+import * as BedrockConverse from "@vectordevai/llm/protocols/bedrock-converse"
 import * as OpenAIChat from "@vectordevai/llm/protocols/openai-chat"
+import * as OpenAIResponses from "@vectordevai/llm/protocols/openai-responses"
+import { Auth } from "@vectordevai/llm/route"
 import { Database } from "@vectordevai/core/database/database"
 import { makeLocationNode } from "@vectordevai/core/effect/app-node"
 import { AppNodeBuilder } from "@vectordevai/core/effect/app-node-builder"
@@ -4712,10 +4716,31 @@ describe("SessionRunnerLLM", () => {
       expect(requests[0]?.toolChoice).toBeUndefined()
       expect(requests[1]?.toolChoice).toMatchObject({ type: "none" })
       expect(requests[1]?.tools).toEqual([])
-      expect(requests[1]?.messages.at(-1)).toMatchObject({
-        role: "assistant",
-        content: [{ type: "text", text: expect.stringContaining("MAXIMUM STEPS REACHED") }],
-      })
+      // What each provider is sent, lowered before anything is compared: a matcher is written into what it matched.
+      const sent = <Body>(route: { model: (input: { id: string }) => Model }) =>
+        LLMClient.prepare<Body>(LLMRequest.update(requests[1]!, { model: route.model({ id: "wire" }) }))
+      const endpoint = { endpoint: { baseURL: "https://provider.test/v1" }, auth: Auth.none }
+      const anthropic = yield* sent<AnthropicMessages.AnthropicMessagesBody>(AnthropicMessages.route.with(endpoint))
+      const openai = yield* sent<OpenAIResponses.OpenAIResponsesBody>(OpenAIResponses.route.with(endpoint))
+      const bedrock = yield* sent<BedrockConverse.BedrockConverseBody>(BedrockConverse.route.with(endpoint))
+      const words = expect.stringContaining("MAXIMUM STEPS REACHED")
+      expect(requests[1]?.messages.at(-1)).toMatchObject({ role: "user", content: [{ type: "text", text: words }] })
+      // The result right behind its call, then the instruction. The cache point before it stands on the last step's
+      // result, so the steps before stay readable.
+      expect(anthropic.body.messages.map((message) => message.role)).toEqual(["user", "assistant", "user", "user"])
+      expect(anthropic.body.messages.slice(1)).toMatchObject([
+        { content: [{ type: "tool_use", id: "call-terminal" }] },
+        { content: [{ type: "tool_result", tool_use_id: "call-terminal", cache_control: { type: "ephemeral" } }] },
+        { content: [{ type: "text", text: words, cache_control: { type: "ephemeral" } }] },
+      ])
+      expect(openai.body.input.slice(-3)).toMatchObject([
+        { type: "function_call", call_id: "call-terminal" },
+        { type: "function_call_output", call_id: "call-terminal" },
+        { role: "user", content: [{ type: "input_text", text: words }] },
+      ])
+      // Converse wants the two sides to take turns, and a tool result is the user's side.
+      expect(bedrock.body.messages.map((message) => message.role)).toEqual(["user", "assistant", "user"])
+      expect(JSON.stringify(bedrock.body.messages.at(-1))).toContain("MAXIMUM STEPS REACHED")
       expect(executions).toEqual(["done"])
       expect(yield* session.context(sessionID)).toMatchObject([
         { type: "user", text: "Finish at the limit" },

@@ -2447,6 +2447,45 @@ test("in the full view the keyboard goes along to all the steps, and with a pict
   await expect(box).toBeFocused()
 })
 
+test("in the full view, starting a server from its list keeps the keyboard on the button", async ({ page }) => {
+  await open(page, { browser: "empty", tabs: false, stage: true })
+  await browser(page).getByRole("button", { name: "Expand to full view" }).click()
+  await browser(page)
+    .getByRole("button", { name: /^Dev servers/ })
+    .click()
+  const button = page.locator('[data-slot="run-server"]').getByRole("button")
+  await expect(button).toHaveAccessibleName("Start vector-web and open it here")
+  await button.press("Enter")
+  await expect(button).toHaveAccessibleName("Stop vector-web")
+  await expect(button).toBeFocused()
+})
+
+test("in the full view the rows of the card's menu work by mouse and do not drag the card", async ({ page }) => {
+  await open(page, { browser: "idle", tabs: false, stage: true })
+  await browser(page).getByRole("button", { name: "Expand to full view" }).click()
+  await header(page).getByRole("button", { name: "More options" }).click()
+  await page.getByRole("menuitem", { name: "Pin", exact: true }).click()
+  await expect(page.getByRole("menu")).toHaveCount(0)
+  await header(page).getByRole("button", { name: "More options" }).click()
+  await expect(page.getByRole("menuitem", { name: "Unpin", exact: true })).toBeVisible()
+})
+
+for (const view of ["steps", "minimized"] as const)
+  test(`in the full view with the card on ${view}, Hide terminal hands the keyboard to the button that shows it`, async ({
+    page,
+  }) => {
+    await open(page, { browser: "idle", tabs: false, stage: true })
+    await browser(page).getByRole("button", { name: "Expand to full view" }).click()
+    const press = view === "steps" ? /^Steps/ : "Minimize chat"
+    await header(page).getByRole("button", { name: press }).click()
+    await expect(page.locator("[data-vector-session-conversation]")).toHaveAttribute("data-vxs-card", view)
+    const toggle = page.locator('[data-vxs-tool="terminal"]')
+    await toggle.click()
+    // A click, not a key: a terminal that opens takes the focus back for a moment.
+    await page.getByRole("button", { name: "Hide terminal" }).click()
+    await expect(toggle).toBeFocused()
+  })
+
 test("a message steered into the run keeps its steps, and a picture in the queue is called a screenshot", async ({
   page,
 }) => {

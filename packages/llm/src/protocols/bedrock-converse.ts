@@ -330,7 +330,11 @@ const lowerMessages = Effect.fn("BedrockConverse.lowerMessages")(function* (
           continue
         }
       }
-      messages.push({ role: "user", content })
+      // Converse wants the two sides to take turns, and a tool result is the user's side already.
+      const previous = messages.at(-1)
+      if (previous?.role === "user" && previous.content.some((block) => "toolResult" in block))
+        messages[messages.length - 1] = { role: "user", content: [...previous.content, ...content] }
+      else messages.push({ role: "user", content })
       continue
     }
 

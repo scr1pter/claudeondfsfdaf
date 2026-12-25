@@ -307,8 +307,15 @@ const layer = Layer.effect(
         !i.guest
       // A fresh copy every call: reminders are pushed into the messages a step sends, never into the kept history.
       // Hands frames belong to the attended model, including copies in native/provider result envelopes, never a fork.
+      // Without the parent's prefix, or without the computer tool in it, the fork has instructions and tools of its own.
+      // A model that binds a thought to those would refuse the parent's at every step, and they are stored there.
+      const unsigned =
+        ProviderTransform.bindsThoughts({ api: { id: i.model.modelID } }) &&
+        !(warm && !Object.hasOwn(entry.request.tools, "computer"))
       return {
-        messages: ComputerScreenshots.stripHistory(structuredClone(window)),
+        messages: ComputerScreenshots.stripHistory(structuredClone(window)).map((message) =>
+          unsigned ? { ...message, parts: message.parts.map(MessageV2.unsigned) } : message,
+        ),
         ...(warm ? { prefix: { ...entry, request: inheritedRequest(entry.request) } } : {}),
       }
     })

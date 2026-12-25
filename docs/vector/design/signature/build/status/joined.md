@@ -694,3 +694,95 @@ One section for each version of the joined redesign that all of GitHub's tests r
 - fix(app): Plan does not go along to a chat opened while the page moves to the draft's own
 - test(app): the stand-in for a queued shell line knows its session
 - fix(app): an agent that cannot be launched says why in the desktop's own words
+- fix(engine): a chat's look at a repository's settings is quick and leaves the question the person was asked
+- fix(engine): a repository back on a branch without settings has nothing held back and nothing to ask
+- fix(engine): what a summary keeps is sent in the order the model read it, and a message sent as it began behind that
+- docs(vector): what the speed and Plan of a chat follow, and the outdated Solid (U24A)
+- fix(app): what is typed right after Escape in the models goes into the message
+- fix(app): the model picker opened again right after Escape stays open
+- test(app): the tray's test holds at every hour of the day
+- fix(app): a session the list does not have comes by itself once its server is back
+- fix(app): a worktree that comes back is started again when its chat is opened, and one that is not there says so (U35)
+- fix(core,engine): a rule for the folders in another says nothing of a plain file beside them in a command either
+- fix(engine): any text that xargs puts a name for counts as each name it may be
+- fix(engine): the options of a program that starts another are read as the shell reads them
+- fix(engine): messages are put in the order the model read them before a plugin may change them
+- fix(engine): a message sent during a reply is answered when a compaction is asked for in the same reply
+- fix(engine): the last step of an agent with a step limit ends its request with a message, not with a reply
+- chore(core): the digest of the review pipeline's sources
+- test(app): a folder that is away is not asked for without end while its chat is open (U35)
+- test(app): the check for a folder asked for without end counts while its chat is opened (U35)
+- fix(engine): what find starts beside what it finds is looked up there too
+- fix(core): the last step of an agent with a step limit ends its request with a message, not with a reply
+- fix(llm): Bedrock joins a message to the tool result before it, and leaves other messages as they were
+- fix(core): Copilot does not count an agent's last step as started by the user
+- fix(app): a chat whose workspace is gone says so when the app starts on it, instead of the error page
+- fix(app): what goes wrong with an agent is said in the desktop's own words, wherever it was started
+- docs(app): what the walk through agent launches left open (U22)
+- test(app): an opened folder that is no repository is asked for again when its drive comes back (U22)
+- fix(app): in the browser's full view the card's menu works by mouse, and starting a server keeps the keyboard (U20)
+- test(web): the Permissions page's check reads the engine's last matching rule as it is written now
+- fix(app): the picked speed holds when older messages of the chat are read
+- fix(app): a session an agent was launched from stays in the lists when it has a command, or when nothing else there leads to the agent
+- fix(app): a folder that only has rows reads its failed list and its models again, and is still not started
+- test(app): the hunk ids are read from one change for all cases, and an agent's repository is named by its real path
+- fix(app): a chat's own note of its launch is known where a message is sent
+- fix(app): only the new design brings an unlisted session back by itself; the results of U53B
+- test(engine): the check for private figures leaves out the commits' own names
+- fix(engine): a line in a terminal is held to the folder its shell stays in, however many others earlier lines enter
+- refactor(app): the picked speed's order is read from the messages' times
+- fix(app): scrolling up in a chat does not undo the speed picked there
+- fix(app): a speed that a newer message replaced does not come back once the chat is read again
+- fix(app): no offer to watch an edit the open editor already shows
+- fix(app): an edit that begins while the page loads is offered to watch too
+- docs: the last pass over the boards' first screens
+- test(app): the trust of the launch tests is read before the settings change
+- fix(app): a repository that was away when it was first opened loads its agents once it is opened again
+- fix(app): the page of a chat whose folder or server is away offers another try, and comes back by itself with the server
+- test(app): acceptance specs follow the newest rules and wait for what they need (U33)
+- test(engine): the after-task review's test waits for the note's event, not by reading the whole chat 50 times a second (U34C)
+- fix(app): an open chat whose folder is away can be tried again too
+- fix(engine,core): a line in a terminal is held to the folders of those before it until its shell waits for the next one
+- fix(engine): a change of folder that eval makes stays with the shell of a terminal
+- fix(app): Hide terminal keeps the keyboard in the browser's full view, and Escape in the Brain preview's menu closes only the menu (U20)
+- fix(core): an agent goes on when Claude no longer accepts its own signed thoughts behind a changed history
+- docs(app): the last style check on the final state, and build-compare says when it cuts a list (U16)
+- fix(engine): after a compaction failed or was stopped the next message is answered, on its own model
+- fix(engine): an agent and an older mode of the same name hold what either asks about or refuses
+- chore(core): the digest of the review pipeline's sources
+- test(engine): the terminals of one test work side by side
+- fix(engine): a stop also ends a compaction that still waits for the reply before it
+- fix(engine): a chat goes on when the model refuses the thoughts it signed behind another history
+- fix(core): signed thoughts from before an agent's tools or instructions changed are left out, for the Claude models that check them
+- chore(core): the digest of the review pipeline's sources
+- test(app): build-compare opens the image preview, lists in Settings and held files, and compares pictures (U16)
+- fix(engine): what find starts reaches a folder beside the one it searches only from where find runs it
+- fix(engine): a message sent around a compaction is answered by the agent and model it was sent to
+- fix(engine): work goes on after a compaction asked for in the middle of it
+- chore(core): the digest of the review pipeline's sources
+- fix(core): a thanks to an agent goes with the tools of the work before it while Claude's signed thoughts hold behind them
+- fix(engine): a summary, and what is sent behind one, brings no thought back that the model would refuse
+- fix(engine): a start of the desktop app moves no session up in the list, only an agent that starts, ends or needs the person does
+- docs(app): what Review & merge from any page needs (U22)
+- chore(core): the digest of the review pipeline's sources
+- fix(app): another try on a chat brings its folder's agents back too, and the page of a chat without its server offers one
+- fix(engine): the request for a later summary starts with a user message
+- test(engine): the paused workflow's test keeps its clock going, so a runner in the middle of a round is not left asleep (U34C)
+- fix(engine): a command for a subagent and a compaction asked for during the same reply both run
+- fix(engine): a subagent's note that came during a reply gets its turn after a compaction asked for then too
+- chore(core): the digest of the review pipeline's sources
+- fix(core): Claude 4.7 and later get no temperature, top_p or top_k, by any provider's name for them
+- fix(engine): Claude 4.7 and later get no temperature, top_p or top_k, by any provider's name for them
+- chore(core): the digest of the review pipeline's sources
+- fix(engine): agents that take turns, and a fork after a restart, bring no thought back that the model would refuse
+- fix(engine): on Windows a folder beside a project without git is outside it, on every drive
+- chore(core): the digest of the review pipeline's sources
+- fix(engine): on Windows a command's question names a folder once, however it is written
+- fix(app): in a narrow window the header's branch chip is its icon alone, and the title keeps its room
+- test(app): every page that is killed in the first message's tests ends without a dump to write
+- fix(engine): what a person or a repository refuses holds beside any allow
+- fix(engine): on Windows the colon of a drive parts no word, so bash is not asked where the rest of the path lies
+- test(engine): a cloud command behind PowerShell, and a rule in capitals, are expected as Windows reads them
+- fix(engine): every Claude gets the thinking levels of its version, by any provider's name for it
+- fix(app): a message queued in one window and sent by another counts from when it was queued
+- fix(app): one Escape closes the menu before the find bar, a right click stays in its menu, and the review leads back to its button (U20)

@@ -3,7 +3,6 @@ import type { ModelMessage } from "ai"
 import { Effect } from "effect"
 import { openRouterModelRouting } from "@vectordevai/core/free-model-catalog"
 import { openRouterOnlineVariant } from "@vectordevai/core/review/privacy"
-import { MAX_STEPS_PROMPT } from "@vectordevai/core/session/runner/max-steps"
 import type { Provider } from "@/provider/provider"
 import { ProviderTransform } from "@/provider/transform"
 import type { LLMRequestPrep } from "./llm/request"
@@ -96,20 +95,13 @@ function optionData(options: Record<string, unknown>): Record<string, unknown> {
 // No attachment or external identifier can enter this projection. Cache transforms can mutate parts, so copy first.
 function firstMessages(prepared: LLMRequestPrep.Prepared): ModelMessage[] | undefined {
   const messages: ModelMessage[] = []
-  for (const [index, message] of prepared.messages.entries()) {
+  for (const message of prepared.messages) {
     if (message.role === "system") messages.push(structuredClone(message))
     else if (message.role === "user") {
       if (typeof message.content === "string")
         messages.push({ ...structuredClone(message), content: [{ type: "text", text: message.content }] })
       else if (message.content.every((part) => part.type === "text")) messages.push(structuredClone(message))
       else return undefined
-    } else if (
-      message.role === "assistant" &&
-      index === prepared.messages.length - 1 &&
-      message.content === MAX_STEPS_PROMPT
-    ) {
-      // The stock one-step agent appends exactly this instruction to its first request.
-      messages.push({ role: "assistant", content: [{ type: "text", text: MAX_STEPS_PROMPT }] })
     } else return undefined
   }
   return messages.some((message) => message.role === "user") ? messages : undefined
