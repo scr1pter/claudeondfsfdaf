@@ -667,6 +667,59 @@ it.effect("adds many rules to a jsonc config at once, in order, and keeps the co
   ),
 )
 
+for (const name of ["vector.json", "vector.jsonc"])
+  it.effect(`saves one setting in ${name} and leaves the rest as the person wrote it`, () =>
+    withGlobalConfig({ config: {}, name }, ({ dir }) =>
+      Effect.gen(function* () {
+        const file = path.join(dir, name)
+        const text = (rules: string) => `{
+  "$schema": "https://vectordev.ai/config.json",
+  // Mine.
+  "username": "me", /* Me. */
+  "agent": { "build": { "permission": { "bash": "deny" } } },
+  "permission": {
+    ${rules}
+  }
+}
+`
+        yield* FSUtil.use.writeFileString(file, text(`"bash": "ask", // Always.\n    "webfetch": "deny"`))
+        yield* Config.use.updateGlobal({ permission: { bash: "allow" } })
+        expect(yield* FSUtil.use.readFileString(file)).toBe(text(`"bash": "allow", // Always.\n    "webfetch": "deny"`))
+
+        // One word for a whole tool stays in force beside patterns for it, for every agent and for one.
+        yield* FSUtil.use.writeFileString(file, text(`"bash": "deny" // Always.`))
+        const bash = { "git *": "allow" } as const
+        yield* Config.use.updateGlobal({ permission: { bash }, agent: { build: { permission: { bash } } } })
+        const saved = yield* FSUtil.use.readFileString(file)
+        expect(ConfigParse.jsonc(saved, file)).toMatchObject({
+          username: "me",
+          agent: { build: { permission: { bash: { "*": "deny", "git *": "allow" } } } },
+          permission: { bash: { "*": "deny", "git *": "allow" } },
+        })
+        expect(saved).toContain("// Mine.")
+        expect(saved).toContain("/* Me. */")
+        expect(saved).toContain("// Always.")
+      }),
+    ),
+  )
+
+for (const name of ["vector.json", "vector.jsonc"])
+  it.effect(`saves settings in ${name} where a switch or nothing stood`, () =>
+    withGlobalConfig({ config: { formatter: true }, name }, ({ dir }) =>
+      Effect.gen(function* () {
+        yield* Config.use.updateGlobal({
+          formatter: { mine: { command: ["fmt"], extensions: [".x"] } },
+          provider: { house: {} },
+        })
+        const file = path.join(dir, name)
+        expect(ConfigParse.jsonc(yield* FSUtil.use.readFileString(file), file)).toMatchObject({
+          formatter: { mine: { command: ["fmt"], extensions: [".x"] } },
+          provider: { house: {} },
+        })
+      }),
+    ),
+  )
+
 it.effect("takes rules out of the config again, each only while it still says what was added", () =>
   withGlobalConfig({ config: {}, name: "vector.jsonc" }, ({ dir }) =>
     Effect.gen(function* () {
@@ -1666,7 +1719,11 @@ if (process.platform !== "win32")
         yield* FSUtil.use.writeWithDirs(at("docs", "shared.md"), "Shared words")
         yield* FSUtil.use.writeWithDirs(path.join(Global.Path.config, "own.pem"), "The user's own words")
         yield* Effect.promise(async () => {
-          for (const [folder, target] of [["agent", "../../"], ["command", "../../"], ["mode", "../../"]] as const) {
+          for (const [folder, target] of [
+            ["agent", "../../"],
+            ["command", "../../"],
+            ["mode", "../../"],
+          ] as const) {
             await fs.mkdir(at(".vector", folder), { recursive: true })
             await fs.symlink(`${target}.env`, at(".vector", folder, "held.md"))
             await fs.symlink(`${target}docs/shared.md`, at(".vector", folder, "shared.md"))

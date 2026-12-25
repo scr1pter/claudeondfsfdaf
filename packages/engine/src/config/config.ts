@@ -916,22 +916,25 @@ function patchJsonc(input: string, patch: unknown, path: string[] = []): string 
     const root = parseTree(input)
     if (!root || !findNodeAtLocation(root, path.slice(0, -1))) return input
   }
-  // A permission written as one word ("allow") has no keys to patch. Its meaning, the word for "*", is written out
-  // first; rules added after it still win, as the engine reads the last match.
-  if (isRecord(patch) && path[0] === "permission") {
-    const root = parseTree(input)
-    const node = root && findNodeAtLocation(root, path)
-    if (node?.type === "string")
-      return patchJsonc(
-        applyEdits(input, modify(input, path, { "*": node.value }, { formattingOptions: FORMATTING })),
-        patch,
-        path,
-      )
-  }
   if (!isRecord(patch)) {
     const edits = modify(input, path, patch, { formattingOptions: FORMATTING })
     return applyEdits(input, edits)
   }
+  const root = parseTree(input)
+  const node = root && findNodeAtLocation(root, path)
+  // What holds no keys gives way to a block of them. A permission written as one word ("allow") keeps its meaning, the
+  // word for "*", which is written out first; rules added after it still win, as the engine reads the last match.
+  if (node && node.type !== "object") {
+    const rules = path[0] === "permission" || (/^(agent|mode)$/.test(path[0] ?? "") && path[2] === "permission")
+    const word = rules && node.type === "string"
+    const block = applyEdits(
+      input,
+      modify(input, path, word ? { "*": node.value } : {}, { formattingOptions: FORMATTING }),
+    )
+    return patchJsonc(block, patch, path)
+  }
+  if (!node && path.length > 0 && Object.keys(patch).length === 0)
+    return applyEdits(input, modify(input, path, {}, { formattingOptions: FORMATTING }))
   if (Object.keys(patch).length > 1 && Object.values(patch).every((value) => typeof value === "string"))
     return patchWords(input, patch, path)
 
@@ -3333,21 +3336,11 @@ const layer = Layer.effect(
       const before = forgetRules(ConfigSchema.rewrite(original), forget)
       const patch = Redaction.restore(writableGlobal(config), yield* storedFile(file))
 
-      let next: Info
-      let changed: boolean
-      if (!file.endsWith(".jsonc")) {
-        const existing = ConfigParse.schema(ConfigV1.Info, ConfigParse.jsonc(before, file), file)
-        const merged = mergeDeep(writable(existing), patch)
-        const serialized = JSON.stringify(merged, null, 2)
-        changed = serialized !== original
-        if (changed) yield* fs.writeFileString(file, serialized).pipe(Effect.orDie)
-        next = merged
-      } else {
-        const updated = patchJsonc(before, patch)
-        next = ConfigParse.schema(ConfigV1.Info, ConfigParse.jsonc(updated, file), file)
-        changed = updated !== original
-        if (changed) yield* fs.writeFileString(file, updated).pipe(Effect.orDie)
-      }
+      // Both spellings may hold comments, so what the update does not name stays as the person wrote it.
+      const updated = patchJsonc(before, patch)
+      const next = ConfigParse.schema(ConfigV1.Info, ConfigParse.jsonc(updated, file), file)
+      const changed = updated !== original
+      if (changed) yield* fs.writeFileString(file, updated).pipe(Effect.orDie)
 
       if (changed) yield* invalidate()
       // What an update tightens in Vector Local applies now, and what it loosens is held for the owner, as by hand.
