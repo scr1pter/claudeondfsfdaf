@@ -305,6 +305,82 @@ test("flag off: Run in GitHub opens above today's Settings and takes the keyboar
   await expect(settings.getByRole("button", { name: "Run in GitHub", exact: true })).toBeFocused()
 })
 
+test("flag off: Escape after a run that failed or started closes that window, not today's Settings", async ({
+  page,
+}) => {
+  await open(page, { on: false })
+  const settings = await today(page)
+  const opener = settings.getByRole("button", { name: "Run in GitHub", exact: true })
+  await opener.click()
+  const run = page.getByRole("dialog", { name: "Run in GitHub" })
+  const start = run.getByRole("button", { name: /^(Start run|Starting…)$/ })
+  const task = run.getByRole("textbox", { name: "What should Vector do?" })
+  // The desktop answers when the test says so.
+  await page.evaluate(() => {
+    const api = (window as unknown as { api: { githubAgents: { run: (input: unknown) => Promise<unknown> } } }).api
+    const answer = api.githubAgents.run
+    api.githubAgents.run = async (input) => {
+      const value = await answer(input)
+      const ok = await new Promise((done) => Object.assign(window, { finish: done }))
+      if (!ok) throw new Error("offline")
+      return value
+    }
+  })
+  const finish = (ok: boolean) =>
+    page.evaluate((ok) => (window as unknown as { finish: (ok: boolean) => void }).finish(ok), ok)
+
+  await task.fill("Fix the flaky test")
+  await start.press("Enter")
+  await expect(start).toHaveText("Starting…")
+  await expect(start).toBeDisabled()
+  await expect(start).toBeFocused()
+  // Pressed again, and Escape: neither does anything while it starts.
+  await page.keyboard.press("Enter")
+  await page.keyboard.press("Escape")
+  await expect(run).toBeVisible()
+  expect(await calls(page, "run")).toHaveLength(1)
+  await finish(false)
+  await expect(run.getByRole("alert")).toContainText("may be uncertain")
+  await expect(start).toBeFocused()
+  await expect(task).toHaveValue("Fix the flaky test")
+  await page.keyboard.press("Escape")
+  await expect(run).toHaveCount(0)
+  await expect(opener).toBeFocused()
+
+  await opener.click()
+  await task.fill("Fix the flaky test")
+  await start.press("Enter")
+  await expect(start).toHaveText("Starting…")
+  await finish(true)
+  await expect(run.getByText("Run dispatched.")).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(run).toHaveCount(0)
+  await expect(opener).toBeFocused()
+})
+
+test("flag off: Preview Brain keeps the keyboard, so Escape closes that window alone", async ({ page }) => {
+  await open(page, { on: false })
+  const settings = await today(page)
+  const opener = settings.getByRole("button", { name: "Run in GitHub", exact: true })
+  await opener.click()
+  const run = page.getByRole("dialog", { name: "Run in GitHub" })
+  await run.getByRole("checkbox", { name: "Include repository Brain for this run" }).check()
+  const preview = run.getByRole("button", { name: "Preview Brain" })
+  await page.evaluate(() => {
+    const api = (window as unknown as { api: { githubAgents: { previewBrain: () => Promise<unknown> } } }).api
+    api.githubAgents.previewBrain = () => new Promise((_, fail) => Object.assign(window, { finish: fail }))
+  })
+  await preview.press("Enter")
+  await expect(preview).toBeDisabled()
+  await expect(preview).toBeFocused()
+  await page.evaluate(() => (window as unknown as { finish: (error: Error) => void }).finish(new Error("offline")))
+  await expect(run.getByRole("alert")).toBeVisible()
+  await expect(preview).toBeFocused()
+  await page.keyboard.press("Escape")
+  await expect(run).toHaveCount(0)
+  await expect(opener).toBeFocused()
+})
+
 test("flag off: a pending binding says so and keeps its link too", async ({ page }) => {
   const runUrl = "https://github.com/example/vector/actions/runs/7"
   await open(page, { step: "bind", bind: { state: "pending", runUrl }, on: false })

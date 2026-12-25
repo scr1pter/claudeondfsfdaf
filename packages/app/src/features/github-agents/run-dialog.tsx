@@ -1,4 +1,4 @@
-import { onCleanup, onMount, Show } from "solid-js"
+import { createEffect, onCleanup, onMount, Show } from "solid-js"
 import { Portal } from "solid-js/web"
 import { ACTIONS_COPY, runMinutes, type AgentsStatus } from "./agents-model"
 import "./github-agents.css"
@@ -9,6 +9,10 @@ export function GithubRunDialog(props: { cwd: string; status: AgentsStatus; onCl
   let dialog: HTMLDivElement | undefined
   const previous = document.activeElement
   onMount(() => dialog?.querySelector<HTMLTextAreaElement>("textarea")?.focus())
+  // Start run is gone once the run is on its way. The window keeps the keyboard, or Escape would close Settings.
+  createEffect(() => {
+    if (state.dispatched) dialog?.focus()
+  })
   onCleanup(() => {
     if (previous instanceof HTMLElement && previous.isConnected) previous.focus()
   })
@@ -75,7 +79,14 @@ export function GithubRunDialog(props: { cwd: string; status: AgentsStatus; onCl
           <Show when={!ready()}>
             <p role="alert">Check the current workflow, binding and write access before starting a run.</p>
           </Show>
-          <form class="github-agents-grid" onSubmit={(event) => void run(event)}>
+          <form
+            class="github-agents-grid"
+            onSubmit={(event) => {
+              // Enter in a field starts the run too, and the fields are off while it starts.
+              event.submitter?.focus()
+              void run(event)
+            }}
+          >
             <label>
               What should Vector do?
               <textarea
@@ -108,7 +119,7 @@ export function GithubRunDialog(props: { cwd: string; status: AgentsStatus; onCl
                     Vector stores the encrypted attachment and a wrapped key for up to two hours; the authorized GitHub
                     run decrypts the content.
                   </p>
-                  <button type="button" disabled={state.busy || !ready()} onClick={() => void preview()}>
+                  <button type="button" disabled={!ready()} aria-disabled={state.busy} onClick={() => void preview()}>
                     Preview Brain
                   </button>
                 </Show>
@@ -151,7 +162,9 @@ export function GithubRunDialog(props: { cwd: string; status: AgentsStatus; onCl
               fallback={
                 <button
                   type="submit"
-                  disabled={!ready() || !state.prompt.trim() || state.busy || (state.includeBrain && !approved())}
+                  disabled={!ready() || !state.prompt.trim()}
+                  // Not `disabled`: the pressed button would lose the keyboard. `run` ignores a press meanwhile.
+                  aria-disabled={state.busy || (state.includeBrain && !approved())}
                 >
                   {state.busy ? "Starting…" : "Start run"}
                 </button>
