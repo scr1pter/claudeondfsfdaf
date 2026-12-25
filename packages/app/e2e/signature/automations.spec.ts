@@ -774,6 +774,27 @@ test("switch off: today's form names the model it takes, and makes nothing witho
   await expect(panel.getByRole("button", { name: "Create automation", exact: true })).toBeDisabled()
 })
 
+test("switch off: today's form does not continue a session whose model no automation can run", async ({ page }) => {
+  await open(page, {
+    on: false,
+    path: "home",
+    records: [],
+    storage: lastUsed(OPUS),
+    before: () => ownKeys(page),
+    model: { ses_warn: GEMINI },
+  })
+  await page.locator('[data-action="home-open-automations"]').click()
+  const panel = page.locator("[data-vector-automations]")
+  await button(panel, "New automation").first().click()
+  await panel.locator("textarea").fill("Do the old thing")
+  await panel.getByRole("checkbox").first().setChecked(true)
+  const make = panel.getByRole("button", { name: "Create automation", exact: true })
+  await expect(make).toBeEnabled()
+  await panel.locator("select", { hasText: "Warn on review model evidence" }).selectOption("ses_warn")
+  await expect(panel.getByRole("status")).toHaveText(chatHeld)
+  await expect(make).toBeDisabled()
+})
+
 test("while zero data retention refuses every run, the form and the waiting cards say so", async ({ page }) => {
   const state: { enabled?: boolean } = { enabled: true }
   const events: { send: (event: unknown) => Promise<unknown> }[] = []

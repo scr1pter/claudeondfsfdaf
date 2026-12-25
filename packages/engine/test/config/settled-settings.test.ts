@@ -744,6 +744,83 @@ describe("the settings both engines answer from", () => {
         ["bash", "rm -rf build", "deny"],
       ],
     },
+    {
+      name: "a tool a company switches off and refuses, beside its allow for everything",
+      own: {},
+      company: { tools: { bash: false }, permission: { "*": "allow", bash: "deny" } },
+      asked: [
+        ["bash", "bun test", "deny"],
+        ["edit", "README.md", "allow"],
+      ],
+    },
+    {
+      name: "a company's question for a tool the person switched on",
+      own: { tools: { write: true }, permission: { "*": "allow" } },
+      company: { permission: { edit: "ask" } },
+      asked: [
+        ["edit", "README.md", "ask"],
+        ["bash", "bun test", "allow"],
+      ],
+    },
+    {
+      name: "a tool a mode of the person's refuses beside a company's patterns for the agent",
+      own: { mode: { build: { permission: { edit: "deny" } } } },
+      company: { agent: { build: { permission: { edit: { "src/*": "allow", "*.md": "ask" } } } } },
+      asked: [
+        ["edit", "src/a", "deny"],
+        ["edit", "README.md", "deny"],
+      ],
+    },
+    {
+      name: "a tool a mode of the person's refuses beside the agent's allow for everything",
+      own: {
+        agent: { build: { permission: { edit: { "src/*": "allow" }, "*": "allow" } } },
+        mode: { build: { permission: { edit: "deny" } } },
+      },
+      asked: [
+        ["edit", "src/a", "deny"],
+        ["edit", "README.md", "deny"],
+        ["bash", "bun test", "allow"],
+      ],
+    },
+    {
+      name: "some files a mode of the person's refuses beside the agent's allow for everything",
+      own: {
+        agent: { build: { permission: { edit: { "src/*": "allow" }, "*": "allow" } } },
+        mode: { build: { permission: { edit: { "src/keep/*": "deny" } } } },
+      },
+      asked: [
+        ["edit", "src/keep/a", "deny"],
+        ["edit", "src/a", "allow"],
+      ],
+    },
+    ...(["agent", "mode"] as const).map((key) => ({
+      name: `a tool a company switches off for one agent, but for some commands (${key})`,
+      own: {},
+      company: { [key]: { build: { tools: { bash: false }, permission: { bash: { "git *": "allow" } } } } },
+      asked: [
+        ["bash", "npm publish", "deny"],
+        ["bash", "git status", "allow"],
+      ] as const,
+    })),
+    {
+      name: "a tool the person refuses beside a company's question for all of its kind",
+      own: { permission: { mcp_github_delete: "deny", "*": { "* --force": "deny" } } },
+      company: { permission: { "mcp_*": { "*.internal*": "ask" } } },
+      asked: [
+        ["mcp_github_delete", "a.internal", "deny"],
+        ["mcp_github_list", "a.internal", "ask"],
+      ],
+    },
+    {
+      name: "a folder the person refuses to read, with capitals, beside a company's question in small letters",
+      own: { permission: { read: { "Notes/Private/*": "deny", "Notes/Public/*": "allow" } } },
+      company: { permission: { read: { "notes/*": "ask" } } },
+      asked: [
+        ["read", "Notes/Private/a", "deny"],
+        ["read", "Notes/Public/a", "ask"],
+      ],
+    },
   ] satisfies {
     name: string
     own: Settings

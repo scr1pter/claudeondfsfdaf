@@ -240,6 +240,13 @@ export default function scenario(options: GithubOptions = {}): Scenario {
             github: {
               auth: {
                 status: answer("auth.status", { configured: true, authenticated: true, login: "you" }),
+                start: answer("auth.start", {
+                  userCode: "WDJB-MJHT",
+                  verificationUri: "https://github.com/login/device",
+                  expiresIn: 900,
+                }),
+                // Nobody authorizes the sample's code.
+                complete: () => new Promise(() => {}),
                 cancel: answer("auth.cancel", undefined),
               },
             },
