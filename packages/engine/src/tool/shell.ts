@@ -2535,9 +2535,10 @@ const scanner = Effect.gen(function* () {
       // What follows a colon is a name of its own (`$HOME/bin:$PATH`).
       if (!input.win && text[open - 1] === ":") return
       const part = open === -1 ? "" : text.slice(known.length).split(/[\\/]/)[0]
-      // Mostly no path: `/^$/d`, `/* a comment */`, `/word/ {print $1}`.
+      // Mostly no path: `/^$/d`, `/* a comment */`, `/word/ {print $1}`, `/\*\*`.
       const loose = open !== -1 && (!word.whole || word.script || /\s/.test(part))
-      if (loose && (/^(?:\.\/)*\*+(?:\/|$)/.test(text) || (known && known === path.parse(known).root))) return
+      const top = /^[\\/]+$/.test(known) || (known && known === path.parse(known).root)
+      if (loose && (/^(?:\.\/)*\*+(?:\/|$)/.test(text) || top)) return
       // A wildcard names what is there, as the shell completes it. In the folder only a link can lead outside.
       if (part && !COMPLETED.test(part)) {
         const place = known ? yield* input.path(known, from) : from
@@ -2551,8 +2552,10 @@ const scanner = Effect.gen(function* () {
         )
         if (listed.count + entries.length <= 500 && (within || !part.includes("**"))) {
           listed.count += entries.length
+          // From the folder itself, which does not have to be found again for each name.
+          const under = known && path.join(place, path.sep)
           for (const entry of entries)
-            yield* look(known + entry.name + rest, from, word, known.length + entry.name.length)
+            yield* look(under + entry.name + rest, from, word, under.length + entry.name.length)
           return
         }
         if (within) return
