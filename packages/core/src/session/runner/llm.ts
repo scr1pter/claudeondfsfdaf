@@ -48,6 +48,7 @@ import { codiumError } from "./model-plan-route"
 import { createLLMEventPublisher } from "./publish-llm-event"
 import { toLLMMessages } from "./to-llm-message"
 import { MAX_STEPS_PROMPT } from "./max-steps"
+import { SignedThinking } from "./signed-thinking"
 import { Snapshot } from "../../snapshot"
 import { SpendGuard } from "../../spend-guard"
 import { ResearchPlan } from "../../research/plan"
@@ -241,7 +242,7 @@ const layer = Layer.effect(
       const signed = messages.flatMap((message) =>
         message.type === "assistant"
           ? message.content.flatMap((item) =>
-              item.type === "reasoning" && (item.providerMetadata?.anthropic ?? item.providerMetadata?.bedrock)
+              item.type === "reasoning" && SignedThinking.isSigned(item.providerMetadata)
                 ? [{ assistantMessageID: message.id, item }]
                 : [],
             )
@@ -367,6 +368,10 @@ const layer = Layer.effect(
           : (toolMaterialization?.definitions ?? []).filter((definition) => !withheld.has(definition.name))
       const promptCacheKey = /^ses_[0-9a-f]{64}$/.test(session.id) ? session.id.slice(4) : session.id
       const output = model.route.defaults.limits?.output
+      const instructions = [agent.info?.system, system.baseline]
+        .filter((part): part is string => part !== undefined && part.length > 0)
+        .map(SystemPart.make)
+      const prefix = SignedThinking.prefix(model, { system: instructions, tools: definitions })
       const request = LLM.request({
         model,
         providerOptions: { openai: { promptCacheKey } },
@@ -377,11 +382,9 @@ const layer = Layer.effect(
         // the steps before it from the cache. A breakpoint only on the user's prompt re-sends every tool call and
         // result after it at the full input price on every step.
         cache: { tools: true, system: true, messages: { tail: 2 } },
-        system: [agent.info?.system, system.baseline]
-          .filter((part): part is string => part !== undefined && part.length > 0)
-          .map(SystemPart.make),
+        system: instructions,
         messages: [
-          ...toLLMMessages(context, model, {
+          ...toLLMMessages(SignedThinking.fitting(context, model, prefix), model, {
             computerScreenshots: !session.internal && SessionRunnerModel.computerScreenshotsAllowed(model),
           }),
           // Current Claude models refuse a request that ends with a reply.
@@ -423,7 +426,7 @@ const layer = Layer.effect(
                 return
               }
             }
-            yield* publish(event)
+            yield* publish(SignedThinking.stamp(event, prefix))
             if (event.type !== "tool-call" || event.providerExecuted) return
             if (!toolMaterialization) {
               yield* withPublication(publisher.failUnsettledTools("Tools are disabled after the maximum agent steps"))

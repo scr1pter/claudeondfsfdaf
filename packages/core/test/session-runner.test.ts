@@ -3273,6 +3273,64 @@ describe("SessionRunnerLLM", () => {
       }),
     )
 
+  for (const checked of [true, false])
+    it.effect(
+      checked
+        ? "leaves out signed thoughts from before the offered tools changed, for a Claude that checks them"
+        : "sends every signed thought to a Claude that does not check what stood in front of it",
+      () =>
+        Effect.gen(function* () {
+          yield* setup
+          currentModel = Model.make({
+            id: checked ? "claude-opus-5-6" : "claude-opus-5",
+            provider: "fake",
+            route: OpenAIChat.route,
+          })
+          const session = yield* SessionV2.Service
+          const thoughts = Effect.fnUntraced(function* (text: string, signature: string) {
+            requests.length = 0
+            response = [
+              LLMEvent.stepStart({ index: 0 }),
+              LLMEvent.reasoningStart({ id: "reasoning-0" }),
+              LLMEvent.reasoningDelta({ id: "reasoning-0", text: `Thought ${signature}` }),
+              LLMEvent.reasoningEnd({ id: "reasoning-0", providerMetadata: { anthropic: { signature } } }),
+              LLMEvent.textStart({ id: "text-0" }),
+              LLMEvent.textDelta({ id: "text-0", text: "Done." }),
+              LLMEvent.textEnd({ id: "text-0" }),
+              LLMEvent.stepFinish({ index: 0, reason: "stop" }),
+              LLMEvent.finish({ reason: "stop" }),
+            ]
+            yield* session.prompt({ sessionID, prompt: Prompt.make({ text }), resume: false })
+            yield* session.resume(sessionID)
+            return {
+              tools: requests[0].tools.length > 0,
+              signed: requests[0].messages.flatMap((message) =>
+                message.content.flatMap((part) =>
+                  part.type === "reasoning" ? [part.providerMetadata?.anthropic?.signature ?? "unsigned"] : [],
+                ),
+              ),
+            }
+          })
+
+          expect(yield* thoughts("fix the login page", "sig_1")).toEqual({ tools: true, signed: [] })
+          expect(yield* thoughts("fix the settings page", "sig_2")).toEqual({ tools: true, signed: ["sig_1"] })
+          expect(yield* thoughts("thanks", "sig_3")).toEqual({
+            tools: false,
+            signed: checked ? ["unsigned", "unsigned"] : ["sig_1", "sig_2"],
+          })
+          // None comes back once a later one was written without it: the provider refuses a gap as well.
+          expect(yield* thoughts("fix the start page", "sig_4")).toEqual({
+            tools: true,
+            signed: checked ? ["unsigned", "unsigned", "unsigned"] : ["sig_1", "sig_2", "sig_3"],
+          })
+          expect(yield* thoughts("fix the search page", "sig_5")).toEqual({
+            tools: true,
+            signed: checked ? ["unsigned", "unsigned", "unsigned", "sig_4"] : ["sig_1", "sig_2", "sig_3", "sig_4"],
+          })
+          expect(requests).toHaveLength(1)
+        }),
+    )
+
   it.effect("sends a step without the signed thoughts once, and then says what the provider said", () =>
     Effect.gen(function* () {
       const failure = thinkingMismatch("Still refused")
