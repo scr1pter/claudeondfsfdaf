@@ -302,14 +302,14 @@ html[data-shell="signature"] [data-vxs-screen="artifacts"] [data-part="actions"]
 
 html[data-shell="signature"]
   [data-vxs-screen="artifacts"]
-  [data-part="row"]:is(:hover, :focus-within)
+  [data-part="row"]:is(:hover, :focus-visible, :has(:focus-visible))
   [data-part="actions"] {
   opacity: 1;
 }
 
 html[data-shell="signature"]
   [data-vxs-screen="artifacts"]
-  [data-part="row"]:is([data-actions="1"], [data-actions="2"]):is(:hover, :focus-within)
+  [data-part="row"]:is([data-actions="1"], [data-actions="2"]):is(:hover, :focus-visible, :has(:focus-visible))
   [data-part="time"] {
   display: none;
 }
@@ -317,14 +317,14 @@ html[data-shell="signature"]
 /* The title stops short of the buttons that took the time's place. */
 html[data-shell="signature"]
   [data-vxs-screen="artifacts"]
-  [data-part="row"][data-actions="1"]:is(:hover, :focus-within)
+  [data-part="row"][data-actions="1"]:is(:hover, :focus-visible, :has(:focus-visible))
   [data-part="open"] {
   padding-right: 36px;
 }
 
 html[data-shell="signature"]
   [data-vxs-screen="artifacts"]
-  [data-part="row"][data-actions="2"]:is(:hover, :focus-within)
+  [data-part="row"][data-actions="2"]:is(:hover, :focus-visible, :has(:focus-visible))
   [data-part="open"] {
   padding-right: 62px;
 }
@@ -742,7 +742,7 @@ html[data-shell="signature"] [data-vxs-part="chat-artifact"] > button {
   transition: opacity 120ms;
 }
 
-html[data-shell="signature"] [data-vxs-part="chat-artifact"]:is(:hover, :focus-within) > button {
+html[data-shell="signature"] [data-vxs-part="chat-artifact"]:is(:hover, :focus-visible, :has(:focus-visible)) > button {
   opacity: 1;
 }
 

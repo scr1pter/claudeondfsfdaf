@@ -584,7 +584,13 @@ function searched(words: readonly string[]) {
   const first = options.findIndex(
     (word) =>
       !/^--[\w-]+=/.test(word) &&
-      !(/^-\w+$/.test(word) && word.slice(1).split("").every((letter) => flags.includes(letter))),
+      !(
+        /^-\w+$/.test(word) &&
+        word
+          .slice(1)
+          .split("")
+          .every((letter) => flags.includes(letter))
+      ),
   )
   const index = options[first] === "--" ? first + 1 : first
   if (first === -1 || rest[index] === undefined || (index === first && options[index].startsWith("-"))) return
