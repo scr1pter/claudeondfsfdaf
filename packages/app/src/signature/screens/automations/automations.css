@@ -932,9 +932,9 @@ html[data-shell="signature"] [data-vxs-auto="menu"] [role="menuitemradio"][aria-
 }
 
 @media (prefers-reduced-motion: reduce) {
-  html[data-shell="signature"] [data-vxs-auto="root"][data-vxs-auto] * {
-    animation: none;
-    transition: none;
+  html[data-shell="signature"] [data-vxs-auto="root"] * {
+    animation: none !important;
+    transition: none !important;
   }
 
   html[data-shell="signature"] [data-vxs-auto="card"] [data-slot="flash"] {
