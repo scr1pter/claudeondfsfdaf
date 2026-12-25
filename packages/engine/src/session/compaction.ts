@@ -15,6 +15,8 @@ import { Config } from "@/config/config"
 import { NotFoundError } from "@/storage/storage"
 
 import type { ModelMessage } from "ai"
+import { createHash } from "node:crypto"
+import { isDeepStrictEqual } from "node:util"
 import { inflateSync } from "node:zlib"
 import { Effect, Layer, Context, Option } from "effect"
 import { InstanceState } from "@/effect/instance-state"
@@ -145,7 +147,7 @@ const content = (file: string | Uint8Array) =>
 const counts = new Map<string, number>()
 
 function pdfTokens(file: string | Uint8Array) {
-  const key = `${file.length}:${Bun.hash(file)}`
+  const key = createHash("sha256").update(file).digest("hex")
   const known = counts.get(key)
   if (known !== undefined) return known
   const bytes = content(file)
@@ -968,7 +970,7 @@ const layer = Layer.effect(
       // unless that would be the same request again.
       const second = once === "compact" ? yield* conversation(true) : first
       const result =
-        once === "compact" && !(asks.shortest && Bun.deepEquals(first, second))
+        once === "compact" && !(asks.shortest && isDeepStrictEqual(first, second))
           ? yield* write(second, { room: HEADROOM })
           : once
 
