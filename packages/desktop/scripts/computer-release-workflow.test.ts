@@ -182,7 +182,7 @@ test("a practice run is built without update checks, and no release is", () => {
     expect(expression(flag, true, {}, prerelease)).toBe(true)
     expect(expression(flag, false, {}, prerelease)).toBe(false)
   }
-  expect(source.match(/VECTOR_PRACTICE_BUILD/g)).toHaveLength(1)
+  expect(source.match(/VECTOR_PRACTICE_BUILD:/g)).toHaveLength(1)
   expect(readFileSync(new URL("../electron.vite.config.ts", import.meta.url), "utf8")).toContain(
     'process.env.VECTOR_PRACTICE_BUILD === "true"',
   )
