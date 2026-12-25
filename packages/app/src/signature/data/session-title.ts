@@ -18,8 +18,12 @@ export function madeForLaunch(session: Pick<Session, "metadata"> | undefined) {
 }
 
 /**
- * Nothing was ever said in it and it was not renamed: a list has the agent, and no empty chat beside it. The first
- * message writes its agent and model into the session. When it changed says nothing: the desktop writes to it as well.
+ * Nothing was ever said in it and it was not renamed. The first message writes its agent and model into the session. When
+ * it changed says nothing: the desktop writes to it as well.
  */
+export const unused = (session: Pick<Session, "title" | "agent" | "model">) =>
+  unnamed(session.title) && !session.agent && !session.model
+
+/** A list has the agent, and no empty chat beside it. */
 export const launchOnly = (session: Pick<Session, "title" | "metadata" | "agent" | "model">) =>
-  madeForLaunch(session) && unnamed(session.title) && !session.agent && !session.model
+  madeForLaunch(session) && unused(session)
