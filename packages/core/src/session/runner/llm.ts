@@ -349,7 +349,8 @@ const layer = Layer.effect(
           ...toLLMMessages(context, model, {
             computerScreenshots: !session.internal && SessionRunnerModel.computerScreenshotsAllowed(model),
           }),
-          ...(isLastStep ? [Message.assistant(MAX_STEPS_PROMPT)] : []),
+          // Current Claude models refuse a request that ends with a reply.
+          ...(isLastStep ? [Message.user(MAX_STEPS_PROMPT)] : []),
         ],
         tools: definitions,
         toolChoice: isLastStep ? "none" : undefined,
