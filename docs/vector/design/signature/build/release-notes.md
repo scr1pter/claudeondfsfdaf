@@ -134,6 +134,15 @@ A working list, kept by the lead while units are joined. The wording is the owne
 - What you type into a dialog that opens together with another page stays in that dialog.
 - Dictation leaves the keyboard in the message box.
 - A chat begun under zero data retention offers only the models it may use. (both)
+- What works for such a chat, its planner, agents and helpers, is held as the chat is, also after a restart. (both)
+- Vector's browser opens an agent's page beside a page of yours, never over it, and no page the agent uses prints or changes your clipboard. (both)
+- When Vector Hands is refused midway, Vector knows which of its steps ran and repeats none. (both)
+- A question from your phone's session names the folder and the files it is about.
+- Opening a large repository no longer holds the app up while Git answers. (both)
+- Relaunch in the dialog of a window that stopped asks before it ends agents at work, and an automation that comes due while Vector quits runs at the next start. (both)
+- A plan open in two windows keeps what you wrote in each, and a run approved in one keeps its mode.
+- The caret stays where you put it when a menu of the message box opens or closes. (both)
+- Notices have the width and marks of the new design, and Live is not drawn while nothing is live.
 
 ## Limits to name
 
