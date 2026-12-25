@@ -168,6 +168,12 @@ const settings = (baseURL: string) => ({
         ]),
       ),
     ),
+    empty: { npm: "@ai-sdk/openai-compatible", options: { baseURL, apiKey: "" }, models: { plain: { limit } } },
+    unset: {
+      npm: "@ai-sdk/openai-compatible",
+      options: { baseURL, apiKey: "{env:VECTOR_TEST_UNSET_KEY}" },
+      models: { plain: { limit } },
+    },
     signed: {
       npm: "@ai-sdk/anthropic",
       options: { baseURL, apiKey: "k", headers: { "X-Api-Key": "own", "Anthropic-Beta": "own-2025-01-01" } },
@@ -503,6 +509,12 @@ const cases: Record<string, Case> = {
       ),
     ),
   ),
+  "a server whose key is empty": { model: "empty/plain", signed: "", sent: { max_tokens: 32_000 } },
+  "a server whose key is not in the environment": {
+    model: "unset/plain",
+    signed: "",
+    sent: { max_tokens: 32_000 },
+  },
   "options Anthropic takes only beside their names": { model: "messages/early", sent: begun, beta: names },
   "those names beside the ones the settings write": {
     model: "signed/early",
