@@ -9,7 +9,7 @@ import {
   type ComponentProps,
   type ParentProps,
 } from "solid-js"
-import { dismissWhile } from "./dismiss-while"
+import { dismissWhile, leaveOnClose } from "./closing"
 import { overDialog } from "./over-dialog"
 
 /**
@@ -56,7 +56,7 @@ const stops = (surface: HTMLElement) =>
   )
 
 export function VxsPopoverContent(props: VxsPopoverContentProps) {
-  const [local, rest] = splitProps(props, ["width", "flush", "portal", "style", "children", "onOpenAutoFocus", "onCloseAutoFocus", "onKeyDown"])
+  const [local, rest] = splitProps(props, ["width", "flush", "portal", "style", "children", "onOpenAutoFocus", "onCloseAutoFocus", "onKeyDown", "ref"])
   const context = usePopoverContext()
   // True from a click on the trigger made with the pointer until the popover closes. A click made by a key has no
   // click count; a popover opened from code has no click at all.
@@ -77,11 +77,29 @@ export function VxsPopoverContent(props: VxsPopoverContentProps) {
   createEffect(() => {
     if (!context.isOpen()) pointer = false
   })
+  let surface: HTMLElement | undefined
+  leaveOnClose(
+    context.isOpen,
+    () => {
+      const at = document.activeElement
+      return at instanceof HTMLElement && surface?.contains(at) ? at : undefined
+    },
+    () => {
+      const ring = pressed ? NO_RING : { preventScroll: true }
+      return () => context.triggerRef()?.focus(ring)
+    },
+  )
   // A function, so the surface is created where it is rendered, once the popover is open. Built earlier, Kobalte's
   // focus scope has no element and focus neither moves in nor comes back.
   const body = () => (
     <Popover.Content
       {...mergeProps(rest, dismissWhile(context.isOpen))}
+      ref={(el: HTMLDivElement) => {
+        surface = el
+        if (typeof local.ref === "function") local.ref(el)
+      }}
+      // On its way out it takes no press: a second Enter would press the same button again.
+      inert={!context.isOpen() || undefined}
       data-vxs="popover"
       data-over-dialog={overDialog()}
       data-flush={local.flush ? "" : undefined}
