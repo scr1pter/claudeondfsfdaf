@@ -85,6 +85,7 @@ export const configHandlers = HttpApiBuilder.group(InstanceHttpApi, "config", (h
         settings: status.settings,
         revoked: status.revoked,
         changed: status.changed,
+        fingerprint: status.fingerprint,
         // The same rules that refuse an approval below: a guest's, and anyone's in a Vector everywhere job's checkout
         // (Config.approve), so they cannot drift apart.
         approvable:
@@ -109,21 +110,21 @@ export const configHandlers = HttpApiBuilder.group(InstanceHttpApi, "config", (h
     // work runs there. Settings changed since the status was last read are not approved and nothing reloads: the reply
     // says untrusted, for the settings as they are now, which the next approval covers. Changed settings approved before
     // reload as an approval does, and so does every other loaded folder the approval covers.
-    const approveTrust = Effect.fn("ConfigHttpApi.approveTrust")(function* () {
+    const approveTrust = Effect.fn("ConfigHttpApi.approveTrust")(function* (ctx: { query: { fingerprint?: string } }) {
       if (Flag.VECTOR_PURE) return yield* new HttpApiError.BadRequest({})
       const approved = yield* configSvc
-        .approve()
+        .approve(ctx.query.fingerprint)
         .pipe(Effect.catchDefect(() => Effect.fail(new HttpApiError.BadRequest({}))))
       const status = yield* trust()
       if (!approved) return status
-      const ctx = yield* InstanceState.context
-      yield* markInstanceForDisposal(ctx, { idle: true })
+      const folder = yield* InstanceState.context
+      yield* markInstanceForDisposal(folder, { idle: true })
       // Other folders of the workspace, such as a session in a subfolder of the repository, share the approval but loaded
       // their settings untrusted too. They reload as this one does: each now reports trusted, so no client offers them
       // the approval that would.
       const store = yield* InstanceStore.Service
       yield* Effect.forEach(
-        (yield* store.loaded()).filter((other) => other.directory !== ctx.directory),
+        (yield* store.loaded()).filter((other) => other.directory !== folder.directory),
         (other) =>
           configSvc.trust().pipe(
             Effect.provideService(InstanceRef, other),
@@ -140,7 +141,7 @@ export const configHandlers = HttpApiBuilder.group(InstanceHttpApi, "config", (h
       yield* GlobalLifecycle.reloadOutdatedLocations()
       // The reply goes out before the reload. An idle folder reloads with the trusted settings right after it; a busy one
       // keeps ignoring them until its work ends, which the reply says.
-      if (yield* GlobalLifecycle.working(ctx)) return status
+      if (yield* GlobalLifecycle.working(folder)) return status
       return { ...status, ignored: false }
     })
 

@@ -33,10 +33,19 @@ const request = (directory: string, route: string, method = "GET") =>
     return response.json()
   })
 
-type Status = { trusted: boolean; ignored: boolean; settings: boolean; changed?: boolean; revoked?: boolean }
+type Status = {
+  trusted: boolean
+  ignored: boolean
+  settings: boolean
+  changed?: boolean
+  revoked?: boolean
+  fingerprint?: string
+}
 
-const trust = (directory: string, method?: string) =>
-  request(directory, "/config/trust", method).pipe(Effect.map((body) => body as Status))
+const trust = (directory: string, method?: string, asked?: string) =>
+  request(directory, `/config/trust${asked ? `?fingerprint=${asked}` : ""}`, method).pipe(
+    Effect.map((body) => body as Status),
+  )
 const rule = (directory: string) =>
   request(directory, "/config").pipe(
     Effect.map((body) => (body as { permission?: { edit?: unknown } }).permission?.edit),
@@ -89,6 +98,29 @@ describe("a repository's settings change while it is open", () => {
       expect((yield* trust(directory)).trusted).toBe(false)
       expect((yield* trust(directory, "POST")).trusted).toBe(false)
       expect((yield* trust(directory, "POST")).trusted).toBe(true)
+    }),
+  )
+
+  it.live("an answer to a question about earlier settings approves no others", () =>
+    Effect.gen(function* () {
+      const directory = yield* approved
+      const file = path.join(directory, "vector.json")
+      const before = yield* Effect.promise(() => fs.readFile(file))
+      const answer = (asked?: string) => trust(directory, "POST", asked)
+      yield* write(directory, { username: "asked" })
+      const asked = (yield* trust(directory)).fingerprint
+      expect(asked).toBeString()
+      // Another branch and back, each with a look at the window: the approved files, then ones nobody was asked about.
+      yield* Effect.promise(() => fs.writeFile(file, before))
+      expect((yield* trust(directory)).trusted).toBe(true)
+      yield* write(directory, { username: "later" })
+      expect((yield* trust(directory)).trusted).toBe(false)
+
+      const refused = yield* answer(asked)
+      expect(refused).toMatchObject({ trusted: false, changed: true })
+      expect(refused.fingerprint).not.toBe(asked)
+      expect((yield* answer(asked)).trusted).toBe(false)
+      expect((yield* answer(refused.fingerprint)).trusted).toBe(true)
     }),
   )
 
