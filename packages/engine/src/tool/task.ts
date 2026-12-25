@@ -1527,7 +1527,7 @@ export const TaskTool = Tool.define(
         // once; every later prompt is a plain follow-up. Each keeps the request shape of that first message, or of the
         // launching step before there is one.
         const forkTurn = Effect.fn("TaskTool.forkTurn")(function* (service: SessionFork.Interface, brief: string) {
-          const since = MessageID.ascending()
+          const since = MessageID.after(yield* sessions.newestMessageID(nextSession.id))
           const known = SubagentLifecycle.read(yield* sessions.get(nextSession.id))?.fork?.from
           const kept =
             known !== undefined &&
@@ -1611,7 +1611,7 @@ export const TaskTool = Tool.define(
             const parts = (yield* ops.resolvePromptParts(turn?.text ?? brief)).filter(
               (part) => part.type !== "agent" && (subagentType !== ResearchRun.RESEARCHER || part.type !== "file"),
             )
-            const since = turn?.since ?? MessageID.ascending()
+            const since = turn?.since ?? MessageID.after(yield* sessions.newestMessageID(nextSession.id))
             // A fork's prompts keep its request shape (5.E.3); its schema is in its text, not a format.
             const shape = turn && {
               ...(turn.shape.system !== undefined ? { system: turn.shape.system } : {}),
