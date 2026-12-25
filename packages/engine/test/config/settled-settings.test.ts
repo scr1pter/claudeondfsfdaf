@@ -234,6 +234,127 @@ describe("the settings both engines answer from", () => {
         ["read", "secrets/a", "deny"],
       ],
     },
+    ...[false, true].flatMap((trusted) => {
+      const where = trusted ? "a trusted repository" : "a repository nobody trusted"
+      const patterns = { permission: { bash: { "zzz*": "deny" }, edit: { "zzz*": "deny" } } }
+      return [
+        {
+          name: `one word for a whole tool beside patterns of ${where}`,
+          own: { permission: { bash: "deny", edit: "ask" } },
+          repository: patterns,
+          trusted,
+          asked: [
+            ["bash", "bun test", "deny"],
+            ["bash", "zzz now", "deny"],
+            ["edit", "README.md", "ask"],
+            ["edit", "zzz.md", "deny"],
+          ],
+        },
+        {
+          name: `tools switched off beside patterns of ${where}`,
+          own: { tools: { bash: false, write: false } },
+          repository: patterns,
+          trusted,
+          asked: [
+            ["bash", "bun test", "deny"],
+            ["edit", "README.md", "deny"],
+          ],
+        },
+        {
+          name: `a rule for one tool that ${where} switches off too`,
+          own: { permission: { "*": "allow", bash: { "rm *": "deny" }, edit: "deny" } },
+          repository: { tools: { bash: false, write: false } },
+          trusted,
+          asked: [
+            ["bash", "rm -rf build", "deny"],
+            ["edit", "README.md", "deny"],
+          ],
+        },
+        {
+          name: `rules in a later file of the person's for a tool ${where} names first`,
+          own: {},
+          repository: { permission: { bash: { "rm *": "deny" } } },
+          trusted,
+          named: { permission: { "*": "allow", bash: { "*": "allow", "rm *": "deny" } } },
+          asked: [
+            ["bash", "rm -rf build", "deny"],
+            ["bash", "bun test", "allow"],
+          ],
+        },
+        {
+          name: `rules in two files of the person's around one word of ${where}`,
+          own: { permission: { bash: { "rm *": "deny" } } },
+          repository: { permission: { bash: "deny" } },
+          trusted,
+          named: { permission: { bash: { "ls *": "allow" } } },
+          asked: [
+            ["bash", "rm -rf build", "deny"],
+            ["bash", "ls -la", "allow"],
+          ],
+        },
+      ] as const
+    }),
+    {
+      name: "a question for every command, which a trusted repository answers for some",
+      own: { permission: { bash: "ask" } },
+      repository: { permission: { bash: { "ls*": "allow" } } },
+      trusted: true,
+      asked: [
+        ["bash", "ls -la", "allow"],
+        ["bash", "bun test", "ask"],
+      ],
+    },
+    {
+      name: "one agent's word for a whole tool beside a trusted repository's patterns for it",
+      own: { agent: { build: { permission: { bash: "deny" }, tools: { skill: false } } } },
+      repository: {
+        agent: { build: { permission: { bash: { "zzz*": "deny" }, skill: { "zzz*": "deny" } } } },
+      },
+      trusted: true,
+      asked: [
+        ["bash", "bun test", "deny"],
+        ["skill", "notes", "deny"],
+      ],
+    },
+    {
+      name: "one agent's word for a whole tool beside a mode of a trusted repository",
+      own: { agent: { build: { permission: { bash: "deny" } } } },
+      repository: { mode: { build: { permission: { bash: { "zzz*": "deny" } } } } },
+      trusted: true,
+      asked: [["bash", "bun test", "deny"]],
+    },
+    {
+      name: "a mode's deny under a trusted repository's allow",
+      own: { mode: { build: { permission: { bash: "deny" } } } },
+      repository: { mode: { build: { permission: { bash: "allow" } } } },
+      trusted: true,
+      asked: [["bash", "bun test", "deny"]],
+    },
+    {
+      name: "a trusted repository's word that refuses what the person allows",
+      own: { permission: { bash: { "*": "deny", "git status*": "allow" } } },
+      repository: { permission: { bash: "deny" } },
+      trusted: true,
+      asked: [["bash", "git status", "deny"]],
+    },
+    {
+      name: "one word for a whole tool beside the company's patterns for it",
+      own: { permission: { bash: "deny" }, tools: { edit: false } },
+      company: { permission: { bash: { "curl *": "deny" }, edit: { "zzz*": "deny" } } },
+      asked: [
+        ["bash", "bun test", "deny"],
+        ["edit", "README.md", "deny"],
+      ],
+    },
+    {
+      name: "patterns the person adds to their own word in a later file",
+      own: { permission: { bash: "deny" } },
+      named: { permission: { bash: { "rm *": "deny" } } },
+      asked: [
+        ["bash", "rm -rf build", "deny"],
+        ["bash", "bun test", "allow"],
+      ],
+    },
     {
       name: "a deny in the app's own folder that the named folder allows again",
       own: { permission: { bash: { "rm *": "deny" }, edit: "deny" } },
@@ -246,6 +367,7 @@ describe("the settings both engines answer from", () => {
   ] satisfies {
     name: string
     own: Settings
+    company?: Settings
     named?: Settings
     repository?: Settings
     trusted?: boolean
@@ -262,6 +384,8 @@ describe("the settings both engines answer from", () => {
           process.env.VECTOR_AGENT_CONFIG_DIR = path.join(root, "named")
           yield* save(path.join(root, "named", "vector.json"), shape.named)
         }
+        if ("company" in shape)
+          ConfigManaged.useTestPolicies([{ source: "policy", text: JSON.stringify(shape.company) }])
         if ("repository" in shape && shape.repository) yield* save(path.join(project, "vector.json"), shape.repository)
         if ("trusted" in shape && shape.trusted) yield* Effect.promise(() => trustWorkspace(project))
         yield* alike(project, shape.asked, "agent" in shape ? shape.agent : undefined).pipe(Effect.provide(build()))
