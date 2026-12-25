@@ -817,3 +817,5 @@ One section for each version of the joined redesign that all of GitHub's tests r
 - fix(engine): the parts of a command and a review's messages have their full types
 - chore(core): the digest of the review pipeline's sources
 - fix(engine): every part of a command that is read carries its full type
+- test(engine): the long list of commands that take a folder has one test for each shell
+- chore(web): the model catalog is written as a release prepares it
