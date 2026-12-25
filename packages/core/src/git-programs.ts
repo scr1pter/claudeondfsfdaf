@@ -335,7 +335,7 @@ export function kept(place: Place, env: NodeJS.ProcessEnv) {
 const PARTLY = "git did not say all of them. Try again."
 
 // A setting in a config file, which can stand on its section's line.
-const SETTING = /^\s*(?:\[(?:[^\]"\n]|"(?:[^"\\\n]|\\.)*")*\]\s*)*[a-z]/im
+const SETTING = /^[ \t\r\uFEFF]*(?:\[(?:[^\]"\n]|"(?:[^"\\\n]|\\.)*")*\][ \t\r]*)*[a-z]/im
 
 // Whether a git that ended well printed less than the settings at `place`, `parts` words for each: under load Bun can
 // lose the end of it, or all. Each word ends in a zero byte.
