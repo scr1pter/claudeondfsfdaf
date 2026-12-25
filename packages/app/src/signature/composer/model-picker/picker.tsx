@@ -83,6 +83,12 @@ export function SignatureModelPicker(props: ComponentProps<typeof ModelSelectorP
     after.chosen = true
     leave(run)
   }
+  // The message box has the keyboard at once: a letter typed while the picker fades out would be lost on the chip, and a
+  // space would open the picker again.
+  const escape = () => {
+    change(false)
+    queueMicrotask(() => props.onClose?.())
+  }
   // The composer's chip is the one that "Choose model" opens: its host holds the open state.
   const chip = () => props.open !== undefined && !!trigger()?.closest(ROW)
   const measure = (anchor: HTMLElement) => {
@@ -145,7 +151,8 @@ export function SignatureModelPicker(props: ComponentProps<typeof ModelSelectorP
           }}
           // The search has the focus at once: Kobalte's timer would take it back from whatever was pressed since.
           onOpenAutoFocus={(event: Event) => toSearch() && event.preventDefault()}
-          onCloseAutoFocus={() => {
+          onCloseAutoFocus={(event: Event) => {
+            if (document.activeElement !== trigger() && document.activeElement !== document.body) event.preventDefault()
             // The focus is back on the trigger first, so whatever comes next has a place to return it to. A picker that
             // was opened again meanwhile keeps the focus: without it, it would close at once.
             const run = after.run
@@ -176,7 +183,7 @@ export function SignatureModelPicker(props: ComponentProps<typeof ModelSelectorP
             // Over a dialog that is open (Settings), so closing the new one comes back to it.
             show={(element) => (dialog.active ? dialog.push(element) : dialog.show(element))}
             leave={choose}
-            onEscape={() => (props.onClose ? leave(props.onClose) : change(false))}
+            onEscape={escape}
             onPicked={() => props.onClose?.()}
           />
         </VxsPopoverContent>
