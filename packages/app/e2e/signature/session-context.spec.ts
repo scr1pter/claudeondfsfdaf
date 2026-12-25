@@ -16,6 +16,11 @@ type Input = {
   events?: () => unknown[]
   /** The conversation's messages come once it is done. */
   read?: Promise<void>
+  /**
+   * The messages before the first page come once it is done. The app also reads them by itself where the first page does
+   * not fill the chat, and it does not yet while the text of its messages is being drawn.
+   */
+  older?: Promise<void>
 }
 
 async function load(page: Page, input: Input = {}) {
@@ -28,6 +33,11 @@ async function load(page: Page, input: Input = {}) {
   if (input.read)
     await page.route(/\/message\?/, async (route) => {
       await input.read
+      await route.fallback()
+    })
+  if (input.older)
+    await page.route(/\/message\?/, async (route) => {
+      if (new URL(route.request().url()).searchParams.has("before")) await input.older
       await route.fallback()
     })
   await seedSignature(page, {
@@ -217,10 +227,12 @@ test("a compaction that was undone is not one any more", async ({ page }) => {
 })
 
 test("files read are only told apart from other tool output once every message is loaded", async ({ page }) => {
-  await openPane(page, { options: { paged: true, measured: {} } })
+  const older = Promise.withResolvers<void>()
+  await openPane(page, { options: { paged: true, measured: {} }, older: older.promise })
   await expect(part(page, "Tool calls and results, 20%")).toBeVisible()
   await expect(pane(page)).not.toContainText("Files read")
   await expect(pane(page)).not.toContainText("Tool output")
+  older.resolve()
   await loadAll(page)
   await expect(part(page, "Files read, 14%")).toBeVisible()
   await expect(part(page, "Tool output, 6%")).toBeVisible()
@@ -387,7 +399,7 @@ test("a command the person ran themselves after a compaction is not a reply with
 })
 
 test("a compacted session of which only the summary is loaded does not say that nothing happened", async ({ page }) => {
-  await openPane(page, { options: { compacted: 180, paged: true } })
+  await openPane(page, { options: { compacted: 180, paged: true }, older: new Promise(() => {}) })
   await expect(pane(page).getByRole("img", { name: "Not measured since the compaction" })).toBeVisible()
   await expect(pane(page).getByText(/^Compacted/)).toBeVisible()
   await details(page).click()
@@ -662,7 +674,8 @@ test("messages that fill the whole estimate leave no made-up row for the system"
 })
 
 test("a long session names the messages that are not loaded, and settles once they are", async ({ page }) => {
-  await openPane(page, { options: { paged: true } })
+  const older = Promise.withResolvers<void>()
+  await openPane(page, { options: { paged: true }, older: older.promise })
   await expect(part(page, "System, tools and earlier messages")).toBeVisible()
   await expect(fact(page, "Messages")).toHaveText("2+")
   await expect(fact(page, "Usage")).toHaveText("38%")
@@ -670,6 +683,7 @@ test("a long session names the messages that are not loaded, and settles once th
   await expect(fact(page, "User messages")).toHaveText("1+")
   await expect(fact(page, "Assistant messages")).toHaveText("1+")
   await details(page).click()
+  older.resolve()
   await loadAll(page)
   await expect(part(page, "Memory, 4%")).toBeVisible()
   await expect(part(page, "System and tools, 9%")).toBeVisible()
