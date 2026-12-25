@@ -228,6 +228,9 @@ export function chosenSpeed(input: {
 /** A speed picked here. `seen`: the conversation's messages by then, if they had been read. */
 export type SpeedPick = { speed: Mode; seen?: ReadonlySet<string> }
 
+/** The messages this window sends, noted before they are on screen: a queued one can leave after another pick. */
+export const sentHere = new Set<string>()
+
 /** A message the engine wrote to go on with a run, and a command line, say nothing about the speed. */
 const asks = (parts: readonly Part[] | undefined) =>
   !!parts?.some((part) => part.type !== "compaction" && !(part.type === "text" && part.synthetic))
@@ -270,7 +273,7 @@ export function createSpeed(input: {
     const left = input.left
     if (!pick?.seen || !sessionID || !left?.on()) return pick?.speed
     // Its parts come after a message: until then nothing says who wrote it.
-    const last = modeMessage(input.messages(sessionID) ?? [], (id) => asks(left.parts(id)))
+    const last = modeMessage(input.messages(sessionID) ?? [], (id) => !sentHere.has(id) && asks(left.parts(id)))
     if (!last || pick.seen.has(last.id)) return pick.speed
     return (pick.speed === "research") === (last.agent === AGENT) ? pick.speed : undefined
   }
