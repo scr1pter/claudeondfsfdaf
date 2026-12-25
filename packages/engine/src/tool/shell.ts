@@ -1,6 +1,6 @@
 import { Effect, Exit, Fiber, Option, Stream } from "effect"
 import os from "os"
-import { createWriteStream, lstatSync, statSync } from "node:fs"
+import { accessSync, constants, createWriteStream, lstatSync, statSync } from "node:fs"
 import * as Tool from "./tool"
 import path from "path"
 import { containsPath, type InstanceContext } from "../project/instance-context"
@@ -191,7 +191,8 @@ type OutsideName = CommandScan.Line["names"][number]
  * `cut`: there are more than are kept. Either way it may be in any folder. `inside`: those of the folders where only a
  * program that a line starts may read the next ones. `open`: what was typed since the last whole line, where the shell
  * waits for the rest of it. `held`: a part of a line that may go on to another folder waits for input of its own, and
- * where it does so with the line editor, it looks as the shell does at its prompt.
+ * where it does so with the line editor, it looks as the shell does at its prompt. `busy`: another shell may be above this
+ * one, or a line may have started something else that reads the next ones or takes a folder away.
  */
 export type Standing = {
   readonly folders: readonly string[]
@@ -201,6 +202,7 @@ export type Standing = {
   readonly inside?: readonly string[]
   readonly open?: string
   readonly held?: "reads" | "edits"
+  readonly busy?: boolean
 }
 /** Each line is read once for each of them, so no more are kept. */
 export const MOST_STANDING = 16
@@ -1125,6 +1127,26 @@ const QUIET = new Set([
     "sha256sum sleep sort stat tail tee test tree true uname uniq unset wait wc which whoami"
   ).split(" "),
 ])
+// Those that would, but for what they are given here: a version to print, or what git shows without a pager.
+const VERSIONED = new Set(
+  "bash bun cargo docker gcc git go java make node npm npx pip pip3 pnpm python python3 ruby rustc tsc yarn".split(" "),
+)
+function shows([name = "", ...rest]: readonly string[]) {
+  const program = path.basename(name)
+  if (rest.length === 1 && VERSIONED.has(program) && /^(?:--version|-[vV])$/.test(rest[0]))
+    return rest[0] !== "-v" || !/^(?:bash|python3?)$/.test(program)
+  if (program !== "git") return false
+  if (rest[0] === "add") return rest.every((word) => /^(?:[^-]|-[Aufv]+$|--(?:all)?$)/.test(word))
+  return /^(?:status|rev-parse|ls-files|version)$/.test(rest[0] ?? "")
+}
+// Programs that read nothing that is typed, whatever they are given, and take no folder away, so that the shell itself
+// reads the next line.
+const STILL = new Set(
+  (
+    "[ basename cd chdir df dir dirname echo export false gci get-childitem get-location id ls mkdir nproc printf ps pwd " +
+    "readlink realpath set-location sl stat test touch true uname whoami write-host write-output"
+  ).split(" "),
+)
 // Words before a group or a loop, behind which the grammar reads neither.
 const BEFORE_GROUPS = /(?<=^|[\s;&|(){}])(?:!|time(?:\s+-p)?|coproc(?:\s+\w+(?=\s*[{(]))?)(?=\s)/g
 // Whether a command of a line waits for one typed next, while the rest of the line has yet to run, and whether it does so
@@ -1777,6 +1799,9 @@ function passedOn(
   }
 }
 
+const LOOPS = ["while_statement", "for_statement", "c_style_for_statement", "foreach_statement", "do_statement"]
+// So many folders that the changes of one loop lead to.
+const MOST_ROUNDS = 64
 const MOST_LINKED = 64
 // Where a path leads over links that are not there yet, by their names: up to four in one another, and so many each time.
 function overLinks(links: ReadonlyMap<string, Earlier["links"]>, text: string, from: string) {
@@ -1941,6 +1966,16 @@ function prints(
   return ["echo", "realpath", "readlink"].includes(name) ? given(words) : undefined
 }
 
+// Whether this person may go into a folder.
+function enterable(folder: string) {
+  try {
+    accessSync(folder, constants.X_OK)
+    return true
+  } catch {
+    return false
+  }
+}
+
 // What is there under a name, links followed.
 function kindOf(file: string) {
   try {
@@ -2045,11 +2080,12 @@ function pipeline(node: Node): Node | undefined {
   return pipeline(node.parent)
 }
 
-// The words of a change of folder, also of one the shell is told to run as its own command (`command cd src`).
+// The words of a change of folder, also of one the shell is told to run as its own command (`command cd src`) or to time.
+const BEFORE_CHANGE = new Set(["command", "builtin", "time", "noglob", "nocorrect"])
 function change(item: { readonly cmd?: string; readonly command: Part[] }) {
   if (item.cmd && CWD.has(item.cmd)) return item.command
-  if (item.cmd !== "command" && item.cmd !== "builtin") return
-  const start = item.command.findIndex((word, index) => index > 0 && !word.text.startsWith("-"))
+  if (!item.cmd || !BEFORE_CHANGE.has(item.cmd)) return
+  const start = item.command.findIndex((word) => !word.text.startsWith("-") && !BEFORE_CHANGE.has(bashWord(word.text)))
   return start > 0 && CWD.has(bashWord(item.command[start].text)) ? item.command.slice(start) : undefined
 }
 
@@ -3254,7 +3290,7 @@ const scanner = Effect.gen(function* () {
     ps: boolean,
     shell: string,
     instance: ScanPlace,
-    left: { steps: number },
+    left: { steps: number; rounds: number },
     changed = false,
     earlier = NOTHING,
     given?: Given,
@@ -3680,6 +3716,42 @@ const scanner = Effect.gen(function* () {
         Effect.map((all) => [...new Set(all.flatMap((place) => (place.told ? [place.at] : [])))]),
       )
     })
+    // A loop makes its relative changes again from where they led, each time round. Those folders count only for a rule
+    // too, as most loops come back to where they began.
+    const loops = (changes.length > 0 ? root.descendantsOfType(LOOPS) : [])
+      .flatMap((node) => (node ? [node] : []))
+      .filter((node, index, all) => !all.slice(0, index).some((other) => node.endIndex <= other.endIndex))
+    const rounds = yield* Effect.forEach(loops, (loop) =>
+      Effect.gen(function* () {
+        const within = (outer: Node | null, node: Node) =>
+          !!outer && outer.startIndex <= node.startIndex && node.endIndex <= outer.endIndex
+        const brackets = loop.descendantsOfType(["subshell", "command_substitution", "process_substitution"])
+        const inner = changes.filter(
+          (item) => within(loop, item.node) && !brackets.some((outer) => within(outer, item.node)),
+        )
+        const words = inner
+          .flatMap((item) => leads.get(item.node.id) ?? [])
+          .flatMap((word) => (/^[~/]/.test(word.to) || path.isAbsolute(word.to) ? [] : [word.to]))
+        const found = new Set<string>()
+        const again: (from: readonly string[]) => Effect.Effect<void> = Effect.fnUntraced(function* (from) {
+          left.rounds -= from.length * words.length
+          if (from.length === 0 || left.rounds < 0 || found.size > MOST_ROUNDS) return
+          const next = yield* Effect.forEach(from, (at) => Effect.forEach(words, (to) => towards(to, at)))
+          const reached = [...new Set(next.flat())].filter(
+            (at) => at !== undefined && !found.has(at) && !places.all.has(at) && kindOf(at) === "folder",
+          )
+          for (const at of reached) if (at) found.add(at)
+          yield* again(reached.flatMap((at) => at ?? []))
+        })
+        if (words.length > 0) yield* again([...places.all].filter((at) => kindOf(at) === "folder"))
+        if (left.rounds < 0 || found.size > MOST_ROUNDS) {
+          places.unknown = true
+          places.untold = true
+        }
+        if (inner.some((item) => !made.apart.has(item.node.id))) for (const at of found) places.left.add(led(at))
+        return { loop, found: [...found].map(led) }
+      }),
+    )
     // Where the line leaves open which of the folders a command runs in, its words are looked up from each. A line with
     // too many of both is approved as written.
     const loose = list.filter((_, index) => !starts[index])
@@ -4070,7 +4142,11 @@ const scanner = Effect.gen(function* () {
         const rest = all.filter((_, index) => !own.has(index))
         return [
           ...all,
-          ...[...sent[position], ...(told[position] ?? [])].flatMap((from) => rest.map((word) => ({ ...word, from }))),
+          ...[
+            ...sent[position],
+            ...(told[position] ?? []),
+            ...rounds.flatMap(({ loop, found }) => (loop.startIndex <= item.node.startIndex ? found : [])),
+          ].flatMap((from) => rest.map((word) => ({ ...word, from }))),
           ...folders.map((text) => ({ ...at, text, opens: true, script: false })),
           ...beside.map((word) => ({ ...at, ...word, script: false, beside: true })),
           ...passed.map((text) => ({ ...at, text, opens: opens || text === UNKNOWN, script: false })),
@@ -4490,8 +4566,9 @@ const scanner = Effect.gen(function* () {
     changed = false,
     earlier = NOTHING,
     // How many lines may still be read, so that lines in one another come to an end, how many times 200 letters of them in
-    // the folders they are sent to, and how many steps are followed for the folders they may be in by what is handed on.
-    left = { lines: 100, sent: 100, steps: 1_000 },
+    // the folders they are sent to, and how many steps are followed for the folders they may be in by what is handed on and
+    // by what a loop does again.
+    left = { lines: 100, sent: 100, steps: 1_000, rounds: 10_000 },
     given?: Given,
   ): Effect.fn.Return<Scan, Effect.Error<ReturnType<typeof collect>>> {
     const scan = yield* collect(root, cwd, ps, shell, instance, left, changed, earlier, given)
@@ -4514,7 +4591,13 @@ const scanner = Effect.gen(function* () {
       if (!line) {
         const words = parts(node).map((item) => shellWord(item.text, cwd, ps, shell))
         const runs = CloudCli.started(words, true)
-        const quiet = (runs.length > 0 ? runs : [words]).every((run) => QUIET.has(path.basename(run[0] ?? "true")))
+        const quiet = (runs.length > 0 ? runs : [words]).every(
+          (run) =>
+            QUIET.has(path.basename(run[0] ?? "true")) ||
+            shows(run) ||
+            // Lines of a file, by their numbers.
+            /^sed -n (?:(?:\d+|\$)(?:,(?:\d+|\$))?)?p(?: |$)/.test(run.join(" ")),
+        )
         if (kind === "bash" && !quiet) reads([...starts, ...named], false)
         continue
       }
@@ -4749,7 +4832,6 @@ export const ShellPermission = Effect.gen(function* () {
               (folder) => standing.folders.includes(folder) || left.some((item) => item.made?.has(folder)),
             )
             const beyond = there.filter((folder) => !containsPath(folder, instance))
-            const folders = [...new Set([last, ...beyond, ...there, ...made])]
             const own = new Set(
               left.flatMap((item) => (standing.inside?.includes(item.from) ? [] : [item.last, ...item.folders])),
             )
@@ -4772,8 +4854,18 @@ export const ShellPermission = Effect.gen(function* () {
               (kind !== "cmd" || /\s\/d\s/i.test(to[0])) &&
               path.isAbsolute(to[2]) &&
               kindOf(to[2]) === "folder"
+            // The shell itself reads that line, and is there next.
+            const alone =
+              goes &&
+              !input.unread &&
+              !standing.busy &&
+              !standing.lost &&
+              standing.open === undefined &&
+              standing.held === undefined &&
+              enterable(to[2])
+            const folders = alone ? [last] : [...new Set([last, ...beyond, ...there, ...made])]
             const waits =
-              lost || left.some((item) => item.folders.length > 1)
+              lost || left.some((item) => item.folders.length > 1 || item.reads?.some((folder) => folder !== item.from))
                 ? readings.map((root) => pauses(root, input.command, kind))
                 : []
             scan.leaves = {
@@ -4784,6 +4876,20 @@ export const ShellPermission = Effect.gen(function* () {
               cut: !goes && (standing.cut || folders.length > MOST_STANDING),
               inside: folders.slice(0, MOST_STANDING).filter((folder) => !own.has(folder)),
               open: whole ? undefined : text.slice(0, MOST_OPEN),
+              busy:
+                standing.busy ||
+                input.unread ||
+                scan.written.size > 0 ||
+                scan.mutates.size > 0 ||
+                readings.some(
+                  (root) =>
+                    root.hasError ||
+                    root.descendantsOfType(LOOPS).length > 0 ||
+                    commands(root).some((node) => {
+                      const words = parts(node).map((part) => part.text)
+                      return !STILL.has(words[0]?.toLowerCase() ?? "echo") && !shows(words)
+                    }),
+                ),
               held: [standing.held, ...waits].find((held) => held === "edits") ?? waits.find(Boolean) ?? standing.held,
             }
           }

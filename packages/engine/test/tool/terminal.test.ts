@@ -2439,6 +2439,43 @@ describe("tool.terminal input safety", () => {
       ],
     ],
     [
+      "to the folder that it surely goes to, where nothing else reads the lines",
+      (outside: string, directory: string): (readonly [string[], string])[] => [
+        [[`cd ${outside}\nls\ncd ${directory}\n${cat}`], "typed"],
+        [[`cd ${outside}\ngit status\nnode --version\ncd ${directory}\n${cat}`], "typed"],
+        ...(linux
+          ? [[[`cd ${outside} && git status`, `cd ${directory}\n${cat}`], "typed"] satisfies [string[], string]]
+          : []),
+        [[`cd ${outside}\nls\n${cat}`], "refused"],
+        [[`cd ${outside}\ncd ${directory}/nosuch\n${cat}`], "refused"],
+        [[`cd ${outside}\n[ -d nosuch ] && cd ${directory}\n${cat}`], "refused"],
+        [[`cd ${outside}\nif false; then\ncd ${directory}\nfi\n${cat}`], "refused"],
+        [[`cd ${outside}\ncat\ncd ${directory}\n${cat}`], "refused"],
+        [[`cd ${outside}\nread x\ncd ${directory}\n${cat}`], "refused"],
+        [[`cd ${outside}\n${nested}\ncd ${directory}\n${cat}`], "refused"],
+        [[`cd ${outside}\nrmdir ${directory}/open\ncd ${directory}/open\n${cat}`], "refused"],
+        [[`cd ${outside}\n${nested}`, `ls\ncd ${directory}\nexit\n${cat}`], "refused"],
+        // ctrl-c drops what is typed and not read yet.
+        [[`cd ${outside}\nsleep 5\ncd ${directory}`, "^C", cat], "refused"],
+      ],
+    ],
+    [
+      "to the folders it may go back to",
+      (outside: string, directory: string): (readonly [string[], string])[] => [
+        ...["cd -", "\\cd -", "cd ->/dev/null", 'cd "-" 2>&1'].map((back): [string[], string] => [
+          [`cd ${outside}`, `cd ${directory}`, `${back}\n${cat}`],
+          "refused",
+        ]),
+        ...["pushd >/dev/null", "popd", "\\popd", "command popd", "popd>/dev/null", "eval popd"].map(
+          (back): [string[], string] => [[`cd ${outside}; pushd ${directory}`, `${back}\n${cat}`], "refused"],
+        ),
+        [["cd open", `echo popd\n${cat}`], "typed"],
+        [["cd open", `cd - && ${cat}`], "typed"],
+        // A folder that a line of its own names as the last one is not known by the folders the shell was in.
+        [[`OLDPWD=${outside}`, `cd - && ${cat}`], "asked as written"],
+      ],
+    ],
+    [
       "to the folder that a command of it surely runs in",
       (outside: string, directory: string): (readonly [string[], string])[] => [
         [[`cd ${outside}`, `cd ${directory} && ${cat}`], "typed"],
@@ -2479,6 +2516,9 @@ describe("tool.terminal input safety", () => {
           "eval 'ls && go'",
           "{ go; }",
           "> a go",
+          "go>/dev/null",
+          "go>&2",
+          "\\go",
         ].map((call): [string[], string] => [[`go() { cd ${outside}; }`, `${call}\n${cat}`], "refused"]),
       ],
     ],
@@ -2564,6 +2604,48 @@ describe("tool.terminal input safety", () => {
         }),
       ),
     )
+
+  ptyTest("a shell that the terminal's own line starts is held to the folders it is in too", () =>
+    project(({ directory }) =>
+      Effect.gen(function* () {
+        const outside = FSUtil.realpath(yield* tmpdirScoped())
+        const rules = [{ permission: "external_directory", pattern: `${outside}/private/*`, action: "deny" as const }]
+        const tool = yield* init()
+        const cat = "cat private/a.txt"
+        const cases = [
+          [{ command: "bash --norc" }, [`cd ${outside}`, cat], true],
+          [{ command: "/bin/bash", args: ["--norc"] }, [`cd ${outside}\n${cat}`], true],
+          [{ command: `cd ${outside} && bash --norc` }, [cat], true],
+          [{ command: "bash --norc" }, [`sleep 3; cd ${outside}`, cat], true],
+          [{ command: "bash --norc" }, [`cd ${outside}`, `cd ${directory}`, cat], false],
+          [{ command: "cat" }, [`cd ${outside}`, cat], false],
+        ] as const
+        const denied = Effect.fnUntraced(function* (start: (typeof cases)[number][0], lines: readonly string[]) {
+          const asked: Ask[] = []
+          const ctx: Tool.Context = { ...context(asked), heldRules: () => Effect.succeed(rules) }
+          const { id } = (yield* tool.execute(
+            { action: "open", ...start, args: "args" in start ? [...start.args] : undefined },
+            context(),
+          )).metadata
+          for (const text of lines) {
+            yield* tool.execute({ action: "wait", id, quiet: 600, timeout: 3_000 }, context())
+            yield* tool.execute({ action: "type", id, text, enter: true }, ctx)
+          }
+          yield* tool.execute({ action: "close", id }, context())
+          // Whatever a program does with a line is not known, so each is asked about as written too.
+          expect(asked.some((ask) => ask.patterns.some((item) => item.startsWith(UNREAD)))).toBe(true)
+          return asked.some((ask) => ask.patterns.some((item) => item.startsWith(`${outside}/private/`)))
+        })
+        expect(
+          yield* Effect.forEach(
+            cases,
+            ([start, lines]) => Effect.map(denied(start, lines), (held) => [start, lines, held] as const),
+            { concurrency: 6 },
+          ),
+        ).toEqual([...cases])
+      }),
+    ),
+  )
 
   ptyTest("a line that a signal ends leaves nothing open for the next one", () =>
     project(({ directory }) =>

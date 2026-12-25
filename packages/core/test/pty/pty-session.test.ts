@@ -281,6 +281,8 @@ describe("pty", () => {
         VECTOR_MCP_AUTH_KEY: "synthetic-mcp-key",
         VECTOR_BROWSER_BRIDGE_TOKEN: "synthetic-bridge-token",
         VECTOR_PTY_TEST_USER_VALUE: "kept-from-process",
+        // `cd -` leads to a folder this terminal has been in, not to one Vector was in.
+        OLDPWD: "/usr",
       }
       yield* Effect.acquireRelease(
         Effect.sync(() => {
@@ -302,7 +304,7 @@ describe("pty", () => {
           args: [
             "sh",
             "-c",
-            'printf "leak=%s%s%s%s%s|user=%s|input=%s|path=%s|term=%s|marker=%s|END\\n" "$VECTOR_CREDENTIAL_KEY" "$VECTOR_SERVER_PASSWORD" "$VECTOR_SERVER_GUEST_PASSWORD" "$VECTOR_MCP_AUTH_KEY" "$VECTOR_BROWSER_BRIDGE_TOKEN" "$VECTOR_PTY_TEST_USER_VALUE" "$VECTOR_PTY_TEST_INPUT_VALUE" "${PATH:+set}" "$TERM" "$VECTOR_TERMINAL"; cat',
+            'printf "leak=%s%s%s%s%s%s|user=%s|input=%s|path=%s|term=%s|marker=%s|END\\n" "$VECTOR_CREDENTIAL_KEY" "$VECTOR_SERVER_PASSWORD" "$VECTOR_SERVER_GUEST_PASSWORD" "$VECTOR_MCP_AUTH_KEY" "$VECTOR_BROWSER_BRIDGE_TOKEN" "$OLDPWD" "$VECTOR_PTY_TEST_USER_VALUE" "$VECTOR_PTY_TEST_INPUT_VALUE" "${PATH:+set}" "$TERM" "$VECTOR_TERMINAL"; cat',
           ],
           cwd: "/tmp",
           env: { VECTOR_PTY_TEST_INPUT_VALUE: "kept-from-input", VECTOR_CLOUD_TOKEN: "synthetic-cloud-token" },
