@@ -361,7 +361,8 @@ export async function sendQueued(input: {
 
 /** The item a draft becomes when it is queued: always mid-session, so it is marked replied (no repository file map). */
 export function queuedItem(draft: FollowupDraft, id = Identifier.ascending("message")): FollowupItem {
-  return { ...draft, replied: true, id }
+  // A message that was sent from the queue still says which message it was: the next send is another one.
+  return { ...draft, replied: true, id, claim: undefined }
 }
 
 /** A refused enqueue's toast. */
