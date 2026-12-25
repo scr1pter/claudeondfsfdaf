@@ -433,13 +433,15 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       payload?: typeof ForkPayload.Type
     }) {
       const until = ctx.payload?.messageID
-      const missing = yield* V2Transcript.ids(yield* requireSession(ctx.params.sessionID))
-      if (missing.some((id) => until === undefined || id < until))
-        return yield* new InvalidRequestError({ message: V2_FORK })
+      const source = yield* requireSession(ctx.params.sessionID)
+      const missing = until
+        ? (yield* V2Transcript.around(source, until)).some((place) => place < 0)
+        : (yield* V2Transcript.ids(source)).length > 0
+      if (missing) return yield* new InvalidRequestError({ message: V2_FORK })
       const forked = yield* SessionError.mapStorageNotFound(
         session.fork({
           sessionID: ctx.params.sessionID,
-          messageID: ctx.payload?.messageID,
+          messageID: until,
         }),
       )
       // A fork copies the history, a guest's messages included, so it keeps the source's guest mark (FreeModelGuests).
@@ -607,9 +609,12 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
     })
 
     // An isolated task, or a descendant of a retired one, is refused here with a client error before anything is
-    // stored, instead of failing inside the run.
-    const admitted = (sessionID: SessionID) =>
-      promptSvc.admit(sessionID).pipe(Effect.mapError(() => new HttpApiError.BadRequest({})))
+    // stored, instead of failing inside the run. So is a message whose ID sorts before the last answer.
+    const admitted = (sessionID: SessionID, messageID: MessageID | undefined) =>
+      promptSvc.admit(sessionID).pipe(
+        Effect.mapError(() => new HttpApiError.BadRequest({})),
+        Effect.andThen(SessionPrompt.requireNewest(session, sessionID, messageID).pipe(Effect.mapError(refused))),
+      )
 
     const recordReviewHold = (sessionID: SessionID) =>
       database.db
@@ -680,7 +685,7 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       const info = yield* requireSession(ctx.params.sessionID)
       yield* requireClassicHistory(ctx.params.sessionID)
       yield* requireOwnerToAllow({ tools: ctx.payload.tools })
-      yield* admitted(ctx.params.sessionID)
+      yield* admitted(ctx.params.sessionID, ctx.payload.messageID)
       yield* SessionAudienceHttp.admit(ctx.params.sessionID, yield* RequestOwner.owner)
       yield* holdReview(info, ctx.payload)
       const message = yield* promptSvc
@@ -698,7 +703,7 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       const info = yield* requireSession(ctx.params.sessionID)
       yield* requireClassicHistory(ctx.params.sessionID)
       yield* requireOwnerToAllow({ tools: ctx.payload.tools })
-      yield* admitted(ctx.params.sessionID)
+      yield* admitted(ctx.params.sessionID, ctx.payload.messageID)
       yield* SessionAudienceHttp.admit(ctx.params.sessionID, yield* RequestOwner.owner)
       yield* holdReview(info, ctx.payload)
       // The reply waits until the prompt is past the checks that refuse one (SessionPrompt.Refusal), not for its parts,
@@ -765,7 +770,7 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
     }) {
       yield* requireSession(ctx.params.sessionID)
       yield* requireClassicHistory(ctx.params.sessionID)
-      yield* admitted(ctx.params.sessionID)
+      yield* admitted(ctx.params.sessionID, ctx.payload.messageID)
       yield* SessionAudienceHttp.admit(ctx.params.sessionID, yield* RequestOwner.owner)
       return yield* promptSvc.command({ ...ctx.payload, sessionID: ctx.params.sessionID }).pipe(
         Effect.mapError(refused),
@@ -792,7 +797,7 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
         ),
       )
       if (unattended) return yield* new ForbiddenError({ message: UnattendedShell.USER_SHELL })
-      yield* admitted(ctx.params.sessionID)
+      yield* admitted(ctx.params.sessionID, ctx.payload.messageID)
       yield* SessionAudienceHttp.admit(ctx.params.sessionID, yield* RequestOwner.owner)
       return yield* promptSvc.shell({ ...ctx.payload, sessionID: ctx.params.sessionID }).pipe(
         Effect.catchTag("SessionBusyError", (error) => SessionError.mapBusy(Effect.fail(error))),
@@ -805,8 +810,8 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       payload: typeof RevertPayload.Type
     }) {
       // Undo takes back the message and all that follow it.
-      const kept = yield* V2Transcript.ids(yield* requireSession(ctx.params.sessionID))
-      if (kept.some((id) => id >= ctx.payload.messageID)) return yield* new InvalidRequestError({ message: V2_UNDO })
+      const kept = yield* V2Transcript.around(yield* requireSession(ctx.params.sessionID), ctx.payload.messageID)
+      if (kept.some((place) => place >= 0)) return yield* new InvalidRequestError({ message: V2_UNDO })
       return yield* SessionError.mapRevert(revertSvc.revert({ sessionID: ctx.params.sessionID, ...ctx.payload }))
     })
 

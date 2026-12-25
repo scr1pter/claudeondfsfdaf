@@ -59,7 +59,7 @@ export const PlanExitTool = Tool.define(
             lastUser?.info.role === "user" && lastUser.info.model ? lastUser.info.model : yield* provider.defaultModel()
 
           const msg: SessionV1.User = {
-            id: MessageID.ascending(),
+            id: MessageID.after(yield* session.newestMessageID(ctx.sessionID)),
             sessionID: ctx.sessionID,
             role: "user",
             time: { created: Date.now() },
@@ -133,7 +133,7 @@ export const PlanEnterTool = Tool.define(
             lastUser?.info.role === "user" && lastUser.info.model ? lastUser.info.model : yield* provider.defaultModel()
 
           const msg: SessionV1.User = {
-            id: MessageID.ascending(),
+            id: MessageID.after(yield* session.newestMessageID(ctx.sessionID)),
             sessionID: ctx.sessionID,
             role: "user",
             time: { created: Date.now() },

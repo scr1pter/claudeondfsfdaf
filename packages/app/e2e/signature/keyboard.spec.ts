@@ -277,16 +277,16 @@ async function openSettings(page: Page, name: string) {
 test("the check boxes of the custom provider form never push the form out of its dialog", async ({ page }) => {
   await openSettings(page, "providers")
   await page.getByRole("button", { name: "Connect", exact: true }).last().click()
-  const dialog = page.getByRole("dialog")
-  const input = dialog.getByRole("checkbox", { name: "Calls tools" })
+  const form = page.getByRole("dialog")
+  const input = form.getByRole("checkbox", { name: "Calls tools" }).first()
   await input.scrollIntoViewIfNeeded()
   await expect(input).toBeChecked()
   for (const checked of [false, true, false]) {
-    await dialog.getByText("Calls tools").click()
+    await form.getByText("Calls tools").first().click()
     await expect(input).toBeChecked({ checked })
     expect(await input.evaluate(pushed)).toBe(0)
   }
-  await dialog.getByRole("textbox", { name: "Provider ID" }).focus()
+  await form.getByRole("textbox", { name: "Provider ID" }).focus()
   for (let step = 0; step < 20 && !(await input.evaluate((item) => item === document.activeElement)); step++)
     await page.keyboard.press("Tab")
   await expect(input).toBeFocused()

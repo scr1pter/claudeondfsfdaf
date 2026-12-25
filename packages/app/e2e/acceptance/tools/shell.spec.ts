@@ -8,6 +8,7 @@ import {
   allowOnce,
   allowWritingCommand,
   answerPermission,
+  CHANGES_FILES,
   expect,
   harness,
   lastUserText,
@@ -227,7 +228,7 @@ test.describe("the opt-in shell sandbox", () => {
     await expect(dock).toContainText(`${home()}/*`)
     await allowOnce(page, "Access files outside the repository")
     // Then Manual asks about the files it writes and the command, and a file with a key in it is asked about last.
-    await allowOnce(page, "Modify files, including edits, writes, and patches")
+    await allowOnce(page, CHANGES_FILES)
     await allowOnce(page, /Run shell commands|Vector wants to run a command in/)
     await allowOnce(page, "Reading a file")
     await waitForReply(page, "Checked the sandbox.")

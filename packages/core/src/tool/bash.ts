@@ -11,6 +11,7 @@ import { Location } from "../location"
 import { LocationMutation } from "../location-mutation"
 import { AppProcess } from "../process"
 import { PermissionV2 } from "../permission"
+import { holdbackSpelling } from "../review/permission"
 import { PositiveInt } from "../schema"
 import { Shell } from "../shell"
 import { which } from "../util/which"
@@ -56,7 +57,8 @@ const Output = Schema.Struct({
 
 type Output = typeof Output.Type
 
-const defaultShell = () => (process.platform === "win32" ? (process.env.COMSPEC ?? "cmd.exe") : "/bin/sh")
+const defaultShell = () =>
+  process.platform === "win32" ? (process.env.COMSPEC ?? "cmd.exe") : (which("bash") ?? "/bin/sh")
 
 const modelOutput = (output: Output) => {
   const warnings = output.warnings?.length
@@ -116,9 +118,15 @@ const configuredShell = Effect.fnUntraced(
   Effect.orElseSucceed(() => undefined),
 )
 
-// The rules of the settings that name a resource, and those that deny it or ask about it whatever they name.
+// The rules of the settings that name a resource, and those that deny it or ask about it whatever they name. One that
+// asks before a file is read, or denies it, means the file in any case (PermissionV2.evaluate).
 const naming = (action: string, resource: string, rules: PermissionV2.Ruleset) =>
-  rules.some((rule) => Wildcard.match(action, rule.action) && Wildcard.match(resource, rule.resource))
+  rules.some(
+    (rule) =>
+      Wildcard.match(action, rule.action) &&
+      (Wildcard.match(resource, rule.resource) ||
+        (action === "read" && rule.effect !== "allow" && Wildcard.match(holdbackSpelling(resource), rule.resource))),
+  )
 const holding = (action: string, rules: PermissionV2.Ruleset) =>
   rules.flatMap((rule) => (rule.effect !== "allow" && Wildcard.match(action, rule.action) ? [rule.resource] : []))
 
@@ -141,10 +149,25 @@ const readsAsked = (file: string, rules: PermissionV2.Ruleset) => {
   const held = /[$`*?]/.test(file) ? holding("read", rules) : []
   const open = file.replace(EXPANSION, "*").replaceAll("*/", "*")
   return [
-    ...held.filter((rule) => Wildcard.match(rule, open)),
+    ...held.filter((rule) => Wildcard.match(holdbackSpelling(rule), holdbackSpelling(open))),
     ...(naming("read", file, rules) || held.length > 0 ? [file] : []),
   ]
 }
+
+// A file of the checkout by its name there, also where the line reaches it through a link to the checkout.
+const ownName = (worktree: string, file: string) => {
+  if (/[$`*?]/.test(file)) return file
+  try {
+    const own = FSUtil.within([worktree], path.resolve(worktree, file))
+    return own === undefined ? file : path.relative(worktree, own)
+  } catch {
+    // Links that lead in a circle name no file.
+    return file
+  }
+}
+
+// In a saved answer `*` and `?` stand for any text, so nothing is saved for a command or file that holds one.
+const literal = (resources: readonly string[]) => resources.filter((resource) => !/[*?]/.test(resource))
 
 const layer = Layer.effectDiscard(
   Effect.gen(function* () {
@@ -169,7 +192,7 @@ const layer = Layer.effectDiscard(
     yield* tools
       .register({
         [name]: Tool.make({
-          description: `Execute one shell command string with the host user's filesystem, process, and network authority. The active Location is the default working directory. Relative workdir values resolve from that Location. External workdir values require external_directory approval; best-effort command-argument path warnings are advisory only. Timeout values are milliseconds (default: ${DEFAULT_TIMEOUT_MS}; maximum: ${MAX_TIMEOUT_MS}). Uses the configured shell when set; otherwise uses /bin/sh on POSIX and COMSPEC or cmd.exe on Windows.`,
+          description: `Execute one shell command string with the host user's filesystem, process, and network authority. The active Location is the default working directory. Relative workdir values resolve from that Location. External workdir values require external_directory approval; best-effort command-argument path warnings are advisory only. Timeout values are milliseconds (default: ${DEFAULT_TIMEOUT_MS}; maximum: ${MAX_TIMEOUT_MS}). Uses the configured shell when set; otherwise uses bash on POSIX, or /bin/sh where there is none, and COMSPEC or cmd.exe on Windows.`,
           input: Input,
           output: Output,
           structured: StructuredOutput,
@@ -220,61 +243,85 @@ const layer = Layer.effectDiscard(
                   agent: context.agent,
                   source,
                 })
-              const line = yield* scan.read({
-                command: input.command,
-                cwd: target.canonical,
-                shell,
-                directory,
-                worktree: WorkTree.real(checkout),
-                git: location.vcs?.type === "git",
-              })
               // What the settings say, without what every agent starts with.
               const rules = [
                 ...documents.flatMap((document) => document.info.permissions ?? []),
                 ...documents.flatMap((document) => document.info.agents?.[context.agent]?.permissions ?? []),
                 ...(config.ceiling?.(context.agent) ?? []),
+                ...(config.company?.(context.agent) ?? []),
               ]
+              const held = holding("external_directory", rules)
+              const worktree = WorkTree.real(checkout)
+              const line = yield* scan.read({
+                command: input.command,
+                cwd: target.canonical,
+                shell,
+                directory,
+                worktree,
+                git: location.vcs?.type === "git",
+                names: held.length > 0,
+              })
+              // A question about every command is about this line too.
+              const asks =
+                rules.findLast(
+                  (rule) => Wildcard.match(name, rule.action) && Wildcard.match(input.command, rule.resource),
+                )?.effect === "ask"
               if (
                 line.unread !== undefined &&
                 rules.some(
                   (rule) =>
-                    (rule.effect === "deny" || rule.resource !== "*") &&
-                    [name, "edit", "external_directory"].some((action) => Wildcard.match(action, rule.action)),
+                    (rule.resource !== "*" || rule.effect === "deny" || (rule.effect === "ask" && !asks)) &&
+                    [name, "edit", "external_directory", "read"].some((action) => Wildcard.match(action, rule.action)),
                 )
               )
                 return yield* new ToolFailure({ message: line.unread })
+              const reads = line.reads.map((file) => ownName(worktree, file))
               // One spelling of a folder of the checkout may lead through a link (/tmp on macOS).
               const outside = line.directories
                 .filter((folder) => ![location.directory, checkout].some((root) => FSUtil.contains(root, folder)))
                 .map((folder) => path.join(folder, "*").replaceAll("\\", "/"))
-              // A rule that refuses the line as it is written counts too, though none of its commands fits it alone.
-              const refuses = rules.some(
+              const names = line.names.filter(
+                (item) => ![location.directory, checkout].some((root) => FSUtil.contains(root, item.path)),
+              )
+              // A rule about a line of more than one command counts too, though none of its commands fits it alone.
+              const whole = rules.some(
                 (rule) =>
-                  rule.effect === "deny" &&
-                  rule.resource !== "*" &&
+                  rule.effect !== "allow" &&
+                  /[|&;\n]/.test(rule.resource) &&
                   Wildcard.match(name, rule.action) &&
                   Wildcard.match(input.command, rule.resource),
               )
-              const commands = [...new Set([...line.commands, ...(refuses ? [input.command] : [])])]
+              const commands = [...new Set([...line.commands, ...(whole ? [input.command] : [])])]
+              const opened = [...outside, ...names.map((item) => path.join(item.folder, "*").replaceAll("\\", "/"))]
+              const folders = [
+                ...new Set([
+                  ...outside.flatMap((folder) => foldersAsked(folder, rules)),
+                  ...names.flatMap((item) => CommandScan.namesAsked(item, held)),
+                ]),
+              ]
               yield* Effect.forEach(
                 [
                   // Every agent starts with a question about the folders outside and the files that hold secrets. For a
                   // command only the person's own rules count there: the rest is told as a warning, as nobody may be
                   // there to answer.
-                  { action: "external_directory", resources: outside.flatMap((folder) => foldersAsked(folder, rules)) },
-                  { action: "edit", resources: line.writes, save: ["*"] },
+                  {
+                    action: "external_directory",
+                    resources: folders,
+                    save: folders.filter((folder) => opened.includes(folder) || literal([folder]).length > 0),
+                  },
+                  { action: "edit", resources: line.writes.map((file) => ownName(worktree, file)), save: ["*"] },
                   {
                     action: name,
                     resources: commands.length ? commands : [input.command],
                     // An "always" is for one command as it is written, never for the parts of a longer line.
-                    save: commands.every((command) => command === input.command) ? [input.command] : [],
+                    save: commands.every((command) => command === input.command) ? literal([input.command]) : [],
                   },
-                  { action: "read", resources: line.reads.flatMap((file) => readsAsked(file, rules)) },
+                  { action: "read", resources: reads.flatMap((file) => readsAsked(file, rules)) },
                   ...line.asks.map((item) => ({ action: item.action, resources: [item.resource], save: [] })),
                 ].filter((asked) => asked.resources.length > 0),
                 (asked) =>
                   permission.assert({
-                    save: [...asked.resources],
+                    save: literal(asked.resources),
                     ...asked,
                     metadata: { command: input.command },
                     sessionID: context.sessionID,

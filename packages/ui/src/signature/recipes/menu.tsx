@@ -116,7 +116,7 @@ function useNav(open: Accessor<boolean>, parent?: { set(next: Nav): void }) {
     set,
     // Keys are heard on the way down, so a row that acts on one already reads `key`. Keys in a submenu drive its
     // parent too: the row the focus goes back to draws the keyboard fill.
-    listen: (el: HTMLElement) =>
+    listen: (el: HTMLElement) => {
       el.addEventListener(
         "keydown",
         (event) => {
@@ -134,7 +134,13 @@ function useNav(open: Accessor<boolean>, parent?: { set(next: Nav): void }) {
           event.stopImmediatePropagation()
         },
         true,
-      ),
+      )
+      // The row was picked as the finger left, and the menu is shut. The click that follows would be aimed anew, at what
+      // lies under the row.
+      el.addEventListener("touchend", (event) => {
+        if (!open() && event.cancelable) event.preventDefault()
+      })
+    },
     focus: (event: FocusEvent) => {
       if (touched || event.target === event.currentTarget) return
       // A menu can put the focus on its checked row itself. Opened with the pointer it draws no fill there (the boards

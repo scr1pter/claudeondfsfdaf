@@ -3,7 +3,7 @@
 // Run: bunx playwright test e2e/signature/header.spec.ts (CI only).
 import { expect, test, type Page } from "@playwright/test"
 import scenario from "../tools/signature-scenarios/header"
-import base, { installScenario, type Scenario } from "../tools/signature-scenarios/base"
+import base, { installScenario, projects, type Scenario } from "../tools/signature-scenarios/base"
 import panels from "../tools/signature-scenarios/panels"
 import simulator, { SIM_BRANCH, SIM_TITLE } from "../tools/signature-scenarios/simulator"
 import { installSseTransport } from "../utils/sse-transport"
@@ -362,6 +362,43 @@ test("flag on: Enter before the branches are read takes the branch with that nam
   await expect.poll(() => asked).toEqual([{ branch: "main", create: false }])
 })
 
+for (const worktree of [false, true]) {
+  const where = worktree ? "a worktree of its own" : "the main checkout"
+  test(`flag on: in ${where}, the branch menu ${worktree ? "says how the work comes back" : "has no word on worktrees"}`, async ({
+    page,
+  }) => {
+    const plain = scenario()
+    const directory = projects[0]!.directory
+    await open(page, {
+      setup: {
+        ...plain,
+        setup: async (page, baseURL) => {
+          await plain.setup?.(page, baseURL)
+          if (!worktree) return
+          await page.route(/\/project(?:\?|$)/, (route) =>
+            route.fulfill({
+              json: [
+                {
+                  id: "proj_vector",
+                  worktree: `${directory}-main`,
+                  vcs: "git",
+                  sandboxes: [directory],
+                  time: { created: 1, updated: 1 },
+                },
+              ],
+              headers: { "access-control-allow-origin": "*" },
+            }),
+          )
+        },
+      },
+    })
+    await page.locator('[data-vxs-part="branch-chip"]').click()
+    const dialog = page.getByRole("dialog", { name: "Switch branch" })
+    await expect(dialog.locator('[data-vxs-part="branch-row"]').first()).toBeVisible()
+    await expect(dialog.getByText("then merge scope-evidence in the main checkout")).toHaveCount(worktree ? 1 : 0)
+  })
+}
+
 test("flag on: the branch chip opens Switch branch with the search field focused", async ({ page }) => {
   await open(page)
   await page.locator('[data-vxs-part="branch-chip"]').click()
@@ -551,6 +588,34 @@ test("the Panels menu keeps the row with the focus while a pane's count changes"
   })
   await expect(changes).toHaveText(/^Changes1/)
   await expect(browser).toBeFocused()
+})
+
+test("the count of the changed files is read without line counts, and a newer read ends the older one", async ({
+  page,
+}) => {
+  const setup = panels()
+  const sent: unknown[] = []
+  await open(page, {
+    setup: { ...setup, mock: { ...setup.mock, events: () => (sent.length ? sent : (setup.mock.events?.() ?? [])) } },
+  })
+  const count = page.locator('[data-vxs-header] [data-vxs-tool="changes"] [data-vector-session-count]')
+  await expect(count).toHaveText("6")
+  // The first of the reads that a changed file asks for never answers.
+  const reads: URL[] = []
+  await page.route(/\/vcs\/status(?:\?|$)/, (route) => {
+    reads.push(new URL(route.request().url()))
+    if (reads.length > 1) return route.fallback()
+  })
+  const ended = page.waitForEvent("requestfailed", (request) => request.url() === reads[0]?.href)
+  const [first] = setup.mock.events!() as { directory: string }[]
+  sent.push({
+    directory: first!.directory,
+    payload: { type: "file.watcher.updated", properties: { file: "packages/app/a.ts", event: "change" } },
+  })
+  await ended
+  await expect.poll(() => reads.length).toBeGreaterThan(1)
+  expect(reads.map((url) => url.searchParams.get("stats"))).toEqual(reads.map(() => "false"))
+  await expect(count).toHaveText("6")
 })
 
 test("the Panels menu counts the changed files as the header does, with the side panel never opened", async ({

@@ -77,7 +77,6 @@ export function DialogCustomModel(props: { directory?: Accessor<string | undefin
                 )}
               </For>
             </div>
-            {/* It stays a button while it looks, or the keyboard would lose its place. */}
             <VxsButton
               size={24}
               data-slot="find"
@@ -294,7 +293,7 @@ export function DialogCustomModel(props: { directory?: Accessor<string | undefin
               {failed()}
             </p>
           </Show>
-          <VxsButton kind="primary" type="submit" disabled={custom.saveMutation.isPending}>
+          <VxsButton kind="primary" type="submit" aria-disabled={custom.saveMutation.isPending || undefined}>
             {language.t(custom.saveMutation.isPending ? "common.saving" : "common.submit")}
           </VxsButton>
         </VxsDialogFooter>

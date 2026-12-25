@@ -2,7 +2,6 @@
 // ones Settings opens (local-setup.tsx). There the page underneath says what Vector Local covers and
 // what still waits; here the setup says it, and ends on "Vector Local is on".
 import type { LocalStatus } from "@vectordevai/sdk/v2/client"
-import { useDialog } from "@vectordevai/ui/context/dialog"
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { VxsDialog, VxsDialogBody, VxsDialogFooter, VxsDialogHeader } from "@vectordevai/ui/signature/recipes/dialog"
 import { createSignal, onCleanup, Show, type Accessor } from "solid-js"
@@ -20,11 +19,9 @@ import "./local.css"
 export type LocalSetupProps = { sdk?: Accessor<ServerSDK> }
 
 export default function LocalSetupAlone(props: OverlayProps<LocalSetupProps>) {
-  const dialog = useDialog()
   const loosening = useLoosening()
   const reader = useLocalStatus({ sdk: props.sdk })
   const [done, setDone] = createSignal<LocalStatus>()
-  dialog.hold(props.close)
   // The setup and its last page are two dialogs, so neither knows where the focus was before both.
   const before = document.activeElement
   onCleanup(() =>

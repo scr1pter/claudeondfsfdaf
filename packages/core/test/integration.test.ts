@@ -410,4 +410,24 @@ describe("Integration", () => {
         }),
     )
   })
+
+  it.effect("takes the key of the environment before what says where the provider is", () => {
+    const integrationID = Integration.ID.make("azure")
+    const names = ["INTEGRATION_TEST_RESOURCE_NAME", "INTEGRATION_TEST_API_KEY"]
+    return Effect.acquireUseRelease(
+      Effect.sync(() => names.forEach((name) => (process.env[name] = "set"))),
+      () =>
+        Effect.gen(function* () {
+          const integrations = yield* Integration.Service
+          yield* integrations.transform((editor) =>
+            editor.method.update({ integrationID, method: { type: "env", names } }),
+          )
+          expect(yield* integrations.connection.active(integrationID)).toEqual({
+            type: "env",
+            name: "INTEGRATION_TEST_API_KEY",
+          })
+        }),
+      () => Effect.sync(() => names.forEach((name) => delete process.env[name])),
+    )
+  })
 })

@@ -140,7 +140,6 @@ describe.skipIf(process.platform === "win32")("vector serve started by the deskt
         ).toEqual({ told: [folder, folder, lock, lock, UNREAD, "completed"], files: ["kept.txt", "notes.txt"] })
 
         // A folder is the same one from wherever the line names it, and so is a file.
-        const parent = asks(`external_directory "${path.join(home, "*")}"`)
         expect(
           yield* work(
             "moved",
@@ -153,12 +152,13 @@ describe.skipIf(process.platform === "win32")("vector serve started by the deskt
             },
             [
               "cd ~ && cat private/a.txt",
-              "cat ~/priv*/a.txt",
               "cd ~/shared && cat ../private/a.txt",
               "cd packages && cp api/x.txt ../bun.lock",
               "cd packages && echo x > ../bun.lock",
               "cd packages/api && cat .env",
               'cat "$PWD/packages/api/.env"',
+              "cat ~/priv*/a.txt",
+              "grep -c x $HOME/private/a.txt",
               "cd packages && ls && cd ..",
               "cd packages && git commit -m \"$(cat <<'EOF'\nfix: nothing\nEOF\n)\" || true",
               "cat ~/shared/b.txt",
@@ -167,13 +167,14 @@ describe.skipIf(process.platform === "win32")("vector serve started by the deskt
           ),
         ).toEqual({
           told: [
-            expect.stringContaining(path.join(home, "private", "*")),
-            parent,
-            expect.stringContaining(path.join(home, "private", "*")),
+            folder,
+            folder,
             lock,
             lock,
             refused('read "packages/api/.env"'),
             refused('read "packages/api/.env"'),
+            folder,
+            folder,
             "completed",
             "completed",
             "completed",
@@ -192,11 +193,27 @@ describe.skipIf(process.platform === "win32")("vector serve started by the deskt
             told: [refused(`external_directory "${path.join(home, "private")}"`), "completed"],
             files: ["notes.txt"],
           })
+        // So does one that a wildcard leads to, however wide the rule that allows the rest.
+        expect(
+          yield* work("wildcard", { permission: { external_directory: { "*": "allow", "~/private/*": "deny" } } }, [
+            "cat ~/priv*/a.txt",
+            "cp ~/p?iv*/a.txt a.txt",
+            "cat ~/sh*/b.txt",
+            "cd ~/priv* && cat a.txt",
+            "cat < ~/priv*/a.txt",
+          ]),
+        ).toEqual({
+          told: [folder, folder, "completed", folder, folder],
+          files: ["notes.txt"],
+        })
         expect(
           yield* work("file", { permission: { external_directory: { "~/private/a.txt": "deny" } } }, [
             "cat ~/private/a.txt",
           ]),
-        ).toEqual({ told: [asks(`external_directory "${path.join(home, "private", "*")}"`)], files: ["notes.txt"] })
+        ).toEqual({
+          told: [refused(`external_directory "${path.join(home, "private", "a.txt")}"`)],
+          files: ["notes.txt"],
+        })
         expect(
           yield* work("allowed", { permission: { external_directory: { "~/shared/*": "allow" } } }, [
             "cat ~/private/a.txt",
@@ -216,6 +233,26 @@ describe.skipIf(process.platform === "win32")("vector serve started by the deskt
           yield* work("cloud-denied", { permission: { vector_cloud_publish: "deny" } }, ["vercel --prod"]),
         ).toEqual({
           told: [refused('vector_cloud_publish "vercel/workspace/production/shell deploy"')],
+          files: ["notes.txt"],
+        })
+
+        // So is what drops the mark an agent's commands carry.
+        expect(yield* work("marker", { permission: { "*": "allow" } }, ["env -i ls > made.txt"])).toEqual({
+          told: [asks('agent_marker "env -i ls > made.txt"', "Vector asks")],
+          files: ["notes.txt"],
+        })
+
+        // A rule for a file means its name in any case, and no line that only speaks of such a file.
+        expect(
+          yield* work("speaks", { permission: { read: { "*.env": "deny" } } }, [
+            "cat .ENV",
+            "grep -rn process.env . | head",
+            "echo $((1+2))",
+            "git commit -m \"$(cat <<'EOF'\nfix(core): one (or two), {a, b}\nEOF\n)\" || true",
+            "grep KEY .env",
+          ]),
+        ).toEqual({
+          told: [refused('read ".ENV"'), "completed", "completed", "completed", refused('read ".env"')],
           files: ["notes.txt"],
         })
 

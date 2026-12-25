@@ -24,6 +24,7 @@ import { useSync } from "@/context/sync"
 import { useComputerState } from "@/features/computer/use-computer-state"
 import { openDoor } from "@/signature/frame/doors"
 import { showToast } from "@/utils/toast"
+import { useChatAgent } from "../../composer/agent-notice"
 import { useHostName } from "../../composer/where-chips"
 import { LiveOrbit } from "../../header/live-popover"
 import { handsPaused, handsStopped } from "../commands/hands-live"
@@ -43,6 +44,8 @@ export function StatusChip() {
   const settings = useSettings()
   const computer = useComputerState()
   const [open, setOpen] = createSignal(false)
+  // An agent that failed is not Ready: its turn is over, and so is its work.
+  const agent = useChatAgent(() => state.params.id)
   // What the session does is only known while its server answers. Today's button says so with its dot.
   const offline = () => global.servers.health[ServerConnection.key(server().server)]?.healthy === false
   // The board keeps the chip as it is while an MCP server waits for a sign-in; one that failed shows, as today.
@@ -63,11 +66,13 @@ export function StatusChip() {
       },
       language.t,
     )
-    return stopped ? "stopped" : activity
+    if (stopped) return "stopped"
+    return agent()?.state === "failed" ? "failed" : activity
   })
   const label = () => {
     if (offline()) return language.t("vxs.dialogs.status.offline")
     const hands = status()
+    if (hands === "failed") return language.t("vxs.agents.status.failed")
     if (hands === "paused" || hands === "stopped") return language.t(`computer.status.${hands}`)
     // The board of a subagent's session says it in one word.
     if (state.session()?.parentID && state.activity().status === "working")
@@ -90,7 +95,13 @@ export function StatusChip() {
         title={language.t(failed() ? "vxs.dialogs.status.mcpFailed" : "status.popover.ariaLabel")}
       >
         <Show
-          when={offline() || status() === "ready" || status() === "waiting" || status() === "stopped"}
+          when={
+            offline() ||
+            status() === "ready" ||
+            status() === "waiting" ||
+            status() === "stopped" ||
+            status() === "failed"
+          }
           fallback={
             <span data-vxs-part="header-status-orbit" aria-hidden="true">
               <LiveOrbit size={10} spin />

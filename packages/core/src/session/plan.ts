@@ -3,6 +3,7 @@ export * as Plan from "./plan"
 import { Option } from "effect"
 import { SessionPlan } from "@vectordevai/schema/session-plan"
 import type { SessionV1 } from "@vectordevai/schema/session-v1"
+import { MessageOrder } from "./message-order"
 
 export type State = "empty" | "drafting" | "ready" | "running" | "done" | "stopped"
 
@@ -215,11 +216,15 @@ export function describeEdit(before: SessionPlan.Plan, after: SessionPlan.Plan) 
 
 /** What an undo leaves: nothing from the message it starts at on, or that message up to the part it starts at. */
 export function visible<
-  Item extends { readonly info: { readonly id: string }; readonly parts: readonly { readonly id: string }[] },
+  Item extends {
+    readonly info: Pick<Message["info"], "id" | "time">
+    readonly parts: readonly { readonly id: string }[]
+  },
 >(messages: readonly Item[], revert: { messageID: string; partID?: string } | undefined): readonly Item[] {
   if (!revert) return messages
+  const order = MessageOrder.to(messages, revert.messageID)
   return messages.flatMap((message) => {
-    if (message.info.id < revert.messageID) return [message]
+    if (order(message) < 0) return [message]
     if (message.info.id !== revert.messageID || !revert.partID) return []
     const index = message.parts.findIndex((part) => part.id === revert.partID)
     return index < 0 ? [message] : [{ ...message, parts: message.parts.slice(0, index) }]
