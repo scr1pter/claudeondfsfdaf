@@ -27,13 +27,14 @@ export async function openComputerSetup(
     showComputerInputCheck(dialog, computer, options.next ?? "send")
     return
   }
-  if (options.target === "shortcut") return openComputerShortcut(dialog, options.active)
+  if (options.target === "shortcut" || options.target === "training")
+    return openComputerShortcut(dialog, options.active)
   const { showComputerOnboarding } = await import("./onboarding")
   if (options.active && !options.active()) return
   showComputerOnboarding(dialog, { computer, onFinished: options.onFinished })
 }
 
-/** Settings at Hands, where the Stop shortcut is changed. */
+/** Settings at Hands, where the Stop shortcut is changed, and which models see the screen. */
 export function openComputerShortcut(dialog: ReturnType<typeof useDialog>, active?: () => boolean) {
   // The new Settings is a page: the dialog this was asked from would stay on top of it. Today's replaces it.
   if (hasDoor("settings", "hands")) dialog.close()

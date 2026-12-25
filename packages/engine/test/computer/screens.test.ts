@@ -103,6 +103,18 @@ describe("computer screenshot history", () => {
     },
   )
 
+  test("a model that may train sees the screen where the person said so, and its helpers never do", async () => {
+    const input = history([screen(0)])
+    const trains = model({ source: "shared", dataPolicy: "may-train" })
+    expect(JSON.stringify(await MessageV2.toModelMessages(input, trains, { training: true }))).toContain("c2NyZWVu")
+    expect(JSON.stringify(await MessageV2.toModelMessages(input, trains, { training: false }))).not.toContain(
+      "c2NyZWVu",
+    )
+    expect(
+      JSON.stringify(await MessageV2.toModelMessages(input, trains, { training: true, stripMedia: true })),
+    ).not.toContain("c2NyZWVu")
+  })
+
   test("unreviewed free models lose screenshots while no-training models retain consented vision", async () => {
     const input = history([screen(0)])
     for (const freeModel of [

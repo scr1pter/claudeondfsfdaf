@@ -1682,7 +1682,8 @@ export const dict = {
     "{{name}} works in the Vector desktop app on macOS and Windows, where it can see and use your apps. Open this conversation there to continue.",
   "computer.availability.macos": "{{name}} needs macOS 14 or later.",
   "computer.availability.company": "Your company turned off {{name}}.",
-  "computer.availability.mayTrain": "{{name}} can't send your screen to a model that may train on it.",
+  "computer.availability.mayTrain":
+    "{{name}} keeps your screen from models that may train on it. Pick another model, or change this in Settings › {{name}}.",
   "computer.availability.localNone":
     "Vector Local's Web access is None, and apps {{name}} uses could reach the network without Vector seeing it, so {{name}} is off. Change Web access in Vector Local to use it.",
   "computer.availability.guest": "Only the owner of this computer can let Vector use it.",
@@ -1865,6 +1866,9 @@ export const dict = {
   "computer.settings.keepAwake.description":
     "While {{name}} is working, your screen stays on and your computer won't lock by itself. If you step away, lock it; {{name}} pauses.",
   "computer.settings.notifications": "Notify me when it starts and finishes",
+  "computer.settings.training": "Keep my screen from models that may train on it",
+  "computer.settings.training.description":
+    "Some free models learn from what they're sent. Turn this off to use {{name}} with them too. Their providers may then keep pictures of your screen and learn from them.",
   "computer.settings.stop": "Stop",
   "computer.settings.stop.description":
     "Esc stops {{name}} while it's using your mouse and keyboard. This shortcut stops it any time: {{shortcut}}",
@@ -1944,6 +1948,7 @@ export const dict = {
   "computer.action.notNow": "Not now",
   "computer.action.setUp": "Set up",
   "computer.action.switchModel": "Switch model",
+  "computer.action.changeInSettings": "Change in Settings",
   "computer.action.openSystemSettings": "Open System Settings",
   "computer.action.openPrivacy": "Open Privacy & security",
   "computer.action.checkAgain": "Check again",

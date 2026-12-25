@@ -116,7 +116,11 @@ test("company-locked controls are disabled with the label, company rules are rea
   const keepAwake = working.getByRole("switch", { name: "Keep the screen awake while it works" })
   await expect(keepAwake).toBeDisabled()
   await expect(keepAwake).not.toBeChecked()
-  await expect(working.getByText("Set by your company", { exact: true })).toHaveCount(2)
+  // Where a company decides about Hands, the screen is kept from models that may train on it.
+  const training = working.getByRole("switch", { name: "Keep my screen from models that may train on it" })
+  await expect(training).toBeDisabled()
+  await expect(training).toBeChecked()
+  await expect(working.getByText("Set by your company", { exact: true })).toHaveCount(3)
   await expect(working.getByRole("switch", { name: "Notify me when it starts and finishes" })).toBeEnabled()
 
   const company = handsSection(settings, "company")

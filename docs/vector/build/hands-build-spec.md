@@ -192,7 +192,7 @@ The tool, the @Hands row and Settings follow one availability check. Each unavai
 | CLI and TUI | Not offered. If the user mentions it: "Vector Hands works in the Vector desktop app on macOS and Windows, where it can see and use your apps. Open this conversation there to continue." |
 | macOS older than 14 | "Vector Hands needs macOS 14 or later." |
 | Company turned it off | "Your company turned off Vector Hands." Settings pill "Off — set by your company". |
-| Session model is a free model labeled "May train on your prompts" | Blocked: "Vector Hands can't send your screen to a model that may train on it." [Switch model] |
+| Session model is a free model labeled "May train on your prompts" | Blocked until the person turns off "Keep my screen from models that may train on it" in Settings: "Vector Hands keeps your screen from models that may train on it. Pick another model, or change this in Settings › Vector Hands." [Switch model] [Change in Settings] |
 | Vector Local with Web access None | "Vector Local's Web access is None, and apps Vector Hands uses could reach the network without Vector seeing it, so Vector Hands is off. Change Web access in Vector Local to use it." |
 | Vector Local with any other web access | First use in each conversation adds to the app ask: "Vector Local can't see what this app sends." |
 | A guest is in the session tree | "A guest is in this conversation, and only the owner can let Vector Hands use their apps." (place-neutral since 2026-11-27, because the engine may run in a Vector cloud workspace; the desktop app's own copy is unchanged) |

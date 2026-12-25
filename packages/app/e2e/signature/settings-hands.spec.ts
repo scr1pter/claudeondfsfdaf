@@ -103,6 +103,21 @@ test("mode, mouse, awake, notifications and retention save their own setting", a
     .toEqual({ method: "setPrefs", prefs: { retention: "1d" } })
 })
 
+test("the screen is kept from models that may train until the person turns that off", async ({ page }) => {
+  await open(page)
+  const kept = root(page).getByRole("switch", { name: "Keep my screen from models that may train on it" })
+  await expect(kept).toBeChecked()
+  await expect(root(page).getByText("Their providers may then keep pictures of your screen")).toBeVisible()
+  await kept.click({ force: true })
+  await expect(kept).not.toBeChecked()
+  await kept.click({ force: true })
+  await expect(kept).toBeChecked()
+  expect(await changes(page)).toEqual([
+    { method: "setPrefs", prefs: { training: true } },
+    { method: "setPrefs", prefs: { training: false } },
+  ])
+})
+
 test("Change records a stop shortcut, Escape cancels only the recorder, a bad chord says why", async ({ page }) => {
   await open(page)
   const recorder = root(page).getByRole("textbox", { name: "Press the new shortcut, or Esc to cancel." })
@@ -207,6 +222,9 @@ test("what a company sets is shown as its choice and cannot be changed", async (
   const awake = root(page).getByRole("switch", { name: "Keep the screen awake while it works" })
   await expect(awake).toBeDisabled()
   await expect(awake).not.toBeChecked()
+  const kept = root(page).getByRole("switch", { name: "Keep my screen from models that may train on it" })
+  await expect(kept).toBeDisabled()
+  await expect(kept).toBeChecked()
   await expect(root(page).getByText("com.apple.calculator")).toBeVisible()
   await expect(root(page).getByText("Rule for com.example.tool ignored: add its Team ID.")).toBeVisible()
   await expect(button(page, "Unblock Messages")).toBeDisabled()

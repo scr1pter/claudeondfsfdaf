@@ -16,6 +16,8 @@ export default defineSettingsPage({
         "keep the screen awake while it works",
         "notify me when it starts and finishes",
         "notifications",
+        "free models that train on my screen",
+        "privacy",
         "stop shortcut",
       ],
     },

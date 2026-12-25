@@ -306,6 +306,7 @@ export const ComputerTool = Tool.define(
           internal: session.internal,
           guest: yield* guests.marked(ctx.sessionID),
           freeModel: model.freeModel,
+          training: yield* availability.training(model),
         })
         if (restricted)
           return yield* new Refusal({ code: "unavailable", message: ComputerAvailability.message(restricted) })

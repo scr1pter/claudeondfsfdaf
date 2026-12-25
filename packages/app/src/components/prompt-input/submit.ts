@@ -896,11 +896,12 @@ type RefusalCopy =
   | "computer.action.checkInput"
   | "computer.inputCheck.needed"
   | "computer.action.changeShortcut"
+  | "computer.action.changeInSettings"
 
 /**
  * Tells the user why a computer-marked message stayed in the composer: the setup toast with [Set up] when onboarding
  * can fix it, the engine's sentence when the destination cannot carry it, and otherwise the situation's fixed sentence,
- * with [Switch model] for a model that may train on prompts (section 1.4).
+ * with [Switch model] and [Change in Settings] for a model that may train on prompts (section 1.4).
  */
 export function showComputerRefusal(
   refusal: ComputerSendGate.Refusal,
@@ -931,15 +932,20 @@ export function showComputerRefusal(
         ? { actions: [{ label: t("computer.action.setUp", params), onClick: () => openSetup("setup") }] }
         : {}),
     })
+  if (refusal.kind === "training")
+    return showToast({
+      title: t(refusal.key, params),
+      variant: "error",
+      actions: [
+        ...(switchModel ? [{ label: t("computer.action.switchModel", params), onClick: switchModel }] : []),
+        ...(openSetup
+          ? [{ label: t("computer.action.changeInSettings", params), onClick: () => openSetup("training") }]
+          : []),
+      ],
+    })
   if (refusal.kind === "engine")
     return showToast({ title: "This engine cannot run this request", description: t(refusal.key, params) })
-  return showToast({
-    title: t(refusal.key, params),
-    variant: "error",
-    ...(refusal.key === "computer.availability.mayTrain" && switchModel
-      ? { actions: [{ label: t("computer.action.switchModel", params), onClick: switchModel }] }
-      : {}),
-  })
+  return showToast({ title: t(refusal.key, params), variant: "error" })
 }
 /** A Ready model the zero data retention banner offers as "Use {name}". */
 export type ZdrChoice = { providerID: string; modelID: string; name: string }
@@ -2169,13 +2175,14 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     // answers with a hidden agent, which runs on a model of any size.
     if (mode !== "shell" && agent !== "quick" && input.unsized?.(commandModel(text) ?? model)) return
 
-    // Section 1.4: Hands never sends the screen to a model that may train on prompts, and the engine withholds its tool
-    // there, so the pill would do nothing. Routing picks such a model only when it is the one selected.
-    if (marked && freeModelMayTrain(routed.model)) {
+    // Section 1.4: a model that may train on prompts sees the screen only where the person turned off keeping it from
+    // them; elsewhere the engine withholds its tool there, so the pill would do nothing. Routing picks such a model only
+    // when it is the one selected.
+    if (marked && freeModelMayTrain(routed.model) && !(await ComputerSendGate.training(platform.computer))) {
       showComputerRefusal(
-        new ComputerSendGate.Refusal("computer.availability.mayTrain", "local"),
+        new ComputerSendGate.Refusal("computer.availability.mayTrain", "training"),
         language.t,
-        undefined,
+        input.openComputerSetup,
         input.switchModel,
       )
       return

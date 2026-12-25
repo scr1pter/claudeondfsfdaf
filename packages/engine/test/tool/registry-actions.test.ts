@@ -140,6 +140,7 @@ const registryLayer = (input: { connect?: boolean; computer?: boolean } = {}) =>
               unavailable: () => Effect.succeed(undefined),
               capabilities: () => Effect.succeed({ available: true, protocol: 1 }),
               actions: () => Effect.succeed(["read_ui"] as const),
+              training: () => Effect.succeed(false),
             }),
           ] as const,
         ]

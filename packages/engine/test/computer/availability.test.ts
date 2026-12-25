@@ -37,7 +37,9 @@ function fixture(
   const calls: HttpClientRequest.HttpClientRequest[] = []
   const client = HttpClient.make((request) => {
     calls.push(request)
-    return Effect.succeed(HttpClientResponse.fromWeb(request, Response.json(body, { status })))
+    return Effect.succeed(
+      HttpClientResponse.fromWeb(request, Response.json(typeof body === "function" ? body() : body, { status })),
+    )
   })
   return {
     calls,
@@ -103,6 +105,29 @@ describe("computer availability", () => {
     ),
   )
 
+  const settled: { training?: unknown } = {}
+  const asked = fixture(() => ({ ...ready, ...settled }))
+  asked.it.effect("whether a model that may train sees the screen is asked each time, and only for such a model", () =>
+    environment(
+      Effect.gen(function* () {
+        const service = yield* ComputerAvailability.Service
+        const trains = { freeModel: { dataPolicy: "may-train" } }
+        expect(yield* service.training({})).toBe(false)
+        expect(yield* service.training({ freeModel: { dataPolicy: "no-training" } })).toBe(false)
+        expect(asked.calls).toHaveLength(0)
+        expect(yield* service.training(trains)).toBe(false)
+        settled.training = true
+        expect(yield* service.training(trains)).toBe(true)
+        expect(yield* service.training({ freeModel: {} })).toBe(true)
+        settled.training = false
+        expect(yield* service.training(trains)).toBe(false)
+        // An answer that cannot be read keeps the screen.
+        settled.training = "yes"
+        expect(yield* service.training(trains)).toBe(false)
+      }).pipe(withTmpdirInstance()),
+    ),
+  )
+
   for (const values of [{}, { url: "http://127.0.0.1:45100" }, { token: "computer-test" }]) {
     const missing = fixture()
     missing.it.instance(
@@ -114,6 +139,7 @@ describe("computer availability", () => {
             expect(yield* service.capabilities()).toEqual({ available: false, reason: "no_desktop_bridge" })
             expect(yield* service.unavailable()).toBe("desktop")
             expect(yield* service.actions()).toEqual([])
+            expect(yield* service.training({ freeModel: {} })).toBe(false)
             expect(missing.calls).toHaveLength(0)
           }),
           values,
@@ -335,6 +361,10 @@ test("session gates preserve attended reader models and withhold unreviewed free
   expect(ComputerAvailability.sessionReason({ guest: true })).toBe("guest")
   expect(ComputerAvailability.sessionReason({ freeModel: { dataPolicy: "may-train" } })).toBe("may-train")
   expect(ComputerAvailability.sessionReason({ freeModel: {} })).toBe("may-train")
+  // The person's own word opens only the training question: a guest or a helper stays out.
+  expect(ComputerAvailability.sessionReason({ freeModel: { dataPolicy: "may-train" }, training: true })).toBeUndefined()
+  expect(ComputerAvailability.sessionReason({ freeModel: {}, training: true, guest: true })).toBe("guest")
+  expect(ComputerAvailability.sessionReason({ freeModel: {}, training: true, parentID: "parent" })).toBe("unattended")
   expect(ComputerAvailability.message("desktop")).toContain(`${Hands.NAME} works in the Vector desktop app`)
   expect(ComputerAvailability.message("guest")).toBe(
     `A guest is in this conversation, and only the owner can let ${Hands.NAME} use their apps.`,

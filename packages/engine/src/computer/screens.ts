@@ -2,15 +2,19 @@ import type { SessionV1 } from "@vectordevai/core/v1/session"
 import { WebFence } from "@vectordevai/core/research/fence"
 import { ComputerScreenshots } from "@vectordevai/core/util/computer-screenshots"
 import type { Provider } from "@/provider/provider"
+import { ComputerAvailability } from "./availability"
 import type { ComputerScale } from "./scale"
 
-/** A frame is for the chosen model, never a helper or a model whose training policy permits using it. */
+/**
+ * A frame is for the chosen model, never a helper. A model whose training policy permits using it gets one only where
+ * the person said so (ComputerAvailability.training).
+ */
 export function replay(
   messages: readonly SessionV1.WithParts[],
   model: Pick<Provider.Model, "freeModel">,
-  options?: { helper?: boolean },
+  options?: { helper?: boolean; training?: boolean },
 ): SessionV1.WithParts[] {
-  return options?.helper || (model.freeModel && model.freeModel.dataPolicy !== "no-training")
+  return options?.helper || (ComputerAvailability.mayTrain(model) && options?.training !== true)
     ? ComputerScreenshots.stripHistory(messages)
     : [...messages]
 }

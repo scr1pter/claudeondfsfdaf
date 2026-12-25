@@ -4607,6 +4607,22 @@ describe("computer mention send gate", () => {
     expect(asked).toEqual([])
     nothingHappened()
 
+    // Settings hold the switch that keeps the screen from such models, so the refusal leads there too.
+    toasts.length = 0
+    const opened: unknown[] = []
+    await submitFor({ switchModel: () => switched++, openComputerSetup: (target) => opened.push(target) }).handleSubmit(
+      event,
+    )
+    await settle()
+    expect(toasts[0]).toMatchObject({
+      title: "computer.availability.mayTrain",
+      actions: [{ label: "computer.action.switchModel" }, { label: "computer.action.changeInSettings" }],
+    })
+    const change = toasts[0].actions![1].onClick
+    if (typeof change === "function") change()
+    expect(opened).toEqual(["training"])
+    nothingHappened()
+
     toasts.length = 0
     currentModel = {
       id: "cohere/north-mini-code:free",
@@ -4614,6 +4630,31 @@ describe("computer mention send gate", () => {
       freeModel: { source: "shared", dataPolicy: "no-training" },
     } as typeof currentModel
     availableModels = [currentModel!]
+    await submit.handleSubmit(event)
+    await settle()
+    expect(toasts).toEqual([])
+    expect(sentPrompts).toHaveLength(1)
+  })
+
+  test("with the screen no longer kept from models that may train, a pill goes to one after the usual question", async () => {
+    params = { id: "session-1" }
+    currentModel = {
+      id: "poolside/laguna-s-2.1:free",
+      provider: { id: "vector" },
+      freeModel: { source: "shared", dataPolicy: "may-train" },
+    } as typeof currentModel
+    availableModels = [currentModel!]
+    platformComputer = createFakeComputer({
+      prefs: { enabled: true, consentedAt: 1, training: true },
+      permissions: granted,
+    })
+    promptValue = marked()
+    const answers = [false, true]
+    const submit = submitFor({ confirmFreeModelTraining: async () => answers.shift()! })
+    await submit.handleSubmit(event)
+    await settle()
+    expect(answers).toEqual([true])
+    nothingHappened()
     await submit.handleSubmit(event)
     await settle()
     expect(toasts).toEqual([])

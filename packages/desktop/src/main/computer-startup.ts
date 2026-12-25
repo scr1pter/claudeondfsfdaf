@@ -1161,6 +1161,7 @@ export async function startComputer(deps: ComputerStartupDeps): Promise<Computer
           clipboard: features.features.clipboard === true,
           locked: false,
         },
+        ...(settings.get().prefs.training === true ? { training: true } : {}),
       }
     },
     warn: (message, ...fields) => deps.warn(message, ...fields),

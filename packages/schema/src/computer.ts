@@ -1371,6 +1371,8 @@ export const Capabilities = Schema.Struct({
     /** Locked use is deferred: always false. */
     locked: Schema.Literal(false),
   }),
+  /** The person turned off keeping the screen from models that may train on it. */
+  training: optional(Schema.Boolean),
 }).annotate({ identifier: "Computer.Capabilities" })
 
 /** Bridge HTTP surface (section 2.8). */
@@ -2031,6 +2033,8 @@ export type ComputerPrefs = {
   keepAwake: boolean
   notify: boolean
   reduceMotion: boolean
+  /** The person lets models that may train on what they get see the screen; absent, it is kept from them. */
+  training?: boolean
   granted?: { helperVersion: string; at: number }
 }
 
@@ -2224,6 +2228,7 @@ export const PREFS_KEYS = keysOf<ComputerPrefs>()([
   "keepAwake",
   "notify",
   "reduceMotion",
+  "training",
   "granted",
 ])
 

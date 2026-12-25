@@ -296,6 +296,11 @@ describe("startup and the bridge pair (section 2.8)", () => {
     })
     expect(Schema.is(Computer.Capabilities)(capabilities)).toBe(true)
     expect(await runtime.service.status()).toEqual({ available: false, reason: "permissions", backend: "local-macos" })
+    // The engine hears that models which may train see the screen only while the person has it so.
+    await runtime.service.setPrefs({ training: true })
+    expect(await f.captured.start!.capabilities()).toEqual({ ...capabilities, training: true })
+    await runtime.service.setPrefs({ training: false })
+    expect(await f.captured.start!.capabilities()).toEqual(capabilities)
     expect(await runtime.service.apps("Num")).toEqual([])
     await runtime.stop()
     expect(f.calls).toMatchObject({ spawns: 0, checks: 0 })

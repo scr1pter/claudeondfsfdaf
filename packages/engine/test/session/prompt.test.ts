@@ -285,6 +285,8 @@ function makePrompt(input?: { mcpInstructions?: MCP.ServerInstructions[]; proces
   return LayerNode.compile(promptRoot, replacements)
 }
 
+// Whether the person of the fixture lets a model that may train see the screen.
+const screenForTraining = { on: false }
 const computerRequests: LLM.StreamInput[] = []
 
 function makeHttp(input?: {
@@ -307,6 +309,7 @@ function makeHttp(input?: {
               unavailable: () => Effect.succeed(undefined),
               capabilities: () => Effect.succeed({ available: true, protocol: 1 }),
               actions: () => Effect.succeed(["read_ui"] as const),
+              training: (model) => Effect.succeed(ComputerAvailability.mayTrain(model) && screenForTraining.on),
             }),
           ] as const,
           [
@@ -1890,6 +1893,27 @@ const firstRequestBody = Effect.fn("test.firstRequestBody")(function* (input: {
   yield* Fiber.interrupt(fiber)
   return body
 })
+
+computerPrompts.instance(
+  "computer is offered to a model that may train where the person lets it see the screen, never with a guest",
+  () =>
+    withComputer(
+      Effect.acquireUseRelease(
+        Effect.sync(() => (screenForTraining.on = true)),
+        () =>
+          Effect.gen(function* () {
+            const freeModel = { source: "openrouter", dataPolicy: "may-train" } as const
+            const own = yield* firstRequestBody({ freeModel, computerMention: true, captureComputer: true })
+            expect(own).toContain('"name":"computer"')
+            expect(own).not.toContain(ComputerAvailability.message("may-train"))
+            const visited = yield* firstRequestBody({ freeModel, guest: true, captureComputer: true })
+            expect(visited).not.toContain('"name":"computer"')
+          }),
+        () => Effect.sync(() => (screenForTraining.on = false)),
+      ),
+    ),
+  30_000,
+)
 
 // The fake availability layer above supplies no OS capability or input access.
 function withComputer<A, E, R>(effect: Effect.Effect<A, E, R>) {

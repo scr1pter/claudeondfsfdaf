@@ -4304,11 +4304,15 @@ const layer = Layer.effect(
             delete tools.memory
             delete tools.workflow
           }
+          // One answer for the whole request: whether it offers the tool and whether it shows earlier screens.
+          const training =
+            !session.parentID && !session.internal && !guest ? yield* computer.training(model) : false
           const computerReason = ComputerAvailability.sessionReason({
             parentID: session.parentID,
             internal: session.internal,
             guest,
             freeModel: model.freeModel,
+            training,
           })
           if (computerReason) delete tools.computer
 
@@ -4348,7 +4352,7 @@ const layer = Layer.effect(
               offered.includes("computer") ? askedForComputer(message) : message,
             ),
             model,
-            { helper: session.parentID !== undefined || session.internal !== undefined },
+            { helper: session.parentID !== undefined || session.internal !== undefined, training },
           )
           const dropMedia = ComputerGeneric.retainHistory(model)
             ? undefined
@@ -4405,7 +4409,7 @@ const layer = Layer.effect(
                 ).pipe(Effect.orDie),
             quick || pinnedReview ? Effect.succeed(undefined) : sys.mcp(agent, rules, session.internal),
             // The quick lane sends this request's own messages; autocomplete only the newest one, below.
-            MessageV2.toModelMessagesEffect(history, model, { dropMedia, agent: stepAgent.name }),
+            MessageV2.toModelMessagesEffect(history, model, { dropMedia, agent: stepAgent.name, training }),
           ])
           // Under holdback "secrets" (the session's stored rules, as the tools read them) a review session's instruction
           // files and Brain digest are redacted as the read tool redacts loaded instructions: a credential in AGENTS.md
@@ -4496,7 +4500,7 @@ const layer = Layer.effect(
             ? (yield* MessageV2.toModelMessagesEffect(
                 history.filter((message) => ancestry.has(message.info.id)),
                 model,
-                { dropMedia },
+                { dropMedia, training },
               )).length
             : 0
           if (session.internal === "brain.distill" && Billing.isCodium(model.providerID)) {
@@ -6322,6 +6326,7 @@ const layer = Layer.effect(
           internal: undefined,
           guest: false,
           freeModel: model.freeModel,
+          training: yield* computer.training(model),
         })
       )
         delete tools.computer
