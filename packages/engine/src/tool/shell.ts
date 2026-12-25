@@ -1116,11 +1116,12 @@ function handsOn(node: Node, fed = false, on = false): boolean {
     const name = bashWord(command.childForFieldName("name")?.text ?? "")
     // `sort --files0-from=-` opens the files it is told of, and `cat $(cat)` those the inner one reads.
     const words = parts(command).map((part) => bashWord(part.text))
-    const told = /^(?:sort|wc)$/.test(name) && words.some((word) => /^--f(?!ie)/.test(word))
+    const told = ShellQuiet.lists(words)
     // These put what they get in a file, whose lines another command may take for names.
     const puts =
       (name === "sort" && words.some((word) => /^(?:-\w*o|--o)/.test(word))) ||
-      (name === "uniq" && words.filter((word) => !/^-./.test(word)).length > 2)
+      (name === "uniq" &&
+        (words.filter((word) => !/^-./.test(word)).length > 2 || words.some((word) => /[*?[{$]/.test(word))))
     const reads =
       /`|[$<>]\(/.test(item.text) &&
       item
@@ -1156,14 +1157,14 @@ function messages(tokens: readonly string[]) {
 }
 
 // Which words of a bash command are text: the message of a commit, and what echo or printf print, unless another command
-// gets it.
-function spoken(node: Node, tokens: readonly string[], root: Node, handed: boolean) {
+// gets it. `listed`: one behind it takes names from a file.
+function spoken(node: Node, tokens: readonly string[], root: Node, handed: boolean, listed: boolean) {
   const all = tokens.map((_, index) => index).slice(1)
-  if (tokens[0] === "git" && tokens[1] === "commit") return messages(tokens)
+  if (tokens[0] === "git" && tokens[1] === "commit") return listed ? [] : messages(tokens)
   if (!["echo", "printf"].includes(tokens[0]) || /^-v/.test(tokens[1] ?? "") || handsOn(node, true, handed)) return []
   if (redirectsOf(node).length === 0) return all
   const only = commands(root).every((item) => WRITES_ONLY.has(item.childForFieldName("name")?.text ?? ""))
-  return only && !/[<`]|[$>]\(/.test(root.text) ? all : []
+  return only && !listed && !/[<`]|[$>]\(/.test(root.text) ? all : []
 }
 
 // Programs that take nothing typed next for a line of their own, so that none of it is read in the folder they are in.
@@ -4504,6 +4505,12 @@ const scanner = Effect.gen(function* () {
     })
     scan.names = both(mentioned, onlyNamed(others))
 
+    // Where the last command stands that takes names of files from a file, or may put them in one for others.
+    const listing =
+      list.findLast((item) =>
+        [item.tokens, ...CloudCli.started(item.written, true)].some((run) => ShellQuiet.lists(run.map(bashWord))),
+      )?.node.startIndex ?? root.startIndex
+
     for (const item of list) {
       const tokens = item.tokens
       const args = item.command.slice(1).map((arg) => arg.text)
@@ -4583,7 +4590,7 @@ const scanner = Effect.gen(function* () {
       )
       const said = [
         ...(shellKind === "bash" ? leftOut(tokens.map(bashWord)) : []),
-        ...(steered ? [] : spoken(item.node, tokens, root, handedTo)),
+        ...(steered ? [] : spoken(item.node, tokens, root, handedTo, item.node.startIndex < listing)),
         search,
       ]
       const texts = new Set([

@@ -366,6 +366,7 @@ function known(words: readonly Word[]) {
     at = end + 1
   }
   if (plain.length > (program.most ?? Infinity)) return
+  if (program.most !== undefined && words.some((word) => word.several)) return
   if (program.first && plain.length > 0 && !program.first.test(texts[plain[0]])) return
   if (program.files && !plain.slice(1).every((index) => program.files?.test(texts[index]))) return
   // A wildcard may stand for any name, that of an option too.
@@ -427,6 +428,16 @@ function beside(words: readonly Word[]) {
   return BESIDE.has(texts[start]) || programOf(texts, start, start + 1) !== undefined
 }
 
+/**
+ * Whether a command takes names of files from a file or from what it is given, or puts what it prints in a file for
+ * others (`git add --pathspec-from-file=a`, `git log --output=a`, `sort --files0-from=a`). An option can be cut short.
+ */
+export function lists(words: readonly string[]) {
+  const name = path.basename(words[started(words)] ?? "")
+  if (name === "git") return words.some((word) => /^--(?:pathspec|ou|std)/.test(word))
+  return /^(?:sort|wc)$/.test(name) && words.some((word) => /^--f(?!ie)/.test(word))
+}
+
 // Whether a command opens no file by a text that another one keeps in a repository or on GitHub, or in a file of code,
 // and starts nothing that may.
 function harmless(words: readonly Word[], program: Program | undefined, keeps: "text" | "code") {
@@ -434,6 +445,7 @@ function harmless(words: readonly Word[], program: Program | undefined, keeps: "
   if (/^(?:cd|exit|false|mkdir|pwd|sleep|touch|true)$/.test(texts[0])) return true
   if (program?.runs || (keeps === "code" && program?.keeps === "text")) return false
   if (texts[0] !== "git" || program?.keeps === "text") return program !== undefined
+  if (lists(texts)) return false
   const verb = settings(texts, 1)
   if (keeps === "code")
     return (
