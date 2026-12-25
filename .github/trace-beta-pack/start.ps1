@@ -116,7 +116,10 @@ Shot "4-beta-again"
 "`n5. Vector Beta is removed while Vector runs"
 if (-not (Ids Beta)) { Open Beta }
 $vec = Main Vector
-Start-Process "$($names.Beta)\Uninstall Vector Beta.exe" -ArgumentList "/S" -Wait
+# The command that Windows' own Settings > Apps uses, with /S for "ask nothing".
+$gone = Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*" | Where-Object { $_.DisplayName -like "Vector Beta*" } | Select-Object -First 1
+"  Windows' list says: $($gone.UninstallString -replace [regex]::Escape($env:USERPROFILE), '~') | quiet: $($gone.QuietUninstallString -replace [regex]::Escape($env:USERPROFILE), '~')"
+Start-Process ([regex]::Match($gone.UninstallString, '"([^"]+)"').Groups[1].Value) -ArgumentList "/currentuser", "/S" -Wait
 for ($i = 0; $i -lt 60 -and (Test-Path (Join-Path $names.Beta "vector-desktop-beta.exe")); $i++) { Start-Sleep 1 }; Start-Sleep 3
 Check (-not (Ids Beta)) "Beta is closed"
 Check (-not (Test-Path $names.Beta)) "its folder is gone"
@@ -132,6 +135,7 @@ $gone = @($before.Keys | Where-Object { -not (Test-Path -LiteralPath $_) })
 $app = @(Changed $before (Snapshot) | Where-Object { $_ -like "$($names.Vector)\*" }); Check ($app.Count -eq 0) "its program files are the same ($($app.Count) differ)"
 Open Vector; Front Vector; Shot "6-vector-after"; Links
 "`n7. The owner's way: a double click on Beta's installer, while Vector runs"
+Check (-not (Test-Path $names.Beta)) "Beta is not installed before"
 $vec = Main Vector
 Start-Process explorer.exe -ArgumentList "`"$Beta`""
 $w = @(); for ($i = 0; $i -lt 150 -and $w.Count -eq 0; $i++) { Start-Sleep 1; $w = @(Windows Beta) }
@@ -148,9 +152,20 @@ $mark = "$env:USERPROFILE\Downloads"; New-Item -ItemType Directory -Force $mark 
 Set-Content -LiteralPath "$mark\vector-desktop-1.99.120-win.exe" -Stream Zone.Identifier -Value "[ZoneTransfer]", "ZoneId=3", "HostUrl=https://github.com/"
 "  SmartScreen: $((Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer' -ErrorAction SilentlyContinue).SmartScreenEnabled)"
 Start-Process explorer.exe -ArgumentList "`"$mark\vector-desktop-1.99.120-win.exe`""; Start-Sleep 15; Shot "9-warning"
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+function Press($label) {
+  $c = New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::NameProperty), $label
+  $e = [System.Windows.Automation.AutomationElement]::RootElement.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $c)
+  if (-not $e) { "  no '$label' on the screen"; return }
+  $e.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke(); "  pressed '$label'"
+}
+if (Test-Path $names.Beta) { "  Beta was installed" }
+Press "More info"; Start-Sleep 2; Shot "9-more-info"
+Press "Run anyway"
+$w = @(); for ($i = 0; $i -lt 120 -and $w.Count -eq 0; $i++) { Start-Sleep 1; $w = @(Windows Beta) }
+"  after Run anyway: Beta's window after $i s: $($w.Count)"; Start-Sleep 5; Shot "9-opened"
 [Win]::All() | ForEach-Object { "  window: '$($_.Title)' $((Get-Process -Id $_.Pid -ErrorAction SilentlyContinue).ProcessName)" }
 "`nBAD: $($bad.Count)"; $bad
 Stop-Transcript | Out-Null
 $pics
 exit $bad.Count
-# run one
