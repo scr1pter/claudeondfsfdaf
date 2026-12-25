@@ -627,8 +627,15 @@ describe("the scan core's bash tool gets", () => {
     "docker ps --filter 'name=*prod*'",
     "node -p \"require('./package.json').version\"",
     "python3 -c \"print('*' * 3)\"",
+    // Lists in quotes are text, however many and however long.
+    `gh pr create --title "Filters" --body "$(cat <<'EOF'\n${"- `{ page, limit }` in src/a.ts\n".repeat(8)}EOF\n)"`,
+    `git commit -m "$(cat <<'EOF'\nUse {id} here\n${"More about it.\n".repeat(400)}a/b, c\nEOF\n)"`,
+    `curl -d "${'{\\"page\\": $X, \\"limit\\": 9}'.repeat(8)}" http://localhost/api`,
   ]
   const opens = [
+    'cat ".e"{n,x}v',
+    'cat "$(echo src)"/../{a,.env}',
+    `gh pr create --body "$(cat {a,.env})"`,
     "git ls-files | grep -E '(^|/)\\.(env|pem)$' | xargs cat",
     "for i in {.env,b}; do cat $i; done",
     "sed -n '/a*b/r .env' notes.txt",
@@ -1177,6 +1184,21 @@ console.log(JSON.stringify(await Effect.runPromise(read.pipe(Effect.provide(Laye
         // A rule that only asks speaks for the folder it names.
         expect(new Set(names.flatMap((name) => CommandScan.namesAsked(name, [rule])))).toEqual(new Set([rule]))
       }
+      // A rule for what lies in each folder there says nothing of a file beside them. A name that is not there yet may
+      // become a folder.
+      const each = `${slashed(root)}/*/*`
+      for (const [file, folders] of [
+        ["a.txt", []],
+        ["./a.txt", []],
+        ["kept/b.txt", [slashed(kept)]],
+        ["kept", [slashed(kept)]],
+        ["later", [each]],
+      ] as const)
+        for (const denied of [[], [each]]) {
+          const { names } = yield* line(`head ${slashed(root)}/${file}`)
+          const found = names.flatMap((name) => CommandScan.namesAsked(name, [each], denied)).map(slashed)
+          expect({ file, folders: [...new Set(found)] }).toEqual({ file, folders: [...folders] })
+        }
       // A folder that no rule names is none of theirs.
       expect(yield* asked("head ~/public/a.txt", [path.join(home, "private/*")])).toEqual([])
     }),
@@ -1212,6 +1234,39 @@ console.log(JSON.stringify(await Effect.runPromise(read.pipe(Effect.provide(Laye
       "cd {outside} && find -name b.txt",
       "cd {outside} && du -sh",
       "cd {outside} && rg x",
+      // `-execdir` starts its command beside what was found.
+      "find {outside}/open -maxdepth 0 -execdir cat private/b.txt \\;",
+      "find {outside}/open -maxdepth 0 -okdir cat ./private/b.txt \\;",
+      "find {outside}/open -name a.txt -execdir cat ../private/b.txt \\;",
+      "find src {outside}/open -execdir cat private/b.txt {} +",
+      "find -L {outside}/open -execdir cat private/b.txt \\;",
+      "cd {outside}/open && find . -maxdepth 0 -execdir cat ../private/b.txt \\;",
+      "cd {outside}/open && find -execdir cat ../private/b.txt \\;",
+      "find {outside}/open -maxdepth 0 -exec cat {}/../private/b.txt \\;",
+      "find {outside}/open -maxdepth 0 -execdir cat {}/../private/b.txt \\;",
+      "find {outside}/open -type d -exec sh -c 'cat {}/../../private/b.txt' \\;",
+      "find {outside}/open/ -maxdepth 0 -execdir sh -c 'cd private && cat b.txt' \\;",
+      "find {outside}/op* -maxdepth 0 -execdir cat 'private/b.txt' \\;",
+      "find {outside}/open -maxdepth 0 -execdir grep -r x . \\;",
+      "find {outside}/open -maxdepth 0 -execdir rm -rf private \\;",
+      "find {outside}/open -maxdepth 0 -execdir tee private/new.txt \\;",
+      // What stands for the names that xargs is given may be any of them.
+      "ls {outside} | xargs -I{} cat {outside}/{}/b.txt",
+      "ls {outside} | xargs -I% cat {outside}/%/b.txt",
+      "ls {outside} | xargs -I % cat {outside}/%/b.txt",
+      "ls {outside} | xargs -I _ cat {outside}/_/b.txt",
+      "ls {outside} | xargs -I FILE cat {outside}/FILE/b.txt",
+      "ls {outside} | xargs -J % cat {outside}/%/b.txt",
+      "ls {outside} | xargs -i cat {outside}/{}/b.txt",
+      "ls {outside} | xargs -i% cat {outside}/%/b.txt",
+      "ls {outside} | xargs --replace cat {outside}/{}/b.txt",
+      "ls {outside} | xargs --replace=% cat {outside}/%/b.txt",
+      "ls {outside} | xargs -0I% cat {outside}/%/b.txt",
+      "ls {outside} | xargs -r0I % cat {outside}/%/b.txt",
+      "ls {outside} | xargs '-I%' cat '{outside}/%/b.txt'",
+      "ls {outside} | sudo xargs -I% cat {outside}/pri%/b.txt",
+      "ls {outside} | xargs -I% sh -c 'cat {outside}/%/b.txt'",
+      "cd {outside} && ls | xargs -I% cat %/b.txt",
       "find {outside} -name b.txt -exec cat {} +",
       "find {outside} -type f -exec rm {} \\;",
       "find {outside} -type f -exec sh -c 'cat \"$1\"' _ {} \\;",
@@ -1272,6 +1327,14 @@ console.log(JSON.stringify(await Effect.runPromise(read.pipe(Effect.provide(Laye
       "cd {outside} && ls | rg x",
       "cd {outside} && cat a.txt | less -R",
       "cd {outside} && rg x a.txt",
+      "find {outside}/open -execdir cat a.txt \\;",
+      "find {outside}/open -exec cat private/b.txt \\;",
+      "find {outside}/open -exec cat {}/a.txt {} \\;",
+      "find src -execdir cat private/b.txt \\;",
+      "find {outside}/open -name private -execdir cat {} +",
+      "ls {outside} | xargs -I% cat {outside}/open/%",
+      "ls {outside} | xargs -n 1 cat {outside}/%/b.txt",
+      "cd {outside} && ls | xargs -I% cat open/%",
     ],
     pwsh: [
       "Remove-Item -Force {outside}/a.txt",
@@ -1304,49 +1367,207 @@ console.log(JSON.stringify(await Effect.runPromise(read.pipe(Effect.provide(Laye
     cmd: ["rmdir /s /q src", "del /s src", "move src lib", "dir /s", "dir /s /b src"],
   }
 
-  it.live("a command that takes a folder with all in it is held to the rules for what lies there", () =>
+  it.live("names the command that another one starts, whatever options that has and however they are written", () =>
     Effect.gen(function* () {
       const folder = yield* tmpdirScoped()
-      const outside = yield* tmpdirScoped()
+      const scan = yield* CommandScan.Service
+      const commandsOf = (command: string) =>
+        scan
+          .read({ command, cwd: folder, shell: "/bin/bash", directory: folder, worktree: folder, git: false })
+          .pipe(Effect.map((line) => line.commands))
+      for (const command of [
+        "sudo -T 5 rm a",
+        "sudo --command-timeout 5 rm a",
+        "sudo --command-timeout=5 rm a",
+        "sudo -r staff_r rm a",
+        "sudo --role staff_r rm a",
+        "sudo -t staff_t rm a",
+        "sudo --type staff_t rm a",
+        "sudo -U bob rm a",
+        "sudo --other-user bob rm a",
+        "sudo -R /srv rm a",
+        "sudo --chroot /srv rm a",
+        "sudo -D /srv rm a",
+        "sudo --chdir /srv rm a",
+        "sudo -nu bob rm a",
+        "env -a name rm a",
+        "env --argv0 name rm a",
+        "env --argv0=name rm a",
+        "env --split-string='rm a'",
+        "env --split-string 'rm a'",
+        "env -S 'rm a'",
+        "env -S'rm a'",
+        "env -iS 'rm a'",
+        "env -iS'rm' a",
+        "sudo env -S 'rm a'",
+        '"sudo" rm a',
+        "su''do rm a",
+        'sudo "-u" bob rm a',
+        "sudo '--user' bob rm a",
+        'time "sudo" "-u" bob rm a',
+        'find . "-exec" rm a \\;',
+        "find . '-execdir' rm a ';'",
+      ]) {
+        const commands = yield* commandsOf(command)
+        expect({ command, named: commands.includes("rm a") }).toEqual({ command, named: true })
+      }
+      // The words behind its name stay as they are written.
+      for (const [command, inner] of [
+        ["sudo ls", "ls"],
+        ["find . -exec ls ';'", "ls"],
+        ['sudo "-u" bob rm "a b" $X', 'rm "a b" $X'],
+        ['find . "-exec" rm "a b" {} +', 'rm "a b" {}'],
+      ])
+        expect((yield* commandsOf(command)).filter((item) => item !== command)).toEqual([inner])
+    }),
+  )
+
+  // A folder with others beside it: what find starts there reaches them only from where find really runs it.
+  it.live("what find starts names a folder beside the one it searches only where it can be there", () =>
+    Effect.gen(function* () {
+      const root = yield* Effect.flatMap(tmpdirScoped(), (folder) => Effect.promise(() => fs.realpath(folder)))
+      const project = path.join(root, "proj")
       yield* Effect.promise(async () => {
-        await Bun.write(path.join(outside, "a.txt"), "Nothing.\n")
-        await Bun.write(path.join(outside, "open/a.txt"), "Nothing.\n")
-        await Bun.write(path.join(outside, "private/b.txt"), "Nothing.\n")
-        await Bun.write(path.join(folder, "src/a.ts"), "Nothing.\n")
-        await fs.symlink(outside, path.join(folder, "src/link"))
+        for (const file of ["private/b.txt", "open/a.txt", "proj/lib/a.ts", "proj/src/lib/a.ts", "proj/package.json"])
+          await Bun.write(path.join(root, file), "Nothing.\n")
       })
       const scan = yield* CommandScan.Service
-      const root = yield* Effect.promise(() => fs.realpath(outside))
-      const asked = (kind: keyof typeof TAKES, command: string, held: string[]) =>
+      const asked = (command: string) =>
         scan
           .read({
             command,
-            cwd: folder,
-            shell: { bash: "/bin/bash", pwsh: "/usr/bin/pwsh", cmd: "/usr/bin/cmd" }[kind],
-            directory: folder,
-            worktree: folder,
-            git: false,
+            cwd: project,
+            shell: "/bin/bash",
+            directory: project,
+            worktree: project,
+            git: true,
             names: true,
           })
-          .pipe(Effect.map((read) => read.names.flatMap((name) => CommandScan.namesAsked(name, held)).length > 0))
-      // A rule can name the folder with what is in it or without.
-      for (const kind of ["bash", "pwsh", "cmd"] as const)
+          .pipe(
+            Effect.map((line) =>
+              line.names.flatMap((name) =>
+                CommandScan.namesAsked(name, [`${root}/private/*`], [`${root}/private/*`]).map(slashed),
+              ),
+            ),
+            Effect.map((names) => ({ command, asked: names.length > 0 })),
+          )
+      const free = [
+        "find . -type d -name .git -exec git -C {}/.. status -s \\;",
+        "find . -name '*.ts' -execdir ls . \\;",
+        "find . -name '*.ts' -execdir grep -rn x . \\;",
+        "find . -name package.json -execdir docker build . \\;",
+        "find . -name .git -type d -execdir git add . \\;",
+        "find . -name pyproject.toml -execdir pip install -e . \\;",
+        "find . -type d -name lib -exec sh -c 'cd {}/.. && ls' \\;",
+        "find ../open -name '*.txt' -execdir ls . \\;",
+        "find -name '*.ts' -execdir grep -rn x . \\;",
+        "find ./ -type f -execdir du -a . \\;",
+        "find . -maxdepth 1 -execdir tar czf a.tgz . \\;",
+        "find . -type d -name lib -exec tar czf lib.tgz -C {}/.. lib \\;",
+        "find . -type d -name lib -exec cp -r {}/../lib dist \\;",
+        "find . \\( -name lib -o -name dist \\) -type d -exec sh -c 'cd {}/.. && rm -rf dist' \\;",
+        "find . -name node_modules -prune -o -name package.json -execdir grep -r x . \\;",
+        "find . -mindepth 1 -type d -exec grep -rl x {}/.. \\;",
+        "find . -type f ! -path './dist/*' -execdir grep -rn x . \\;",
+        "find ../open -name \\*.txt -execdir grep -rn x . \\;",
+        "find ../open -type d -name lib -exec grep -rl x {}/.. \\;",
+        "find src lib -name '*.ts' -execdir grep -rn x . \\;",
+        "find ../open -type f -execdir grep -rn x . \\;",
+        "find ../open -mindepth 1 -execdir grep -rn x . \\;",
+        "find ../open/. -execdir grep -rn x . \\;",
+        "find . -name '*.ts' -execdir prettier --write {} +",
+        "find . -type d -exec ls {}/.. \\;",
+      ]
+      const held = [
+        "find . -maxdepth 0 -execdir cat ../private/b.txt \\;",
+        "find . -name package.json -execdir cat ../private/b.txt \\;",
+        "find . -name package.json -execdir grep -rn x .. \\;",
+        "find . -maxdepth 0 -exec cat {}/../private/b.txt \\;",
+        "find . -maxdepth 0 -exec grep -r x {}/.. \\;",
+        "find . -maxdepth 0 -exec sh -c 'grep -r x {}/..' \\;",
+        "find . -name lib -exec cat {}/../../private/b.txt \\;",
+        "find src -maxdepth 0 -execdir cat ../private/b.txt \\;",
+        "find ../open -maxdepth 0 -execdir grep -rn x . \\;",
+        "find ../open -name open -execdir grep -rn x . \\;",
+        "find ../open -name 'o*' -execdir cat private/b.txt \\;",
+        "find ../open -type d -execdir cat private/b.txt \\;",
+        "mkdir -p 2 && find 2 -maxdepth 0 -execdir cat ../private/b.txt \\;",
+        "find ../open ! -name '*.md' -execdir cat private/b.txt \\;",
+        "find ../open \\( -name '*.md' -o -type d \\) -execdir cat private/b.txt \\;",
+        "find ../open ! \\( -name '*.md' \\) -execdir cat private/b.txt \\;",
+        "find ../open/a.txt -execdir cat ../private/b.txt \\;",
+        "find ../op* -maxdepth 0 -execdir cat private/b.txt \\;",
+      ]
+      expect(yield* Effect.forEach([...free, ...held], asked)).toEqual([
+        ...free.map((command) => ({ command, asked: false })),
+        ...held.map((command) => ({ command, asked: true })),
+      ])
+    }),
+  )
+
+  // One test for each shell: together they take about 30 s on a loaded Windows machine.
+  for (const kind of ["bash", "pwsh", "cmd"] as const)
+    it.live(`a command of ${kind} that takes a folder with all in it is held to the rules for what lies there`, () =>
+      Effect.gen(function* () {
+        const folder = yield* tmpdirScoped()
+        const outside = yield* tmpdirScoped()
+        yield* Effect.promise(async () => {
+          await Bun.write(path.join(outside, "a.txt"), "Nothing.\n")
+          await Bun.write(path.join(outside, "open/a.txt"), "Nothing.\n")
+          await Bun.write(path.join(outside, "private/b.txt"), "Nothing.\n")
+          await Bun.write(path.join(folder, "src/a.ts"), "Nothing.\n")
+          await fs.symlink(outside, path.join(folder, "src/link"))
+        })
+        const scan = yield* CommandScan.Service
+        const root = yield* Effect.promise(() => fs.realpath(outside))
+        const asked = (command: string, held: string[]) =>
+          scan
+            .read({
+              command,
+              cwd: folder,
+              shell: { bash: "/bin/bash", pwsh: "/usr/bin/pwsh", cmd: "/usr/bin/cmd" }[kind],
+              directory: folder,
+              worktree: folder,
+              git: false,
+              names: true,
+            })
+            .pipe(Effect.map((read) => read.names.flatMap((name) => CommandScan.namesAsked(name, held)).length > 0))
+        // A rule can name the folder with what is in it or without.
         for (const held of [[path.join(root, "private/*")], [path.join(root, "private")]]) {
+          const named = kind === "bash" ? slashed(outside) : outside
           for (const line of TAKES[kind]) {
-            const command = line.replaceAll("{outside}", outside)
-            expect({ kind, command, asked: yield* asked(kind, command, held) }).toEqual({ kind, command, asked: true })
+            const command = line.replaceAll("{outside}", named)
+            expect({ kind, command, asked: yield* asked(command, held) }).toEqual({ kind, command, asked: true })
           }
           for (const line of LEAVES[kind]) {
-            const command = line.replaceAll("{outside}", outside)
-            expect({ kind, command, asked: yield* asked(kind, command, held) }).toEqual({ kind, command, asked: false })
+            const command = line.replaceAll("{outside}", named)
+            expect({ kind, command, asked: yield* asked(command, held) }).toEqual({ kind, command, asked: false })
           }
           for (const command of WITHIN[kind])
-            expect({ kind, command, asked: yield* asked(kind, command, ["*", ...held]) }).toEqual({
+            expect({ kind, command, asked: yield* asked(command, ["*", ...held]) }).toEqual({
               kind,
               command,
               asked: false,
             })
         }
+      }),
+    )
+
+  it.live("a folder on the drive that Vector runs on is outside a project without git", () =>
+    Effect.gen(function* () {
+      const folder = yield* tmpdirScoped()
+      const scan = yield* CommandScan.Service
+      const held = path.join(path.parse(process.cwd()).root, "made-up-folder", "*")
+      const read = yield* scan.read({
+        command: `head ${slashed(path.dirname(held))}/a.txt`,
+        cwd: folder,
+        shell: "/bin/bash",
+        directory: folder,
+        worktree: "/",
+        git: false,
+        names: true,
+      })
+      expect(read.names.flatMap((name) => CommandScan.namesAsked(name, [held])).map(slashed)).toEqual([slashed(held)])
     }),
   )
 

@@ -418,6 +418,76 @@ describe("SessionRunnerModel", () => {
     }),
   )
 
+  it.effect("sends no sampling field to Claude 4.7 and later, whoever set it and however the provider names it", () =>
+    Effect.gen(function* () {
+      const fields = { temperature: 0.2, top_p: 0.5, top_k: 20 }
+      const defaults = { options: {}, temperature: 0.2, topP: 0.5, topK: 20 }
+      const sent = Effect.fnUntraced(function* (name: string, id: string) {
+        const catalog = model({ type: "aisdk", package: name, url: "https://models.example/v1" })
+        return yield* Effect.forEach(
+          [
+            { body: fields, known: { options: {} }, agent: {} },
+            { body: {}, known: { options: {} }, agent: fields },
+            { body: {}, known: defaults, agent: {} },
+          ],
+          Effect.fnUntraced(function* (from) {
+            const resolved = yield* SessionRunnerModel.fromCatalogModel(
+              ModelV2.Info.make({
+                ...catalog,
+                api: { ...catalog.api, id: ModelV2.ID.make(id) },
+                request: { headers: {}, body: from.body },
+              }),
+              undefined,
+              undefined,
+              undefined,
+              {
+                known: { temperature: true, reasoning: false, levels: {}, defaults: from.known },
+                agent: { request: { headers: {}, body: from.agent } },
+              },
+            )
+            const prepared = yield* LLMClient.prepare<Record<string, unknown>>(
+              LLM.request({ model: resolved, prompt: "Hello" }),
+            )
+            return Object.keys(fields).filter((key) => prepared.body[key] !== undefined)
+          }),
+        )
+      })
+
+      for (const name of ["@ai-sdk/anthropic", "@ai-sdk/openai-compatible"]) {
+        for (const id of [
+          "claude-opus-4-7",
+          "claude-opus-5-6",
+          "claude-sonnet-5",
+          "claude-haiku-5-5",
+          "claude-fable-5-2",
+          "claude-mythos-preview",
+          "us.anthropic.claude-opus-4-7-20260416-v1:0",
+          "global.anthropic.claude-sonnet-5-6",
+          "claude-opus-4-8@default",
+          "claude-sonnet-5@20260601",
+          "anthropic/claude-opus-4.7",
+          "anthropic/claude-sonnet-5.6:thinking",
+          "~anthropic/claude-opus-latest",
+          "anthropic--claude-4.7-opus",
+          "claude-opus4-7",
+        ])
+          expect(yield* sent(name, id), `${name} ${id}`).toEqual([[], [], []])
+        for (const id of [
+          "claude-opus-4-20250514",
+          "claude-opus-4-6",
+          "claude-sonnet-4-5-20250929",
+          "eu.anthropic.claude-haiku-4-5-20251001-v1:0",
+          "claude-opus-4@20250514",
+          "anthropic/claude-3.7-sonnet:thinking",
+          "claude-3-5-haiku-latest",
+          "claude-opus-41",
+          "gpt-oss-5-7",
+        ])
+          for (const keys of yield* sent(name, id)) expect(keys, `${name} ${id}`).toContain("temperature")
+      }
+    }),
+  )
+
   it.effect("maps catalog Anthropic AI SDK models into native routes", () =>
     Effect.gen(function* () {
       const resolved = yield* SessionRunnerModel.fromCatalogModel(

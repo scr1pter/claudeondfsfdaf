@@ -9,7 +9,8 @@ import {
   createComposerMode,
   createEffort,
   createSpeed,
-  sentHere,
+  saidAt,
+  sendsHere,
   type SpeedPick,
   draftBlank,
   effortFill,
@@ -265,7 +266,8 @@ describe("speed", () => {
 
   // A phone or another window can go on in the same conversation while this one shows another page.
   describe("a speed kept for a conversation whose page is built again", () => {
-    type Said = { id: string; agent: string; size?: string; parts?: unknown[] }
+    // `at`: when the engine wrote it, else the number in its ID.
+    type Said = { id: string; agent: string; size?: string; parts?: unknown[]; at?: number }
     const conversation = (said: Said[], read = () => true) => {
       const kept: { pick?: SpeedPick } = {}
       const open = (sessionID?: string) =>
@@ -275,7 +277,13 @@ describe("speed", () => {
           hosted: () => false,
           research: () => true,
           messages: () =>
-            read() ? (said.map((item) => ({ role: "user", ...item })) as unknown as Message[]) : undefined,
+            read()
+              ? (said.map((item) => ({
+                  role: "user",
+                  time: { created: item.at ?? Number(item.id.slice(4)) },
+                  ...item,
+                })) as unknown as Message[])
+              : undefined,
           shell: () => false,
           storage: () => undefined,
           left: {
@@ -361,11 +369,56 @@ describe("speed", () => {
       const said: Said[] = [{ id: "msg_1", agent: "build" }]
       const chat = conversation(said)
       chat.open().set("normal")
-      sentHere.add("msg_queued")
-      said.push({ id: "msg_queued", agent: "research" })
+      sendsHere("msg_20")
+      said.push({ id: "msg_20", agent: "research" })
       expect(chat.open().value()).toBe("normal")
       // One from elsewhere after it is still the newest word.
-      said.push({ id: "msg_phone", agent: "research" })
+      said.push({ id: "msg_21", agent: "research" })
+      expect(chat.open().value()).toBe("research")
+    })
+
+    // A conversation opened afresh holds its last two messages; the older ones come when the person scrolls up.
+    test("holds when older messages are read after it, also once those it was picked beside are undone", () => {
+      const said: Said[] = [
+        { id: "msg_9", agent: "research", parts: [{ type: "text", synthetic: true, text: "Note" }] },
+      ]
+      const chat = conversation(said)
+      chat.open().set("normal")
+      said.unshift({ id: "msg_7", agent: "research" })
+      expect(chat.open().value()).toBe("normal")
+      said.pop()
+      expect(chat.open().value()).toBe("normal")
+      // The list is sorted by ID, and in a conversation from before 2026-08-14 an older message can sort last.
+      said.push({ id: "msg_99", agent: "research", at: 5 })
+      expect(chat.open().value()).toBe("normal")
+      said.push({ id: "msg_100", agent: "research" })
+      expect(chat.open().value()).toBe("research")
+    })
+
+    test("the clock of this window does not decide what is newer", () => {
+      sendsHere("msg_31")
+      const said: Said[] = [
+        { id: "msg_30", agent: "research" },
+        { id: "msg_31", agent: "research", at: 5_000 },
+      ]
+      const chat = conversation(said)
+      chat.open().set("normal")
+      said.push({ id: "msg_32", agent: "research" })
+      expect(chat.open().value()).toBe("research")
+    })
+
+    test("a message queued in another window counts from when it was queued, not from when it leaves", () => {
+      const said: Said[] = [{ id: "msg_1", agent: "build" }]
+      const chat = conversation(said)
+      chat.open().set("normal")
+      saidAt.set("msg_40", Date.now() - 60_000)
+      said.push({ id: "msg_40", agent: "research" })
+      expect(chat.open().value()).toBe("normal")
+      saidAt.set("msg_41", Date.now() + 60_000)
+      said.push({ id: "msg_41", agent: "research" })
+      expect(chat.open().value()).toBe("research")
+      // Sent by this window all the same: whose words they are was noted before.
+      sendsHere("msg_41")
       expect(chat.open().value()).toBe("research")
     })
 

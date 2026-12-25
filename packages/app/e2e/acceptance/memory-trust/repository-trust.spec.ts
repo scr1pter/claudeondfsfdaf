@@ -176,6 +176,8 @@ test("Trust this repository turns its settings on, for good, until they change",
   expect(Object.values(saved.workspaces)).toContainEqual({
     path: repository,
     fingerprint: expect.stringMatching(/^[0-9a-f]{64}$/),
+    // Each approval has its own, so one withdrawn and given again is told apart.
+    id: expect.stringMatching(/^[0-9a-f-]{36}$/),
   })
   expect(mode(store())).toBe(0o600)
   expect(existsSync(path.join(repository, "workspace-trust.json"))).toBe(false)
@@ -233,8 +235,8 @@ test("trust withdrawn elsewhere asks as the first time, and withdrawn here does 
   const changed = await press(page, CHANGED, "Trust this repository")
   await openProject(page, repository)
   await newSession(page)
+  await askedTimes(page, first, 1)
   await expect.poll(() => names(repository, "/command")).toContain("trapcommand")
-  expect(first.count).toBe(1)
 
   // In a terminal, as in another window or another Vector: this window still remembers its own answer.
   const revoked = await vectorCli(["trust", "revoke"], repository)
@@ -268,9 +270,16 @@ test("Stop trusting lets a running answer finish, then turns the settings off, i
 }) => {
   const repository = await newProject("trust-withdrawn")
   const trap = await traps(repository)
-  await press(page, QUESTION, "Trust this repository")
+  // Once withdrawn, this window may ask again. Only the first question is answered with trust, or that answer would
+  // turn the settings back on.
+  const asked = await onQuestion(page, QUESTION, (question) =>
+    question
+      .getByRole("button", { name: asked.count === 1 ? "Trust this repository" : "Not now", exact: true })
+      .click(),
+  )
   await openProject(page, repository)
   await newSession(page)
+  await askedTimes(page, asked, 1)
   await expect.poll(() => names(repository, "/command")).toContain("trapcommand")
   await model.queue({ text: "Still the old settings.", hold: 15_000, match: "Take your time" })
   await sendPrompt(page, "Take your time")
@@ -297,6 +306,7 @@ test("Stop trusting lets a running answer finish, then turns the settings off, i
   // What it says and does now; the conversation before it is as it was.
   expect(words([last])).toEqual([])
   expect(trap.ran()).toEqual([])
+  expect(await trustOf(repository)).toMatchObject({ trusted: false, ignored: true })
   await second.close()
 })
 

@@ -315,6 +315,27 @@ test("Escape in Background tasks closes the pane and stays on the agent's page",
   await expect(session(page)).toBeVisible()
 })
 
+for (const view of ["chat", "files"] as const) {
+  test(`Background tasks stands right of the agent's ${view}, over the full height below the header`, async ({
+    page,
+  }) => {
+    await open(page, {}, { path: PLACE, view, width: 1500 })
+    await tool(page, "tasks").click()
+    const tasks = page.locator("#vector-bg-tasks")
+    await expect(tasks).toBeVisible()
+    await expect(tasks).toHaveAttribute("data-vxs-tasks", "")
+    const place = (await tasks.boundingBox())!
+    const whole = (await session(page).boundingBox())!
+    const beside = (await session(page)
+      .locator(view === "chat" ? '[data-slot="stage"]' : '[data-slot="files"]')
+      .boundingBox())!
+    expect(Math.abs(place.x + place.width - (whole.x + whole.width))).toBeLessThan(2)
+    expect(beside.x + beside.width).toBeLessThanOrEqual(place.x + 1)
+    expect(Math.abs(place.y - beside.y)).toBeLessThan(2)
+    expect(Math.abs(place.height - beside.height)).toBeLessThan(2)
+  })
+}
+
 test("a managed copy cannot be rewound and says why", async ({ page }) => {
   await open(page, { record: { isolation: "copy", gitBranch: undefined } })
   const rewind = page.getByRole("button", { name: "Rewind", exact: true })
@@ -525,6 +546,17 @@ test("the opening card keeps the failure on show, and Retry loads the session", 
     ;(window as unknown as { agentSession: Fake }).agentSession.state = "ready"
   })
   await expect(session(page)).toBeVisible()
+})
+
+test("Retry by key gives the keyboard to the agent's message box once the agent is there", async ({ page }) => {
+  await open(page, { workspace: "missing" }, { path: PLACE })
+  const retry = page.locator('[data-vxs-agent="opening"]').getByRole("button", { name: "Retry" })
+  await expect(page.getByRole("alert").filter({ hasText: "was not found" })).toBeVisible()
+  await retry.press("Enter")
+  await expect(retry).toBeFocused()
+  await setFake(page, { state: "ready" })
+  await retry.press("Enter")
+  await expect(box(page)).toBeFocused()
 })
 
 for (const path of [undefined, PLACE])

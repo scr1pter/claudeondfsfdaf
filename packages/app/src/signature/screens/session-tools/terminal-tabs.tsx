@@ -27,7 +27,12 @@ export function SignatureTerminalBar(props: { hide: () => void }) {
     })
   const hide = () => {
     props.hide()
-    focusNext(() => document.querySelector<HTMLElement>('[data-component="prompt-input"]'))
+    // The browser's full view hides the message box while its card is on Steps or small.
+    focusNext(() => {
+      const box = document.querySelector<HTMLElement>('[data-component="prompt-input"]')
+      if (box?.checkVisibility({ visibilityProperty: true })) return box
+      return document.querySelector<HTMLElement>('[data-vxs-tool="terminal"]')
+    })
   }
   const close = (id: string) => {
     const index = terminal.all().findIndex((pty) => pty.id === id)
@@ -131,6 +136,8 @@ function TerminalTab(props: { pty: LocalPTY; label: string; selected: boolean; o
       data-dragging={sortable.isActiveDraggable ? "" : undefined}
       onContextMenu={(event) => {
         event.preventDefault()
+        // Its own menu is drawn elsewhere in the page, but Solid hands the presses in it on to here.
+        if (!event.currentTarget.contains(event.target)) return
         setMenu({ x: event.clientX, y: event.clientY })
       }}
     >

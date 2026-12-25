@@ -582,7 +582,8 @@ describe("tool.shell permissions", () => {
             ["false && eval vercel --prod", "vector_cloud_publish"],
             ["false && nice -n 5 vercel --prod", "vector_cloud_publish"],
             ["false && echo x | xargs vercel --prod", "vector_cloud_publish"],
-            ["false && echo x | xargs -0I {} vercel --prod {}", "vector_cloud_publish"],
+            // PowerShell's grammar knows `-0I` only in quotes. Without them the line is asked about as it is written.
+            [`false && echo x | xargs ${PS.has(sh()) ? "'-0I'" : "-0I"} {} vercel --prod {}`, "vector_cloud_publish"],
             ["false && sudo -nu bob supabase db push", "vector_cloud_database"],
             ["false && sh -c 'vercel --prod'", "vector_cloud_publish"],
             [`false && bash -lc "cd web && vercel deploy --prod"`, "vector_cloud_publish"],

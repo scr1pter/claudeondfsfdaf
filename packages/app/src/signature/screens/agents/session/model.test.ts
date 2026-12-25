@@ -119,6 +119,37 @@ test("editedFiles counts each file's lines and leaves out counts it does not kno
   ])
 })
 
+// Written by the desktop itself, for a repository with uncommitted changes (packages/desktop/src/main/workspace-diff.ts).
+const COPIED = {
+  changedFiles: ["alfa.txt", "run.sh"],
+  diff: [
+    "diff --vector a/alfa.txt b/alfa.txt",
+    "new file mode 100644",
+    "--- /dev/null",
+    "+++ b/alfa.txt",
+    "@@ -0,0 +1,1 @@",
+    "+ALFA",
+    "diff --vector a/run.sh b/run.sh",
+    "--- a/run.sh",
+    "+++ b/run.sh",
+    "@@ -1,1 +1,2 @@",
+    "-echo hi",
+    "+echo bye",
+    "+echo two",
+  ].join("\n"),
+}
+
+test("editedFiles counts the lines of an agent that works in a plain copy", () => {
+  expect(editedFiles(COPIED).map((file) => [file.path, file.added, file.removed])).toEqual([
+    ["alfa.txt", 1, 0],
+    ["run.sh", 2, 1],
+  ])
+})
+
+test("a plain copy has no git to take its edits back with", async () => {
+  expect(await rewindPatch(COPIED, async () => "ALFA\n")).toBeUndefined()
+})
+
 test("the status word and a check's time", () => {
   expect(agentStatus("needs review", false)).toBe("ready")
   expect(agentStatus("failed", true)).toBe("running")

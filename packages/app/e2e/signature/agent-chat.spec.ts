@@ -343,6 +343,10 @@ for (const width of [744, 900])
       .forEach((part, index) => expect(part.left, say).toBeGreaterThanOrEqual(found.parts[index]!.right))
     const title = found.parts.find((part) => part.name === "header-title")!
     expect(title.right - title.left, say).toBeGreaterThan(40)
+    // The branch button says what it is: its name, or its icon where that has no room.
+    const branch = header(page).locator('[data-vxs-part="branch-chip"]')
+    await expect(branch.locator('[data-slot="glyph"]')).toBeVisible({ visible: width === 744 })
+    await expect(branch.locator('[data-slot="label"]')).toBeVisible({ visible: width === 900 })
   })
 
 test("Stop in the chat leaves the agent stopped, and says that its changes are kept", async ({ page }) => {
@@ -407,6 +411,17 @@ test("a task of a coordinated run is not run by itself: its line opens the run",
   const drawer = page.getByRole("dialog", { name: "Coordinated runs" })
   await expect(drawer).toBeVisible()
   await expect(drawer.getByRole("button", { name: /^News page run/ })).toHaveAttribute("aria-current", "true")
+})
+
+test("an agent that cannot run again says why in the desktop's own words", async ({ page }) => {
+  await open(page, { status: "failed", changedFilesCount: 0, changedFiles: [], diff: "", error: "Model unavailable" })
+  await page.evaluate(() => {
+    const api = (window as unknown as { api: { parallelWorkspaces: { run: () => Promise<never> } } }).api
+    api.parallelWorkspaces.run = () =>
+      Promise.reject(new Error("Error invoking remote method 'parallel-workspaces-run': Error: The disk is full."))
+  })
+  await notice(page).getByRole("button", { name: "Run again" }).click()
+  await expect(page.getByText("The disk is full.", { exact: true })).toBeVisible()
 })
 
 test("the earlier chat of an agent that ran again takes no message", async ({ page }) => {

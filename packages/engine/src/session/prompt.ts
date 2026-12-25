@@ -475,6 +475,10 @@ function formatMcpResourceBytes(value: number) {
   return `${Math.ceil(value / (1024 * 1024))} MB`
 }
 
+function compacts(part: SessionV1.Part) {
+  return part.type === "compaction"
+}
+
 function isOrphanedInterruptedTool(part: SessionV1.ToolPart) {
   // cleanup() marks abandoned tool_use blocks this way after retries/aborts.
   // They are not pending work and must not trigger an assistant-prefill request.
@@ -643,6 +647,8 @@ const layer = Layer.effect(
     // How often each conversation was stopped. A message still being taken in has no run yet that a Stop could end, so it
     // notes the count as it arrives and compares it once its run would begin.
     const stops = new Map<SessionID, number>()
+    // When each conversation was stopped, until the compactions that waited then are ended.
+    const halts = new Map<SessionID, number>()
     // The person's messages whose prompt has not returned yet, by conversation, with the count of stops they came at: a
     // Stop ends those no run has read.
     const waiting = new Map<SessionID, Map<MessageID, { info: SessionV1.User; stopsBefore: number | undefined }>>()
@@ -814,11 +820,13 @@ const layer = Layer.effect(
     const cancelHere = Effect.fn("SessionPrompt.cancel")(function* (sessionID: SessionID) {
       yield* Effect.logInfo("cancel", { "session.id": sessionID })
       stops.set(sessionID, (stops.get(sessionID) ?? 0) + 1)
+      halts.set(sessionID, Date.now())
       yield* computerSessions.halt(sessionID)
       // The run can take a moment to end, and a message sent meanwhile starts the next one, under its own budget.
       yield* guard.leave(sessionID)
       yield* state.cancel(sessionID)
       yield* endUnread(sessionID)
+      yield* endCompactions(sessionID)
       // A tool waiting on the user runs outside the stopped loop, so its request is answered here: rejecting it ends
       // the wait, stops the tool from running if approved later, and tells every client to drop the prompt.
       const asked = (yield* permission.list().pipe(TaskPlace.atHome(sessionID))).find(
@@ -1096,7 +1104,7 @@ const layer = Layer.effect(
       const assistantMessage: SessionV1.Assistant = yield* sessions.updateMessage({
         id: yield* nextMessageID(sessionID),
         role: "assistant",
-        parentID: lastUser.id,
+        parentID: task.messageID,
         sessionID,
         mode: task.agent,
         agent: task.agent,
@@ -3171,7 +3179,11 @@ const layer = Layer.effect(
         ? result.info.role === "assistant" && result.info.parentID === message.info.id
         : began ||
           (result.info.id > message.info.id &&
-            !(result.info.role === "assistant" && result.info.parentID < message.info.id))
+            !(
+              result.info.role === "assistant" &&
+              // The summary of a compaction asked for after it answers nothing, and one that failed ends the run there.
+              ((result.info.summary && result.info.error) || result.info.parentID < message.info.id)
+            ))
       if (answered) return result
       if (
         result.info.role === "assistant" &&
@@ -3199,6 +3211,8 @@ const layer = Layer.effect(
       resumed?: ResumeFreeModelsInput & { parentID: MessageID },
     ) {
       const session = yield* sessions.get(sessionID).pipe(Effect.orDie)
+      // A run can begin while the Stop before it still closes.
+      yield* endCompactions(sessionID)
       // A new prompt cancels the model learner and the skill drafter still reading the run before it.
       const learning = learners.get(sessionID)
       if (learning) yield* Fiber.interrupt(learning)
@@ -3320,18 +3334,23 @@ const layer = Layer.effect(
       yield* endUnanswered(input.user, error)
     })
 
-    /** Ends the turn of a user message no step answered, with an assistant message that carries only why. */
+    /**
+     * Ends the turn of a user message no step answered, with an assistant message that carries only why: for a
+     * compaction, a summary that does.
+     */
     const endUnanswered = Effect.fnUntraced(function* (
       user: SessionV1.User,
       error: NonNullable<SessionV1.Assistant["error"]>,
+      summary = false,
     ): Effect.fn.Return<SessionV1.WithParts> {
       const ctx = yield* InstanceState.context
       const info = yield* sessions.updateMessage({
         id: yield* nextMessageID(user.sessionID),
         parentID: user.id,
         role: "assistant" as const,
-        mode: user.agent,
-        agent: user.agent,
+        mode: summary ? "compaction" : user.agent,
+        agent: summary ? "compaction" : user.agent,
+        ...(summary ? { summary } : {}),
         variant: user.model.variant,
         path: { cwd: ctx.directory, root: ctx.worktree },
         cost: 0,
@@ -3384,6 +3403,34 @@ const layer = Layer.effect(
         }),
       )
 
+    /**
+     * After a Stop, ends each compaction that has no summary yet, or the next message would begin with it. One asked for
+     * after the Stop is left alone.
+     */
+    const endCompactions = (sessionID: SessionID) =>
+      ending.withLock(sessionID)(
+        Effect.gen(function* () {
+          const stopped = halts.get(sessionID)
+          if (stopped === undefined) return
+          const msgs = yield* MessageV2.filterCompactedEffect(sessionID).pipe(
+            Effect.provideService(Database.Service, database),
+          )
+          const open = new Set(
+            MessageV2.latest(msgs).tasks.flatMap((task) => (task.type === "compaction" ? [task.messageID] : [])),
+          )
+          yield* Effect.forEach(
+            msgs.flatMap((message) =>
+              message.info.role === "user" && open.has(message.info.id) && message.info.time.created <= stopped
+                ? [message.info]
+                : [],
+            ),
+            (user) => endUnanswered(user, new SessionV1.AbortedError({ message: "Aborted" }).toObject(), true),
+            { discard: true },
+          )
+          if (halts.get(sessionID) === stopped) halts.delete(sessionID)
+        }),
+      )
+
     const runSteps = Effect.fn("SessionPrompt.runSteps")(function* (
       session: Session.Info,
       answering: Deferred.Deferred<boolean>,
@@ -3400,6 +3447,10 @@ const layer = Layer.effect(
       // A json_schema step that could not force the call ("auto" for thinking) and ended without a kept value gets one
       // closing step with thinking off and the call required.
       let closing: "due" | "done" | undefined
+      // Steps in a row that the provider refused as too long, each behind a new summary.
+      let overflows = 0
+      // The latest compaction that failed in this run with a message behind it.
+      let passed: MessageID | undefined
       let step = 0
       // The latest user message whose agent was checked against what the person is doing.
       let followed: MessageID | undefined
@@ -3657,7 +3708,11 @@ const layer = Layer.effect(
         const planning = yield* planningOf(live, agentName, msgs)
         const above = planning === "helper" ? yield* rootSession(live) : undefined
         const approved = above !== undefined && !PlanHold.waits(above.metadata) && !(yield* plans(above))
-        const task = tasks.pop()
+        // A request that was too long is summarised first, and puts back the message before it, a command as well. Of the
+        // others the oldest goes first, where the newest compaction covers what one before it would.
+        const task =
+          tasks.find((item) => item.type === "compaction" && item.overflow) ??
+          tasks.find((item, index) => !compacts(item) || !tasks.slice(index + 1).some(compacts))
         // The request a root session's subagent launches count against (5.B.2): the message that opened it, or for a
         // Chat message a completion note made work, the request that launched that subagent.
         const delegationContext: TaskLimits.Context | undefined =
@@ -3688,16 +3743,35 @@ const layer = Layer.effect(
         }
 
         if (task?.type === "compaction") {
+          // A summary answers nothing. A message sent after the compaction was asked for gets its turn once the summary
+          // names its own message, not that one; for one sent before it, still unread, the run goes on as after an
+          // automatic one. So it does for a note, such as a finished subagent's, that came while this run was at work.
+          const unread = msgs.some(
+            (message) =>
+              message.info.role === "user" &&
+              message.info.id < task.messageID &&
+              (!answered || message.info.id > answered) &&
+              !message.parts.some(compacts) &&
+              (waiting.get(sessionID)?.has(message.info.id) || (step > 1 && !SessionTaskSize.quiet(message))),
+          )
+          // Asked for while this run was at work, whose last step called tools: no step has read their results yet.
+          const unfinished =
+            step > 1 && !lastAssistant?.error && (lastAssistant?.finish === "tool-calls" || hasToolCalls)
           const result = yield* compaction.process({
             messages: msgs,
-            parentID: lastUser.id,
+            parentID: task.messageID,
             sessionID,
-            auto: task.auto,
+            auto: task.auto || unread || unfinished,
             overflow: task.overflow,
             context: yield* researchDigest(sessionID),
             // A fork's summary covers what it inherited; only its own messages can be kept word for word.
             ...(fork?.record.fork?.from ? { floor: MessageID.make(fork.record.fork.from) } : {}),
           })
+          // One that failed is left out of the history from now on, and a message sent after it still gets its answer.
+          if (result === "stop" && lastUser.id > task.messageID && passed !== task.messageID) {
+            passed = task.messageID
+            continue
+          }
           if (result === "stop") break
           // The summary may replace the message that opened the request it covers. The marker records the request,
           // so it keeps its size and its judge, and a "continue" after it has work to continue.
@@ -3707,7 +3781,7 @@ const layer = Layer.effect(
             if (carried)
               yield* sessions.updatePart({
                 id: PartID.ascending(),
-                messageID: lastUser.id,
+                messageID: task.messageID,
                 sessionID,
                 type: "text",
                 text: `The request this compaction summarised stays ${TaskSize.label(carried.tier)}.`,
@@ -4185,6 +4259,8 @@ const layer = Layer.effect(
               .pipe(Effect.ignore, Effect.forkIn(background.scope))
           }
 
+          // Before the hook, which may put messages of its own among them that no reply has read.
+          msgs = MessageV2.asRead(msgs)
           yield* plugin.trigger("experimental.chat.messages.transform", {}, { messages: msgs })
 
           // Policies for a tool go only with a request that offers it, after this agent's permissions remove what it
@@ -4254,7 +4330,7 @@ const layer = Layer.effect(
                 ).pipe(Effect.orDie),
             quick || pinnedReview ? Effect.succeed(undefined) : sys.mcp(agent, rules, session.internal),
             // The quick lane sends this request's own messages; autocomplete only the newest one, below.
-            MessageV2.toModelMessagesEffect(history, model, { dropMedia }),
+            MessageV2.toModelMessagesEffect(history, model, { dropMedia, agent: stepAgent.name }),
           ])
           // Under holdback "secrets" (the session's stored rules, as the tools read them) a review session's instruction
           // files and Brain digest are redacted as the read tool redacts loaded instructions: a credential in AGENTS.md
@@ -4376,7 +4452,8 @@ const layer = Layer.effect(
                 ? modelMsgs.filter((message) => message.role === "user").slice(-1)
                 : modelMsgs),
               ...(closingStep ? [{ role: "user" as const, content: STRUCTURED_OUTPUT_CLOSING }] : []),
-              ...(isLastStep ? [{ role: "assistant" as const, content: MAX_STEPS_PROMPT }] : []),
+              // Current Claude models refuse a request that ends with a reply.
+              ...(isLastStep ? [{ role: "user" as const, content: MAX_STEPS_PROMPT }] : []),
             ],
             tools: fork
               ? SessionFork.adopt({
@@ -4462,7 +4539,29 @@ const layer = Layer.effect(
           }
 
           if (result === "stop") return "break" as const
-          if (result === "compact") {
+          const refused = result === "compact" && !handle.message.finish
+          overflows = refused ? overflows + 1 : 0
+          // A summary makes no room when all there is besides an earlier one is the message, with no picture to leave out.
+          const alone =
+            refused &&
+            msgs.every((msg) => {
+              if (msg.info.role === "assistant") return msg.info.summary || !msg.info.finish
+              if (msg.info.id !== lastUser.id) return msg.parts.some((part) => part.type === "compaction")
+              return !msg.parts.some((part) => part.type === "file" && MessageV2.isMedia(part.mime))
+            })
+          // A second summary can still help, since the first keeps recent turns word for word. A third would not. A review
+          // goes on to its summary, which its own rules allow or refuse with their reason.
+          if ((alone && !session.internal?.startsWith(VECTORSCOPE)) || overflows > 2) {
+            handle.message.error = new SessionV1.ContextOverflowError({
+              message: "This is too long for the model. Shorten your message or choose a model with more room.",
+            }).toObject()
+            handle.message.finish = "error"
+            yield* sessions.updateMessage(handle.message)
+            yield* events.publish(Session.Event.Error, { sessionID, error: handle.message.error })
+            return "break" as const
+          }
+          // A reply cut off directly behind a summary ends the run, since another summary makes no more room for it.
+          if (result === "compact" && !(handle.message.finish === "length" && lastFinished?.summary)) {
             yield* compaction.create({
               sessionID,
               agent: lastUser.agent,
@@ -5976,7 +6075,7 @@ const layer = Layer.effect(
           skills = yield* sys.skills(agent, { learned: [] })
         }
         const messages = yield* MessageV2.toModelMessagesEffect([{ info: user, parts }], model)
-        if ((agent.steps ?? Infinity) <= 1) messages.push({ role: "assistant", content: MAX_STEPS_PROMPT })
+        if ((agent.steps ?? Infinity) <= 1) messages.push({ role: "user", content: MAX_STEPS_PROMPT })
         const system = [
           ...sessionSystem(env.session, instructions, undefined, skills, user.executionMode),
           STRUCTURED_OUTPUT_SYSTEM_PROMPT,

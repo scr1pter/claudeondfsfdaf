@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto"
-import { Clock, Context, Deferred, Effect, Layer, Schema, Semaphore } from "effect"
+import { Clock, Context, Deferred, Effect, Layer, Option, Schema, Semaphore } from "effect"
 import { LayerNode } from "@vectordevai/core/effect/layer-node"
 import { TaskMailbox } from "@vectordevai/core/task-mailbox"
 import { RunBudget } from "@vectordevai/schema/run-budget"
@@ -78,11 +78,11 @@ const layer = Layer.effect(
       signals.set(id, next)
       return next
     }
-    const changed = Effect.fn("DesktopTasks.changed")(function* (id: SessionID) {
+    const changed = Effect.fn("DesktopTasks.changed")(function* (id: SessionID, moved = false) {
       const previous = signals.get(id)
       signals.set(id, Deferred.makeUnsafe<void>())
       if (previous) yield* Deferred.succeed(previous, undefined)
-      yield* sessions.touch(id)
+      yield* moved ? sessions.touch(id) : sessions.tell(id)
     })
     const requireSession = Effect.fn("DesktopTasks.requireSession")(function* (id: SessionID) {
       const session = yield* sessions
@@ -93,11 +93,13 @@ const layer = Layer.effect(
       return session
     })
     const write = (id: SessionID, record: Stored) => storage.write(["task-bridge", id], record).pipe(Effect.orDie)
-    const read = Effect.fn("DesktopTasks.read")(function* (id: SessionID) {
-      const raw = yield* storage.read<unknown>(["task-bridge", id]).pipe(
+    const readRaw = (id: SessionID) =>
+      storage.read<unknown>(["task-bridge", id]).pipe(
         Effect.catchTag("NotFoundError", () => Effect.succeed(undefined)),
         Effect.orDie,
       )
+    const read = Effect.fn("DesktopTasks.read")(function* (id: SessionID) {
+      const raw = yield* readRaw(id)
       if (raw === undefined) return undefined
       const parsed = Schema.decodeUnknownOption(Stored)(knownCostKinds(raw))
       if (parsed._tag === "None")
@@ -220,6 +222,10 @@ const layer = Layer.effect(
             if (new Set(input.tasks.map((task) => task.id)).size !== input.tasks.length)
               return yield* new Error({ code: "invalid", message: "Desktop task identities must be unique." })
             const previous = input.lease ? yield* requireLease(input.sessionID, input.lease) : undefined
+            // A desktop that starts has no lease yet, and tells of the same tasks as before it was closed.
+            const known = Option.getOrUndefined(
+              Schema.decodeUnknownOption(Stored)(knownCostKinds(yield* readRaw(input.sessionID))),
+            )
             const lease = input.lease ?? `${randomUUID()}${randomUUID()}`
             const expiresAt = clock.currentTimeMillisUnsafe() + LEASE_MS
             const tasks = input.tasks.map((task) => ({
@@ -249,7 +255,11 @@ const layer = Layer.effect(
               previous.truncated !== record.truncated ||
               JSON.stringify(previous.tasks) !== JSON.stringify(tasks)
             )
-              yield* changed(input.sessionID)
+              // Only an agent that started, ended or needs the person moves its session up in the list.
+              yield* changed(
+                input.sessionID,
+                tasks.some((task) => known?.tasks.find((other) => other.id === task.id)?.status !== task.status),
+              )
             return { lease, expiresAt }
           }),
         ),

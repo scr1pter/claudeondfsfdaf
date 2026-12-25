@@ -630,6 +630,31 @@ test("share: the expiry menu has its check before the label, and every label in 
   await expect(rows.locator('[data-part="check"] svg')).toHaveCount(1)
 })
 
+test("push: a commit message is there again after Escape and a press outside, until it is pushed", async ({ page }) => {
+  await open(page, { github: { state: "repos" } })
+  const push = dialog(page, "push")
+  const message = push.getByRole("textbox", { name: "Commit message" })
+  await pick(page, "Push to GitHub…")
+  await push.getByRole("radio").first().click()
+  await message.fill("Warn on stale review evidence")
+  await page.keyboard.press("Escape")
+  await expect(push).toHaveCount(0)
+  await pick(page, "Push to GitHub…")
+  await expect(message).toHaveValue("Warn on stale review evidence")
+  await message.fill("Warn on stale evidence")
+  await page.mouse.click(5, 450)
+  await expect(push).toHaveCount(0)
+  await pick(page, "Push to GitHub…")
+  await expect(message).toHaveValue("Warn on stale evidence")
+  await push.getByRole("radio").first().click()
+  await push.getByRole("button", { name: "Commit & push" }).click()
+  await expect(push.getByText("Repository is up to date")).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(push).toHaveCount(0)
+  await pick(page, "Push to GitHub…")
+  await expect(message).toHaveValue("Update from Vector")
+})
+
 test("push: a message that repeats what Vector knows waits for the person's word", async ({ page }) => {
   await open(page, { github: { state: "repos" }, repeats: [KNOWN] })
   await pick(page, "Push to GitHub…")
@@ -1324,6 +1349,22 @@ test("find: closed by keyboard, it hands the keyboard to the message box when no
     await expect(find).toHaveCount(0)
     await expect(page.locator('[data-component="prompt-input"]')).toBeFocused()
   }
+})
+
+test("find: Escape closes a menu opened beside the bar first, then the bar", async ({ page }) => {
+  await open(page)
+  await page.keyboard.press("ControlOrMeta+f")
+  const find = page.getByRole("search", { name: "Find in chat" })
+  await expect(find.getByRole("searchbox")).toBeFocused()
+  const panels = page.getByRole("button", { name: "Panels", exact: true })
+  await panels.click()
+  await expect(page.getByRole("menu")).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(page.getByRole("menu")).toHaveCount(0)
+  await expect(find).toBeVisible()
+  await expect(panels).toBeFocused()
+  await page.keyboard.press("Escape")
+  await expect(find).toHaveCount(0)
 })
 
 test("find: a match inside a very long message comes on screen itself", async ({ page }) => {

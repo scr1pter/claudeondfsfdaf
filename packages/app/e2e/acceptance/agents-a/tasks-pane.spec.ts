@@ -252,6 +252,11 @@ test.describe("subagents a restart interrupted", () => {
     const resumed = (await taskList(root, project)).tasks[0]
     expect(resumed.interrupted?.resumedAt).toBeGreaterThan(0)
     await expect(section).toHaveCount(0)
+    // Its report reaches the main agent, which answers it.
+    await expect
+      .poll(async () => (await model.chats()).some((hit) => lastUserText(hit.body).includes("<task-notification")))
+      .toBe(true)
+    await waitForReply(page, "Resumed and finished the survey.")
   })
 
   test("Dismiss hides the interrupted dock and nothing resumes", async ({ page, model }) => {
