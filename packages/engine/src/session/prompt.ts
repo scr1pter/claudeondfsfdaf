@@ -4321,7 +4321,7 @@ const layer = Layer.effect(
                 ).pipe(Effect.orDie),
             quick || pinnedReview ? Effect.succeed(undefined) : sys.mcp(agent, rules, session.internal),
             // The quick lane sends this request's own messages; autocomplete only the newest one, below.
-            MessageV2.toModelMessagesEffect(history, model, { dropMedia }),
+            MessageV2.toModelMessagesEffect(history, model, { dropMedia, agent: stepAgent.name }),
           ])
           // Under holdback "secrets" (the session's stored rules, as the tools read them) a review session's instruction
           // files and Brain digest are redacted as the read tool redacts loaded instructions: a credential in AGENTS.md

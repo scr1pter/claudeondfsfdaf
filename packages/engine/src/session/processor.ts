@@ -1450,8 +1450,8 @@ const layer = Layer.effect(
             ),
             Effect.retry({
               while: (e) => {
-                const error = parse(e)
-                if (unsigned || !SessionV1.APIError.isInstance(error) || !ProviderError.refusesThoughts(error.data))
+                const error = parse(e).data
+                if (unsigned || !("message" in error) || !ProviderError.refusesThoughts(error))
                   return Effect.succeed(false)
                 return unsign.pipe(Effect.as(true))
               },
