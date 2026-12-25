@@ -41,7 +41,7 @@ test("a prompt handed to a box that waits for a terminal command goes to the age
   const composer = page.locator('[data-component="prompt-input"]').filter({ visible: true }).first()
   await composer.click()
   await page.keyboard.type("!")
-  await expect(composer).toHaveClass(/font-mono/)
+  await expect(terminal(page)).toHaveCount(1)
 
   expect(await handOff(page, { text: ask, send: true })).toBe(true)
   await expect.poll(() => prompts.length).toBe(1)
@@ -51,9 +51,9 @@ test("a prompt handed to a box that waits for a terminal command goes to the age
   // Also when it is only put there, to be read and sent.
   await composer.click()
   await page.keyboard.type("!")
-  await expect(composer).toHaveClass(/font-mono/)
+  await expect(terminal(page)).toHaveCount(1)
   expect(await handOff(page, { text: ask, send: false })).toBe(true)
-  await expect(composer).not.toHaveClass(/font-mono/)
+  await expect(terminal(page)).toHaveCount(0)
   await expect(composer).toContainText(ask)
   await page.keyboard.press("Enter")
   await expect.poll(() => prompts.length).toBe(2)
@@ -70,10 +70,10 @@ test("the new-task composer takes a handed-over prompt", async ({ page }) => {
   // Also when it waits for a terminal command: the words are the agent's.
   await composer.click()
   await page.keyboard.type("!")
-  await expect(composer).toHaveClass(/font-mono/)
+  await expect(terminal(page)).toHaveCount(1)
   expect(await handOff(page, { text: ask, send: false })).toBe(true)
   await expect(composer).toContainText(ask)
-  await expect(composer).not.toHaveClass(/font-mono/)
+  await expect(terminal(page)).toHaveCount(0)
 })
 
 // The app keeps the panes, tabs and scroll of fifty sessions and clears the rest at a start.
@@ -92,9 +92,9 @@ test("clearing the panes of older sessions keeps their unsent words, and a folde
   const session = (id: string) => `local\0${base64Encode(directory)}/${id}`
   const older = (name: string) => Array.from({ length: 60 }, (_, index) => session(`ses_${name}_${index}`))
   await page.evaluate(async (dir) => {
-    const module = "/src/utils/persist.ts"
-    const persist: { Persist: { workspace: (dir: string, key: string) => { storage: string; key: string } } } =
-      await import(module)
+    type Module = { Persist: { workspace: (dir: string, key: string) => { storage: string; key: string } } }
+    const built = (globalThis as { __appModules?: { persist: Module } }).__appModules?.persist
+    const persist: Module = built ?? (await import("/src/utils/persist.ts" as string))
     const target = persist.Persist.workspace(dir, "terminal")
     localStorage.setItem(
       `${target.storage}:${target.key}`,
@@ -128,17 +128,22 @@ test("clearing the panes of older sessions keeps their unsent words, and a folde
   await expect(composer).toContainText("half-written")
 })
 
-// Calls the app's own hand-off module, served by the dev server, so the request is exactly what a caller sends.
+// Calls the app's own hand-off module, so the request is exactly what a caller sends. The test build has it by name
+// (e2e/vite.config.ts), the dev server as a file.
 function handOff(page: Page, request: { text: string; send: boolean }) {
-  return page.evaluate(
-    async (input) => {
-      const handoff: { requestComposerPrompt: (request: { text: string; send: boolean }) => boolean } = await import(
-        input.module
-      )
-      return handoff.requestComposerPrompt(input.request)
-    },
-    { module: "/src/utils/composer-handoff.ts", request },
-  )
+  return page.evaluate(async (request) => {
+    type Module = { requestComposerPrompt: (request: { text: string; send: boolean }) => boolean }
+    const built = (globalThis as { __appModules?: { handoff: Module } }).__appModules?.handoff
+    const handoff: Module = built ?? (await import("/src/utils/composer-handoff.ts" as string))
+    return handoff.requestComposerPrompt(request)
+  }, request)
+}
+
+/** The box on screen waits for a terminal command. Each design marks that in its own way. */
+function terminal(page: Page) {
+  return page
+    .locator('[data-vxs-composer="box"][data-terminal], [data-component="prompt-input"].font-mono\\!')
+    .filter({ visible: true })
 }
 
 async function setup(page: Page) {
