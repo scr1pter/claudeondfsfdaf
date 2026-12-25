@@ -94,6 +94,32 @@ beforeEach(clean)
 afterEach(clean)
 
 describe("the settings both engines answer from", () => {
+  it.live("say of one of Vector's own models what a chat says of it", () =>
+    Effect.gen(function* () {
+      const project = path.join(yield* tmpdirScoped(), "project")
+      yield* Effect.promise(() => mkdir(project, { recursive: true }))
+      const said = yield* second(
+        project,
+        Effect.gen(function* () {
+          const config = yield* ConfigV2.Service
+          return yield* Effect.forEach(["vector", "vector-plan", "house"], (providerID) =>
+            config.model!({
+              providerID,
+              id: "qwen/qwen3-coder",
+              api: { id: "qwen/qwen3-coder", package: "@ai-sdk/openai-compatible" },
+              output: 8_192,
+            }),
+          )
+        }),
+      ).pipe(Effect.provide(build()))
+      const defaults = { temperature: 0.55, topP: 1, topK: undefined, options: {} }
+      // One that no settings and no catalog know is not said to take a temperature.
+      expect(said).toEqual(
+        [true, true, false].map((temperature) => ({ temperature, reasoning: false, levels: {}, defaults })),
+      )
+    }).pipe(Effect.scoped),
+  )
+
   it.live("are the same ones, whichever place they are in", () =>
     Effect.gen(function* () {
       const root = yield* tmpdirScoped()
