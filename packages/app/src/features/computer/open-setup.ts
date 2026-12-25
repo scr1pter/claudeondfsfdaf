@@ -34,11 +34,11 @@ export async function openComputerSetup(
   showComputerOnboarding(dialog, { computer, onFinished: options.onFinished })
 }
 
-/** Settings at Hands, where the Stop shortcut is changed, and which models see the screen. */
+/** Settings at Hands, scrolled to the rows where the Stop shortcut is changed, and which models see the screen. */
 export function openComputerShortcut(dialog: ReturnType<typeof useDialog>, active?: () => boolean) {
   // The new Settings is a page: the dialog this was asked from would stay on top of it. Today's replaces it.
   if (hasDoor("settings", "hands")) dialog.close()
-  openDoor("settings", { rest: "hands" }, async () => {
+  openDoor("settings", { rest: "hands/vxs.settings.hands.working" }, async () => {
     const { DialogSettings } = await import("@/components/settings-v2/dialog-settings-v2")
     if (active && !active()) return
     dialog.show(() => createComponent(DialogSettings, { section: "computer" }))
