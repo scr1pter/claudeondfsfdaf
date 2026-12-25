@@ -54,8 +54,9 @@ function Walkthrough(props: WalkthroughProps) {
   const [place, setPlace] = createSignal<Placement | undefined>(undefined, { equals: samePlace })
   let card: HTMLDivElement | undefined
   let primary: HTMLButtonElement | undefined
-  /** Where the focus goes back to: what has it as the tour comes. A menu, such as Help, stands for its button. */
-  let back = document.activeElement === document.body ? undefined : menuButton(document.activeElement)
+  const from = menuButton(document.activeElement)
+  /** Where the focus goes back to: the button of the menu the tour was chosen in, or what had the focus. */
+  let back = from === document.body ? undefined : from
   let settled: ReturnType<typeof setTimeout> | undefined
   /** A question ended the tour. */
   let asked = false
@@ -122,7 +123,7 @@ function Walkthrough(props: WalkthroughProps) {
   )
 
   onMount(() => {
-    // Search gives the focus back as it closes, after the tour is here: that is the place to go back to.
+    // Focus that goes elsewhere while the tour comes: that is the place to go back to.
     const noteFocus = (event: FocusEvent) => {
       if (event.target instanceof HTMLElement && !card?.contains(event.target)) back = event.target
     }

@@ -101,6 +101,8 @@ let abortError: Error | undefined
 // What a stop request waits for, and what the engine answers when the conversation is read then.
 let abortGate: Promise<void> | undefined
 let conversation: unknown[] = []
+// The messages the open conversations show.
+let shownMessages: Record<string, unknown[]> = {}
 const capable = { backgroundSubagents: false, computer: { available: true, protocol: 1 } }
 let capabilities: () => Promise<unknown> = async () => ({ data: capable })
 const capabilityCalls: string[] = []
@@ -353,6 +355,9 @@ beforeAll(async () => {
         get agent_read() {
           return agentsRead
         },
+        get message() {
+          return shownMessages
+        },
         get command() {
           return commands
         },
@@ -487,6 +492,7 @@ beforeEach(() => {
   abortError = undefined
   abortGate = undefined
   conversation = []
+  shownMessages = {}
   capabilities = async () => ({ data: capable })
   capabilityCalls.length = 0
   commands = []
@@ -1153,6 +1159,17 @@ describe("follow-up optimistic echo", () => {
     return steps
   }
 
+  test("a message goes out after the last one of the conversation, also where the clock says it is older", async () => {
+    // From before the time in an ID started over, as every conversation of July 2026.
+    const last = "msg_f7cd28800001aaaaaaaaaaaaaa"
+    const sent = await send({}, [
+      { id: "msg_f7cd28700001aaaaaaaaaaaaaa", role: "user", time: { created: 1 } },
+      { id: last, role: "assistant", parentID: "msg_f7cd28700001aaaaaaaaaaaaaa", time: { created: 2, completed: 3 } },
+    ])
+    const id = (sent.find((step) => step.kind === "echo")?.parts[0] as { messageID?: string } | undefined)?.messageID
+    expect(id! > last).toBe(true)
+  })
+
   test("refuses queued research after switching to an engine without research", async () => {
     engineAgents = [{ name: "build" }]
     await expect(send({ agent: "research" })).rejects.toThrow("not available on this engine")
@@ -1605,6 +1622,20 @@ describe("code review after each task", () => {
       expect(sentPrompts.at(-1)?.input).not.toHaveProperty("codeReview")
     }
     expect(sentPrompts).toHaveLength(4)
+  })
+
+  test("a message sorts behind the reply it follows, also when the engine's clock is ahead of this device's", async () => {
+    params = { id: "session-1" }
+    const time = (BigInt(Date.now() + 30_000) * 0x1000n).toString(16).slice(-12).padStart(12, "0")
+    const reply = `msg_${time}zzzzzzzzzzzzzz`
+    shownMessages = {
+      "session-1": [{ id: reply, role: "assistant", finish: "stop", time: { created: 1, completed: 2 } }],
+    }
+    promptValue = typed("and now the tests")
+    await composer({ codeReview: false, judge: false }).handleSubmit(event)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    const sent = sentPrompts.at(-1)?.input as unknown as { messageID: string }
+    expect(sent.messageID > reply).toBe(true)
   })
 
   test("a file of a custom command, now or queued, goes by its name also when it holds the path", async () => {

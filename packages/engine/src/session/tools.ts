@@ -333,7 +333,7 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
           (rule) =>
             rule.action === "deny" &&
             Wildcard.match(permission, rule.permission) &&
-            Wildcard.match(pattern, rule.pattern),
+            (pattern === undefined || Wildcard.match(pattern, rule.pattern)),
         ),
       ),
     ask: (req) =>
