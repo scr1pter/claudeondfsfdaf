@@ -261,12 +261,12 @@ export function createSpeed(input: {
   left?: {
     on: () => boolean
     get: () => SpeedPick | undefined
-    set: (pick: SpeedPick) => void
+    set: (pick: SpeedPick | undefined) => void
     parts: (messageID: string) => readonly Part[] | undefined
   }
 }) {
   const storage = input.storage ?? browserStorage
-  const [picked, setPicked] = createStore<Record<string, SpeedPick>>({})
+  const [picked, setPicked] = createStore<Record<string, SpeedPick | undefined>>({})
   const key = () => input.sessionID() ?? `new:${input.directory()}`
   // A phone or another window can go on in the conversation. Its newer message then says whether this is Deep research,
   // which runs long and costs more than an answer, and not what was picked here before it.
@@ -274,8 +274,8 @@ export function createSpeed(input: {
     const pick = picked[key()] ?? input.left?.get() ?? begun.get(key())
     const sessionID = input.sessionID()
     const left = input.left
-    const after = pick?.after
-    if (after === undefined || !sessionID || !left?.on()) return pick?.speed
+    if (pick?.after === undefined || !sessionID || !left?.on()) return pick?.speed
+    const after = pick.after
     // Its parts come after a message: until then nothing says who wrote it.
     const newer = modeMessage(
       input.messages(sessionID) ?? [],
@@ -293,6 +293,14 @@ export function createSpeed(input: {
       remembered: sessionID ? undefined : rememberedMode(storage(), input.directory()),
       hosted: input.hosted(),
     })
+  })
+  // A pick that gave way is over. The list can be dropped and only its end read again, and then nothing says so any more.
+  createEffect(() => {
+    const id = input.sessionID()
+    if (!id || chosen() !== undefined) return
+    begun.delete(id)
+    input.left?.set(undefined)
+    setPicked(id, undefined)
   })
   // The first message of a new session gives this composer its session: the mode picked for it stays.
   createEffect(
