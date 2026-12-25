@@ -103,6 +103,14 @@ html[data-shell="signature"] [data-vxs-github] [data-part="device"] {
   border-bottom: 1px solid var(--vxs-hairline);
 }
 
+/* Bind repository and, while it waits, Check again before it. */
+html[data-shell="signature"]
+  [data-vxs-github]
+  [data-vxs-settings="row"]:has([data-part="warning"])
+  > [data-part="control"] {
+  gap: 8px;
+}
+
 html[data-shell="signature"] [data-vxs-github] [data-part="own-key"] {
   padding: 12px 0;
   border-bottom: 1px solid var(--vxs-hairline);

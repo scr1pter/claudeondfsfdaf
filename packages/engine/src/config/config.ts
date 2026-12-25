@@ -19,10 +19,10 @@ import {
   createScanner,
   findNodeAtLocation,
   format,
-  getNodeValue,
   modify,
   parse,
   parseTree,
+  type Node,
 } from "jsonc-parser"
 import { InstallationLocal } from "@vectordevai/core/installation/version"
 import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, watch, writeFileSync } from "fs"
@@ -143,7 +143,13 @@ function companyRulesOf(earlier: Info, config: Info): Info {
   const agents = (key: "agent" | "mode") =>
     mapValues(next[key] ?? {}, (agent, name) =>
       agent?.permission
-        ? { ...agent, permission: ConfigCompanyRules.later(earlier[key]?.[name]?.permission ?? {}, agent.permission) }
+        ? {
+            ...agent,
+            permission: ConfigCompanyRules.later(
+              earlier[key]?.[name]?.permission ?? {},
+              permissionWithTools({ tools: agent.tools, permission: agent.permission }, {}, { tools: agent.tools }),
+            ),
+          }
         : agent,
     ) as Info["agent"]
   return {
@@ -178,21 +184,26 @@ const withoutRules = (config: Info): Info => ({
 function agentsWithModes(config: Info, person: Info, outside: Info) {
   return Object.entries(config.mode ?? {}).reduce<NonNullable<Info["agent"]>>((agents, [name, mode]) => {
     const agent = agents[name]
+    const rules = mode.permission ?? {}
     const own = person.mode?.[name]?.permission ?? {}
     const words = pickBy(outside.mode?.[name]?.permission ?? {}, (rule) => typeof rule === "string")
-    const permission =
-      agent?.permission &&
-      writtenOut(
-        mapValues(agent.permission, (rule, tool) =>
-          Object.hasOwn(words, tool) ? words[tool] : rule,
-        ) as ConfigPermissionV1.Info,
-        omit(mode.permission ?? {}, Object.keys(words)),
-        outside.agent?.[name]?.permission ?? {},
-        (tool) => !Object.hasOwn(own, tool),
-      )
-    return mergeDeep(permission ? { ...agents, [name]: { ...agent, permission } } : agents, {
-      [name]: { ...mode, mode: "primary" as const },
-    }) as NonNullable<Info["agent"]>
+    const written = writtenOut(
+      omit(agent?.permission ?? {}, Object.keys(words)),
+      omit(rules, Object.keys(words)),
+      outside.agent?.[name]?.permission ?? {},
+      (tool) => !Object.hasOwn(own, tool),
+    )
+    const permission = ConfigCompanyRules.later(
+      pickBy(written, (rule, tool) => isRecord(rule) || !isRecord(rules[tool])) as ConfigPermissionV1.Info,
+      rules,
+    )
+    return {
+      ...agents,
+      [name]: {
+        ...(mergeDeep(agent ?? {}, { ...mode, mode: "primary" }) as typeof mode),
+        ...((agent?.permission || mode.permission) && { permission }),
+      },
+    }
   }, config.agent ?? {})
 }
 
@@ -934,7 +945,12 @@ function patchJsonc(input: string, patch: unknown, path: string[] = []): string 
   // jsonc-parser throws instead of doing nothing.
   if (patch === undefined) {
     const root = parseTree(input)
-    if (!root || !findNodeAtLocation(root, path.slice(0, -1))) return input
+    const block = root && findNodeAtLocation(root, path.slice(0, -1))
+    if (!block) return input
+    // A comma after the only field, which JSONC allows, may not stand alone.
+    const only = block.children?.length === 1 && findNodeAtLocation(root, path)
+    const comma = only ? commaAfter(input, only.offset + only.length) : -1
+    if (input[comma] === ",") return patchJsonc(input.slice(0, comma) + input.slice(comma + 1), patch, path)
   }
   if (!isRecord(patch)) {
     const edits = modify(input, path, patch, { formattingOptions: FORMATTING })
@@ -955,18 +971,37 @@ function patchJsonc(input: string, patch: unknown, path: string[] = []): string 
   }
   if (!node && path.length > 0 && Object.keys(patch).length === 0)
     return applyEdits(input, modify(input, path, {}, { formattingOptions: FORMATTING }))
-  // Of a key written twice the last counts and an edit would change the first, so its block is written out again.
+  // Of a key written twice the last counts and an edit would change the first.
   const keys = node?.children?.map((item) => item.children?.[0]?.value) ?? []
-  if (node && Object.keys(patch).some((key) => keys.indexOf(key) !== keys.lastIndexOf(key)))
-    return patchJsonc(
-      applyEdits(input, modify(input, path, getNodeValue(node), { formattingOptions: FORMATTING })),
-      patch,
-      path,
-    )
+  const twice = Object.keys(patch).find((key) => keys.indexOf(key) !== keys.lastIndexOf(key))
+  if (node && twice !== undefined) return patchJsonc(withoutCopy(input, node, twice), patch, path)
   if (Object.keys(patch).length > 1 && Object.values(patch).every((value) => typeof value === "string"))
     return patchWords(input, patch, path)
 
   return Object.entries(patch).reduce((result, [key, value]) => patchJsonc(result, value, [...path, key]), input)
+}
+
+/** Takes one copy of a key out of its block. The last copy's value counts, in the place of the first. */
+function withoutCopy(input: string, block: Node, key: string) {
+  const items = block.children ?? []
+  const [first, second, ...more] = items.filter((item) => item.children?.[0]?.value === key)
+  const [old, value] = [first!.children![1]!, second!.children![1]!]
+  const end = (node: Node) => node.offset + node.length
+  const next = items[items.indexOf(second!) + 1]
+  const after = commaAfter(input, end(second!))
+  // The last one of its block may have no comma of its own, so the one before it goes.
+  const comma = input[after] === "," ? after : commaAfter(input, end(items.at(-2)!))
+  return applyEdits(input, [
+    ...(more.length > 0
+      ? []
+      : [{ offset: old.offset, length: old.length, content: input.slice(value.offset, end(value)) }]),
+    { offset: second!.offset, length: second!.length, content: "" },
+    {
+      offset: comma,
+      length: 1 + (next ? /^\s*/.exec(input.slice(comma + 1, next.offset))![0].length : 0),
+      content: "",
+    },
+  ])
 }
 
 /**

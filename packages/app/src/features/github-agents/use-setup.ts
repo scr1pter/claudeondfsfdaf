@@ -9,6 +9,8 @@ export function useAgentsSetup(props: {
   model?: string
   keys?: string[]
   onStatus?: (status: AgentsStatus | undefined) => void
+  /** A provider's secret has to be named before the workflow can be previewed. */
+  named?: boolean
 }) {
   const empty = { model: props.model ?? "", keys: props.keys?.join(", ") ?? "", autoReview: false, share: false }
   const [state, setState] = createStore<{
@@ -98,6 +100,7 @@ export function useAgentsSetup(props: {
       (state.mode === "own-key" || view().codium) &&
       (state.mode !== "own-key" ||
         (!!state.model.trim() &&
+          (!props.named || !!state.keys.trim()) &&
           state.keys
             .split(",")
             .filter((value) => value.trim())

@@ -538,7 +538,10 @@ test("a repository without a workflow previews it, then opens the pull request",
   await button(page, "Check again").click()
   await expect(mode).toContainText("Your own key")
   await root(page).getByRole("textbox", { name: "Provider/model" }).fill("company/coder-large")
-  await root(page).getByRole("textbox", { name: "Provider secret names, separated by commas" }).fill("COMPANY_API_KEY")
+  const secrets = root(page).getByRole("textbox", { name: "Provider secret names, separated by commas" })
+  await secrets.fill("")
+  await expect(button(page, "Preview workflow")).toBeDisabled()
+  await secrets.fill("COMPANY_API_KEY")
   await button(page, "Preview workflow").click()
   await expect(root(page).getByRole("heading", { name: ".github/workflows/vector.yml" })).toBeVisible()
   await button(page, "Open setup pull request").click()
@@ -626,6 +629,12 @@ test("signed out, the page offers the sign-in", async ({ page }) => {
   await open(page, { step: "signin" })
   await button(page, "Sign in to GitHub").click()
   await expect(root(page).getByText("Approve GitHub access to set up this repository's workflow.")).toBeVisible()
+  // The code comes at once, as in "Clone from GitHub", and the keyboard waits on what goes to GitHub.
+  await expect(root(page).getByText("WDJB-MJHT")).toBeVisible()
+  await expect(root(page).getByText("GitHub also asks to let Vector change workflow files.")).toBeVisible()
+  await expect(button(page, "Open GitHub")).toBeFocused()
+  await button(page, "Cancel").click()
+  await expect(root(page).getByText("WDJB-MJHT")).toHaveCount(0)
 })
 
 test("turning workflows off during work asks first", async ({ page }) => {

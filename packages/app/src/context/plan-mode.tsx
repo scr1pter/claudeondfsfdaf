@@ -1,6 +1,7 @@
 import { createSimpleContext } from "@vectordevai/ui/context"
 import { useLocation } from "@solidjs/router"
-import { createEffect, createSignal } from "solid-js"
+import { createEffect, createSignal, untrack } from "solid-js"
+import { useSignature } from "@/signature/flag"
 import { planModeRouteScope, shouldResetPlanMode } from "./plan-mode-scope"
 
 export const PLAN_MODE_INSTRUCTION = [
@@ -19,13 +20,27 @@ export const { use: usePlanMode, provider: PlanModeProvider } = createSimpleCont
     // ordinary build prompts silently inherit read-only behavior from an old
     // task, which is both surprising and difficult to diagnose.
     const [enabled, setEnabledSignal] = createSignal(false)
-    const location = useLocation()
+    const location = useLocation<unknown>()
     let activeScope = planModeRouteScope(location.pathname, location.search)
+    // In the new design Settings and the other places are pages, and every new session has a Plan of its own: it is
+    // again as it was in a draft, and in a conversation that only a place stood over.
+    const signature = useSignature()
+    const address = () => `${location.pathname}?${location.query.draftId ?? ""}`
+    const plans = new Map<string, boolean>()
+    const shown = { at: address(), page: address() }
 
     createEffect(() => {
       const next = planModeRouteScope(location.pathname, location.search)
+      const at = address()
+      const moved = at !== shown.at
+      const place = location.pathname.startsWith("/place/")
+      if (moved) plans.set(shown.at, untrack(enabled))
       if (shouldResetPlanMode(activeScope, next)) setEnabledSignal(false)
+      if (moved && untrack(signature) && (location.pathname === "/new-session" || (!place && at === shown.page)))
+        setEnabledSignal(plans.get(at) ?? false)
       activeScope = next
+      shown.at = at
+      if (!place) shown.page = at
     })
 
     return {

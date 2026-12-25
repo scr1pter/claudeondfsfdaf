@@ -21,7 +21,7 @@ import "./codium-purchase.css"
  * the account page for everything else. Every screen showing the plan reads it again on codiumChanged(), once the
  * request is done and, after a finished purchase or card update, on a schedule that outlives this page (runBilling).
  */
-export function createCodiumBilling() {
+export function createCodiumBilling(input: { date?: (time: number) => string } = {}) {
   const platform = usePlatform()
   // The request whose billing window is open.
   const [active, setActive] = createSignal<VectorBillingRequest>()
@@ -44,7 +44,7 @@ export function createCodiumBilling() {
     const result = await runBilling(account, request, options)
     if (!life.alive) return
     setActive(undefined)
-    setNotice(billingNotice(request, result))
+    setNotice(billingNotice(request, result, input.date))
     codiumChanged()
   }
   return { active, busy, notice, run }

@@ -201,6 +201,7 @@ export function SessionReviewFilePreviewV2(props: SessionReviewFilePreviewV2Prop
     comments,
     label: i18n.t("ui.lineComment.submit"),
     draftKey: () => props.file,
+    lights: !props.signature,
     state: {
       opened: () => store.opened,
       setOpened: (id) => setStore("opened", id),

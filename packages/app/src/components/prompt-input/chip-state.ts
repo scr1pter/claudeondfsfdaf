@@ -241,6 +241,8 @@ export function createSpeed(input: {
   /** Terminal mode: research is off while the draft is a shell command. */
   shell: Accessor<boolean>
   storage?: () => ModeStorage | undefined
+  /** The new design: what was picked here before the page was built again. */
+  left?: { get: () => Mode | undefined; set: (mode: Mode) => void }
 }) {
   const storage = input.storage ?? browserStorage
   const [picked, setPicked] = createStore<Record<string, Mode>>({})
@@ -248,7 +250,7 @@ export function createSpeed(input: {
   const value = createMemo<Mode>(() => {
     const sessionID = input.sessionID()
     return chosenSpeed({
-      picked: picked[key()] ?? begun.get(key()),
+      picked: picked[key()] ?? input.left?.get() ?? begun.get(key()),
       sessionID,
       messages: sessionID ? input.messages(sessionID) : [],
       remembered: sessionID ? undefined : rememberedMode(storage(), input.directory()),
@@ -272,12 +274,13 @@ export function createSpeed(input: {
     value,
     meta: createMemo(() => MODES.find((mode) => mode.id === value()) ?? MODES[0]!),
     /** Whether it holds before the session's messages are read, which can say that it is in Deep research. */
-    known: () => picked[key()] !== undefined || begun.has(key()),
+    known: () => picked[key()] !== undefined || input.left?.get() !== undefined || begun.has(key()),
     /** The first message has made its session: the speed it goes out with stays. */
     begin: (sessionID: string) => void begun.set(sessionID, picked[key()] ?? value()),
     set(mode: Mode) {
       begun.delete(key())
       setPicked(key(), mode)
+      input.left?.set(mode)
       rememberMode(storage(), input.directory(), mode)
     },
     researching: createMemo(() => value() === "research" && !input.shell()),
