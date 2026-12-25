@@ -31,6 +31,13 @@ describe("a whole path that lies on another computer on Windows", () => {
     }
   })
 
+  test("a computer without the name of a share is another one, also for a project without git", () => {
+    for (const folder of ["/", "C:\\work", "\\\\server\\share\\project"]) {
+      expect(elsewhere("//server", [folder])).toBe(true)
+      expect(elsewhere("\\\\server\\", [folder])).toBe(true)
+    }
+  })
+
   test("a long form is read as the usual one", () => {
     expect(NetworkPath.short("\\\\?\\C:\\work\\key", "win32")).toBe("C:\\work\\key")
     expect(NetworkPath.short("//?/UNC/server/share/key", "win32")).toBe("//server/share/key")

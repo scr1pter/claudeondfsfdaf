@@ -15,7 +15,8 @@ const HOST = /^[\\/]{2}([^\\/]+)[\\/]*$/
  */
 export function elsewhere(file: string, folders: readonly string[], platform = process.platform) {
   if (platform !== "win32" || !/^[\\/]{2}/.test(file) || LOCAL.test(file)) return false
-  return !folders.some((folder) => root(folder) === root(file))
+  // A computer alone has no share, so it is in none of the folders.
+  return HOST.test(file) || !folders.some((folder) => root(folder) === root(file))
 }
 
 /** A path in Windows' long form (`\\?\C:\file`, `\\?\UNC\host\share\file`) in its usual one. */
