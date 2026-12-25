@@ -431,10 +431,11 @@ function beside(words: readonly Word[]) {
 /**
  * Whether a command takes names of files from a file or from what it is given, or puts what it prints in a file for
  * others (`git add --pathspec-from-file=a`, `git log --output=a`, `sort --files0-from=a`). An option can be cut short.
+ * `git format-patch --stdout` and `--output-directory` do neither.
  */
 export function lists(words: readonly string[]) {
   const name = path.basename(words[started(words)] ?? "")
-  if (name === "git") return words.some((word) => /^--(?:pathspec|ou|std)/.test(word))
+  if (name === "git") return words.some((word) => /^--(?:pathspec|ou(?!tput-[di])|std(?!ou))/.test(word))
   return /^(?:sort|wc)$/.test(name) && words.some((word) => /^--f(?!ie)/.test(word))
 }
 

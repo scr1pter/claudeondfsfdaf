@@ -1157,17 +1157,24 @@ function messages(tokens: readonly string[]) {
 }
 
 // Which words of a bash command are text: the message of a commit, and what echo or printf print, unless another command
-// gets it. `listed`: one behind it takes names from a file.
-function spoken(node: Node, tokens: readonly string[], root: Node, handed: boolean, listed: boolean) {
+// gets it. `listing`: where the last command stands that takes names from a file.
+function spoken(node: Node, tokens: readonly string[], root: Node, handed: boolean, listing: number | undefined) {
   const all = tokens.map((_, index) => index).slice(1)
+  const listed = listing !== undefined && node.startIndex < listing
   if (tokens[0] === "git" && tokens[1] === "commit") return listed ? [] : messages(tokens)
   if (!["echo", "printf"].includes(tokens[0]) || /^-v/.test(tokens[1] ?? "") || handsOn(node, true, handed)) return []
   if (redirectsOf(node).length === 0) return all
-  const names = tokens.slice(1).every((word) => /^(?:\\n|[\w.*/!\n-])+$/.test(bashWord(word)))
+  // Names put in a file of what to leave out open nothing (`grep -qxF .env .gitignore || echo .env >> .gitignore`), where
+  // no command takes names from a file. In another file they may be a line that git runs, and behind a `!` git takes one in.
+  const names =
+    listing === undefined &&
+    tokens.slice(1).every((word) => /^(?:\\n|[\w.*/\n-])+$/.test(bashWord(word))) &&
+    redirectsOf(node).every((item) =>
+      /(?:^|\/)(?:\.\w*ignore|\.git\/info\/exclude)$|^\/dev\/null$/.test(bashWord(bashRedirect(item)?.target ?? "")),
+    )
   const only = commands(root).every((item) => {
     const name = item.childForFieldName("name")?.text ?? ""
-    // What shows a file, and to no other command, before names are put in one
-    // (`grep -qxF .env .gitignore || echo .env >> .gitignore`).
+    // What shows a file, and to no other command, before names are put in one.
     const shows = names && /^(?:cat|grep)$/.test(name) && item.startIndex < node.startIndex && !pipeline(item)
     return shows || WRITES_ONLY.has(name)
   })
@@ -4522,10 +4529,9 @@ const scanner = Effect.gen(function* () {
     scan.names = both(mentioned, onlyNamed(others))
 
     // Where the last command stands that takes names of files from a file, or may put them in one for others.
-    const listing =
-      list.findLast((item) =>
-        [item.tokens, ...CloudCli.started(item.written, true)].some((run) => ShellQuiet.lists(run.map(bashWord))),
-      )?.node.startIndex ?? root.startIndex
+    const listing = list.findLast((item) =>
+      [item.tokens, ...CloudCli.started(item.written, true)].some((run) => ShellQuiet.lists(run.map(bashWord))),
+    )?.node.startIndex
 
     for (const item of list) {
       const tokens = item.tokens
@@ -4606,7 +4612,7 @@ const scanner = Effect.gen(function* () {
       )
       const said = [
         ...(shellKind === "bash" ? leftOut(tokens.map(bashWord)) : []),
-        ...(steered ? [] : spoken(item.node, tokens, root, handedTo, item.node.startIndex < listing)),
+        ...(steered ? [] : spoken(item.node, tokens, root, handedTo, listing)),
         search,
       ]
       const texts = new Set([
