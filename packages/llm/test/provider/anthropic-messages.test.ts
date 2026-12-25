@@ -554,6 +554,42 @@ describe("Anthropic Messages route", () => {
     }),
   )
 
+  it.effect("sends the ids of another server's tool calls in the letters Anthropic takes", () =>
+    Effect.gen(function* () {
+      const prepared = yield* LLMClient.prepare<AnthropicMessages.AnthropicMessagesBody>(
+        LLM.request({
+          model,
+          messages: [
+            Message.assistant([
+              ToolCallPart.make({ id: "functions.read:0", name: "read", input: {} }),
+              ToolCallPart.make({ id: "srv.1", name: "web_search", input: {}, providerExecuted: true }),
+              {
+                type: "tool-result",
+                id: "srv.1",
+                name: "web_search",
+                result: { type: "json", value: [] },
+                providerExecuted: true,
+              },
+            ]),
+            Message.tool({ id: "functions.read:0", name: "read", result: "Done." }),
+          ],
+          cache: "none",
+        }),
+      )
+      expect(prepared.body.messages).toEqual([
+        {
+          role: "assistant",
+          content: [
+            { type: "tool_use", id: "functions_read_0", name: "read", input: {} },
+            { type: "server_tool_use", id: "srv_1", name: "web_search", input: {} },
+            { type: "web_search_tool_result", tool_use_id: "srv_1", content: [] },
+          ],
+        },
+        { role: "user", content: [{ type: "tool_result", tool_use_id: "functions_read_0", content: '"Done."' }] },
+      ])
+    }),
+  )
+
   it.effect("assembles streamed tool call input", () =>
     Effect.gen(function* () {
       const body = sseEvents(

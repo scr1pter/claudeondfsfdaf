@@ -308,11 +308,14 @@ const lowerToolChoice = (toolChoice: NonNullable<LLMRequest["toolChoice"]>) =>
     tool: (name) => ({ type: "tool" as const, name }),
   })
 
+// Another server's ids can have letters Anthropic refuses, as in "functions.read:0".
+const toolID = (id: string) => id.replace(/[^a-zA-Z0-9_-]/g, "_")
+
 const lowerToolCall = (part: ToolCallPart): AnthropicToolUseBlock => {
   const computer = AnthropicComputer.call(part)
   return {
     type: "tool_use",
-    id: part.id,
+    id: toolID(part.id),
     name: computer?.member ?? part.name,
     input: computer?.input ?? part.input,
     ...(computer ? { toolset_name: "computer" as const } : {}),
@@ -321,7 +324,7 @@ const lowerToolCall = (part: ToolCallPart): AnthropicToolUseBlock => {
 
 const lowerServerToolCall = (part: ToolCallPart): AnthropicServerToolUseBlock => ({
   type: "server_tool_use",
-  id: part.id,
+  id: toolID(part.id),
   name: part.name,
   input: part.input,
 })
@@ -342,7 +345,7 @@ const lowerServerToolResult = Effect.fn("AnthropicMessages.lowerServerToolResult
     return yield* invalid(`Anthropic Messages does not know how to round-trip server tool result for ${part.name}`)
   return {
     type: wireType,
-    tool_use_id: part.id,
+    tool_use_id: toolID(part.id),
     content: part.result.value,
   } satisfies AnthropicServerToolResultBlock
 })
@@ -538,7 +541,7 @@ const lowerMessages = Effect.fn("AnthropicMessages.lowerMessages")(function* (
         : yield* lowerToolResultContent(part)
       content.push({
         type: "tool_result",
-        tool_use_id: part.id,
+        tool_use_id: toolID(part.id),
         ...(computer ? { toolset_name: "computer" as const } : {}),
         content: blocks,
         is_error: part.result.type === "error" || (computer && AnthropicComputer.failed(part)) ? true : undefined,
