@@ -786,6 +786,19 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
     ),
   )
 
+  /** Resolves once `read` holds for the project's store. */
+  const settled = (directory: string, read: (store: State) => boolean) =>
+    new Promise<void>((resolve) =>
+      createRoot((dispose) => {
+        const [store] = children.child(directory, { bootstrap: false })
+        createEffect(() => {
+          if (!read(store)) return
+          resolve()
+          queueMicrotask(dispose)
+        })
+      }),
+    )
+
   return {
     data: globalStore,
     set,
@@ -814,17 +827,10 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
           (!directory || query.queryKey[1] === directoryKey(directory)),
       }),
     /** Resolves once the project's store holds its own model list, or that list could not be read. */
-    providersSettled: (directory: string) =>
-      new Promise<void>((resolve) =>
-        createRoot((dispose) => {
-          const [store] = children.child(directory, { bootstrap: false })
-          createEffect(() => {
-            if (!store.provider_ready) return
-            resolve()
-            queueMicrotask(dispose)
-          })
-        }),
-      ),
+    providersSettled: (directory: string) => settled(directory, (store) => store.provider_ready),
+    /** The same for the project's agents. */
+    agentsSettled: (directory: string) =>
+      settled(directory, (store) => store.agent_read === true || store.agent.length > 0),
     // bootstrap,
     updateConfig: updateConfigMutation.mutateAsync,
     project: projectApi,
