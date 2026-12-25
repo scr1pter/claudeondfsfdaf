@@ -43,7 +43,12 @@ export function elsewhere(file: string, folders: readonly string[], platform = p
   return !folders.some((folder) => root(folder) === root(file))
 }
 
+/** A path in Windows' long form (`\\?\C:\file`, `\\?\UNC\host\share\file`) in its usual one. */
+export function short(file: string, platform = process.platform) {
+  if (platform !== "win32") return file
+  return file.replace(/^[\\/]{2}[?.][\\/]+(?:(UNC)[\\/]+|(?=[a-z]:[\\/]))/i, (_, share?: string) => (share ? "//" : ""))
+}
+
 function root(file: string) {
-  const short = file.replace(/^[\\/]{2}[?.][\\/]+UNC[\\/]+/i, "//")
-  return path.win32.parse(path.win32.normalize(short)).root.toLowerCase()
+  return path.win32.parse(path.win32.normalize(short(file, "win32"))).root.toLowerCase()
 }

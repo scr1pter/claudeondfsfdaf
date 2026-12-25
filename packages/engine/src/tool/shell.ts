@@ -2543,7 +2543,16 @@ const scanner = Effect.gen(function* () {
     line: string
     /** `from`: the folder the word is surely read in. Without one it may be any of the places. */
     // `script`: text for the command itself, such as what sed and awk do, which names a file only where it is spelled out.
-    words: { text: string; from?: string; through: boolean; opens: boolean; links: boolean; script: boolean }[]
+    // `lists`: the program goes by folders, so a word is one rather than an option of Windows (`//c`).
+    words: {
+      text: string
+      from?: string
+      through: boolean
+      opens: boolean
+      links: boolean
+      lists: boolean
+      script: boolean
+    }[]
     places: string[]
     /** A change of folder leads where only a run of the line tells. */
     lost: boolean
@@ -2579,7 +2588,14 @@ const scanner = Effect.gen(function* () {
     const look: (
       text: string,
       from: string,
-      word: { whole: boolean; through: boolean; links?: boolean; script?: boolean; opens?: boolean },
+      word: {
+        whole: boolean
+        through: boolean
+        links?: boolean
+        lists?: boolean
+        script?: boolean
+        opens?: boolean
+      },
       start?: number,
     ) => Effect.Effect<void> = Effect.fnUntraced(function* (text, from, word, start = 0) {
       if (++listed.looks > MOST_LOOKS) return
@@ -2630,8 +2646,8 @@ const scanner = Effect.gen(function* () {
         const state = read(file)
         const isFolder = open !== -1 || state.folder
         const parent = path.dirname(file)
-        // `cmd //c dir`: to a command that opens no file, `//c` alone is an option.
-        const option = /^\\\\[^\\]+\\\*\\$/.test(file) && !word.opens && !word.through
+        // `cmd //c dir`: to a program that opens no file, `//c` alone is an option.
+        const option = /^\\\\\w+\\\*\\$/.test(file) && !word.opens && !word.through && !word.lists
         const text = input.lookup.away(file) && (word.script || option)
         const all =
           word.whole &&
@@ -2670,7 +2686,8 @@ const scanner = Effect.gen(function* () {
           .replace(/^(?:~\+|\$PWD\b|\$\{PWD\})/, ".")
           .replace(/^\/proc\/(?:self|thread-self)\/(?:cwd|root(?=\/))/, (link) => (link.endsWith("cwd") ? "." : ""))
           // The value of an option or an assignment: `--chdir=/x`, `-C/x`, `if=/x`, `@/x`, `file:///x`.
-          .replace(/^(?:-{1,2}[\w-]*|[\w-]+=|--[\w-]+=|@|file:\/\/)(?=[~/.\\]|\w:[\\/])/, ""),
+          .replace(/^(?:-{1,2}[\w-]*|[\w-]+=|--[\w-]+=|@|file:\/\/)(?=[~/.\\]|\w:[\\/])/, "")
+          .replace(/^[\\/]{2}[?.][\\/].*/s, (file) => NetworkWord.short(file)),
       )
     const whole = input.words.flatMap((word) =>
       input
@@ -3228,7 +3245,8 @@ const scanner = Effect.gen(function* () {
           !/^[jy]q$/.test(program) &&
           item.tokens.some((word) => /^["']?(?:-\w*[ef].|--(?:expression|file|source)=)/.test(word))
         const first = attached ? -1 : item.tokens.findIndex((word, index) => index > 0 && !/^["']?-/.test(word))
-        const at = { from: starts[position], through: whole || says, opens, links }
+        const lists = programs.some((program) => HERE.has(program.name) || HERE_DEEP.has(program.name))
+        const at = { from: starts[position], through: whole || says, opens, links, lists }
         const words = CloudCli.filled(item.tokens).flatMap((word, index) => {
           if (index === 0 || index === text) return []
           const script =
