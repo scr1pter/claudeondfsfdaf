@@ -2272,6 +2272,17 @@ describe("tool.terminal input safety", () => {
       ],
     ],
     [
+      "to the folders of a function only where it calls that",
+      (outside: string): (readonly [string[], string])[] => [
+        [["build() { ls; }", `ls build; ${cat}`], "typed"],
+        [["build() { ls; }", `npm run build && ${cat}`], "typed"],
+        [["build() { ls; }", `echo "build" build; ${cat}`], "typed"],
+        ...["go", '"go"', "X=1 go", "! go", "ls; go", "if go; then ls; fi", "eval 'ls && go'", "{ go; }", "> a go"].map(
+          (call): [string[], string] => [[`go() { cd ${outside}; }`, `${call}\n${cat}`], "refused"],
+        ),
+      ],
+    ],
+    [
       "to the folders that the lines before it set, link and open",
       (outside: string, directory: string): (readonly [string[], string])[] => [
         [[`HOME=${outside}`, "cat ~/private/a.txt"], "refused"],
