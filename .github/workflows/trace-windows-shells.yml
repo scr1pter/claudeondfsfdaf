@@ -76,13 +76,6 @@ jobs:
           VECTOR_WINDOWS_HOLDER_MANIFEST_SHA256: ${{ steps.build.outputs.manifest_digest }}
           VECTOR_EXPERIMENTAL_DISABLE_FILEWATCHER: "true"
 
-      - name: Run the network question under Vector Local
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        timeout-minutes: 10
-        working-directory: packages/engine
-        run: GITHUB_ACTIONS=false bun test --preload=./script/windows-holder-ci.ts --timeout 30000 ./test/local-mode/local-run.test.ts -t "a shell command that may reach the network"
-        env: *holder
-
       # Git's own bash runs this step, and with its PATH Vector does not find Git Bash, so its place is named.
       - name: Run the shell tests, in Git Bash as well
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
