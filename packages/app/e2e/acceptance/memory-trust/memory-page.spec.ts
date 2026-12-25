@@ -339,6 +339,8 @@ test("a pinned entry goes with every request until it is unpinned, and an archiv
   const pinned = await openMemory(page)
   await press(memoryRow(pinned, name), "Unpin")
   await expect(said(pinned, "Unpinned.")).toBeVisible()
+  // Its row has left the pinned ones. A menu opened before that would go with the old row.
+  await expect(memoryRow(pinned, name)).not.toContainText("Pinned")
   await press(memoryRow(pinned, name), "Archive")
   await expect(memoryRow(pinned, name)).toHaveCount(0)
   await showOnly(pinned, "archived")
