@@ -4648,9 +4648,12 @@ const layer = Layer.effect(
             })
           // Some providers count the whole reply a request asks for, and count more than we estimate. A refused request
           // costs nothing, where a summary does and leaves out pictures. So one whose reply was already cut to the room
-          // that was left goes out once more with the shortest, as does one behind which a summary finds little.
+          // that was left goes out once more with the shortest, as does one behind which a summary finds little, and
+          // one that was given more room than we estimated.
           short =
-            refused && !asks.shortest && room?.fits === true && (asks.cut || alone || room.little)
+            refused &&
+            !asks.shortest &&
+            (room?.guessed === true || (room?.fits === true && (asks.cut || alone || room.little)))
           if (short) return "continue" as const
           overflows = refused ? overflows + 1 : 0
           // A second summary can still help, since the first keeps recent turns word for word. A third would not. A review

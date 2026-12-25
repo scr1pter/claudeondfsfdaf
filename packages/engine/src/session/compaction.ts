@@ -322,9 +322,10 @@ function left(model: Provider.Model, size: { counted: number; estimated: number 
  * estimate of what came since. Where none was counted since the start, the last summary or a change of agent or model,
  * all is estimated, with `fixed` for the instructions and tools. There is no `reply` for a model with no listed window,
  * or one that has taken more than it, which then says nothing. `fits` says whether a short reply fits by the same
- * numbers, unless the model has refused this conversation for good before, which includes the shortest reply. `little`
- * says whether a summary would find next to nothing to shorten where none was counted: behind one, the message still to
- * be answered stays as it is.
+ * numbers, unless the model has refused this conversation for good before, which includes the shortest reply. `guessed`
+ * says that the reply has more room than an estimate alone leaves it: that may be far too high, but where the request
+ * is refused, a shorter reply can still fit. `little` says whether a summary would find next to nothing to shorten
+ * where none was counted: behind one, the message still to be answered stays as it is.
  */
 export const room = Effect.fn("SessionCompaction.room")(function* (input: {
   messages: SessionV1.WithParts[]
@@ -333,7 +334,7 @@ export const room = Effect.fn("SessionCompaction.room")(function* (input: {
   fixed: Effect.Effect<number>
 }) {
   const context = input.model.limit.context
-  if (context === 0) return { fits: false, little: false }
+  if (context === 0) return { fits: false, guessed: false, little: false }
   const mine = (message: SessionV1.WithParts) =>
     message.info.role === "assistant" &&
     message.info.providerID === input.model.providerID &&
@@ -356,6 +357,7 @@ export const room = Effect.fn("SessionCompaction.room")(function* (input: {
     return {
       reply: left(input.model, size),
       fits: !refused && size.counted + newer + HEADROOM <= context,
+      guessed: false,
       little: false,
     }
   }
@@ -369,6 +371,7 @@ export const room = Effect.fn("SessionCompaction.room")(function* (input: {
   return {
     ...(passed ? {} : { reply: left(input.model, { counted: 0, estimated }) }),
     fits: !refused && (passed || estimated + HEADROOM <= context),
+    guessed: !refused && !passed && context - Math.ceil((estimated * 4) / 3) < Math.floor(context / 8),
     little: rest < HEADROOM,
   }
 })
@@ -966,13 +969,12 @@ const layer = Layer.effect(
       const first = yield* conversation(input.overflow === true)
       const estimated = Token.estimate(JSON.stringify([agent.prompt ?? "", first]))
       const once = yield* write(first, left(model, { counted: 0, estimated }))
-      // Refused all the same, it goes out once more with the shortest reply and without the middle of long messages,
-      // unless that would be the same request again.
-      const second = once === "compact" ? yield* conversation(true) : first
+      // Refused all the same, it goes out once more with the shortest reply, and then without the middle of long
+      // messages, unless that would be the same request again.
+      const short = once === "compact" && !asks.shortest ? yield* write(first, { room: HEADROOM }) : once
+      const second = short === "compact" ? yield* conversation(true) : first
       const result =
-        once === "compact" && !(asks.shortest && isDeepStrictEqual(first, second))
-          ? yield* write(second, { room: HEADROOM })
-          : once
+        short === "compact" && !isDeepStrictEqual(first, second) ? yield* write(second, { room: HEADROOM }) : short
 
       if (result === "compact") {
         processor.message.error = new SessionV1.ContextOverflowError({

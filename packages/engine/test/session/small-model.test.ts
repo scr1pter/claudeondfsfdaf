@@ -812,6 +812,30 @@ describe("a cloud API that counts the reply it is asked for, on a model whose re
     60_000,
   )
 
+  it.instance(
+    "cuts nothing out of a long message for a summary that has room for the shortest reply",
+    () =>
+      Effect.gen(function* () {
+        const test = yield* setup({ cloud: true })
+        test.state.strict = true
+        test.state.fixed = 4_000
+        // By our count it fits as it is, by this one only with a short reply.
+        test.state.rate = 3.4
+        yield* test.send(`${"x".repeat(60_000)} THE MIDDLE ${"x".repeat(60_000)}`, "wide")
+        yield* test.send(work(2, 60_000), "wide")
+        const { reply, sent } = yield* test.send(work(3), "wide")
+        expect(failure(reply)).toBeUndefined()
+        const asked = sent.filter((item) => item.summary)
+        expect(asked.map((item) => [item.asked, item.refused])).toEqual([
+          [8_000, true],
+          [4_096, false],
+        ])
+        expect(asked[1]!.text).toContain("THE MIDDLE")
+      }),
+    { git: true },
+    60_000,
+  )
+
   for (const long of [false, true])
     it.instance(
       long
@@ -933,6 +957,30 @@ describe("a cloud API that counts the reply it is asked for, on a model whose re
     { git: true },
     60_000,
   )
+
+  // By our count of their pages these files alone are longer than the window.
+  for (const [name, tokens, pages, asked] of [
+    ["usual", 155_000, 80, 25_000],
+    ["large", 168_500, 90, OUTPUT],
+  ] as const)
+    it.instance(
+      `keeps a file that leaves room for no more than a short reply, on a model that writes up to ${LIMITS[name].output}`,
+      () =>
+        Effect.gen(function* () {
+          const test = yield* setup({ cloud: true })
+          test.state.strict = true
+          test.state.file = tokens
+          const { reply, sent } = yield* test.send(work(1), name, [pdf(pages)])
+          expect(failure(reply)).toBeUndefined()
+          expect(sent.map((item) => [item.summary, item.asked, item.refused])).toEqual([
+            [false, asked, true],
+            [false, 4_096, false],
+          ])
+          expect(sent.at(-1)!.text).toContain("data:application/pdf")
+        }),
+      { git: true },
+      60_000,
+    )
 })
 
 const pdf = (pages: number) => ({
