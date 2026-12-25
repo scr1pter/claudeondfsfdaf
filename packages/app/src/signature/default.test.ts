@@ -30,6 +30,7 @@ const opens = await Promise.all(
 console.log(
   JSON.stringify({
     untouched: opens.map((open) => open({})),
+    stored: opens.map((open) => open({ signature: false })),
     off: opens.map((open) => open({ signatureChoice: false }, false)),
     on: opens.map((open) => open({ signatureChoice: true }, true)),
   }),
@@ -40,14 +41,8 @@ const all = (on: boolean) => [
   [on, on, on],
 ]
 
-for (const [channel, byDefault] of [
-  ["beta", true],
-  ["prod", false],
-  ["latest", false],
-  ["dev", false],
-  [undefined, false],
-] as const)
-  test(`a ${channel ?? "local"} build opens in the ${byDefault ? "new" : "old"} design, and a choice wins`, async () => {
+for (const channel of ["beta", "prod", "latest", "dev", undefined])
+  test(`a ${channel ?? "local"} build opens in the new design, and a choice wins`, async () => {
     const child = Bun.spawn([process.execPath, "--preload", "./happydom.ts", "-e", build], {
       cwd: app,
       env: { ...process.env, VECTOR_CHANNEL: channel, VITE_VECTOR_CHANNEL: undefined },
@@ -59,7 +54,8 @@ for (const [channel, byDefault] of [
     ])
     expect(await child.exited, problem).toBe(0)
     expect(JSON.parse(output.trim().split("\n").at(-1)!)).toEqual({
-      untouched: all(byDefault),
+      untouched: all(true),
+      stored: all(true),
       off: all(false),
       on: all(true),
     })

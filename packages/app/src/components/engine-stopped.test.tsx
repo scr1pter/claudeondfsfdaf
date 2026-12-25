@@ -56,20 +56,21 @@ const cleanups: (() => void)[] = []
     },
   }))
   mock.module("@vectordevai/ui/logo", () => ({ Splash: () => null }))
-  mock.module("@vectordevai/ui/button", () => ({
-    Button: (props: { onClick?: () => void; children?: JSX.Element }) => {
-      const button = document.createElement("button")
-      button.type = "button"
-      button.addEventListener("click", () => props.onClick?.())
-      web.insert(button, () => props.children)
-      return button
-    },
-  }))
+  const button = (props: { onClick?: () => void; children?: JSX.Element }) => {
+    const element = document.createElement("button")
+    element.type = "button"
+    element.addEventListener("click", () => props.onClick?.())
+    web.insert(element, () => props.children)
+    return element
+  }
+  mock.module("@vectordevai/ui/button", () => ({ Button: button }))
+  mock.module("@vectordevai/ui/signature/recipes/button", () => ({ VxsButton: button }))
   Gate = (await import("./engine-stopped")).EngineStoppedGate
 }
 afterEach(() => {
   for (const cleanup of cleanups.splice(0)) cleanup()
   document.body.replaceChildren()
+  localStorage.removeItem("vector.signature.v1")
   yielded.length = 0
 })
 afterAll(() => {
@@ -118,7 +119,11 @@ function mount(current: object) {
 }
 
 describe("the engine stopping while Vector runs", () => {
-  test("with the built-in engine active, the app gives way to a stopped page whose Restart restarts Vector", () => {
+  test.each([
+    ["new", "1"],
+    ["old", "0"],
+  ])("with the built-in engine active, the app gives way to the %s design's stopped page, whose Restart restarts Vector", (_design, mirror) => {
+    localStorage.setItem("vector.signature.v1", mirror)
     const page = mount(BUILTIN)
     expect(page.host.textContent).toContain("The app")
     page.stop()
