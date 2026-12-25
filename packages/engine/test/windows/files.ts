@@ -224,6 +224,22 @@ test("a link to a file is asked about as the folder it leads to, and a rule for 
   expect(await read({ "*": "allow", "D:/private/*": "ask" })).toEqual(asks)
   expect(await read({ "*": "deny", "D:/private/*": "allow" })).toEqual({ is: "opened", always: [] })
   expect(await read({ "*": "allow", "C:/work/proj/*": "deny" })).toEqual({ is: "refused", always: [] })
+  for (const named of ["C:/work/proj/notes.txt", "D:/private/a.txt"])
+    expect({ named, ...(await read({ "*": "allow", [named]: "deny" })) }).toEqual({ named, is: "refused", always: [] })
+})
+
+test("a rule for a single file holds on another computer, where its folder is allowed", async () => {
+  const rules: Rules = { "//srv/share/docs/*": "allow", "//srv/share/docs/a.txt": "deny" }
+  for (const target of [`${DOCS}\a.txt`, `${project}\data\a.txt`, "Z:\\docs\\a.txt"])
+    for (const tool of ["both", "one"] as const)
+      expect({ target, tool, is: await open(conversation(rules).ctx, target, "file", tool) }).toEqual({
+        target,
+        tool,
+        is: "refused",
+      })
+  expect(await open(conversation({ ...rules, "//srv/share/docs/a.txt": "allow" }).ctx, `${DOCS}\a.txt`, "file")).toBe(
+    "opened",
+  )
 })
 
 test("a folder that a rule asks about is asked about by itself where the one it lies in is denied", async () => {
@@ -271,6 +287,8 @@ test("a search through a link leaves out a folder that a rule denies by either n
   expect(await search({ "*": "deny", "D:/private/*": "allow" })).toEqual(found)
   for (const named of ["C:/work/proj/link/below/*", "C:/work/proj/link/below", "D:/private/below/*"])
     expect({ named, found: await search({ "*": "allow", [named]: "deny" }) }).toEqual({ named, found: ["a.txt"] })
+  for (const named of ["C:/work/proj/link/a.txt", "D:/private/a.txt"])
+    expect({ named, found: await search({ "*": "allow", [named]: "deny" }) }).toEqual({ named, found: ["below\\a.txt"] })
 })
 
 test("a listing says a link's name and looks for nothing behind one to another computer", async () => {

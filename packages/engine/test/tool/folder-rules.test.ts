@@ -170,6 +170,41 @@ describe("a rule that denies a folder outside", () => {
   )
 })
 
+describe("a rule that denies a single file outside", () => {
+  it.instance("holds for every tool that opens it, under each of its names, and in a search", () =>
+    Effect.gen(function* () {
+      const { outside, rules, directory } = yield* setup()
+      const read = yield* (yield* ReadTool).init()
+      const edit = yield* (yield* EditTool).init()
+      const write = yield* (yield* WriteTool).init()
+      const patch = yield* (yield* ApplyPatchTool).init()
+      const grep = yield* (yield* GrepTool).init()
+      const glob = yield* (yield* GlobTool).init()
+      const held = path.join(outside, "private/a.txt")
+      const ctx = context(rules(held))
+      const words = { oldString: "Words", newString: "New" }
+      const update = (file: string) => `*** Begin Patch\n*** Update File: ${file}\n@@\n-Words.\n+New.\n*** End Patch`
+      for (const file of [held, path.join(directory, "link/a.txt")])
+        expect({
+          file,
+          read: yield* refused(read.execute({ filePath: file }, ctx)),
+          grep: yield* refused(grep.execute({ pattern: "Words", path: file }, ctx)),
+          edit: yield* refused(edit.execute({ filePath: file, ...words }, ctx)),
+          write: yield* refused(write.execute({ filePath: file, content: "New" }, ctx)),
+          apply_patch: yield* refused(patch.execute({ patchText: update(file) }, ctx)),
+        }).toEqual({ file, read: true, grep: true, edit: true, write: true, apply_patch: true })
+      for (const { output } of [
+        yield* grep.execute({ pattern: "Words", path: outside }, ctx),
+        yield* glob.execute({ pattern: "**/*.txt", path: outside }, ctx),
+      ]) {
+        expect(output).toContain("b.txt")
+        expect(output).not.toContain("a.txt")
+      }
+      expect(yield* refused(read.execute({ filePath: path.join(outside, "private/deep/b.txt") }, ctx))).toBe(false)
+    }),
+  )
+})
+
 describe("a rule that denies the edits in a folder of the project", () => {
   it.instance(
     "holds through a link in the project and under another name of the project's folder",

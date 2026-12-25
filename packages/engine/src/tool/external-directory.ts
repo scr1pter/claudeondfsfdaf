@@ -30,10 +30,13 @@ const asGlob = (folder: string) =>
     ? FSUtil.normalizePathPattern(path.join(folder, "*"))
     : path.join(folder, "*").replaceAll("\\", "/")
 
+const slashed = (file: string) => file.replaceAll("\\", "/")
+
 const same = (first: string, second: string) => Wildcard.spelled(first) === Wildcard.spelled(second)
 
-// A folder's name that a link goes by, where a rule refuses it or asks about it. A rule that covers the folder the link
-// leads to as well, such as one for every folder, says nothing of the link: that folder is asked about by itself.
+// The name of a folder, or of a single file, that a link goes by, where a rule refuses it or asks about it. A rule that
+// covers what the link leads to as well, such as one for every folder, says nothing of the link: that is asked about by
+// itself.
 const heldName = Effect.fnUntraced(function* (ctx: Tool.Context, name: string, leads: string) {
   const request = { permission: "external_directory", patterns: [name] }
   if (!ctx.heldRules) return ctx.deniedResources ? yield* ctx.deniedResources(request) : []
@@ -133,18 +136,24 @@ export const assertExternalDirectoryEffect = Effect.fn("Tool.assertExternalDirec
   const glob = asGlob(requestedDir)
   const resolvedGlob = asGlob(dir)
   // What was asked about by its name is asked about again only where it really is another folder.
-  if (asked.some((name) => same(name, resolvedGlob))) return true
+  const known = asked.some((name) => same(name, resolvedGlob))
   // A file that is allowed by its own name needs no word for its folder, unless a rule denies that. The name of a link on
   // the way was asked about then as well.
   const itself = kind === "file" && asked.some((name) => same(name, NetworkPath.within(full)))
-  // A rule that denies the folder a link leads to holds under the link's name as well.
-  const denied =
-    (itself || resolvedGlob !== glob) && ctx.deniedResources
-      ? yield* ctx.deniedResources({ permission: "external_directory", patterns: [resolvedGlob] })
-      : []
-  if (itself && denied.length === 0) return true
   // Windows spells a path with its links followed, so the name a rule may be written for is compared apart from it.
   const spelled = options?.named ?? requested
+  // A rule that denies the folder a link leads to holds under the link's name as well, and one that denies a single file
+  // by its name holds for that file.
+  const names = [
+    ...(!known && (itself || resolvedGlob !== glob) ? [resolvedGlob] : []),
+    ...(kind === "file" ? [slashed(requested), slashed(full)] : []),
+    ...(kind === "file" && spelled !== requested ? yield* heldName(ctx, slashed(spelled), slashed(full)) : []),
+  ]
+  const denied =
+    names.length > 0 && ctx.deniedResources
+      ? yield* ctx.deniedResources({ permission: "external_directory", patterns: [...new Set(names)] })
+      : []
+  if ((known || itself) && denied.length === 0) return true
   const named = NetworkPath.within(kind === "directory" ? spelled : path.dirname(spelled))
   const held = same(named, glob) ? [] : yield* heldName(ctx, named, resolvedGlob)
 
@@ -169,7 +178,7 @@ export async function assertExternalDirectory(ctx: Tool.Context, target?: string
   return Effect.runPromise(assertExternalDirectoryEffect(ctx, target, options))
 }
 
-/** What a search in a folder outside found, without what lies in a folder below that a rule denies. */
+/** What a search in a folder outside found, without what a rule denies: a folder below, or a single file. */
 export const withoutDenied = Effect.fn("Tool.withoutDenied")(function* <T>(
   ctx: Tool.Context,
   search: string,
@@ -179,9 +188,9 @@ export const withoutDenied = Effect.fn("Tool.withoutDenied")(function* <T>(
 ) {
   const deniedResources = ctx.deniedResources
   if (!deniedResources || contained(FSUtil.realpath(search), yield* InstanceState.context)) return entries
-  const folders = new Set(entries.flatMap((entry) => target(entry).map((file) => path.dirname(file))))
-  const found = yield* Effect.filter(
-    [...folders],
+  const files = [...new Set(entries.flatMap(target))]
+  const folders = yield* Effect.filter(
+    [...new Set(files.map((file) => path.dirname(file)))],
     Effect.fnUntraced(function* (folder) {
       const [named, glob] = [NetworkPath.within(folder), asGlob(folder)]
       const held = same(named, glob) ? [] : yield* heldName(ctx, named, glob)
@@ -189,9 +198,18 @@ export const withoutDenied = Effect.fn("Tool.withoutDenied")(function* <T>(
       return denied.length > 0
     }),
   )
-  if (found.length === 0) return entries
-  const shut = new Set(found)
-  return entries.filter((entry) => !target(entry).some((file) => shut.has(path.dirname(file))))
+  const single = yield* Effect.filter(
+    yield* deniedResources({ permission: "external_directory", patterns: files.map(slashed) }),
+    Effect.fnUntraced(function* (name) {
+      const real = slashed(FSUtil.realpath(name))
+      return same(name, real) || (yield* heldName(ctx, name, real)).length > 0
+    }),
+  )
+  if (folders.length === 0 && single.length === 0) return entries
+  const shut = new Set([...folders, ...single])
+  return entries.filter(
+    (entry) => !target(entry).some((file) => shut.has(path.dirname(file)) || shut.has(slashed(file))),
+  )
 })
 
 /**
