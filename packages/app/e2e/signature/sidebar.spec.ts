@@ -521,7 +521,7 @@ test("the open session is highlighted in Live, and its menu opens from there", a
   const pinned = '[data-vxs-part="tree-pinned"] [data-component="vxs-tree-row"]'
   await expect.poll(() => names(page, pinned)).toEqual(["Release 1.99.114 checklist, Done"])
   await strip.getByRole("button", { name: "Collapse Live" }).click()
-  await expect.poll(() => names(page, pinned)).toEqual([RECHECK[0], "Release 1.99.114 checklist, Done"])
+  await expect.poll(() => names(page, pinned)).toEqual(["Release 1.99.114 checklist, Done", RECHECK[0]])
 })
 
 test("a row that needs you keeps Review in its place beside the hover actions", async ({ page }) => {

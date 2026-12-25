@@ -228,6 +228,8 @@ export type ListInput = RowInput & {
   archived?: boolean
   /** Just out of the archive: listed however old they are, so none seems lost under "Show N more". */
   restored?: Pick<ReadonlySet<string>, "has">
+  /** The rows of Pinned: the open one is lit there, so it needs no row here (Chat 012). */
+  pinned?: ReadonlySet<string>
 }
 
 /**
@@ -250,7 +252,7 @@ export function listRows(sessions: readonly TreeSession[], input: ListInput) {
       input.all ||
       input.restored?.has(root.id) ||
       recent.has(root.id) ||
-      root.id === input.selected ||
+      (root.id === input.selected && !input.pinned?.has(root.id)) ||
       input.live?.has(root.id)
     )
       return true

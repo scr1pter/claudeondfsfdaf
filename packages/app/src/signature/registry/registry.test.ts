@@ -428,16 +428,16 @@ describe("frame helpers", () => {
     expect(migratedWidth("900")).toBe(SIDEBAR_MAX)
   })
 
-  test("pins: newest first, no doubles, move and parse", () => {
+  test("pins: newest last, no doubles, move and parse", () => {
     const a = pinKey("http://localhost:4096", "ses_a")
     const b = pinKey("local", "ses_b")
     expect(parsePinKey(a)).toEqual({ server: "http://localhost:4096", session: "ses_a" })
     expect(parsePinKey("nope")).toBeUndefined()
     let keys = withPin(withPin([], a), b)
-    expect(keys).toEqual([b, a])
-    expect(withPin(keys, a)).toEqual([b, a])
-    keys = movePin(keys, b, 5)
     expect(keys).toEqual([a, b])
+    expect(withPin(keys, a)).toEqual([a, b])
+    keys = movePin(keys, b, 0)
+    expect(keys).toEqual([b, a])
     expect(withoutPin(keys, a)).toEqual([b])
   })
 

@@ -107,6 +107,16 @@ test.describe("sidebar", () => {
     await expect(page.getByRole("dialog")).toHaveCount(0)
     await expect(folder).toBeFocused()
 
+    // The computer's "+" is for the first repository too, without a menu between.
+    const plus = tree(page).getByRole("button", { name: /^Add a repository to / })
+    await plus.focus()
+    await page.keyboard.press("Enter")
+    await expect(dialog(page, "Open a folder")).toBeVisible()
+    await page.keyboard.press("Escape")
+    await expect(page.getByRole("dialog")).toHaveCount(0)
+    await expect(plus).toBeFocused()
+    await folder.focus()
+
     // A web build cannot clone onto this computer, and says so.
     await page.keyboard.press("Tab")
     await expect(tree(page).getByRole("button", { name: "Clone from GitHub…" })).toBeFocused()
