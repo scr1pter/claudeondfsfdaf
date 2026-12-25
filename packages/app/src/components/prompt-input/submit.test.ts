@@ -3289,6 +3289,22 @@ describe("the first send of a draft", () => {
     expect(box.text()).toBe("/review")
   })
 
+  test("a refused message never joins a terminal command written since", async () => {
+    params = { id: "session-1" }
+    promptError = new Error("The engine refused the message")
+    const gate = Promise.withResolvers<void>()
+    listing = gate.promise
+    const since = { shell: false }
+    const box = Object.assign(written("fix this"), { shell: () => since.shell })
+    const sending = composer({ prompt: box, info: () => ({ id: "session-1" }) }).handleSubmit(enter)
+    box.set(typed("git status"))
+    since.shell = true
+    gate.resolve()
+    await sending
+    await until(() => toasts.length > 0)
+    expect(box.text()).toBe("git status")
+  })
+
   test("a command that waited for the models never goes out as a message", async () => {
     providerReady = false
     const loaded = Promise.withResolvers<void>()

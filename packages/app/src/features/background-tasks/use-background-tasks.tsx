@@ -46,6 +46,8 @@ export function BackgroundTasksProvider(props: ParentProps<{ sessionID: Accessor
     const byMouse = document.activeElement?.matches("button:not(:focus-visible)")
     const target = prompt.capture({ dir: sdk().directory, id: rootID })
     const next = change(target.current())
+    // For the agent, also when the box waited for a terminal command.
+    target.setShell(false)
     target.set(
       next,
       next.reduce((end, part) => (part.type === "image" ? end : Math.max(end, part.end)), 0),

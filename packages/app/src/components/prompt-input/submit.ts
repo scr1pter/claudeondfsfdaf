@@ -574,30 +574,47 @@ export function movePastes(from: object, to: object) {
  * Words that were not sent stay, behind the message, which takes the place of the one an undo before put there (`held`:
  * the messages that can be). A terminal command shares the box with no message: it stays, and the message is the last
  * one in the history.
+ *
+ * `ran`: the message ran a command in the terminal (`command`), which comes back for the terminal, never as words for
+ * the agent. It takes the place of a message, or of a command, that an undo before put there (`before`), and shares
+ * the box with no words of the person's own: then it is the last command in the history.
  */
 export function putBack(
   box: ReturnType<ReturnType<typeof usePrompt>["capture"]>,
   message: Prompt | undefined,
   held: readonly Prompt[],
   parts: readonly Part[] = [],
+  ran: { command?: string; before: readonly string[] } = { before: [] },
 ) {
   const now = box.current()
   const terminal = terminalBox(box)
-  if (terminal && (!message || promptWords(now).trim())) {
-    if (message) shown.get(box)?.at(-1)?.remember(message)
+  const words = promptWords(now)
+  const composer = shown.get(box)?.at(-1)
+  const command: Prompt | undefined =
+    ran.command === undefined ? undefined : [{ type: "text", content: ran.command, start: 0, end: ran.command.length }]
+  const before = terminal && ran.before.includes(words)
+  if (terminal && !before && (words.trim() || (!message && !command))) {
+    if (command) return composer?.remember(command, "shell")
+    if (message) composer?.remember(message, "normal")
     return
   }
-  const own = terminal ? undefined : ownWords(now, held)
+  // A picture beside a command is the person's own: it waits there for the next message.
+  const pictures = now.filter((part) => part.type === "image")
+  const own = ownWords(terminal ? [{ type: "text", content: "", start: 0, end: 0 }, ...pictures] : now, held)
+  // In Plan mode what is sent goes to the agent, whatever the box is for.
+  const kept = command && ((own && promptWords(own).trim()) || composer?.planning())
+  if (command && kept) composer?.remember(command, "shell")
+  const put = command ? (kept ? undefined : command) : message
   if (!own) {
-    if (message) box.set(message)
-    if (!message) box.reset()
-    // A message, whatever the box was for.
-    return box.setShell(false)
+    if (put) box.set(put)
+    if (!put) box.reset()
+    return box.setShell(put !== undefined && put === command)
   }
-  const next = message ? inFront(message, own, promptWords(own) ? "\n" : "") : own
-  cameInFront(box, now, next)
+  const next = put ? inFront(put, own, promptWords(own) ? "\n" : "") : own
+  if (!terminal) cameInFront(box, now, next)
   box.set(next, promptWords(next).length)
-  if (!message) return
+  box.setShell(put !== undefined && put === command)
+  if (!message || command) return
   const marked = parts.flatMap((part) => (part.type === "text" ? pastedIn(part) : []))
   restorePastes(box, promptWords(message), marked)
 }
@@ -944,7 +961,11 @@ const sessionSendKey = (scope: Parameters<typeof ScopedKey.from>[0], sessionID: 
 const lastAsked = new Map<string, Promise<boolean>>()
 
 // The composers that show each box: a draft can be left and opened again while its message is on its way.
-type Shown = { mode: Accessor<"normal" | "shell">; remember: (message: Prompt) => void }
+type Shown = {
+  mode: Accessor<"normal" | "shell">
+  planning: Accessor<boolean>
+  remember: (words: Prompt, mode: "normal" | "shell") => void
+}
 const shown = new WeakMap<object, readonly Shown[]>()
 /** Whether what this box holds, or what is typed into it now, goes to the terminal. */
 export const terminalBox = (box: { shell: () => boolean }) =>
@@ -1147,7 +1168,11 @@ export function createPromptSubmit(input: PromptSubmitInput) {
   // This composer can stay while the page goes from one box to another.
   createEffect(() => {
     const box = prompt.capture()
-    const own: Shown = { mode: () => input.mode(), remember: (message) => input.addToHistory(message, "normal") }
+    const own: Shown = {
+      mode: () => input.mode(),
+      planning: () => planMode.enabled(),
+      remember: (words, mode) => input.addToHistory(words, mode),
+    }
     shown.set(box, [...(shown.get(box) ?? []), own])
     onCleanup(() => {
       const others = shown.get(box)!.filter((item) => item !== own)

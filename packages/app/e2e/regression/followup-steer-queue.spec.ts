@@ -149,6 +149,26 @@ test("a message the queue refuses late never joins a slash command written since
   await expect(composer(page)).toHaveText("/review the parser")
 })
 
+test("a message the queue refuses late joins no terminal command written since, and stays in the history", async ({
+  page,
+}) => {
+  await busySession(page)
+  const refuse = await lateRefusal(page)
+  await type(page, "Then the changelog")
+  await page.keyboard.press("Alt+Enter")
+  await expect(composer(page)).toHaveText("")
+  await page.keyboard.type("!git status")
+  await refuse()
+  await expect(toast(page, /save|full/i).first()).toBeVisible()
+  await expect(composer(page)).toHaveText("git status")
+  await expect(composer(page)).toHaveClass(/font-mono/)
+  await page.keyboard.press("Escape")
+  await page.keyboard.press("ControlOrMeta+a")
+  await page.keyboard.press("Backspace")
+  await page.keyboard.press("ArrowUp")
+  await expect(composer(page)).toHaveText("Then the changelog")
+})
+
 test("a message the queue refuses late comes back to its own session, not the page open then", async ({ page }) => {
   await busySession(page)
   const refuse = await lateRefusal(page)

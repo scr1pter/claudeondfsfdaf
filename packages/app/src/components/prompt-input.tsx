@@ -658,9 +658,11 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   let dictation: DictationHandle | undefined
   let dictationStarting = false
   let voiceDisposed = false
-  const appendTranscript = (box: ReturnType<typeof prompt.capture>, text: string) => {
+  const appendTranscript = (box: ReturnType<typeof prompt.capture>, text: string, terminal: boolean) => {
     const next = appendPromptText(box.current(), text)
     if (!next) return
+    // Said for the agent: no part of a command that was begun while the words were being read.
+    if (!terminal) box.setShell(false)
     box.set(next.prompt, next.cursor)
     if (voiceDisposed || prompt.capture() !== box) return
     requestAnimationFrame(() => {
@@ -692,6 +694,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     dictationStarting = true
     // The words are for the box they were spoken for, wherever the page is by the time they are read.
     const spoken = followBox(prompt.capture())
+    const terminal = store.mode === "shell"
     try {
       const handle = await startDictation({
         hold: () => zdr.holdNow(zdrStarted),
@@ -705,7 +708,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
         onFinal: (text) => {
           dictation = undefined
           setRecordingLevel(0)
-          appendTranscript(spoken.take(), text)
+          appendTranscript(spoken.take(), text, terminal)
         },
         onError: (message) => {
           dictation = undefined

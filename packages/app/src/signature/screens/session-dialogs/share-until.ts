@@ -1,8 +1,6 @@
 // Where a public copy that ends early may end: at a message of the user's, with its whole answer.
 import type { Message, Part, UserMessage } from "@vectordevai/sdk/v2/client"
-
-// What the engine writes for the person when they run a command line (packages/engine/src/session/prompt.ts).
-const SHELL = "The following tool was executed by the user"
+import { ranCommand, ranPart } from "@/utils/prompt"
 
 type Place = { id: string; created: number }
 const place = (message: Message): Place => ({ id: message.id, created: message.time.created })
@@ -22,7 +20,6 @@ export function shareEnds(input: {
   )
   const parts = (id: string) => input.data.part[id] ?? []
   const line = (text: string) => text.replace(/\n/g, " ").slice(0, 200)
-  const shell = (part: Part) => part.type === "text" && !!part.synthetic && part.text === SHELL
   const name = (message: UserMessage) => {
     // The first text can be empty: a question with a picture, asked again after an overflow, says so in the next one.
     const text = parts(message.id)
@@ -32,13 +29,8 @@ export function shareEnds(input: {
     if (parts(message.id).some((part) => part.type === "file")) return input.attachment
     const task = parts(message.id).find((part) => part.type === "subtask")
     if (task) return task.command ? `/${task.command}` : task.description
-    if (!parts(message.id).some(shell)) return
-    // A command line of the person's own has no turn of a model: its answer is the command and nothing else.
-    const answer = kept.find((reply) => reply.role === "assistant" && reply.parentID === message.id)
-    const run = answer && parts(answer.id)
-    if (!run?.length || !run.every((part) => part.type === "tool" && part.tool === "bash")) return
-    const command = run.flatMap((part) => (part.type === "tool" ? [part.state.input.command] : []))[0]
-    return typeof command === "string" ? `$ ${line(command)}` : undefined
+    const command = ranCommand(message.id, kept, input.data.part)
+    return command === undefined ? undefined : `$ ${line(command)}`
   }
   // A question too long to answer is asked once more by the engine, behind the summary that made room for it, and that
   // message names the one it repeats (packages/engine/src/session/compaction.ts). The person asked it once, so it is
@@ -67,7 +59,7 @@ export function shareEnds(input: {
       parts(message.id).length > 0 &&
       parts(message.id).every(
         (part) =>
-          (part.type === "compaction" && part.auto) || (part.type === "text" && !!part.synthetic && !shell(part)),
+          (part.type === "compaction" && part.auto) || (part.type === "text" && !!part.synthetic && !ranPart(part)),
       ))
   // Read out of the store once: the search below goes through them for every answer.
   const own = kept.flatMap((message) => (message.role === "user" && !automatic(message) ? [place(message)] : []))

@@ -147,7 +147,7 @@ import { useSessionHashScroll } from "@/pages/session/use-session-hash-scroll"
 import { diffs as list } from "@/utils/diffs"
 import { Persist, persisted } from "@/utils/persist"
 import { WORKSPACE_FILE_SAVED_EVENT, workspaceFileSavedMatchesDirectory } from "@/utils/workspace-file-saved"
-import { extractPromptFromParts, takenBack } from "@/utils/prompt"
+import { extractPromptFromParts, ranCommand, takenBack } from "@/utils/prompt"
 import { formatServerError, isLocalSessionNotFoundError, isSessionNotFoundError } from "@/utils/server-errors"
 import { legacySessionHref, requireServerKey, sessionHref } from "@/utils/session-route"
 import { stopWaits } from "@/utils/stop-signal"
@@ -2353,12 +2353,18 @@ export default function Page() {
     const parts = message === undefined ? undefined : target.data.part[message]
     // The messages an undo before this one can have put into the box.
     const held = again ? userMessages().flatMap((item) => (stillWaits(item.id) ? [] : [back(item.id)])) : []
+    // A message that ran a command in the terminal has no words; its command comes back for the terminal.
+    const answers = params.id ? (target.data.message[params.id] ?? []) : []
+    const ran = {
+      command: message === undefined ? undefined : ranCommand(message, answers, target.data.part),
+      before: again ? userMessages().flatMap((item) => ranCommand(item.id, answers, target.data.part) ?? []) : [],
+    }
     return {
       client: sdk().client,
       target,
       box: prompt.capture(),
       server: followupServer(),
-      put: (box: Parameters<typeof putBack>[0]) => putBack(box, value, held, parts),
+      put: (box: Parameters<typeof putBack>[0]) => putBack(box, value, held, parts, ran),
     }
   }
   // Handed to a mutation behind a function: a mutation keeps its input in a store, which would swap the live state in
