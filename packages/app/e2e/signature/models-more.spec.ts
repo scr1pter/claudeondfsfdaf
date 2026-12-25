@@ -601,12 +601,12 @@ test("flag on: Shift+Tab from the first control goes to the last one and shows i
 })
 
 for (const by of ["mouse", "keyboard"])
-  test(`flag on: Connect a provider opens today's dialog by ${by}`, async ({ page }) => {
+  test(`flag on: Connect a provider opens the new dialog by ${by}`, async ({ page }) => {
     await open(page)
     const connect = (await openManage(page)).getByRole("button", { name: "Connect a provider…" })
     if (by === "mouse") await connect.click()
     if (by === "keyboard") await connect.press("Enter")
-    await expect(page.getByRole("dialog", { name: "Connect provider" })).toBeVisible()
+    await expect(page.getByRole("dialog", { name: "Connect a model" })).toBeVisible()
   })
 
 test("flag on: on Vector Local the providers it keeps off are listed, and their switches do not turn", async ({

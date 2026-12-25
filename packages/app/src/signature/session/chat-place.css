@@ -42,6 +42,11 @@ html[data-shell="signature"] [data-vector-session-empty] {
   animation: vxs-session-greets 160ms var(--vxs-ease) 1s backwards;
 }
 
+/* A session the app has to ask for first (pages/session.tsx). Most answers come before the eye would see the bars. */
+html[data-shell="signature"] [data-vxs-session-lookup] {
+  animation: vxs-session-greets 160ms var(--vxs-ease) 300ms backwards;
+}
+
 @keyframes vxs-session-greets {
   from {
     opacity: 0;

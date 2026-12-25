@@ -11,18 +11,20 @@ import { Global } from "@vectordevai/core/global"
 import { ModelV2 } from "@vectordevai/core/model"
 import { ProviderV2 } from "@vectordevai/core/provider"
 import { SessionProjector } from "@vectordevai/core/session/projector"
+import type { SessionV1 } from "@vectordevai/core/v1/session"
 import { WorkspaceTrust } from "@vectordevai/core/workspace-trust/workspace-trust"
 import type { SessionContext } from "@vectordevai/schema/session-context"
 import { RuntimeFlags } from "@/effect/runtime-flags"
 import { McpCatalog } from "@/mcp/catalog"
 import { Session } from "@/session/session"
 import { Storage } from "@/storage/storage"
+import { Identifier } from "../../src/id/id"
 import { MCP } from "../../src/mcp"
 import { SessionCompaction } from "../../src/session/compaction"
 import { apportion, SessionContextBreakdown } from "../../src/session/context-breakdown"
 import { SessionPrompt } from "../../src/session/prompt"
 import { SessionRevert } from "../../src/session/revert"
-import type { SessionID } from "../../src/session/schema"
+import { MessageID, type SessionID } from "../../src/session/schema"
 import { SessionSummary } from "../../src/session/summary"
 import { TestInstance } from "../fixture/fixture"
 import { pollWithTimeout, testEffect } from "../lib/effect"
@@ -319,6 +321,59 @@ it.instance("an undo shows the request that is last again, and a redo the newest
     if (first.info.role !== "assistant") throw new Error("expected a reply")
     yield* revert.revert({ sessionID: session.id, messageID: first.info.parentID })
     expect((yield* read(session.id)).state).toBe("empty")
+  }),
+)
+
+it.instance("a conversation that goes on after the day the time in an id starts over is read as it was written", () =>
+  Effect.gen(function* () {
+    const { session, sessions } = yield* setup()
+    // The time in an id last started over on 14 August 2026, so what was written in December has the lower ids.
+    const written = Effect.fnUntraced(function* (at: number, input: number, info: Partial<SessionV1.Assistant> = {}) {
+      const user = yield* sessions.updateMessage({
+        id: MessageID.make(Identifier.create("msg", "ascending", at)),
+        sessionID: session.id,
+        role: "user",
+        agent: "build",
+        model: ref(),
+        time: { created: at },
+      })
+      const answer = yield* sessions.updateMessage({
+        id: MessageID.make(Identifier.create("msg", "ascending", at + 1_000)),
+        sessionID: session.id,
+        role: "assistant",
+        parentID: user.id,
+        agent: "build",
+        mode: "build",
+        ...ref(),
+        path: { cwd: "/repo", root: "/repo" },
+        cost: 0,
+        tokens: { input, output: 10, reasoning: 0, cache: { read: 0, write: 0 } },
+        finish: "stop",
+        time: { created: at + 1_000, completed: at + 2_000 },
+        ...info,
+      })
+      return { user, answer }
+    })
+    const july = yield* written(Date.UTC(2026, 6, 20), 30_000)
+    const december = yield* written(Date.UTC(2026, 11, 20), 60_000)
+    expect(december.answer.id < july.user.id).toBe(true)
+    expect(yield* read(session.id)).toMatchObject({ tokens: 60_010, last: { messageID: december.answer.id } })
+
+    const summary = { additions: 0, deletions: 0, files: 0 }
+    yield* sessions.setRevert({ sessionID: session.id, revert: { messageID: december.user.id }, summary })
+    expect(yield* read(session.id)).toMatchObject({ tokens: 30_010, last: { messageID: july.answer.id } })
+    yield* sessions.setRevert({ sessionID: session.id, revert: { messageID: july.user.id }, summary })
+    expect((yield* read(session.id)).state).toBe("empty")
+    yield* sessions.clearRevert(session.id)
+
+    // Undone from December on, the summary of 21 December has replaced nothing; redone, it has.
+    const later = Date.UTC(2026, 11, 21)
+    yield* written(later, 0, { summary: true })
+    yield* sessions.setRevert({ sessionID: session.id, revert: { messageID: december.user.id }, summary })
+    expect((yield* read(session.id)).state).toBe("measured")
+    yield* sessions.removeMessage({ sessionID: session.id, messageID: december.answer.id })
+    yield* sessions.clearRevert(session.id)
+    expect(yield* read(session.id)).toMatchObject({ state: "estimated", compact: { last: later + 2_000 } })
   }),
 )
 

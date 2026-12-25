@@ -38,6 +38,7 @@ async function open(
     on?: boolean
     sidebar?: number
     scale?: number
+    larger?: boolean
     pane?: string
     capabilities?: Record<string, unknown>
   } = {},
@@ -50,7 +51,7 @@ async function open(
   await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
   await seedSignature(page, {
     on: input.on ?? true,
-    settings: { accessibility: { uiScale: input.scale ?? 1 } },
+    settings: { accessibility: { uiScale: input.scale ?? 1, largerClickTargets: input.larger ?? false } },
     storage: {
       ...setup.storage,
       [SIDEBAR_KEY]: JSON.stringify({ mode: "expanded", width: input.sidebar ?? 383 }),
@@ -456,6 +457,40 @@ test("many tab changes at once ask the desktop for its list once, and once more 
   )
   await page.waitForTimeout(500)
   expect((await sent(page, "listTabs")).length - before).toBeLessThanOrEqual(2)
+})
+
+test("a browser that was open at the last start comes back without taking the keyboard", async ({ page }) => {
+  await open(page, { browser: "empty" })
+  await expect(browser(page).getByRole("textbox").first()).toBeFocused()
+  // A window of its own, as at a start: a reload would still count as used by a person.
+  const next = await page.context().newPage()
+  const setup = scenario({ browser: "empty" })
+  await installScenario(next, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+  await next.goto(setup.paths.session)
+  await next.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+  await expect(browser(next).getByRole("textbox").first()).toBeVisible()
+  // Longer than the panel waits before it asks for the keyboard.
+  await next.waitForTimeout(1_000)
+  await expect(browser(next).getByRole("textbox").first()).not.toBeFocused()
+  await expect(browser(next).getByRole("tab").first()).not.toBeFocused()
+})
+
+test("with larger click targets the address and the tabs stay inside their rows", async ({ page }) => {
+  await open(page, { browser: "idle", larger: true })
+  const inside = (part: string, whole: string) =>
+    browser(page).evaluate(
+      (root, names) => {
+        const inner = root.querySelector(names.part)!.getBoundingClientRect()
+        const outer = root.querySelector(names.whole)!.getBoundingClientRect()
+        return inner.height >= 42 && inner.top >= outer.top && inner.bottom <= outer.bottom
+      },
+      { part, whole },
+    )
+  expect(await inside("[data-vxs-part=browser-address] input", "[data-vxs-part=browser-address]")).toBe(true)
+  expect(await inside("[data-vxs-part=browser-tabs] [role=tab]", "[data-vxs-part=browser-tabs] [role=tablist]")).toBe(
+    true,
+  )
+  expect(await inside("[data-vxs-part=browser-tabs] [role=tab]", "[data-vxs-part=browser-tabs]")).toBe(true)
 })
 
 test("the first address of an empty browser has its place before it is opened", async ({ page }) => {

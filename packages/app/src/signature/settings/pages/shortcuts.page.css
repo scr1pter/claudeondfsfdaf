@@ -42,6 +42,15 @@ html[data-shell="signature"] [data-vxs-shortcuts] [data-part="glyph"] {
   pointer-events: none;
 }
 
+/* Larger click targets: the box grows with its 42 px input, and the glyph stays in its middle. */
+html[data-shell="signature"][data-vector-larger-targets="true"] [data-vxs-shortcuts] [data-part="search"] {
+  height: 44px;
+}
+
+html[data-shell="signature"][data-vector-larger-targets="true"] [data-vxs-shortcuts] [data-part="glyph"] {
+  top: 14px;
+}
+
 html[data-shell="signature"] [data-vxs-shortcuts] [data-part="search"] input {
   display: block;
   width: 100%;

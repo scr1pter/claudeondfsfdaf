@@ -99,9 +99,14 @@ export function createProviderConnection(
     },
   )
   const loading = createMemo(() => auth.loading && !serverSync().data.provider_auth[props.provider])
-  const methods = createMemo(() =>
-    enabled() ? (auth.latest ?? serverSync().data.provider_auth[props.provider] ?? fallback()) : [],
-  )
+  const methods = createMemo(() => {
+    if (!enabled()) return []
+    // Read before the first answer, the resource takes the whole page behind the dialog out until it is there, and the
+    // keyboard's place on it goes too. The Signature dialog waits on its own.
+    if (options.numbered && auth.state === "pending")
+      return serverSync().data.provider_auth[props.provider] ?? fallback()
+    return auth.latest ?? serverSync().data.provider_auth[props.provider] ?? fallback()
+  })
   const [store, setStore] = createStore({
     methodIndex: undefined as undefined | number,
     authorization: undefined as undefined | ProviderAuthAuthorization,
@@ -720,14 +725,7 @@ export function DialogConnectProvider(props: ConnectProviderProps) {
 
   return (
     <Dialog
-      title={
-        <IconButton
-          icon="arrow-left"
-          variant="ghost"
-          onClick={goBack}
-          aria-label={language.t("common.goBack")}
-        />
-      }
+      title={<IconButton icon="arrow-left" variant="ghost" onClick={goBack} aria-label={language.t("common.goBack")} />}
     >
       <div class="flex flex-col gap-6 px-2.5 pb-3">
         <div class="px-2.5 flex gap-4 items-center">

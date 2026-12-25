@@ -1,6 +1,6 @@
 import { expect, type Locator, type Page } from "@playwright/test"
 
-/** From the list of providers to connect: Tab reaches Back in both forms after it, and the link in the custom one. */
+/** From the list of providers to connect, today's or the new design's: Tab reaches Back in both forms after it, and the link in the custom one. */
 export async function tabReachesBack(page: Page, provider: { row: string; form: string }) {
   const list = page.getByRole("dialog").filter({ has: page.getByPlaceholder("Search providers") })
   await expect(list).toBeVisible()
@@ -11,7 +11,7 @@ export async function tabReachesBack(page: Page, provider: { row: string; form: 
   await page.keyboard.press("Enter")
 
   await list
-    .getByRole("button", { name: /Custom/ })
+    .getByRole("button", { name: /custom/i })
     .first()
     .click()
   const custom = page.getByRole("dialog").filter({ hasText: "Custom provider" })
