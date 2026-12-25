@@ -107,7 +107,8 @@ function Chip(props: {
   kind: PanelStripKind
   selected: boolean
   title: string
-  closeLabel: string
+  /** Its close button's name. A chip without one is closed with the panel's own button, or by a middle click. */
+  closeLabel?: string
   file?: boolean
   /** The chip of what is on screen beside the selected pane: the Changes reader's file. */
   current?: boolean
@@ -141,15 +142,17 @@ function Chip(props: {
       >
         {props.children}
       </button>
-      <button
-        type="button"
-        data-slot="close"
-        aria-label={props.closeLabel}
-        title={props.closeLabel}
-        onClick={() => handFocus(props.onClose, AFTER_CLOSE)}
-      >
-        <CloseGlyph kind={props.kind} size={14} />
-      </button>
+      <Show when={props.closeLabel}>
+        <button
+          type="button"
+          data-slot="close"
+          aria-label={props.closeLabel}
+          title={props.closeLabel}
+          onClick={() => handFocus(props.onClose, AFTER_CLOSE)}
+        >
+          <CloseGlyph kind={props.kind} size={14} />
+        </button>
+      </Show>
       <Show when={props.selected}>
         <span aria-hidden="true" data-slot="underline" />
       </Show>
@@ -248,10 +251,10 @@ export function SignaturePanelStrip(props: {
   const kind = createMemo(() => panelStripKind(props.panes))
   // Chips stand in the registry's order, the order the Panels menu lists the panes in.
   const defs = createMemo(() => props.panes.flatMap((id) => panels.get(id) ?? []).toSorted((a, b) => a.order - b.order))
+  // Beside no other pane, closing the Changes tab is closing the panel (chipClosesPanel). The board draws a × for each,
+  // next to each other. The panel's stays: it is in reach however far the file tabs scroll, and it names its key.
   const closeLabel = (panel: PanelDefinition) =>
-    panel.id === "review" && kind() === "changes"
-      ? language.t("vxs.panels.closeChanges")
-      : language.t("vxs.panels.closeTab", { label: ctx.t(panel.label) })
+    kind() === "changes" ? undefined : language.t("vxs.panels.closeTab", { label: ctx.t(panel.label) })
   // The Changes board's chip names the pane alone; the Signature strip adds the pane's shortcut.
   const title = (panel: PanelDefinition) =>
     kind() === "changes"

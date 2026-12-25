@@ -59,7 +59,7 @@ test("closing panel tabs moves the keyboard to the picked tab, and at the end to
   await strip.getByRole("button", { name: "Close Context" }).focus()
   await page.keyboard.press("Enter")
   await expect(strip.getByRole("tab", { name: "Changes" })).toBeFocused()
-  await strip.getByRole("button", { name: "Close the Changes tab" }).focus()
+  await strip.getByRole("button", { name: "Close panel" }).focus()
   await page.keyboard.press("Enter")
   await expect(page.locator('[data-vxs-tool="panels"]')).toBeFocused()
   await pick(page, "Context")
