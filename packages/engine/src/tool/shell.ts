@@ -1813,6 +1813,37 @@ function landing() {
   return { lands, spelled, reached }
 }
 
+// The project's folders by where they really are, and `own`: a file as the project names it where another name of one of
+// those folders leads to it (`/tmp/app` for `/private/tmp/app` on macOS). A link to a folder in the project is no such
+// name.
+function belongings(instance: ScanPlace, lands: (file: string) => string | undefined) {
+  const folder = {
+    ...instance,
+    directory: lands(instance.directory) ?? instance.directory,
+    // The "/" of a project without git is no folder (`containsPath`), and Windows would make it a drive.
+    worktree: (instance.worktree !== "/" && lands(instance.worktree)) || instance.worktree,
+  }
+  const rebased = (file: string, at: string): string => {
+    const target = lands(at)
+    if (target === folder.directory) return path.join(instance.directory, path.relative(at, file))
+    if (target === folder.worktree) return path.join(instance.worktree, path.relative(at, file))
+    const parent = path.dirname(at)
+    return parent === at ? file : rebased(file, parent)
+  }
+  const own = (file: string) => {
+    const target = containsPath(file, instance) ? undefined : lands(file)
+    return target !== undefined && containsPath(target, folder) ? rebased(file, file) : file
+  }
+  return { folder, own }
+}
+
+// Folders that count only for a rule that names them.
+const onlyNamed = (folders: ReadonlySet<string>): Scan["names"] =>
+  Effect.sync(() => ({
+    names: [...folders].map((folder) => ({ path: folder, folder, through: false, all: false })),
+    unknown: false,
+  }))
+
 // The commands whose output one reads, with that one: the whole row of `a | b | c`.
 function pipeline(node: Node): Node | undefined {
   if (node.type === "pipeline" || !node.parent) return node.type === "pipeline" ? node : undefined
@@ -3062,7 +3093,7 @@ const scanner = Effect.gen(function* () {
     const known = (file: string) => asked(win ? fold(file).replace(/^[a-z]:/, "$&/") : file)
     // Whether a rule of the person's own holds a file, given by its real path.
     const ruled = (file: string) => {
-      const name = path.relative(instance.worktree, file).replaceAll("\\", "/")
+      const name = path.relative(instance.worktree, own(file)).replaceAll("\\", "/")
       return instance.files?.some((rule) => Wildcard.match(name, rule)) ?? false
     }
     // Where a plain word is looked for: the command's folder and each one it changes to, from there and from the last.
@@ -3129,11 +3160,22 @@ const scanner = Effect.gen(function* () {
     }
     const { lands, spelled, reached } = landing()
     const real = (item: string | undefined) => item && (lands(item) ?? item)
-    const folder = {
-      ...instance,
-      directory: real(instance.directory) ?? instance.directory,
-      // The "/" of a project without git is no folder (`containsPath`), and Windows would make it a drive.
-      worktree: (instance.worktree !== "/" && real(instance.worktree)) || instance.worktree,
+    const { folder, own } = belongings(instance, lands)
+    // Asks about the folder of a file outside. By another name of the project's own folder it counts only for a rule
+    // that names it so.
+    const others = new Set<string>()
+    const opens = (file: string, folder = path.dirname(file), into = scan.dirs) => {
+      if (containsPath(file, instance)) return
+      const asked = containsPath(own(file), instance) ? others : into
+      asked.add(folder)
+    }
+    // What the edit rules may call a file: its name in the project, and that of the file a link on its way leads to.
+    const editNames = (file: string) => {
+      const target = lands(file)
+      return new Set([
+        path.relative(instance.worktree, own(file)),
+        ...(target !== undefined && containsPath(target, folder) ? [path.relative(folder.worktree, target)] : []),
+      ])
     }
     // Where a command stands once the line is in `at`: a link that leads outside is the folder it leads to.
     const led = (at: string) => {
@@ -3242,7 +3284,7 @@ const scanner = Effect.gen(function* () {
         places.last = entered
         places.left.add(entered)
         places.end = entered
-        if (!containsPath(entered, instance)) scan.dirs.add(entered)
+        opens(entered, entered)
       }
       const moved = change(item)
       places.works ||= !moved
@@ -3282,8 +3324,7 @@ const scanner = Effect.gen(function* () {
         }
       }
     }
-    for (const visited of places.all)
-      if (visited !== TEMPORARY && !containsPath(visited, instance)) scan.dirs.add(visited)
+    for (const visited of places.all) if (visited !== TEMPORARY) opens(visited, visited)
     const starts = yield* Effect.forEach(list, (item) =>
       stands(item.node).pipe(Effect.map((at) => at && (change(item) ? at : led(at)))),
     )
@@ -3524,7 +3565,7 @@ const scanner = Effect.gen(function* () {
       // A target the scan cannot place (`< "$IN"`, `< ~other/x`, `< ~+/x`) may be any file, so it is approved only as
       // written.
       if (!win && (new RegExp(BASH_EXPANSION.source).test(word) || /^~[^/]/.test(word))) unread(scan, `< ${text}`)
-      for (const folder of yield* spread(text)) scan.spread.add(folder)
+      for (const folder of yield* spread(text)) opens(folder, folder, scan.spread)
       const file = fileName(word, win, expansion)
       const match = wildcard(file.name, win)
       const opened = yield* Effect.forEach(places.all, (visited) =>
@@ -3532,11 +3573,11 @@ const scanner = Effect.gen(function* () {
           // Inside or outside is decided on the file's real path, as the read tool decides it, so a link in the
           // repository to a file outside it asks for that folder.
           const folder = real(yield* wordPath(file.dir || ".", visited, ps, shell))
-          if (folder && !containsPath(folder, instance)) scan.dirs.add(folder)
+          if (folder) opens(folder, folder)
           const resolved = real(
             /[*?[]/.test(file.name) ? undefined : yield* wordPath(file.dir + file.name, visited, ps, shell),
           )
-          if (resolved && !containsPath(resolved, instance)) scan.dirs.add(path.dirname(resolved))
+          if (resolved) opens(resolved)
           if (resolved) return [resolved]
           if (!folder) return []
           return (yield* entries(folder))
@@ -3546,7 +3587,7 @@ const scanner = Effect.gen(function* () {
       )
       // A name the scan cannot resolve (`< "$IN"`), or a wildcard that matches nothing, is asked for as written.
       if (opened.flat().length === 0) scan.reads.add(file.dir + file.name)
-      for (const item of opened.flat()) scan.reads.add(path.relative(instance.worktree, item))
+      for (const item of opened.flat()) scan.reads.add(path.relative(instance.worktree, own(item)))
     })
     // A link to such a file, or on Windows its 8.3 short name (`ENV~1`), opens it under another name, so the name it
     // really has is tested too, as the read tool tests both. A plain word (`credentials`) asks where it is a file, and
@@ -3573,7 +3614,7 @@ const scanner = Effect.gen(function* () {
           const opened = lands(resolved)
           if (!opened) continue
           const target = [...new Set([resolved, opened])]
-            .map((file) => path.relative(instance.worktree, file))
+            .map((file) => path.relative(instance.worktree, own(file)))
             .find((file) => known(file) || ruled(path.join(instance.worktree, file)))
           if (target && (known(target) === "file" || (yield* fs.isFile(opened)))) scan.reads.add(target)
         }
@@ -3584,7 +3625,7 @@ const scanner = Effect.gen(function* () {
       const files = /[*?[]/.test(word) ? [] : yield* placed(word, wordPath)
       if (files.length === 0) scan.reads.add(word)
       for (const [index, file] of files.entries())
-        if (index === 0 || kindOf(file) === "file") scan.reads.add(path.relative(instance.worktree, file))
+        if (index === 0 || kindOf(file) === "file") scan.reads.add(path.relative(instance.worktree, own(file)))
     })
     const input = inputs(root, ps)
     // A directory change anywhere in the command leaves unknown where git diff starts looking for its work tree.
@@ -3640,7 +3681,7 @@ const scanner = Effect.gen(function* () {
       })
     }
     const fed = { words: 0 }
-    scan.names = outside({
+    const mentioned = outside({
       line: root.text,
       words: list.flatMap((item, position) => {
         const programs = programsOf[position]
@@ -3721,6 +3762,7 @@ const scanner = Effect.gen(function* () {
       lands,
       entries,
     })
+    scan.names = both(mentioned, onlyNamed(others))
 
     for (const item of list) {
       const tokens = item.tokens
@@ -3736,12 +3778,10 @@ const scanner = Effect.gen(function* () {
           const resolved = yield* argPath(arg, cwd, ps, shell)
           yield* Effect.logInfo("resolved path", { arg, resolved })
           paths.push(resolved)
-          if (!CWD.has(cmd)) for (const folder of yield* spread(arg, item.node)) scan.spread.add(folder)
+          if (!CWD.has(cmd)) for (const folder of yield* spread(arg, item.node)) opens(folder, folder, scan.spread)
           // Where a change of folder leads is known from above.
-          for (const file of CWD.has(cmd) ? [] : yield* placed(arg, argPath, item.node)) {
-            if (!file || containsPath(file, instance)) continue
-            scan.dirs.add(kindOf(file) === "folder" ? file : path.dirname(file))
-          }
+          for (const file of CWD.has(cmd) ? [] : yield* placed(arg, argPath, item.node))
+            opens(file, kindOf(file) === "folder" ? file : path.dirname(file))
         }
       }
 
@@ -3841,7 +3881,7 @@ const scanner = Effect.gen(function* () {
             // `tee >(cat) x` writes to another command there.
             if (/^[<>]\(/.test(write.target)) continue
             const targets = yield* placed(write.target, targetPath, item.node)
-            for (const folder of yield* spread(write.target, item.node)) scan.spread.add(folder)
+            for (const folder of yield* spread(write.target, item.node)) opens(folder, folder, scan.spread)
             if (targets.length === 0) scan.writes.add(write.target)
             for (const target of targets) {
               const into =
@@ -3852,9 +3892,9 @@ const scanner = Effect.gen(function* () {
               const name = (source: string) =>
                 win ? path.win32.basename(shellWord(source, cwd, ps, shell)) : path.basename(bashWord(source))
               for (const file of into ? write.sources.map((source) => path.join(target, name(source))) : [target]) {
-                scan.written.add(file)
-                scan.writes.add(path.relative(instance.worktree, file))
-                if (!containsPath(file, instance)) scan.dirs.add(path.dirname(file))
+                scan.written.add(own(file))
+                for (const name of editNames(file)) scan.writes.add(name)
+                opens(file)
               }
             }
           }
@@ -3997,16 +4037,15 @@ const scanner = Effect.gen(function* () {
         if (!node || !item) continue
         const use = variableUse(node)
         const resolved = item.file ? yield* resolvePath(item.file, cwd, shell) : undefined
-        const target = resolved ? path.relative(instance.worktree, resolved) : item.name
-        if (use.read) scan.reads.add(target)
+        if (use.read) scan.reads.add(resolved ? path.relative(instance.worktree, own(resolved)) : item.name)
         // The provider globs the path and reads a stream by its file's name, so `${C:\proj\.en?}` and
         // `${C:\proj\.env::$DATA}` read `.env` the way `Get-Content .en?` does.
         if (use.read && item.file) yield* askedRead(item.file)
         if (use.write) {
-          scan.writes.add(target)
-          if (resolved) scan.written.add(resolved)
+          for (const name of resolved ? editNames(resolved) : [item.name]) scan.writes.add(name)
+          if (resolved) scan.written.add(own(resolved))
         }
-        if (resolved && !containsPath(resolved, instance)) scan.dirs.add(path.dirname(resolved))
+        if (resolved) opens(resolved)
         // A drive the scan cannot place (`${Temp:\x}`) is outside the project as far as it knows.
         if (item.folder) scan.dirs.add(path.win32.dirname(item.name))
       }
@@ -4016,19 +4055,19 @@ const scanner = Effect.gen(function* () {
         if (!node) continue
         yield* askedRead(node.text)
         const resolved = yield* argPath(node.text, cwd, ps, shell)
-        if (resolved && !containsPath(resolved, instance)) scan.dirs.add(path.dirname(resolved))
+        if (resolved) opens(resolved)
       }
     }
 
     // A target that cannot be resolved (`> "$OUT"`) is asked for as written, so a rule that denies edits denies it.
     for (const target of redirects(root, ps, Shell.name(shell) === "zsh")) {
       const files = yield* placed(target.text, targetPath, target.node)
-      for (const folder of yield* spread(target.text)) scan.spread.add(folder)
+      for (const folder of yield* spread(target.text)) opens(folder, folder, scan.spread)
       if (files.length === 0) scan.writes.add(target.text)
       for (const file of files) {
-        scan.written.add(file)
-        scan.writes.add(path.relative(instance.worktree, file))
-        if (!containsPath(file, instance)) scan.dirs.add(path.dirname(file))
+        scan.written.add(own(file))
+        for (const name of editNames(file)) scan.writes.add(name)
+        opens(file)
       }
     }
 
@@ -4317,7 +4356,11 @@ export const ShellPermission = Effect.gen(function* () {
           const held = ctx.heldRules ? yield* ctx.heldRules("read") : []
           const place = { ...instance, files: held.flatMap((rule) => (rule.pattern === "*" ? [] : [rule.pattern])) }
           const scan = yield* lines.read(tree.rootNode, input.cwd, ps, input.shell, place, input.changed)
-          if (!containsPath(input.cwd, instance)) scan.dirs.add(input.cwd)
+          if (!containsPath(input.cwd, instance)) {
+            const inside = containsPath(belongings(instance, landing().lands).own(input.cwd), instance)
+            if (inside) scan.names = both(scan.names, onlyNamed(new Set([input.cwd])))
+            if (!inside) scan.dirs.add(input.cwd)
+          }
           if (input.standing) {
             const { standing } = input
             const reads = yield* Effect.forEach(standing.folders, (folder) =>

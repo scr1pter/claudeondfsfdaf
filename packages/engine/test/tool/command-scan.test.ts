@@ -897,6 +897,85 @@ describe("the scan core's bash tool gets", () => {
     }),
   )
 
+  // On macOS `/tmp/app` is `/private/tmp/app`.
+  it.live("names a file of the project as the project does, whichever name of its folder a line uses", () =>
+    Effect.gen(function* () {
+      const root = yield* tmpdirScoped()
+      const real = path.join(root, "app")
+      const alias = path.join(root, "way", "app")
+      yield* Effect.promise(async () => {
+        await Promise.all(
+          ["app/src/locked/a.ts", "app/.env", "app/notes.txt", "other/b.txt"].map((file) =>
+            Bun.write(path.join(root, file), "Nothing.\n"),
+          ),
+        )
+        await fs.symlink(root, path.join(root, "way"), "junction")
+        await fs.symlink(path.join(root, "other"), path.join(real, "out"), "junction")
+        await fs.symlink(path.join(real, "src", "locked"), path.join(real, "kept"), "junction")
+      })
+      const scan = yield* CommandScan.Service
+      for (const [project, name] of [
+        [real, slashed(alias)],
+        [alias, slashed(real)],
+      ])
+        for (const [shell, lines] of Object.entries({
+          bash: {
+            [`echo x > ${name}/src/locked/a.ts`]: { writes: ["src/locked/a.ts"] },
+            [`cd ${name} && echo x > src/locked/a.ts`]: { writes: ["src/locked/a.ts"] },
+            [`cd ${name}/src && cp ../notes.txt locked`]: { writes: ["src/locked/notes.txt"] },
+            [`bash -c 'cd ${name}; tee src/locked/new.ts'`]: { writes: ["src/locked/new.ts"] },
+            [`cat ${name}/.env < ${name}/src/locked/a.ts`]: { reads: [".env", "src/locked/a.ts"] },
+            [`ls ${name} ${name}/src/`]: {},
+            // What a link in the project leads to is held by the names of both.
+            [`echo x > ${name}/kept/a.ts`]: { writes: ["kept/a.ts", "src/locked/a.ts"] },
+            // Beside the project and behind a link out of it nothing is the project's.
+            [`cd ${name} && cat ../other/b.txt`]: { directories: [`${path.posix.dirname(name)}/other`] },
+            [`cat ${name}/../other/b.txt`]: { directories: [`${path.posix.dirname(name)}/other`] },
+            [`echo x > ${name}/out/b.txt`]: { directories: [`${name}/out`] },
+          },
+          pwsh: {
+            [`Copy-Item notes.txt ${name}/src/locked`]: { writes: ["src/locked/notes.txt"] },
+            [`Get-Content '${name}/.env','${name}/notes.txt'`]: { reads: [".env"] },
+            [`Set-Location ${name}; Get-Date > src/locked/a.ts`]: { writes: ["src/locked/a.ts"] },
+          },
+        }))
+          for (const [command, expected] of Object.entries(lines)) {
+            const line = yield* scan.read({
+              command,
+              cwd: project,
+              shell: yield* standIn(shell),
+              directory: project,
+              worktree: project,
+              git: false,
+              files: ["src/locked/*"],
+            })
+            const writes = line.writes.map(slashed)
+            expect({
+              command,
+              directories: line.directories.map(slashed),
+              // The file behind the link out of the project keeps the name the line gives it.
+              writes: "directories" in expected ? [] : writes,
+              reads: line.reads.map(slashed),
+            }).toEqual({ command, directories: [], writes: [], reads: [], ...expected })
+          }
+      // The folder a command starts in counts as well, and a rule that names the other name holds.
+      const started = yield* scan.read({
+        command: "echo x > src/locked/a.ts",
+        cwd: alias,
+        shell: yield* standIn("bash"),
+        directory: real,
+        worktree: real,
+        git: false,
+        names: true,
+      })
+      expect(started).toMatchObject({ directories: [], writes: [path.normalize("src/locked/a.ts")] })
+      const rule = `${slashed(path.dirname(alias))}/*`
+      expect(
+        new Set(started.names.flatMap((name) => CommandScan.namesAsked(name, [rule], [rule])).map(slashed)),
+      ).toEqual(new Set([`${slashed(alias)}/*`, `${slashed(alias)}/src/locked/*`]))
+    }),
+  )
+
   it.live("asks about the mark an agent's commands carry where a line drops it, not where it only speaks of that", () =>
     Effect.gen(function* () {
       const scan = yield* CommandScan.Service
