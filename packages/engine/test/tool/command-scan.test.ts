@@ -58,7 +58,7 @@ const LINES: Record<"bash" | "sh" | "zsh" | "pwsh" | "cmd", Record<string, Expec
     "git status | head -5; (rm a || rm b) &": { commands: ["git status", "head -5", "rm a", "rm b"] },
     'echo "$(rm notes.txt)" `rm b`': { commands: ['echo "$(rm notes.txt)" `rm b`', "rm notes.txt", "rm b"] },
     "if test -f a; then rm a; fi": { commands: ["test -f a", "rm a"] },
-    "A=1 git push": { commands: ["A=1 git push"] },
+    "A=1 git push": { commands: ["A=1 git push", "git push"] },
     "export A=1; git push": { commands: ["git push", "export A=1"] },
     "cat ~/private/a.txt > x": {
       commands: ["cat ~/private/a.txt > x"],
@@ -97,7 +97,6 @@ const LINES: Record<"bash" | "sh" | "zsh" | "pwsh" | "cmd", Record<string, Expec
     // A file the line writes is one of the folder it surely stands in by then, or of each it may be in.
     "cd src && cp a.ts ../bun.lock": {
       commands: ["cp a.ts ../bun.lock"],
-      directories: [".."],
       writes: ["bun.lock"],
     },
     "cd src && echo x > ../bun.lock": { commands: ["echo x > ../bun.lock"], writes: ["bun.lock"] },
@@ -156,9 +155,9 @@ const LINES: Record<"bash" | "sh" | "zsh" | "pwsh" | "cmd", Record<string, Expec
       ],
       writes: ["src/b.ts"],
     },
-    "env A=1 sh -c 'rm \"a b\"'": { commands: ["env A=1 sh -c 'rm \"a b\"'", 'rm "a b"'] },
+    "env A=1 sh -c 'rm \"a b\"'": { commands: ["env A=1 sh -c 'rm \"a b\"'", "sh -c 'rm \"a b\"'", 'rm "a b"'] },
     "find src -name '*.ts' -exec sh -c 'rm \"$1\"' _ {} \\;": {
-      commands: ["find src -name '*.ts' -exec sh -c 'rm \"$1\"' _ {} \\;", 'rm "$1"'],
+      commands: ["find src -name '*.ts' -exec sh -c 'rm \"$1\"' _ {} \\;", "sh -c 'rm \"$1\"' _ {}", 'rm "$1"'],
     },
     "eval \"cat '.env'\"": { commands: ["eval \"cat '.env'\"", "cat '.env'"], reads: [".env"] },
     "cmd //c 'type .env'": { commands: ["cmd //c 'type .env'", "type .env"], reads: [".env"] },
@@ -183,6 +182,57 @@ const LINES: Record<"bash" | "sh" | "zsh" | "pwsh" | "cmd", Record<string, Expec
     },
     'sh -c "echo $? $$ \\$X"': { commands: ['sh -c "echo $? $$ \\$X"', "echo $? $$ $X"] },
     "sh run.sh; bash -x run.sh a": { commands: ["sh run.sh", "bash -x run.sh a"] },
+    // What a line sets once to a plain word is known in the text it hands on, and where it reads a file.
+    'f=notes.txt; timeout 5 bash -c "until grep -q done $f; do sleep 1; done"': {
+      commands: [
+        'timeout 5 bash -c "until grep -q done $f; do sleep 1; done"',
+        'bash -c "until grep -q done $f; do sleep 1; done"',
+        "f=notes.txt",
+        "grep -q done notes.txt",
+        "sleep 1",
+      ],
+    },
+    'd=src; f=${d}/a.ts; while read -r l; do echo "$l"; done < "$f"': {
+      commands: ["read -r l", 'echo "$l"', "d=src", "f=${d}/a.ts"],
+      reads: ["src/a.ts"],
+    },
+    'sh -c "cd $(git rev-parse --show-toplevel) && ls"': {
+      commands: ['sh -c "cd $(git rev-parse --show-toplevel) && ls"', "git rev-parse --show-toplevel", "ls"],
+    },
+    'f=a; f=b; sh -c "rm $f"': { unread: true },
+    'f=a; read f; sh -c "rm $f"': { unread: true },
+    'for f in a; do sh -c "rm $f"; done': { unread: true },
+    'f=a; read -d ";" -rf; sh -c "rm $f"': { unread: true },
+    'f=a; read $g; sh -c "rm $f"': { unread: true },
+    'f=a; f[0]=b; sh -c "rm $f"': { unread: true },
+    'f=; : ${f:=b}; sh -c "rm $f"': { unread: true },
+    'f=a; printf -v f b; sh -c "rm $f"': { unread: true },
+    'f=a; declare "f"=b; sh -c "rm $f"': { unread: true },
+    'f=a; ((f = 3)); sh -c "rm $f"': { unread: true },
+    'f=a & sh -c "rm $f"': { unread: true },
+    'sh -c "rm $f"; f=a': { unread: true },
+    'f=a; . ./set.sh; sh -c "rm $f"': { unread: true },
+    'sh -c "$(date +rm) a"': { unread: true },
+    "f='a;b'; sh -c \"rm $f\"": { unread: true },
+    // A program that only starts another one is asked about together with the one it starts.
+    "timeout -k 5 60 git push origin main": {
+      commands: ["timeout -k 5 60 git push origin main", "git push origin main"],
+    },
+    "sudo -u me env A=1 rm -rf build": {
+      commands: ["sudo -u me env A=1 rm -rf build", "rm -rf build"],
+    },
+    "ls | xargs -I {} rm {}": { commands: ["ls", "xargs -I {} rm {}", "rm {}"] },
+    "nohup cp a.txt b.txt": { commands: ["nohup cp a.txt b.txt", "cp a.txt b.txt"], writes: ["b.txt"] },
+    "timeout 5 sed -i s/a/b/ a.txt": {
+      commands: ["timeout 5 sed -i s/a/b/ a.txt", "sed -i s/a/b/ a.txt"],
+      writes: ["a.txt"],
+    },
+    "command -v git; env; npx rm a": { commands: ["command -v git", "env", "npx rm a"] },
+    // A variable set for one command is no part of its name.
+    "A=1 git push origin main > out.txt": {
+      commands: ["A=1 git push origin main > out.txt", "git push origin main > out.txt"],
+      writes: ["out.txt"],
+    },
     // What the text holds is known only once the line runs.
     'sh -c "rm $X"': { unread: true },
     'eval "$(cat notes.txt)"': { unread: true },
@@ -198,7 +248,8 @@ const LINES: Record<"bash" | "sh" | "zsh" | "pwsh" | "cmd", Record<string, Expec
       reads: ["b.txt", "~/b.txt"],
     },
     "cd src/api && cat .env": { commands: ["cat .env"], reads: [".env", "src/api/.env"] },
-    "cd src && ls && cd ..": { commands: ["ls"], directories: [".."] },
+    "cd src && ls && cd ..": { commands: ["ls"] },
+    "cd src; ls; cd ..": { commands: ["ls"], directories: [".."] },
     // What acts on a cloud account, also in a line another shell runs.
     "vercel --prod && vercel build": {
       commands: ["vercel --prod", "vercel build"],
@@ -216,7 +267,7 @@ const LINES: Record<"bash" | "sh" | "zsh" | "pwsh" | "cmd", Record<string, Expec
     },
     // What drops the mark an agent's commands carry, also in a line taken as a whole.
     "env -i vector status": {
-      commands: ["env -i vector status"],
+      commands: ["env -i vector status", "vector status"],
       asks: [{ action: "agent_marker", resource: "env -i vector status" }],
     },
     "env -i ls; echo 'open": {
@@ -255,6 +306,10 @@ const LINES: Record<"bash" | "sh" | "zsh" | "pwsh" | "cmd", Record<string, Expec
     },
     "echo x > bun.lock": { commands: ["echo x > bun.lock"], writes: ["bun.lock"] },
     "Get-Content (": { unread: true },
+    "'.env' | Get-Content": { commands: ["Get-Content"], reads: [".env"] },
+    "$f = '.env'; Get-Content $f": { commands: ["Get-Content $f", "$f = '.env'"], reads: [".env"] },
+    "foreach ($f in 'a', '.env') { Get-Content $f }": { commands: ["Get-Content $f"], reads: [".env"] },
+    "if ($f -eq '.env') { Get-Date }": { commands: ["Get-Date"] },
     // Text for another shell, or for this one, is a line of its own.
     "bash -c \"cat '.env'\"": { commands: ["bash -c \"cat '.env'\"", "cat '.env'"], reads: [".env"] },
     'cmd /c "type .env & del notes.txt"': {
@@ -462,6 +517,24 @@ describe("the scan core's bash tool gets", () => {
 
   // `.env` lies in the folder. A line that only speaks of such a file asks about none.
   const speaks = [
+    "ls -a | grep '\\.env$'",
+    "git ls-files | grep .env | sort | head -5",
+    "grep -rl process.env src | xargs sed -i s/a/b/",
+    "wc -l $(grep -rl process.env src)",
+    "for f in *; do cat $f; done",
+    'F="read .env first"; echo "$F"',
+    "find . -name '*' -type f",
+    "find . -path '*/node_modules/*' -prune -o -name '*.d.ts' -print",
+    "grep -rn KEY --include='*.e2e.ts' .",
+    "ls 'src/**/*'",
+    'env A="$A" ls; docker build --build-arg "B=$B" .',
+    "grep -rn KEY --include='[a-z]*' src",
+    "echo \"a=$(cut -d ' ' -f 1 notes.txt)\"",
+    'test -f a || echo "(none)"',
+    "node -e '(async () => { console.log(1) })()'",
+    "awk '(NR > 1)' notes.txt",
+    'git log --grep "(fix|feat)"',
+    'git commit -m "(wip)"',
     "grep -rn process.env src",
     "grep -rn --include=*.ts process.env src",
     "grep -- process.env src/a.ts",
@@ -474,6 +547,14 @@ describe("the scan core's bash tool gets", () => {
     "grep --recursive --line-number --ignore-case process.env src",
     "egrep --count process.env src/a.ts",
     "git grep --no-color --name-only process.env -- src",
+    "grep -rnA 3 process.env src",
+    "grep -C3 -m 1 process.env src/a.ts",
+    "rg -t ts --max-count 3 process.env src",
+    'rg "process\\.env" -g "*.ts"',
+    "export PATH=/opt/bin:$PATH; O=out; grep -rn process.env src",
+    "for f in src/a.ts; do grep -Hn process.env src/a.ts; done",
+    'node -e "console.log(process.env.HOME)"',
+    "bun -e 'const { A } = process.env; console.log(A, import.meta.env.MODE, process.env.npm_package_name)'",
     "echo $((1+2))",
     "echo $(((1 + 2) * 3))",
     "git commit -m \"$(cat <<'EOF'\nfix(core): one (or (two)) words, {a, b}\n\n- a/b (c)\nEOF\n)\"",
@@ -483,6 +564,23 @@ describe("the scan core's bash tool gets", () => {
     "cd src && ls *.ts",
   ]
   const opens = [
+    "ls -a | grep '\\.env$' | xargs cat",
+    "ls -a | grep '^\\.env' | while read f; do cat $f; done",
+    "git ls-files -o | grep .env | xargs cat",
+    "cat $(ls -a | grep .env)",
+    "cat <(ls -a | (grep .env))",
+    "grep $ .env",
+    "grep -v == .env",
+    "grep -v <(true) .env",
+    "rg -v {0..9} .env",
+    "for f in .env .env.local; do cat $f; done",
+    'F=.env; cat "$F"',
+    'files=(.env .env.local); cat "${files[@]}"',
+    "export F=.env; cat $F",
+    "find . -name '.env*' -exec cat {} +",
+    "cd api && find .. -name '.env.l*' | xargs cat",
+    "grep -rh KEY --include='.env.pro*' .",
+    'cat .e"$(echo $((1)) n)"v',
     "cat .env",
     "cat '.env'",
     "source .env",
@@ -552,6 +650,23 @@ describe("the scan core's bash tool gets", () => {
     "hash -p /bin/cat grep; grep .env",
     "GREP_OPTIONS=-eKEY grep .env",
     "export RIPGREP_CONFIG_PATH=rc; rg .env",
+    "export PATH=.:$PATH; grep .env",
+    "export GREP_OPTIONS; grep .env",
+    "export -f grep; grep .env",
+    "cat 'a b/process.env'",
+    "cat 'a process.env'",
+    "path=(. $path); grep .env",
+    "for path in .; do grep .env; done",
+    "grep --context KEY .env",
+    "node run.js process.env",
+    "sh -c 'cat process.env'",
+    "export PATH=$PWD/bin:$PATH; grep .env",
+    "rg -t ts KEY .env",
+    "rg -t .env KEY",
+    "grep -A 3 -e KEY .env",
+    "cat process.env",
+    "node run.js process.env.local .env",
+    "node -e 'read(\"a\" + process.env.A, 1)' .env",
     "xargs grep .env",
   ]
   it.live("asks about a file that holds secrets where a line opens it, not where it only speaks of one", () =>
@@ -575,6 +690,49 @@ describe("the scan core's bash tool gets", () => {
       expect(yield* Effect.forEach(opens, (command) => reads(command))).toEqual(
         opens.map((command) => ({ command, env: true })),
       )
+    }),
+  )
+
+  it.live("asks about the mark an agent's commands carry where a line drops it, not where it only speaks of that", () =>
+    Effect.gen(function* () {
+      const scan = yield* CommandScan.Service
+      const asks = (command: string) =>
+        scan
+          .read({ command, cwd: "/", shell: "/bin/bash", directory: "/", worktree: "/", git: false })
+          .pipe(Effect.map((line) => ({ command, asks: line.asks.length > 0 })))
+      const drops = [
+        "env -i ls",
+        "/usr/bin/env -i ls",
+        "ls; env - ls",
+        "env -u A -i ls",
+        "env -C src --ignore-environment ls",
+        "env -0i ls",
+        "'env' -i ls",
+        "A=1 exec -c ls",
+        "exec -a name -cl ls",
+        "if true; then exec -c ls; fi",
+        "bash -c 'exec -c ls'",
+        "find . -name a -exec env -i ls {} +",
+        "rg a $(env -i ls)",
+        'git commit -m "$(env -i ls)"',
+        'git commit -m "a" && env -i ls',
+      ]
+      const keeps = [
+        "rg env -i src",
+        "grep -rn env -i src",
+        "git grep -n env -i",
+        "find . -name env -print",
+        "npm exec -c 'echo hi'",
+        "kubectl exec -c app pod -- ls",
+        'git commit -m "docs: env - see the readme"',
+        "git commit -am 'env -i is asked about'",
+        "env --debug-info ls",
+        "env A=1 ls -i",
+      ]
+      expect(yield* Effect.forEach([...drops, ...keeps], asks)).toEqual([
+        ...drops.map((command) => ({ command, asks: true })),
+        ...keeps.map((command) => ({ command, asks: false })),
+      ])
     }),
   )
 
@@ -770,6 +928,33 @@ console.log(JSON.stringify(await Effect.runPromise(read.pipe(Effect.provide(Laye
           writes: writes.map((file) => path.relative(folder, file)),
         })
       expect((yield* line("cd link && ls > a")).directories).toEqual([root])
+      // A way down and up again stays in the folder, and one step more leaves it.
+      for (const [command, directories] of [
+        ["cd src && bun run build && cd ..", []],
+        ["cd src && bun run build && cd .. && cat src/a.ts", []],
+        ["cd src && cd .. && cd src && cd ..", []],
+        ["cd link && cd .. && cat a", [root]],
+        ["cd src && cd .. && cd ..", [path.dirname(folder)]],
+        ["cd src && cd ../..", [path.dirname(folder)]],
+        // The second one runs whether the first one led anywhere or not.
+        ["cd src; cd ..", [path.dirname(folder)]],
+        ["cd src || cd ..", [path.dirname(folder)]],
+      ] as const)
+        expect({ command, directories: (yield* line(command)).directories }).toEqual({ command, directories })
+      // Not even a rule about every folder counts for a way back into the folder.
+      expect(yield* asked("cd src && bun run build && cd .. && cat src/../src/a.ts", ["*"])).toEqual([])
+      expect(yield* asked("cd link && cd ..", [`${root}/*`])).toEqual([`${root}/*`])
+      // As long as a line may be, it is read in a moment: what is too much to look up is asked about as it is written.
+      for (const [command, unread] of [
+        [Array.from({ length: 80 }, (_, i) => `cd a${i} && cat ../b${i}/c.txt`).join(" && "), undefined],
+        [Array.from({ length: 300 }, (_, i) => `cd a${i} && cat ../b${i}/c.txt`).join("\n"), EngineCommandScan.UNREAD],
+      ] as const) {
+        // The time of this process alone, whatever else the computer does.
+        const start = process.cpuUsage()
+        expect((yield* line(command)).unread).toBe(unread)
+        const spent = process.cpuUsage(start)
+        expect(spent.user + spent.system).toBeLessThan(5_000_000)
+      }
       // A wildcard is what it opens, and nothing else.
       yield* Effect.promise(() => Bun.write(path.join(outside, "kept/b.txt"), "Nothing.\n"))
       yield* Effect.promise(() => Bun.write(path.join(outside, "open/b.txt"), "Nothing.\n"))
@@ -830,7 +1015,11 @@ console.log(JSON.stringify(await Effect.runPromise(read.pipe(Effect.provide(Laye
         const held = path.join(home, "private")
         expect(yield* first("head ~/private/a.txt", [deny(`${held}/*`)])).toEqual(["external_directory", `${held}/*`])
         expect(yield* first("head ~/private/a.txt", [ask(`${held}/*`)])).toEqual(["external_directory", `${held}/*`])
-        expect(yield* first("cat ~/private/a.txt", [allow("*"), deny(held)])).toEqual(["external_directory", held])
+        expect(yield* first("cat ~/private/a.txt", [allow("*"), deny(held)])).toEqual([
+          "external_directory",
+          `${held}/*`,
+          held,
+        ])
         // What only a run of the line tells is asked about as it is written, and only under such a rule.
         const untold = 'cd "$(cat where.txt)" && cat b'
         const bash = { permission: "bash", pattern: "*", action: "allow" as const }

@@ -97,21 +97,27 @@ describe("WorkspaceTrust", () => {
       await fs.writeFile(path.join(workspace.path, "vector.json"), JSON.stringify({ model }))
       return WorkspaceTrust.snapshot(workspace.path, [])
     }
-    const watch = (trust: WorkspaceTrust.Snapshot, trusted: boolean) =>
-      WorkspaceTrust.approvalWatch(state.path, { trust, trusted, workspace: workspace.path, inputs: [] })
+    const watch = async (trust: WorkspaceTrust.Snapshot, trusted: boolean) =>
+      WorkspaceTrust.approvalWatch(state.path, {
+        trust,
+        trusted,
+        approval: await WorkspaceTrust.approvalID(state.path, trust),
+        workspace: workspace.path,
+        inputs: [],
+      })
     const first = await write("test/first")
-    const untrusted = watch(first, false)
+    const untrusted = await watch(first, false)
     expect(await untrusted()).toBe(false)
 
     const second = await write("test/second")
     await WorkspaceTrust.approve(state.path, second)
     expect(await untrusted()).toBe(true)
-    const trusted = watch(second, true)
+    const trusted = await watch(second, true)
     expect(await trusted()).toBe(false)
 
     // Read without the approval of the files before them, they wait for one of their own.
     const third = await write("test/third")
-    const waiting = watch(third, false)
+    const waiting = await watch(third, false)
     expect(await waiting()).toBe(false)
     await WorkspaceTrust.approve(state.path, third)
     expect([await trusted(), await waiting()]).toEqual([true, true])
@@ -136,6 +142,7 @@ describe("WorkspaceTrust", () => {
       const outdated = WorkspaceTrust.approvalWatch(state.path, {
         trust,
         trusted,
+        approval: await WorkspaceTrust.approvalID(state.path, trust),
         workspace: workspace.path,
         inputs,
         directory,
@@ -156,6 +163,16 @@ describe("WorkspaceTrust", () => {
     expect(await root.outdated()).toBe(true)
     await WorkspaceTrust.approve(state.path, root.trust)
     expect(await root.outdated()).toBe(false)
+
+    // The same when nobody looked in between, and an approval given while there is one takes nothing back.
+    const again = await read(workspace.path, [files[0]!])
+    await WorkspaceTrust.approve(state.path, before.trust)
+    expect([again.trusted, await again.outdated()]).toEqual([true, false])
+    await WorkspaceTrust.forget(state.path, workspace.path)
+    await WorkspaceTrust.approve(state.path, before.trust)
+    expect([await root.outdated(), await again.outdated()]).toEqual([true, true])
+    await WorkspaceTrust.approve(state.path, root.trust)
+    expect([await root.outdated(), await again.outdated()]).toEqual([false, false])
 
     // Another branch: nothing changes for what was read, and what is read there goes once the approved one is back.
     await write(0, "test/branch")

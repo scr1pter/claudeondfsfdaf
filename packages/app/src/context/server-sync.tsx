@@ -58,7 +58,7 @@ import { isInternalSession } from "@/utils/internal-sessions"
 import { readSignatureMirror } from "@/signature/flag"
 import type { ProjectMeta, State } from "./global-sync/types"
 import { SESSION_RECENT_LIMIT } from "./global-sync/types"
-import { formatServerError, isPassingError } from "@/utils/server-errors"
+import { formatServerError, isFolderGoneError, isPassingError } from "@/utils/server-errors"
 import { queryOptions, useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/solid-query"
 import { createRefreshQueue } from "./global-sync/queue"
 import { directoryKey } from "./global-sync/utils"
@@ -153,6 +153,15 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
   // and those whose activity it has read.
   const watched = new Map<string, number>()
   const activityRead = new Set<string>()
+  // Folders the engine says are not there, as those of merged agents. Until the connection comes back nothing asks for
+  // them again. A repository itself is not among them: its drive can come back, and the person should hear of it.
+  const [gone, setGone] = createStore<Record<string, boolean | undefined>>({})
+  const lose = (directory: string) => {
+    const key = directoryKey(directory)
+    if (globalStore.project.some((project) => directoryKey(project.worktree) === key)) return false
+    setGone(key, true)
+    return true
+  }
   // The folders the engine may have more sessions for than `sessionCount` says, or never answered for.
   const [uncounted, setUncounted] = createStore<Record<string, boolean | undefined>>({})
 
@@ -304,6 +313,7 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
     },
     translate: language.t,
     queryOptions: queryOptionsApi,
+    isGone: (directory) => gone[directoryKey(directory)] ?? false,
     global: {
       provider: globalStore.provider,
     },
@@ -420,6 +430,7 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
       return loadSessions(directory, options)
     }
 
+    if (untrack(() => gone[key])) return
     children.pin(key)
     const [store, setStore] = children.child(directory, { bootstrap: false })
     const meta = sessionMeta.get(key)
@@ -490,8 +501,9 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
               sessionMeta.set(key, { limit })
             })
             .catch((err) => {
-              console.error("Failed to load sessions", err)
               if (!sessionMeta.has(key) && !active.has(key)) setUncounted(key, true)
+              if (isFolderGoneError(err) && lose(directory)) return
+              console.error("Failed to load sessions", err)
               const now = Date.now()
               const last = sessionLoadToastAt.get(key) ?? 0
               if (now - last > 15_000) {
@@ -525,6 +537,7 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
     const key = directoryKey(directory)
     const [store] = children.child(directory, { bootstrap: false })
     if (!store.session.length || activityRead.has(key) || booting.has(key) || store.status !== "loading") return
+    if (untrack(() => gone[key])) return
     activityRead.add(key)
     await loadFolderActivity({ sdk: sdkFor(directory), session }).catch((err) => {
       activityRead.delete(key)
@@ -553,6 +566,7 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
   async function bootstrapInstance(directory: string) {
     const key = directoryKey(directory)
     if (!key) return
+    if (untrack(() => gone[key])) return
     const pending = booting.get(key)
     if (pending) return pending
 
@@ -584,6 +598,7 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
         queryClient,
         // One session that cannot be read must not cost the directory its open questions.
         session: { ...session, resolve: resolveAgain },
+        onGone: () => lose(directory),
       })
     })
 
@@ -636,6 +651,7 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
       if (event.type === "server.connected") {
         if (connected) {
           lookedUp.clear()
+          setGone(reconcile({}))
           setReconnects((count) => count + 1)
         }
         connected = true
@@ -655,6 +671,7 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
       Worktree.ready(serverSDK.scope, directory)
       // It can be made where a deleted one was.
       queue.rejoin(directory)
+      setGone(key, undefined)
     }
     if (event.type === "worktree.failed")
       Worktree.failed(serverSDK.scope, directory, event.properties.message ?? language.t("common.requestFailed"))
@@ -664,6 +681,10 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
     children.mark(key)
     if (event.type === "server.instance.disposed") reloaded.add(key)
     const [store, setStore] = existing
+    // To answer, the engine would load a folder it is deleting anew, and fail. One that stays is read whole again.
+    const unlessLeft = (read: () => void) => () => {
+      if (!queue.left(directory)) read()
+    }
     applyDirectoryEvent({
       event,
       directory,
@@ -677,24 +698,22 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
       wasArchived,
       active: active.get(key),
       vcsCache: children.vcsCache.get(key),
-      loadLsp: () => {
-        void queryClient.fetchQuery(queryOptionsApi.lsp(key))
-      },
-      // Invalidating reads the status again only where a view has the MCP query on, and cancels a read that started
-      // before the server changed.
-      loadMcp: () => {
+      // Invalidating reads again only where a view has the query on, and cancels a read that started before the change.
+      // The engine tells of both as it loads a folder: a workspace nothing shows, which may be deleted next, is not asked.
+      loadLsp: unlessLeft(() => {
+        void queryClient.invalidateQueries({ queryKey: queryOptionsApi.lsp(key).queryKey })
+      }),
+      loadMcp: unlessLeft(() => {
         void queryClient.invalidateQueries({ queryKey: queryOptionsApi.mcp(key).queryKey })
         void queryClient.invalidateQueries({ queryKey: queryOptionsApi.mcpResources(key).queryKey })
-      },
+      }),
       // Only a directory with MCP on has the command list; turning it on reads the list anew (onMcp).
-      loadCommands: () => {
+      loadCommands: unlessLeft(() => {
         if (children.mcp(key)) loadCommands(directory, setStore)
-      },
-      // fetchLatest: a reload after the engine changed cancels a references fetch in flight, and this would otherwise
-      // join that fetch and reject with nothing to catch it.
-      loadReferences: () => {
-        void fetchLatest(queryClient, queryOptionsApi.references(key))
-      },
+      }),
+      loadReferences: unlessLeft(() => {
+        void queryClient.invalidateQueries({ queryKey: queryOptionsApi.references(key).queryKey })
+      }),
     })
   })
 
@@ -732,6 +751,9 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
     uncounted: (directory: string) => uncounted[directoryKey(directory)] ?? false,
     /** Whether a folder's sessions were read, or could not be: until then its empty list says nothing. */
     listed: (directory: string) => uncounted[directoryKey(directory)] !== undefined,
+    /** Whether the engine said this folder is not there any more. `lose` tells of it. */
+    gone: (directory: string) => gone[directoryKey(directory)] ?? false,
+    lose,
     readRoots,
     /** Deletes a workspace of the project at `root`. The engine disposes its instance, which must not load it again. */
     async removeWorkspace(root: string, directory: string) {
@@ -741,7 +763,12 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
         .then((result) => result.data)
         .catch((error) => {
           queue.rejoin(directory)
-          if (children.children[directoryKey(directory)]) queue.push(directory)
+          const key = directoryKey(directory)
+          if (children.children[key]) {
+            queue.push(directory)
+            // The refresh leaves these out.
+            void queryClient.invalidateQueries({ queryKey: queryOptionsApi.lsp(key).queryKey })
+          }
           throw error
         })
     },

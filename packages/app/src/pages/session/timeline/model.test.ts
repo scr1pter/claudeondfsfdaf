@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test"
 import type { AssistantMessage, Message, UserMessage } from "@vectordevai/sdk/v2"
 import { loadOlderTimeline, selectUserMessages, selectVisibleUserMessages } from "./model"
 
-const user = (id: string) => ({ id, role: "user" }) as UserMessage
+const user = (id: string, created = 1) => ({ id, role: "user", time: { created } }) as UserMessage
 const assistant = (id: string) => ({ id, role: "assistant" }) as AssistantMessage
 
 describe("timeline model", () => {
@@ -13,6 +13,19 @@ describe("timeline model", () => {
     expect(users.map((message) => message.id)).toEqual(["msg_1", "msg_3", "msg_5"])
     expect(selectVisibleUserMessages(users, "msg_5").map((message) => message.id)).toEqual(["msg_1", "msg_3"])
     expect(selectVisibleUserMessages(users)).toBe(users)
+  })
+
+  // The time in an ID started over on 2026-08-14, so what was sent after that day can sort before what came first.
+  test("an undo hides what was sent after its message, whatever the IDs say", () => {
+    const users = [
+      user("msg_0f4c2c400001a", Date.UTC(2026, 9, 1)),
+      user("msg_f7cd28800001a", Date.UTC(2026, 6, 20)),
+      user("msg_f7cd28800002a", Date.UTC(2026, 11, 25)),
+    ]
+    const left = (id: string) => selectVisibleUserMessages(users, id).map((message) => message.id)
+    expect(left("msg_f7cd28800002a")).toEqual(["msg_0f4c2c400001a", "msg_f7cd28800001a"])
+    expect(left("msg_0f4c2c400001a")).toEqual(["msg_f7cd28800001a"])
+    expect(left("msg_f7cd28800001a")).toEqual([])
   })
 
   test("loads exactly one opaque cursor page", async () => {

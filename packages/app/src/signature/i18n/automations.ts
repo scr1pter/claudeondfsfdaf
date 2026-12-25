@@ -58,6 +58,12 @@ export const automations = {
   "vxs.automations.model.instead": "Runs use {{model}}, because {{last}} can’t run here. {{provider}}: {{why}}",
   "vxs.automations.model.none":
     "{{last}} can’t run an automation. {{provider}}: {{why}} Choose another model in a session first.",
+  "vxs.automations.model.chat":
+    "“{{chat}}” uses {{model}}, which can’t run an automation. {{provider}}: {{why}} Send a message there with another model first.",
+  "vxs.automations.model.chat.gone":
+    "“{{chat}}” uses {{model}}, which is not connected here. Connect it, or send a message there with another model first.",
+  "vxs.automations.model.chat.plan":
+    "“{{chat}}” uses {{model}}, which your Codium plan does not include. Send a message there with another model first.",
 
   "vxs.automations.zdr.on": "Zero data retention is on. Until it is off, every run is refused before it starts.",
   "vxs.automations.zdr.unread":
