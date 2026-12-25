@@ -1060,7 +1060,8 @@ for (const { repository, speed } of [
         expect(box.right, `chip ${index}`).toBeLessThanOrEqual((boxes[index + 1]?.left ?? end) + 0.5)
       })
     }
-    await apart()
+    // The chips find their places in the first frames beside the pane.
+    await expect(apart).toPass({ timeout: 5_000 })
     const frames = await over.evaluate((seen) => seen.frames)
     await expect.poll(() => over.evaluate((seen) => seen.frames)).toBeGreaterThan(frames + 1)
     expect(await over.evaluate((seen) => seen.over)).toEqual([])
