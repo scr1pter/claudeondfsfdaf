@@ -17,7 +17,7 @@ import {
   type ToolResultPart,
 } from "../schema"
 import { BedrockEventStream } from "./bedrock-event-stream"
-import { isContextOverflow } from "../provider-error"
+import { classifyRefusal } from "../provider-error"
 import { JsonObject, optionalArray, ProviderShared } from "./shared"
 import { BedrockAuth } from "./utils/bedrock-auth"
 import { BedrockCache } from "./utils/bedrock-cache"
@@ -603,7 +603,7 @@ const step = (state: ParserState, event: BedrockEvent) =>
         [
           LLMEvent.providerError({
             message,
-            classification: event.validationException && isContextOverflow(message) ? "context-overflow" : undefined,
+            classification: event.validationException ? classifyRefusal(message) : undefined,
             retryable: event.throttlingException !== undefined,
           }),
         ],
