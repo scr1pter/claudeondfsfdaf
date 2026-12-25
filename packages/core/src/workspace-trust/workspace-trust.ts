@@ -254,8 +254,9 @@ export function approvalWatch(stateDirectory: string, read: Reading) {
     const stored = await approval(stateDirectory, read.trust)
     if (stored === undefined) return read.trusted
     if (read.trusted && stored.fingerprint === read.trust.fingerprint) return false
-    // Another folder's approval gives nothing back that was withdrawn here.
-    if (read.trusted && stored.id !== read.approval) return true
+    // Another folder's approval gives nothing back that was withdrawn here. An older Vector stores one without an id,
+    // which does not tell whether any was withdrawn.
+    if (read.trusted && stored.id !== undefined && stored.id !== read.approval) return true
     const approved = (inputs: readonly string[]) =>
       snapshot(read.workspace, inputs).then(
         (now) => now.fingerprint === stored.fingerprint,
