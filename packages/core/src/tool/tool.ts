@@ -29,9 +29,15 @@ export type AnyTool = Definition<any, any>
 export const Failure = ToolFailure
 export type Failure = ToolFailure
 
-/** A tool's own words for what went wrong, unless it was a question nobody could answer: that gives its own reason. */
-export const failure = (message: string) => (error: unknown) =>
-  new ToolFailure({ message: error instanceof PermissionV2.UnansweredError ? error.message : message })
+/** What a rule refused, in its own words. A denial that names nothing says no more than the tool does. */
+export const refusal = (error: unknown) =>
+  error instanceof PermissionV2.UnansweredError ||
+  (error instanceof PermissionV2.DeniedError && error.action !== undefined)
+    ? error.message
+    : undefined
+
+/** A tool's own words for what went wrong, unless a rule refused it: that gives its own reason. */
+export const failure = (message: string) => (error: unknown) => new ToolFailure({ message: refusal(error) ?? message })
 
 export class RegistrationError extends Schema.TaggedErrorClass<RegistrationError>()("Tool.RegistrationError", {
   name: Schema.String,
