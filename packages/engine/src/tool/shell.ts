@@ -3735,6 +3735,7 @@ const scanner = Effect.gen(function* () {
     const scan = yield* collect(root, cwd, ps, shell, instance, changed)
     const settings = ShellID.toKind(Shell.name(shell)) === "bash" ? settled(root) : new Map<string, string>()
     const input = inputs(root, ps)
+    const named: typeof namedPath = (text, root, shell) => resolvePath(text, root, shell, instance)
     for (const node of commands(root)) {
       const line = handed(node, cwd, ps, shell, settings, input.behind)
       if (!line) continue
@@ -3742,7 +3743,7 @@ const scanner = Effect.gen(function* () {
       const from = scan.from ? yield* scan.from(node) : [cwd]
       const moved = yield* Effect.forEach(from, (folder) =>
         line.folders.reduce<Effect.Effect<string | undefined>>(
-          (at, to) => Effect.flatMap(at, (at) => (at ? wordPath(to, at, ps, shell) : Effect.succeed(undefined))),
+          (at, to) => Effect.flatMap(at, (at) => (at ? wordPath(to, at, ps, shell, named) : Effect.succeed(undefined))),
           Effect.succeed(folder),
         ),
       )

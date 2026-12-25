@@ -4312,7 +4312,11 @@ describe("tool.shell before a line that names another computer is allowed", () =
       "git -C //{host}/share/private nothing",
       "x --to=//{host}/share/private",
     ],
-    bash: ["//{host}/share/private/x.exe"],
+    bash: [
+      "//{host}/share/private/x.exe",
+      "env -C //{host}/share/private sh -c 'cat a.txt'",
+      "env -C link sh -c 'cat a.txt'",
+    ],
     ps: ["robocopy src \\\\{host}\\share\\private /e", "Start-Process \\\\{host}\\share\\private\\x.exe"],
     cmd: ["robocopy src \\\\{host}\\share\\private /e", "start \\\\{host}\\share\\private"],
   }
