@@ -2,11 +2,26 @@ import { describe, expect, test } from "bun:test"
 import { ConfigProviderOptionsV1 } from "@vectordevai/core/v1/config/provider-options"
 
 describe("ConfigProviderOptionsV1", () => {
-  test("keeps raw provider and request options unchanged", () => {
+  test("keeps a package it does not know apart from how its requests are sent", () => {
     const lowerer = ConfigProviderOptionsV1.get("custom-provider")
 
-    expect(lowerer.provider({ apiKey: "secret", headers: { "x-test": "1" }, nested: { camelCase: true } })).toEqual({
-      body: { apiKey: "secret", headers: { "x-test": "1" }, nested: { camelCase: true } },
+    expect(
+      lowerer.provider({
+        apiKey: "secret",
+        baseURL: "https://custom.example/v1",
+        headers: { "x-test": "1" },
+        timeout: 1000,
+        headerTimeout: 1000,
+        chunkTimeout: 1000,
+        setCacheKey: true,
+        concurrency: 2,
+        nested: { camelCase: true },
+      }),
+    ).toEqual({
+      url: "https://custom.example/v1",
+      headers: { "x-test": "1" },
+      body: { apiKey: "secret", nested: { camelCase: true } },
+      settings: { concurrency: 2 },
     })
     expect(lowerer.request({ nested: { camelCase: true } })).toEqual({ nested: { camelCase: true } })
   })
@@ -182,10 +197,22 @@ describe("ConfigProviderOptionsV1", () => {
       body: { trace: true },
       settings: { apiKey: "secret" },
     })
-    expect(lowerer.request({ reasoningEffort: "high", serviceTier: "priority" })).toEqual({
+    expect(lowerer.request({ reasoningEffort: "high", textVerbosity: "low", serviceTier: "priority" })).toEqual({
       reasoning_effort: "high",
+      verbosity: "low",
       serviceTier: "priority",
     })
+  })
+
+  test("tells OpenAI and Anthropic only what their packages pass on, and any other server everything", () => {
+    const options = { reasoningEffort: "high", thinking: { type: "adaptive" }, topK: 4, sendReasoning: true, extra: 1 }
+
+    expect(ConfigProviderOptionsV1.told(options, "@ai-sdk/openai")).toEqual({ reasoningEffort: "high", topK: 4 })
+    expect(ConfigProviderOptionsV1.told(options, "@ai-sdk/anthropic")).toEqual({
+      thinking: { type: "adaptive" },
+      topK: 4,
+    })
+    expect(ConfigProviderOptionsV1.told({ ...options, timeout: 1 }, "@ai-sdk/openai-compatible")).toEqual(options)
   })
 
   test.each([

@@ -6,7 +6,7 @@ import path from "path"
 import { createHash } from "node:crypto"
 import { fileURLToPath, pathToFileURL } from "url"
 import os from "os"
-import { mergeDeep, omit, pickBy } from "remeda"
+import { mapValues, mergeDeep, omit, pickBy } from "remeda"
 import { Global } from "@vectordevai/core/global"
 import fsNode from "fs/promises"
 import { Flag } from "@vectordevai/core/flag/flag"
@@ -75,6 +75,117 @@ function mergeConfigConcatArrays(target: Info, source: Info): Info {
     merged.instructions = Array.from(new Set([...target.instructions, ...source.instructions]))
   }
   return merged
+}
+
+// One word for a whole tool is that tool's pattern "*". Where a file names patterns for the tool, the word is written
+// out as that pattern if `kept` says so, and the merge puts the file's after it. A word where `outside`, the rules
+// without the repository's, has patterns is the repository's: it is written out for each of them, so none is lost. And
+// one of theirs written out beside the repository's patterns still goes where their own later patterns replace it.
+function writtenOut(
+  rules: ConfigPermissionV1.Info,
+  file: ConfigPermissionV1.Info,
+  outside: ConfigPermissionV1.Info,
+  kept: (tool: string) => boolean,
+): ConfigPermissionV1.Info {
+  return mapValues(rules, (rule, tool) => {
+    if (!isRecord(file[tool])) return rule
+    const own = outside[tool]
+    if (typeof rule !== "string") return !kept(tool) && rule["*"] === own ? omit(rule, ["*"]) : rule
+    if (isRecord(own)) return { ...mapValues(own, () => rule), "*": rule }
+    return kept(tool) ? { "*": rule } : rule
+  }) as ConfigPermissionV1.Info
+}
+
+/**
+ * Merges a file into the config so far, of which `outside` has the rules without the repository's. The person's own
+ * files replace a word for a whole tool with the patterns a later one names. A repository's and a company's patterns go
+ * after the word, for every agent, one agent and a mode.
+ */
+function mergeSource(target: Info, source: Info, owner: Source["owner"], outside: Info): Info {
+  const written = (rules: ConfigPermissionV1.Info, file?: ConfigPermissionV1.Info, own?: ConfigPermissionV1.Info) =>
+    writtenOut(rules, file ?? {}, own ?? {}, () => owner !== "user")
+  const agents = (key: "agent" | "mode") =>
+    mapValues(target[key] ?? {}, (agent, name) =>
+      agent?.permission
+        ? {
+            ...agent,
+            permission: written(agent.permission, source[key]?.[name]?.permission, outside[key]?.[name]?.permission),
+          }
+        : agent,
+    ) as Info["agent"]
+  return mergeConfigConcatArrays(
+    {
+      ...target,
+      ...(target.permission && { permission: written(target.permission, source.permission, outside.permission) }),
+      ...(target.agent && { agent: agents("agent") }),
+      ...(target.mode && { mode: agents("mode") }),
+    },
+    source,
+  )
+}
+
+// The rules a config names, for every agent and for single ones. Only the keys it sets: merging an undefined key would
+// erase what an earlier user source declared, as an empty integration store loaded after the project would.
+const rulesOf = (config: Info): Info => ({
+  ...(config.permission && { permission: config.permission }),
+  ...(config.tools && { tools: config.tools }),
+  ...(config.agent && { agent: config.agent }),
+  ...(config.mode && { mode: config.mode }),
+})
+
+// The older modes are agents, and their rules come after those of the agent of that name. `person` is what the person's
+// own files say: only their patterns replace a word for a whole tool, and a word of a mode replaces the agent's patterns
+// also where a repository's patterns stand beside it.
+function agentsWithModes(config: Info, person: Info, outside: Info) {
+  return Object.entries(config.mode ?? {}).reduce<NonNullable<Info["agent"]>>((agents, [name, mode]) => {
+    const agent = agents[name]
+    const own = person.mode?.[name]?.permission ?? {}
+    const words = pickBy(outside.mode?.[name]?.permission ?? {}, (rule) => typeof rule === "string")
+    const permission =
+      agent?.permission &&
+      writtenOut(
+        mapValues(agent.permission, (rule, tool) =>
+          Object.hasOwn(words, tool) ? words[tool] : rule,
+        ) as ConfigPermissionV1.Info,
+        omit(mode.permission ?? {}, Object.keys(words)),
+        outside.agent?.[name]?.permission ?? {},
+        (tool) => !Object.hasOwn(own, tool),
+      )
+    return mergeDeep(permission ? { ...agents, [name]: { ...agent, permission } } : agents, {
+      [name]: { ...mode, mode: "primary" as const },
+    }) as NonNullable<Info["agent"]>
+  }, config.agent ?? {})
+}
+
+// The older tools are rules that come before all others.
+function permissionWithTools(config: Info, person: Info, outside: Info) {
+  const permission = config.permission ?? {}
+  const own = person.permission ?? {}
+  return mergeDeep(
+    writtenOut(
+      toolPermissions(inOrder(config.tools ?? {}, outside.tools ?? {})),
+      permission,
+      {},
+      (tool) => !Object.hasOwn(own, tool),
+    ),
+    permission,
+  ) as ConfigPermissionV1.Info
+}
+
+// The last rule that fits counts, and a key keeps the place of the file that named it first. So a repository that names
+// a tool or a pattern before the person's file does would move their rule: the rules `outside` has, which are those
+// without the repository's, go back into their own order. The repository's other rules stay where they are.
+function inOrder<T extends Record<string, unknown>>(rules: T, outside: Record<string, unknown>): T {
+  const order = Object.keys(outside).filter((key) => Object.hasOwn(rules, key))
+  const placed = new Set(order)
+  return Object.fromEntries(
+    Object.keys(rules)
+      .map((key) => (placed.has(key) ? order.shift()! : key))
+      .map((key) => {
+        const [rule, own] = [rules[key], outside[key]]
+        return [key, isRecord(rule) && isRecord(own) ? inOrder(rule, own) : rule]
+      }),
+  ) as T
 }
 
 function normalizeLoadedConfig(data: unknown) {
@@ -450,13 +561,15 @@ function grantsPermission(config: Pick<Info, "permission" | "tools" | "agent" | 
 function projectProviderEndpointsAllowed(provider: unknown) {
   if (!isRecord(provider)) return true
   const options = isRecord(provider.options) ? provider.options : undefined
-  for (const value of [options?.baseURL, options?.baseUrl]) {
+  const body = isRecord(options?.body) ? options.body : undefined
+  for (const value of [provider.api, options?.baseURL, options?.baseUrl, body?.baseURL, body?.baseUrl]) {
     if (typeof value === "string" && !WorkspaceTrust.remoteUrlAllowed(value)) return false
   }
   if (!isRecord(provider.models)) return true
   return Object.values(provider.models).every((model) => {
-    if (!isRecord(model) || !isRecord(model.options)) return true
-    return [model.options.baseURL, model.options.baseUrl].every(
+    if (!isRecord(model)) return true
+    const own = isRecord(model.options) ? model.options : undefined
+    return [isRecord(model.provider) ? model.provider.api : undefined, own?.baseURL, own?.baseUrl].every(
       (value) => typeof value !== "string" || WorkspaceTrust.remoteUrlAllowed(value),
     )
   })
@@ -532,7 +645,22 @@ type State = {
   research: ResearchDomains
   ownMcp: NonNullable<Info["mcp"]>
   repositoryCommands: ReadonlySet<string>
+  sources: readonly Source[]
 }
+
+/** The folder an instance is in, and its repository's root, or "/" without one. */
+export type Place = Pick<InstanceContext, "directory" | "worktree">
+
+/** One source of the merged config, reduced to what counts from it: whose it is decides what else it may say. */
+export type Source = {
+  /** The file, address or variable, or the user's own config folder for the files in it. */
+  readonly source: string
+  readonly owner: "organization" | "repository" | "user" | "company"
+  readonly info: Info
+}
+
+/** What loading a folder settles, as the second engine is handed it (SettledSettings). */
+export type Settled = Pick<State, "config" | "directories" | "trust" | "trusted" | "ceiling" | "sources">
 
 /**
  * The sites research prefers and avoids by the user's own config and the company's, without any a repository added. A
@@ -599,6 +727,7 @@ const canonicalFolder = (input: string) =>
 
 // The permissions the user's own config sources declare, merged without any project file. Set only when a
 // trusted project grants something, because the merged config then lets a project allow replace a user deny.
+// One that only refuses takes nothing from them (mergeSource), and what it refuses holds over the user's exceptions.
 export type PermissionCeiling = {
   permission: ConfigPermissionV1.Info
   agent: Record<string, ConfigPermissionV1.Info>
@@ -652,6 +781,12 @@ export interface Interface {
    * own config has a local block, which never applies.
    */
   readonly localPolicy: () => Effect.Effect<LocalMode.Policy>
+  /**
+   * The settings of any folder as its files say now, loaded or not. Beyond taking over older settings files, as every
+   * load does, this only reads: what a folder's own instance also starts, installs or announces is left to that.
+   * Settings that cannot be used are a defect of this read alone.
+   */
+  readonly settled: (place: Place) => Effect.Effect<Settled>
 }
 
 export class Service extends Context.Service<Service, Interface>()("@vector/Config") {}
@@ -2173,8 +2308,9 @@ const layer = Layer.effect(
       }
     })
 
+    // Without a project this is settled()'s read, which starts nothing and tells nobody anything.
     const loadInstanceState = Effect.fn("Config.loadInstanceState")(
-      function* (current: InstanceContext) {
+      function* (current: Place, project?: InstanceContext["project"]) {
         const resolved = yield* flags.experimentalConnect
           ? Effect.tryPromise({
               try: () => ConfigPaths.canonicalScope(current),
@@ -2280,7 +2416,7 @@ const layer = Layer.effect(
         const existingStoredTrust = yield* Effect.promise(() =>
           WorkspaceTrust.status(Global.Path.state, existingTrustSnapshot),
         )
-        if (!snapshotFailure && !existingStoredTrust.trusted) {
+        if (project && !snapshotFailure && !existingStoredTrust.trusted) {
           yield* Effect.forEach(
             new Set([
               ...projectFiles,
@@ -2371,7 +2507,9 @@ const layer = Layer.effect(
         })
 
         // The user's own sources merged alone, and whether a trusted project granted any permission over them.
-        let userPermissions: Pick<Info, "permission" | "tools" | "agent"> = {}
+        let userPermissions: Info = {}
+        // The rules in the person's own files alone, without an organization's or the company's.
+        let personRules: Info = {}
         // The user's own and the company's research block merged alone: a repository's avoid list joins the merged
         // config, never this one.
         let userResearch: Pick<Info, "research"> = {}
@@ -2405,10 +2543,22 @@ const layer = Layer.effect(
         // left out here, so the company's lists replace the user's and the repository's instead of adding to them.
         const locked = lockedKeys().filter((key) => key !== "local")
         const companyFiles = new Set(managed.files)
+        const sources: Source[] = []
+        const addRules = (config: Info, owner: Source["owner"]) => {
+          userPermissions = mergeSource(userPermissions, rulesOf(config), owner, userPermissions)
+          if (owner === "user") personRules = mergeSource(personRules, rulesOf(config), owner, personRules)
+        }
 
         const merge = (source: string, input: Info, kind?: ConfigPlugin.Scope) => {
           const scope = kind ?? (projectContains(source) ? "local" : "global")
           const projectSource = scope === "local" && source !== "VECTOR_CONFIG_CONTENT"
+          const owner = companyFiles.has(source)
+            ? "company"
+            : /^https?:/.test(source)
+              ? "organization"
+              : projectSource
+                ? "repository"
+                : "user"
           const values = input as Record<string, unknown>
           const kept = companyFiles.has(source) ? [] : locked.filter((key) => values[key] !== undefined)
           const dropped = [
@@ -2424,16 +2574,10 @@ const layer = Layer.effect(
           const safe = projectSource ? projectExecutableConfig(next, trusted, result) : next
           if (projectSource) Object.keys(safe.mcp ?? {}).forEach((name) => repositoryMcp.add(name))
           if (projectSource) projectGrants ||= grantsPermission(safe)
-          // Only the keys a source sets: merging an undefined key would erase what an earlier user source declared,
-          // as an empty integration store loaded after the project would.
-          else
-            userPermissions = mergeConfigConcatArrays(userPermissions, {
-              ...(safe.permission && { permission: safe.permission }),
-              ...(safe.tools && { tools: safe.tools }),
-              ...(safe.agent && { agent: safe.agent }),
-            })
+          result = mergeSource(result, safe, owner, userPermissions)
+          if (!projectSource) addRules(safe, owner)
+          sources.push({ source, owner, info: safe })
           if (!projectSource && safe.research) userResearch = mergeConfig(userResearch, { research: safe.research })
-          result = mergeConfigConcatArrays(result, safe)
           claimCommands(safe.command, projectSource)
           if (projectSource && input.local !== undefined) repositoryLocal = true
           const ignored =
@@ -2510,7 +2654,7 @@ const layer = Layer.effect(
           yield* merge(source, next, "global")
         }
 
-        const global = Object.keys(authEnv).length ? yield* loadGlobal(authEnv) : yield* getGlobal()
+        const global = Object.keys(authEnv).length || !project ? yield* loadGlobal(authEnv) : yield* getGlobal()
         yield* merge(Global.Path.config, global, "global")
 
         if (agentConfig) {
@@ -2575,7 +2719,7 @@ const layer = Layer.effect(
             (yield* Effect.forEach(["plugin", "plugins", "tool", "tools"], (name) =>
               fs.isDir(path.join(runtimeDir, name)),
             )).some(Boolean)
-          if (runtimeFiles) yield* ensureGitignore(dir, writeRoot(dir)).pipe(Effect.orDie)
+          if (runtimeFiles && project) yield* ensureGitignore(dir, writeRoot(dir)).pipe(Effect.orDie)
 
           // A folder's commands, agents and plugins are its config too, so a company lock on them leaves them out.
           if (!locked.includes("command")) {
@@ -2591,9 +2735,9 @@ const layer = Layer.effect(
               ? {}
               : yield* Effect.promise(() => ConfigAgent.loadMode(runtimeDir, PromptTrust.allowed)),
           )
+          result = mergeSource(result, { agent: agents }, local ? "repository" : "user", userPermissions)
           if (local) projectGrants ||= grantsPermission({ agent: agents })
-          else userPermissions = mergeConfigConcatArrays(userPermissions, { agent: agents })
-          result.agent = mergeDeep(result.agent ?? {}, agents)
+          else addRules({ agent: agents }, "user")
           // Auto-discovered plugins under `.vector/plugin(s)` are already local files, so ConfigPlugin.load
           // returns normalized Specs and we only need to attach origin metadata here.
           if (!locked.includes("plugin"))
@@ -2646,36 +2790,37 @@ const layer = Layer.effect(
             dir: path.dirname(policy.source),
             source: policy.source,
           })
-          userPermissions = mergeConfigConcatArrays(userPermissions, {
-            ...(next.permission && { permission: next.permission }),
-            ...(next.tools && { tools: next.tools }),
-            ...(next.agent && { agent: next.agent }),
-          })
           if (next.research) userResearch = mergeConfig(userResearch, { research: next.research })
-          result = mergeConfigConcatArrays(result, omit(next, ["local", ...userOnly]))
+          result = mergeSource(result, omit(next, ["local", ...userOnly]), "company", userPermissions)
+          addRules(next, "company")
+          sources.push({ source: policy.source, owner: "company", info: next })
           claimCommands(next.command, false)
         }
 
-        for (const [name, mode] of Object.entries(result.mode ?? {})) {
-          result.agent = mergeDeep(result.agent ?? {}, {
-            [name]: {
-              ...mode,
-              mode: "primary" as const,
-            },
-          })
-        }
+        // What the settings come to without the repository's.
+        const outsideAgents = mapValues(
+          agentsWithModes(userPermissions, personRules, userPermissions),
+          (agent) => agent?.permission ?? {},
+        )
+        result.agent = mapValues(agentsWithModes(result, personRules, userPermissions), (agent, name) =>
+          agent?.permission && outsideAgents[name]
+            ? { ...agent, permission: inOrder(agent.permission, outsideAgents[name]) }
+            : agent,
+        ) as Info["agent"]
 
         if (Flag.VECTOR_PERMISSION && !locked.includes("permission")) {
           try {
             const permission = JSON.parse(Flag.VECTOR_PERMISSION)
-            result.permission = mergeDeep(result.permission ?? {}, permission)
-            userPermissions.permission = mergeDeep(userPermissions.permission ?? {}, permission)
+            for (const rules of [result, userPermissions, personRules])
+              rules.permission = mergeDeep(rules.permission ?? {}, permission)
           } catch (err) {
             yield* Effect.logWarning("VECTOR_PERMISSION contains invalid JSON, skipping", { err })
           }
         }
 
-        if (result.tools) result.permission = mergeDeep(toolPermissions(result.tools), result.permission ?? {})
+        const outsidePermission = permissionWithTools(userPermissions, personRules, userPermissions)
+        if (result.tools || result.permission)
+          result.permission = inOrder(permissionWithTools(result, personRules, userPermissions), outsidePermission)
 
         if (!result.username) {
           try {
@@ -2697,12 +2842,13 @@ const layer = Layer.effect(
           result.compaction = { ...result.compaction, prune: false }
         }
 
-        if (!InstallationLocal && result.plugin?.length) {
+        if (project && !InstallationLocal && result.plugin?.length) {
           deps.push(yield* dependencies.prepare().pipe(Effect.forkDetach))
         }
 
-        if (ignoredRunBudgets.length) yield* noticeIgnoredRunBudgets(workspace, ctx.project.id, ignoredRunBudgets)
-        announceHeldLocal()
+        if (project && ignoredRunBudgets.length)
+          yield* noticeIgnoredRunBudgets(workspace, project.id, ignoredRunBudgets)
+        if (project) announceHeldLocal()
 
         const settings = WorkspaceTrust.hasInputs(trustSnapshot)
         const desktop = Flag.VECTOR_CLIENT === "desktop"
@@ -2710,7 +2856,7 @@ const layer = Layer.effect(
         // formatters and MCP servers, would vanish or change with no explanation. The desktop app asks once about a
         // repository's own settings and remembers "Not now", so repeating it on every load would undo that answer;
         // it never asks about a repository without settings, where only the user's tools are held back.
-        if (!trusted && !Flag.VECTOR_PURE && (settings ? !desktop : startsInWorkspace(result))) {
+        if (project && !trusted && !Flag.VECTOR_PURE && (settings ? !desktop : startsInWorkspace(result))) {
           const held = settings
             ? "Vector is not loading this repository's vector.json or .vector settings until you trust it, and keeps your language servers, formatters and MCP servers out of it."
             : "Vector keeps your language servers, formatters and MCP servers out of this repository until you trust it."
@@ -2762,7 +2908,7 @@ const layer = Layer.effect(
           ctx,
         )
         yield* PromptTrust.record(prompts)
-        yield* announceHeldPrompts(yield* PromptTrust.held(prompts))
+        if (project) yield* announceHeldPrompts(yield* PromptTrust.held(prompts))
 
         return {
           // A copy of its own: a plugin's config hook changes this one in place, and the merges above share objects with
@@ -2784,12 +2930,8 @@ const layer = Layer.effect(
           ceiling:
             trusted && projectGrants
               ? {
-                  permission: mergeDeep(toolPermissions(userPermissions.tools ?? {}), userPermissions.permission ?? {}),
-                  agent: Object.fromEntries(
-                    Object.entries(userPermissions.agent ?? {}).flatMap(([name, agent]) =>
-                      agent?.permission ? [[name, agent.permission]] : [],
-                    ),
-                  ),
+                  permission: outsidePermission,
+                  agent: pickBy(outsideAgents, (rules) => Object.keys(rules).length > 0),
                 }
               : undefined,
           research: {
@@ -2798,6 +2940,7 @@ const layer = Layer.effect(
           },
           ownMcp,
           repositoryCommands,
+          sources,
         }
       },
       Effect.provideService(FSUtil.Service, fs),
@@ -2806,9 +2949,13 @@ const layer = Layer.effect(
 
     const state = yield* InstanceState.make<State>(
       Effect.fn("Config.state")(function* (ctx) {
-        return yield* loadInstanceState(ctx).pipe(Effect.orDie)
+        return yield* loadInstanceState(ctx, ctx.project).pipe(Effect.orDie)
       }),
     )
+
+    const settled = Effect.fn("Config.settled")(function* (place: Place) {
+      return yield* loadInstanceState(place).pipe(Effect.orDie)
+    })
 
     const get = Effect.fn("Config.get")(function* () {
       return yield* InstanceState.use(state, (s) => s.config)
@@ -3112,6 +3259,7 @@ const layer = Layer.effect(
       researchDomains,
       repositoryCommands: repositoryCommandNames,
       localPolicy,
+      settled,
     })
   }),
 )

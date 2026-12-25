@@ -25,7 +25,7 @@ import { SessionRevert } from "../../src/session/revert"
 import type { SessionID } from "../../src/session/schema"
 import { SessionSummary } from "../../src/session/summary"
 import { TestInstance } from "../fixture/fixture"
-import { testEffect } from "../lib/effect"
+import { pollWithTimeout, testEffect } from "../lib/effect"
 import { TestLLMServer } from "../lib/llm-server"
 
 // What the app's context pop-up reads, measured on the engine's own session loop against the fake model server.
@@ -391,8 +391,14 @@ it.instance("a fork starts from its source's numbers, and a deleted session leav
     expect(copied.last?.messageID).not.toBe(source.last?.messageID)
 
     yield* sessions.remove(session.id)
-    const kept = (yield* storage.list(["session_context"])).map((key) => key.at(-1))
-    expect(kept).toContain(forked.id)
+    // The numbers are written in the background, so the copy's may still be on their way.
+    const kept = yield* pollWithTimeout(
+      Effect.map(storage.list(["session_context"]), (keys) => {
+        const ids = keys.map((key) => key.at(-1))
+        return ids.includes(forked.id) ? ids : undefined
+      }),
+      "the copy's numbers were never written",
+    )
     expect(kept).not.toContain(session.id)
   }),
 )

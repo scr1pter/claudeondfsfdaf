@@ -590,6 +590,7 @@ export const SOURCES: readonly Source[] = [
     callSites: [
       "packages/engine/src/config/config.ts",
       "packages/core/src/skill/discovery.ts",
+      "packages/core/src/instruction-context.ts",
       "packages/engine/src/session/instruction.ts",
       "packages/engine/src/cli/cmd/providers.ts",
     ],

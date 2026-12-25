@@ -1,6 +1,7 @@
 // Settings › General: the Settings-General board's page=general. Every row reads and writes the same setting as
 // today's dialog (components/settings-v2/general.tsx), which stays in use with shell.signature off. Verified
 // completion also holds Second opinion and Code review, which no board draws: each shows only when it is offered.
+import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { showVxsToast } from "@vectordevai/ui/signature/recipes/toast"
 import { createResource, createSignal, onCleanup, Show } from "solid-js"
@@ -95,6 +96,7 @@ function WhileWorking() {
               { value: "all", label: language.t("settings.general.row.stopScope.option.all") },
             ]}
             onChange={settings.general.setStopScope}
+            menuWidth={260}
           />
         )}
       </SettingsRow>
@@ -177,7 +179,8 @@ function LocalData() {
   return (
     <SettingsSection title="vxs.settings.general.data" description={ctx.t("vxs.settings.general.data.text")}>
       <div data-u37="actions">
-        <VxsButton kind="danger" icon="settings-restore" aria-expanded={asking()} onClick={() => setAsking(!asking())}>
+        <VxsButton kind="danger" aria-expanded={asking()} onClick={() => setAsking(!asking())}>
+          <VxsIcon name="settings-restore" size={12} />
           {ctx.t("vxs.settings.general.data.restore")}
         </VxsButton>
       </div>
@@ -258,7 +261,7 @@ function Verified() {
                 { value: "changes", label: ctx.t("vxs.settings.general.scope.changes") },
               ]}
               onChange={settings.general.setJudgeScope}
-              menuWidth={240}
+              menuWidth={250}
             />
           )}
         </SettingsRow>
@@ -309,7 +312,13 @@ function Terminal() {
           <SettingsSelect
             {...row}
             value={shell.selected().id}
-            options={shell.options().map((option) => ({ value: option.id, label: option.label }))}
+            // A shell's id is its path. Auto has none, and one that is named by its path says it already.
+            options={shell.options().map((option) => ({
+              value: option.id,
+              label: option.label,
+              note: option.value && option.id !== option.value ? option.id : undefined,
+              mono: true,
+            }))}
             onChange={(id) => shell.select(shell.options().find((option) => option.id === id))}
           />
         )}

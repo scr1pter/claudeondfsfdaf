@@ -256,6 +256,8 @@ export function createInspect(browser: BrowserController) {
     setPick("note", undefined)
     if (!send) return
     leave()
+    // The note goes to the agent, also when the box was turned to the terminal after the pick.
+    prompt.capture().setShell(false)
     // The composer's own button: it queues while Vector works, and says why when a message cannot go.
     requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('[data-action="prompt-submit"]')?.click())
   }

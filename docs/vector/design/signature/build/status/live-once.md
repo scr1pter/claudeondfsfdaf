@@ -4,7 +4,7 @@ Feeds: a live item can name the session it stands for (`session` on `LiveSource`
 Helpers: the ones the tree lists. A helper that works in another project stays in that project's list; under Status and Recent, which list a host's sessions together, it is under its parent.
 Hold: with the pointer on the rows, pressed there, or a row's menu open, these stay: the rows Live draws, their helpers, each "+N more", and every row's second line. Applied 400 ms after the pointer has left, 3 s after the change at most; an open menu has no limit. Status, title and count change at once; an archived row goes at once.
 "1 in Live" goes to that project's or group's own session. ⌥↑ ⌥↓ also stop on the rows "Show N more" has opened. Focus on a row that is archived goes to its parent, its project, or the nearest row.
-Width: `SIDEBAR_EXPANDED` is 383; limits (228 to 460) and rail (52) as before. A stored 264 becomes 383: it was the start width, and nothing in this frame could set one. The boards draw 383 in every state.
+Width (300 since December 25, see top-strip.md): `SIDEBAR_EXPANDED` is 383; limits (228 to 460) and rail (52) as before. A stored 264 becomes 383: it was the start width, and nothing in this frame could set one. The boards draw 383 in every state.
 
 Checks (Dec 23, all pass): unit live 25, hold 8, model 20, live-order 7, registry 26; browser specs in installed Chrome: sidebar 26, header and frame 21; app and e2e typecheck. The six new browser tests fail on the code before the review. Nothing skipped or loosened, no timeout changed.
 Boards (`signature-run.ts`, sidebar 0 to 383 px; `board-shot.ts` now always redraws the board's sidebar):

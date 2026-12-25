@@ -2,7 +2,6 @@ export * as ResearchReadTool from "./research-read"
 
 import { Effect, Layer, Schema } from "effect"
 import { HttpClient } from "effect/unstable/http"
-import { ToolFailure } from "@vectordevai/llm"
 import { Research } from "@vectordevai/schema/research"
 import { AgentV2 } from "../agent"
 import { makeLocationNode } from "../effect/app-node"
@@ -206,9 +205,7 @@ const layer = Layer.effectDiscard(
                 },
               ).pipe(
                 EgressHttpClient.labelled("research-reader"),
-                Effect.mapError(
-                  () => new ToolFailure({ message: `${checked.url} was not read: reaching it was not approved.` }),
-                ),
+                Effect.mapError(Tool.failure(`${checked.url} was not read: reaching it was not approved.`)),
               )
               if (!lead && page.reason === ResearchReader.PRIVATE_ASK)
                 return { text: ResearchSource.LEAD_ONLY, metadata: { runID, url: checked.url } }

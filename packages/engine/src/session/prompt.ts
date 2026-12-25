@@ -559,6 +559,9 @@ const layer = Layer.effect(
     // How often each conversation was stopped. A message still being taken in has no run yet that a Stop could end, so it
     // notes the count as it arrives and compares it once its run would begin.
     const stops = new Map<SessionID, number>()
+    // The person's messages whose prompt has not returned yet, by conversation: a Stop ends those no run has read.
+    const waiting = new Map<SessionID, Map<MessageID, SessionV1.User>>()
+    const ending = KeyedMutex.makeUnsafe<SessionID>()
     const screenedJobs = new Map<
       SessionID,
       {
@@ -719,6 +722,7 @@ const layer = Layer.effect(
       stops.set(sessionID, (stops.get(sessionID) ?? 0) + 1)
       yield* computerSessions.halt(sessionID)
       yield* state.cancel(sessionID)
+      yield* endUnread(sessionID)
       // A tool waiting on the user runs outside the stopped loop, so its request is answered here: rejecting it ends
       // the wait, stops the tool from running if approved later, and tells every client to drop the prompt.
       const asked = (yield* permission.list().pipe(TaskPlace.atHome(sessionID))).find(
@@ -2921,8 +2925,10 @@ const layer = Layer.effect(
       yield* awaitMessageClock(sent.messageID)
       const store = storeMessage(sent, options)
       // One that does something to the plan is stored before the next reads the conversation: of two windows that
-      // approve one plan, one is refused.
-      const { session, input, joined, arm, human, message } = yield* PlanMessage.carries(sent.parts)
+      // approve one plan, one is refused. A request is held against no version of it, and what it brings along can take
+      // its time, so nothing waits for one.
+      const decides = PlanMessage.carries(sent.parts) && PlanMessage.opOf(sent.parts)?.op !== "request"
+      const { session, input, joined, arm, human, message } = yield* decides
         ? deciding.withLock(sent.sessionID)(store)
         : store
 
@@ -2944,8 +2950,9 @@ const layer = Layer.effect(
           : undefined
       if (screenedJob) screenedJob.request = screenedRequest
       if (input.noReply === true) return message
+      const stopped = () => human && stops.get(input.sessionID) !== stopsBefore
       let quieted = false
-      const replyLoop = () =>
+      const answer = () =>
         executing(
           input.sessionID,
           state.ensureRunning(
@@ -2953,9 +2960,10 @@ const layer = Layer.effect(
             lastAssistant(input.sessionID),
             Effect.gen(function* () {
               // Stop while the message was still being taken in: it stays, stopped as any other, and nothing is sent.
-              if (human && stops.get(input.sessionID) !== stopsBefore) {
+              if (stopped()) {
                 quieted = true
-                return yield* endUnanswered(message.info, new SessionV1.AbortedError({ message: "Aborted" }).toObject())
+                yield* endUnread(input.sessionID)
+                return yield* lastAssistant(input.sessionID)
               }
               // Stop before admission revokes this specific trusted delivery; after admission it cancels this runner.
               // A later human unfence does not authorize an older note to wake the model.
@@ -2980,6 +2988,20 @@ const layer = Layer.effect(
                 return { info: message.info, parts }
               }
               return yield* runLoop(input.sessionID)
+            }),
+          ),
+        )
+      const replyLoop = () =>
+        Effect.suspend(() => {
+          if (human) waiting.set(session.id, (waiting.get(session.id) ?? new Map()).set(message.info.id, message.info))
+          return answer()
+        }).pipe(
+          // One that joined the run while the Stop was already under way came too late for the Stop to end it.
+          Effect.tap(() => (stopped() ? endUnread(input.sessionID) : Effect.void)),
+          Effect.ensuring(
+            Effect.sync(() => {
+              const held = waiting.get(input.sessionID)
+              if (held?.delete(message.info.id) && held.size === 0) waiting.delete(input.sessionID)
             }),
           ),
         )
@@ -3183,6 +3205,27 @@ const layer = Layer.effect(
       })
       return { info, parts: [] }
     })
+
+    /**
+     * After a Stop, ends each message that no run has read. It stays in the conversation, and without this nothing would
+     * say that it gets no answer. Every step writes its reply after what it has read, so a later reply means it was read.
+     */
+    const endUnread = (sessionID: SessionID) =>
+      ending.withLock(sessionID)(
+        Effect.gen(function* () {
+          const users = [...(waiting.get(sessionID)?.values() ?? [])]
+          waiting.delete(sessionID)
+          if (users.length === 0 || Option.isNone(yield* sessions.get(sessionID).pipe(Effect.option))) return
+          const reply = yield* sessions
+            .findMessage(sessionID, (message) => message.info.role === "assistant")
+            .pipe(Effect.orDie)
+          yield* Effect.forEach(
+            users.filter((user) => Option.isNone(reply) || user.id > reply.value.info.id),
+            (user) => endUnanswered(user, new SessionV1.AbortedError({ message: "Aborted" }).toObject()),
+            { discard: true },
+          )
+        }),
+      )
 
     const runSteps = Effect.fn("SessionPrompt.runSteps")(function* (
       session: Session.Info,

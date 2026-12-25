@@ -295,7 +295,7 @@ export const settingsRow = (page: string, rows: readonly { id: string }[] = []) 
   rows.some((row) => row.id === page) ? page : (byId.get(page)?.within ?? page)
 
 /** The navigation beside the page: as wide as the sidebar starts (Settings-General shell=takeover). */
-const NAV = { width: 383, min: 224, rail: 52, page: 560 }
+const NAV = { width: 300, min: 224, rail: 52, page: 560 }
 
 /** Whether the navigation is the icon rail in a window this wide: a page and the narrowest navigation no longer fit. */
 export const settingsRail = (window: number) => window < 744

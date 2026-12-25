@@ -1,0 +1,82 @@
+export * as ModelOptions from "./model-options"
+
+import type { GenerationOptionsFields } from "@vectordevai/llm"
+import { HttpTransport } from "@vectordevai/llm/route"
+import type { ConfigSettled } from "../../config/settled"
+import type { ModelV2 } from "../../model"
+
+type Body = Readonly<Record<string, unknown>>
+
+export interface Lowered {
+  readonly generation: GenerationOptionsFields
+  readonly providerOptions?: Record<string, Record<string, unknown>>
+  /** What is left for `http.body`: only fields the protocol does not write itself. */
+  readonly body: Record<string, unknown>
+}
+
+/**
+ * Where each field of the person's options goes in a request, so that it says what a chat with the same settings says.
+ * A field the model would refuse is left out, never the whole turn. Of the answering agent's options, `agent`, only the
+ * temperature and top_p are read here: `body` has the others.
+ */
+export function lower(model: ModelV2.Info, body: Body, known?: ConfigSettled.Model, agent: Body = {}): Lowered {
+  const own = Object.fromEntries(Object.entries(body).filter(([key]) => HttpTransport.isProtocolField(key)))
+  const rest = Object.fromEntries(Object.entries(body).filter(([key]) => !HttpTransport.isProtocolField(key)))
+  const name = model.api.type === "aisdk" ? model.api.package : undefined
+  const sampled = { ...own, temperature: agent.temperature ?? own.temperature, top_p: agent.top_p ?? own.top_p }
+  if (name === "@ai-sdk/anthropic") return { ...anthropic(model.api.id, sampled, known), body: rest }
+  if (name === "@ai-sdk/openai") return openai(sampled, rest, known)
+  // A compatible server is told what the settings say of the model as they say it, before what the agent says.
+  return {
+    generation: {
+      temperature: known?.temperature === false ? undefined : number(agent.temperature),
+      topP: number(agent.top_p),
+    },
+    providerOptions: { compatible: own },
+    body: rest,
+  }
+}
+
+function anthropic(id: string, own: Body, known: ConfigSettled.Model | undefined): Omit<Lowered, "body"> {
+  const thinking = thinkingOf(own.thinking)
+  if (thinking) return { generation: {}, providerOptions: { anthropic: { thinking } } }
+  // These take no sampling field, and the Claude models before them no top_p beside a temperature.
+  if (/claude-(?:opus-4-[78]|fable-5)/.test(id)) return { generation: {} }
+  const temperature = known?.temperature === false ? undefined : number(own.temperature)
+  return {
+    generation: {
+      temperature: temperature === undefined ? undefined : Math.min(Math.max(temperature, 0), 1),
+      topP: id.includes("claude-") && temperature !== undefined ? undefined : number(own.top_p),
+      topK: number(own.top_k),
+    },
+  }
+}
+
+// `disabled` is the same as saying nothing. A budget nobody named is the smallest one Anthropic takes.
+function thinkingOf(value: unknown) {
+  if (typeof value !== "object" || value === null || !("type" in value)) return undefined
+  if (value.type === "adaptive") return { ...value }
+  if (value.type === "enabled") return { budget_tokens: 1024, ...value }
+}
+
+// A model that reasons takes no sampling field. OpenAI keeps none of the reasoning unless a request stores it, so it is
+// asked to hand the reasoning over for the next step.
+function openai(own: Body, rest: Record<string, unknown>, known: ConfigSettled.Model | undefined): Lowered {
+  if (known?.reasoning || rest.reasoning !== undefined)
+    return {
+      generation: {},
+      body: rest.store === true ? rest : { ...rest, include: [...new Set([...array(rest.include), ENCRYPTED])] },
+    }
+  return {
+    generation: {
+      temperature: known?.temperature === false ? undefined : number(own.temperature),
+      topP: number(own.top_p),
+    },
+    body: rest,
+  }
+}
+
+const ENCRYPTED = "reasoning.encrypted_content"
+
+const array = (value: unknown): readonly unknown[] => (Array.isArray(value) ? value : [])
+const number = (value: unknown) => (typeof value === "number" ? value : undefined)

@@ -7,6 +7,8 @@ import { useLayersAbove } from "@vectordevai/ui/context/dialog"
 import type { JSX, ParentProps } from "solid-js"
 import { drawnOverlays, hideBrowserPages, returnFocus, suspendShortcuts } from "./borrow"
 
+const CONTROL = "button:not(:disabled), a[href], input:not(:disabled), textarea:not(:disabled), select:not(:disabled)"
+
 export function BoardDialog(
   props: ParentProps<{
     /** Names the dialog for its style sheet and the tests. */
@@ -48,13 +50,20 @@ export function BoardDialog(
             style={{ width: `${props.width}px` }}
             onKeyDown={(event: KeyboardEvent) => props.onKeyDown?.(event)}
             onOpenAutoFocus={(event: Event) => {
-              if (!props.focus) return
               event.preventDefault()
+              const first = () =>
+                props.focus ? props.focus(panel) : (panel?.querySelector<HTMLElement>(CONTROL) ?? panel)
               // A field has it at once: the next letter can be typed before the next turn.
-              const first = props.focus(panel)
-              if (first?.matches("input, textarea")) return first.focus({ preventScroll: true })
-              // A button only a turn later: the Enter that opened the dialog must not press it too.
-              setTimeout(() => props.focus?.(panel)?.focus({ preventScroll: true }))
+              if (first()?.matches("input, textarea")) return first()?.focus({ preventScroll: true })
+              // A button only a turn later: the Enter that opened the dialog must not press it too. A key pressed before
+              // that turn is the dialog's already, not that of what is behind it.
+              const place = () => {
+                clearTimeout(turn)
+                window.removeEventListener("keydown", place, true)
+                first()?.focus({ preventScroll: true })
+              }
+              const turn = setTimeout(place)
+              window.addEventListener("keydown", place, true)
             }}
           >
             {props.children}

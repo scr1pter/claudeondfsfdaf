@@ -53,9 +53,9 @@ describe("the card at the board's stops, sidebar 383", () => {
 })
 
 describe("the card elsewhere", () => {
-  test("follows a sidebar of 228, 264 and 460 px", () => {
+  test("follows a sidebar of 228, 300 and 460 px", () => {
     const at = (column: number) => place(2, box(2, 232, column - 4, 624, 14), { stage: stageAt(column) }).card.left
-    expect([228, 264, 460].map(at)).toEqual([238, 274, 470])
+    expect([228, 300, 460].map(at)).toEqual([238, 310, 470])
   })
 
   test("is centred on the stage, with no arrow, when its place is not on screen", () => {

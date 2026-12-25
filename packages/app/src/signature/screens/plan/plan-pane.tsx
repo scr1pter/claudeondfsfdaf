@@ -120,7 +120,7 @@ function SessionPlanPane(props: { id: string; directory: string }) {
     if (!known()) return ctx.t("vxs.plan.title")
     return shown()?.title ?? ctx.t("vxs.plan.title")
   }
-  const goal = () => shown()?.goal ?? (drafting() ? request() : undefined)
+  const goal = () => shown()?.goal ?? (drafting() ? (request() ?? view().plan?.goal) : undefined)
   /** There is a plan to show, or one being written. */
   const known = () => !plan.loading() && !plan.failed() && view().state !== "empty"
   const at = () => (view().plan?.steps.findIndex((step) => step.id === view().current) ?? -1) + 1

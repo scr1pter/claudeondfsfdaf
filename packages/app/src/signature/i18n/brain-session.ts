@@ -1,6 +1,7 @@
 // Memory inside a session (the Brain board's tab=chat and tab=consent, U29B). Sentences that already exist in
 // features/memory, components/settings-v2/memory-*-model.ts and components/prompt-input/remember.ts stay there.
 export const brainSession = {
+  "vxs.brainSession.learned.undone": "Undone: “{{text}}”",
   "vxs.brainSession.learned.count.one": "Learned {{count}} thing",
   "vxs.brainSession.learned.count.other": "Learned {{count}} things",
   "vxs.brainSession.learned.title": "What Vector learned from this turn",
