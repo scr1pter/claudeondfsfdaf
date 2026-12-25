@@ -2719,30 +2719,73 @@ const scanner = Effect.gen(function* () {
     return { names: [...found.values()], unknown: unknown || listed.looks > MOST_LOOKS }
   })
 
-  // What a command that find starts names from where something was found: `find a -exec cat {}/../b +`, and each word of
-  // `find a -execdir cat b ;`, which runs in the folder of what was found. That is `a`, one below it, or the one it is in.
-  const besides = (program: { name: string; rest: string[]; exec: number }) => {
+  // What a command that find starts names above the folder find searches: `find a -exec cat {}/../b +`, and each word of
+  // `find a -execdir cat b ;`, which runs in the folder of what was found. What lies below find goes through itself.
+  const besides = (
+    program: { name: string; rest: string[]; exec: number },
+    started: readonly { says: boolean }[],
+    from?: string,
+  ) => {
     if (program.name !== "find" || program.exec === -1) return []
     const given = program.rest.slice(0, program.exec).filter((word) => !/^-(?:[HLP]|O\d)$/.test(word))
     const end = given.findIndex((word) => /^(?:-|\\?[(!])/.test(word))
     const starts = given.slice(0, end === -1 ? undefined : end)
+    const tests = end === -1 ? [] : given.slice(end)
     const dir = program.rest.some((word) => /^-(?:exec|ok)dir$/.test(word))
-    const words = program.rest.slice(program.exec + 1).flatMap((word) => [word, ...word.split(/[\s;&|()<>=]+/)])
-    return [...new Set(words)].flatMap((word) => {
-      const own = /^\{\}[\\/]+/.exec(word)?.[0]
-      if (!own && (!dir || /^(?:$|[-~$+/\\]|\{\}$)/.test(word))) return []
-      const text = word.slice(own?.length ?? 0)
-      const up = /^(?:\.\.?(?:[\\/]+|$))*/.exec(text)?.[0] ?? ""
-      const name = text.slice(up.length)
-      const most = up.split(/[\\/]+/).filter((part) => part === "..").length + (own ? 0 : 1)
-      // A name that is not there yet counts by the folder it is put in.
-      const names = /[^\\/][\\/]+[^\\/]/.test(name) ? [name, path.dirname(name)] : [name]
-      return (starts.length ? starts : ["."]).flatMap((start) =>
-        Array.from({ length: most + 1 }, (_, index) =>
-          names.map((item) => `${start}/${"../".repeat(index)}${item}`),
-        ).flat(),
-      )
+    const least = Number(program.rest.find((_, index, all) => all[index - 1] === "-mindepth")) || 0
+    const words = [
+      ...new Set(program.rest.slice(program.exec + 1).flatMap((word) => [word, ...word.split(/[\s;&|()<>=]+/)])),
+    ]
+    // Only a program that goes through what it is given reaches all that lies there, and not find for it.
+    const through =
+      started.some((item) => item.says) ||
+      words.some((word) => THROUGH.has(path.basename(word)) || DEEP.test(word)) ||
+      words.some((name) => words.some((word) => DEEP_IN.get(name)?.test(word)))
+    return (starts.length ? starts : ["."]).flatMap((start) => {
+      const depth = Math.max(least, foundItself(start, tests, from) ? 0 : 1)
+      // For `.` itself, `-execdir` stays there.
+      const stays = depth === 0 && /^\.\.?$/.test(path.basename(start))
+      return words.flatMap((word) => {
+        const own = /^\{\}[\\/]+/.exec(word)?.[0]
+        if (!own && (!dir || /^(?:$|[-~$+/\\]|\{\}$)/.test(word))) return []
+        const text = word.slice(own?.length ?? 0)
+        const up = /^(?:\.\.?(?:[\\/]+|$))*/.exec(text)?.[0] ?? ""
+        const name = text.slice(up.length)
+        const most = up.split(/[\\/]+/).filter((part) => part === "..").length - depth + (own || stays ? 0 : 1)
+        // A name that is not there yet counts by the folder it is put in.
+        const names = /[^\\/][\\/]+[^\\/]/.test(name) ? [name, path.dirname(name)] : [name]
+        return Array.from({ length: Math.max(0, most) }, (_, index) =>
+          names.map((item) => ({ text: `${start}/${"../".repeat(index + 1)}${item}`, through })),
+        ).flat()
+      })
     })
+  }
+
+  // Whether find can find the folder it starts in as well, by those of its tests that say so before it runs.
+  const foundItself = (start: string, tests: readonly string[], from?: string) => {
+    if (
+      /[*?[\]{}$`~\\]/.test(start) ||
+      tests.some((word, index) => /^(?:\\?!|-not)$/.test(word) && /^\\?\($/.test(tests[index + 1] ?? ""))
+    )
+      return true
+    const name = path.basename(start)
+    const kind = from && kindOf(path.resolve(from, start))
+    const fails = (test: string, value = "") => {
+      if (test === "-type" && kind) return !(kind === "folder" ? /[dl]/ : /[^d]/).test(value)
+      if (/[$`]/.test(value)) return false
+      const glob = value.replaceAll("\\", "")
+      if (test === "-name") return !wildcard(glob, false, true).test(name)
+      if (test === "-iname") return !wildcard(glob, true).test(name.toLowerCase())
+      return ["-path", "-wholename"].includes(test) && !wildcard(glob, false, true).test(start)
+    }
+    // Each `-o` begins another way to be found, whatever the brackets around it.
+    return tests
+      .join("\0")
+      .split(/\0(?:-o|-or|,)\0/)
+      .map((way) => way.split("\0"))
+      .some((way) =>
+        way.every((word, index) => /^(?:\\?!|-not)$/.test(way[index - 1] ?? "") || !fails(word, way[index + 1])),
+      )
   }
 
   const collect = Effect.fn("ShellTool.collect")(function* (
@@ -3288,7 +3331,8 @@ const scanner = Effect.gen(function* () {
             : HERE.has(name) && !(["ack", "ag", "rg"].includes(name) && input.fed(item.node))
         })
         const all = (links && named < 1) || here ? [...words, { ...at, text: ".", script: false }] : words
-        return [...all, ...programs.flatMap(besides).map((text) => ({ ...at, text, script: false, beside: true }))]
+        const beside = programs.flatMap((program, index) => besides(program, programs.slice(index + 1), at.from))
+        return [...all, ...beside.map((word) => ({ ...at, ...word, script: false, beside: true }))]
       }),
       places: [...places.all],
       lost: places.unknown,
