@@ -577,6 +577,20 @@ test("a folder that is away is told of once each time a person opens it, and nev
   expect(said()).toEqual([RELOAD_FAILED])
 })
 
+test("a load that failed does not start the next one while the page of the chat stays open", async () => {
+  const { from, sync, asks } = await worktrees(["/tree1"], ["/tree1"])
+  solid.createRoot((dispose) => {
+    cleanups.unshift(dispose)
+    solid.createMemo(() => sync.child("/tree1", { mcp: true }))
+    void sync.project.open("/tree1")
+  })
+  await Bun.sleep(300)
+  expect(asks("/tree1")).toContain("/agent")
+  from.asked.length = 0
+  await Bun.sleep(500)
+  expect(asks("/tree1")).toEqual([])
+})
+
 test("a folder that goes away after it was loaded is told of when it is opened, and read anew when it is back", async () => {
   const { from, sync, asks, save } = await worktrees(["/tree1"], [])
   await opened(sync, "/tree1")

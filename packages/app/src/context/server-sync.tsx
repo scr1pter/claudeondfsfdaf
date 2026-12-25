@@ -187,7 +187,7 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
     await queryClient.ensureQueryData({ queryKey: [serverSDK.scope, "bootstrap"] }).catch(() => {})
     if (!worktrees.has(key) || isManagedAgentWorkspacePath(directory)) return
     if (!away.has(key) && children.children[key]?.[0].status === "complete") return
-    // Its start asks for the agents too, and the two share one request.
+    // Its start asks for the agents too: at the same time, the two share the request.
     const answer = await queryClient
       .fetchQuery(queryOptionsApi.agents(key))
       .then(() => ({ error: undefined }))
