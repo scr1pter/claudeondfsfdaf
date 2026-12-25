@@ -3298,6 +3298,9 @@ it.instance("a conversation from before message IDs started over is answered, me
     const refused = yield* SessionPrompt.requireNewest(sessions, chat.id, MessageID.ascending()).pipe(Effect.flip)
     expect(refused.data.message).toContain("This conversation is from before August 14, 2026")
     yield* SessionPrompt.requireNewest(sessions, chat.id, user.id)
+    // One that follows a message the conversation has gone past meanwhile was only overtaken.
+    const overtaken = yield* SessionPrompt.requireNewest(sessions, chat.id, MessageID.after(reply.id)).pipe(Effect.flip)
+    expect(overtaken.data.message).toContain("The conversation went on while this message was on its way")
 
     const stored = yield* sessions.messages({ sessionID: chat.id })
     expect(stored.map((message) => message.info.role)).toEqual([

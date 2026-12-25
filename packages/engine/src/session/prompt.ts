@@ -278,8 +278,9 @@ const timeField = (messageID: MessageID) =>
 /**
  * Refuses a client's message whose ID sorts before a finished reply. A run would take it for answered, or Undo and Fork,
  * which follow the IDs, would take that reply for a later one. The clock of the device is behind, or the conversation
- * went on meanwhile. An ID that is stored already is a retry, which goes on as ever. A reply still being written refuses
- * nothing: a message can be on its way as it begins, and is answered after it (MessageV2.latest).
+ * went on meanwhile, which the distance between the two tells: in a conversation from before the time field last wrapped
+ * no ID says when it was made. An ID that is stored already is a retry, which goes on as ever. A reply still being
+ * written refuses nothing: a message can be on its way as it begins, and is answered after it (MessageV2.latest).
  */
 export const requireNewest = Effect.fn("SessionPrompt.requireNewest")(function* (
   sessions: Session.Interface,
@@ -303,7 +304,8 @@ export const requireNewest = Effect.fn("SessionPrompt.requireNewest")(function* 
           "This conversation is from before August 14, 2026, and the app that sent this message is too old to go on with it, so the message was not sent. Update the app, then send again.",
       }),
     )
-  if (Date.now() - Identifier.timestamp(messageID) > MESSAGE_CLOCK_SKEW_MS)
+  // One right before the reply came from an app that knew what stood before it. A clock that is behind is further off.
+  if (timeField(reply) - timeField(messageID) > MESSAGE_ID_AHEAD)
     return yield* Effect.fail(
       new NamedError.Unknown({
         message:
