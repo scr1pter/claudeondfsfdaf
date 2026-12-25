@@ -93,6 +93,7 @@ const LINES: Record<"bash" | "sh" | "zsh" | "pwsh" | "cmd", Record<string, Expec
     "echo ${A#`rm notes.txt`}": { unread: true },
     "cat <<EOF\n${A#$(rm notes.txt)}\nEOF": { unread: true },
     "< notes.txt": { unread: true, reads: ["notes.txt"] },
+    [`cat {${Array.from({ length: 70 }, (_, at) => `src/${at}.ts`)},notes.txt}`]: { unread: true },
     "sort a | tee /dev/stderr b": { commands: ["sort a", "tee /dev/stderr b"], writes: ["b"] },
     // `[` is a command like any other, so what follows a `>` is a file and what follows a `||` runs.
     "[ x > bun.lock ]": { unread: true },
@@ -237,6 +238,8 @@ const LINES: Record<"bash" | "sh" | "zsh" | "pwsh" | "cmd", Record<string, Expec
       commands: ["sudo -u me env A=1 rm -rf build", "rm -rf build"],
     },
     "ls | xargs -I {} rm {}": { commands: ["ls", "xargs -I {} rm {}", "rm {}"] },
+    "cp <(echo x) b.txt": { commands: ["cp <(echo x) b.txt", "echo x"], writes: ["b.txt"] },
+    "ls | tee >(cat) b.txt": { commands: ["ls", "tee >(cat) b.txt", "cat"], writes: ["b.txt"] },
     "nohup cp a.txt b.txt": { commands: ["nohup cp a.txt b.txt", "cp a.txt b.txt"], writes: ["b.txt"] },
     "timeout 5 sed -i s/a/b/ a.txt": {
       commands: ["timeout 5 sed -i s/a/b/ a.txt", "sed -i s/a/b/ a.txt"],
@@ -536,6 +539,12 @@ describe("the scan core's bash tool gets", () => {
 
   // `.env` lies in the folder. A line that only speaks of such a file asks about none.
   const speaks = [
+    'echo ".env" >> .gitignore',
+    "echo .env >> .gitignore; printf '%s\\n' .env.local | sort",
+    'git commit -m ".env"',
+    'git commit -am "docs: the file .env" --message=.env',
+    "time grep -rn process.env src",
+    "echo x > >(cat)",
     "ls -a | grep '\\.env$'",
     "git ls-files | grep .env | sort | head -5",
     "grep -rl process.env src | xargs sed -i s/a/b/",
@@ -583,6 +592,16 @@ describe("the scan core's bash tool gets", () => {
     "cd src && ls *.ts",
   ]
   const opens = [
+    "echo .env | xargs cat",
+    "cat $(echo .env)",
+    "printf .env | while read f; do cat $f; done",
+    "git commit -F .env",
+    "cat {src,api}/.env*",
+    "cat {src/a.ts,.env}",
+    "printf  -v F .env; grep .env",
+    "cat not* con*",
+    "cat < con*",
+    "cat <<EOF .env\nx\nEOF",
     "ls -a | grep '\\.env$' | xargs cat",
     "ls -a | grep '^\\.env' | while read f; do cat $f; done",
     "git ls-files -o | grep .env | xargs cat",
@@ -698,6 +717,7 @@ describe("the scan core's bash tool gets", () => {
           ),
         ),
       )
+      yield* Effect.promise(() => fs.symlink(".env", path.join(folder, "conf")))
       const scan = yield* CommandScan.Service
       const reads = (command: string) =>
         scan
@@ -709,6 +729,52 @@ describe("the scan core's bash tool gets", () => {
       expect(yield* Effect.forEach(opens, (command) => reads(command))).toEqual(
         opens.map((command) => ({ command, env: true })),
       )
+    }),
+  )
+
+  it.live("asks about a file that a rule of the person's own names, as the rule names it", () =>
+    Effect.gen(function* () {
+      const folder = yield* tmpdirScoped()
+      yield* Effect.promise(() =>
+        Promise.all(
+          [".env", "a.txt", "private/plan.txt", "private/more/b.txt"].map((file) =>
+            Bun.write(path.join(folder, file), "Nothing.\n"),
+          ),
+        ),
+      )
+      const scan = yield* CommandScan.Service
+      const shell = yield* standIn("bash")
+      const reads = (command: string, cwd = folder) =>
+        scan
+          .read({
+            command,
+            cwd,
+            shell,
+            directory: folder,
+            worktree: folder,
+            git: false,
+            files: ["private/*", "gone.txt"],
+          })
+          .pipe(Effect.map((line) => line.reads))
+      expect(yield* reads("cat private/plan.txt a.txt")).toEqual(["private/plan.txt"])
+      expect(yield* reads("cat plan.txt ../a.txt", path.join(folder, "private"))).toEqual(["private/plan.txt"])
+      expect(yield* reads("cd private && head plan.txt")).toEqual(["private/plan.txt"])
+      expect(yield* reads("cat private/pl*")).toEqual(["private/plan.txt"])
+      expect(yield* reads("bash -c 'cat private/plan.txt'")).toEqual(["private/plan.txt"])
+      expect(yield* reads("cat private/none.txt gone.txt; ls private")).toEqual([])
+      // An exact rule for a file holds however an option or a revision names it.
+      for (const command of ["dd if=.env", "node --env-file=.env a.js", "git show HEAD:.env"])
+        expect(yield* reads(command)).toEqual([command.split(" ").findLast((word) => word.includes(".env"))!, ".env"])
+      expect(
+        yield* scan.read({
+          command: "cat private/plan.txt",
+          cwd: folder,
+          shell,
+          directory: folder,
+          worktree: folder,
+          git: false,
+        }),
+      ).toMatchObject({ reads: [] })
     }),
   )
 
@@ -1087,6 +1153,11 @@ console.log(JSON.stringify(await Effect.runPromise(read.pipe(Effect.provide(Laye
           "external_directory",
           `${held}/*`,
         ])
+        // A rule for a file holds as well, and one for all files says nothing of a single one.
+        yield* Effect.promise(() => Bun.write(path.join(folder, "plan.txt"), "Nothing.\n"))
+        const plan = { permission: "read", pattern: "plan.*", action: "deny" as const }
+        expect(yield* first("head plan.txt", [bash, plan])).toEqual(["read", "plan.txt"])
+        expect(yield* first("head plan.txt", [bash, { ...plan, pattern: "*", action: "ask" }, bash])).toBeUndefined()
         // Nothing changes without a rule that denies it.
         expect(yield* first("head ~/private/a.txt", [])).toEqual(["bash", "head ~/private/a.txt"])
         expect(yield* first("head ~/private/a.txt", [deny("*"), allow(`${held}/*`)])).toEqual([
