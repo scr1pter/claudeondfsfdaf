@@ -2878,7 +2878,8 @@ const scanner = Effect.gen(function* () {
           ((word.opens ? /^(?:\0|~[\w-])/ : /^(?:\0|~[\w-]+)[\\/]/).test(word.text) ||
             (input.drives && (word.opens ? DRIVE : new RegExp(DRIVE.source + "[^/]*/")).test(word.text))),
       )
-    // The rest as text: as written, without its quotes, and without what is escaped.
+    // The rest as text: as written, without its quotes, and without what is escaped. In bash a `\` that is left alone
+    // escaped what the text is split at (`\;`).
     const pieces = [
       input.line,
       input.line.replace(/["'\\]/g, ""),
@@ -2889,7 +2890,7 @@ const scanner = Effect.gen(function* () {
         [text, ...text.split(/[=,:]/)]
           .flatMap(input.complete)
           .map(spelled)
-          .filter((item) => /[\\/]/.test(item) && item !== "/"),
+          .filter((item) => /[\\/]/.test(item) && item !== "/" && (input.win || item !== "\\")),
       ),
     )
     const moves = input.words.some((word) => word.moves && !word.beside)

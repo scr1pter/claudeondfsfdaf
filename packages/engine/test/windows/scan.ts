@@ -144,6 +144,9 @@ test("a rule about every folder outside holds a computer, not what can be none",
     'node -e "// hello"',
     'gh pr create --title "// a"',
     "npm config set registry //registry.npmjs.org/",
+    "find src -name a.ts -exec cat {} \\;",
+    "find src -name a.ts -execdir sh -c 'ls -R ..' \\;",
+    "echo a \\; ls src",
   ])
     expect(await read("bash", command, "*")).toEqual({ command, asked: false, unread: false })
   for (const command of [
@@ -158,6 +161,7 @@ test("a rule about every folder outside holds a computer, not what can be none",
     "findstr foo //srv/share/a.txt",
     "robocopy src //srv/share/x //E",
     'cmd //c "dir //srv/share"',
+    "ls '\\'",
   ])
     expect(await read("bash", command, "*")).toEqual({ command, asked: true, unread: false })
 })
