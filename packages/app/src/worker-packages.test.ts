@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test"
 import path from "node:path"
-import vite from "../vite.config"
+import { loadConfigFromFile } from "vite"
 
 // The dev server looks for packages before it starts, but not into workers. One it finds later, on the first page that
 // starts the worker, makes it load every open page again: whatever a person or a test had open there is gone.
@@ -26,7 +26,10 @@ test("the dev server knows from the start each package that only a worker uses",
     files.filter((file) => file.worker).flatMap((file) => file.names.filter((name) => !found.has(name))),
   )
   expect(only.size).toBeGreaterThan(0)
-  const config = typeof vite === "function" ? await vite({ command: "serve", mode: "development" }) : await vite
-  const known = (config.optimizeDeps?.include ?? []).map((name) => name.split(" > ").at(-1))
+  const loaded = await loadConfigFromFile(
+    { command: "serve", mode: "development" },
+    path.join(import.meta.dir, "../vite.config.ts"),
+  )
+  const known = (loaded?.config.optimizeDeps?.include ?? []).map((name) => name.split(" > ").at(-1))
   expect([...only].filter((name) => !known.includes(name))).toEqual([])
 })
