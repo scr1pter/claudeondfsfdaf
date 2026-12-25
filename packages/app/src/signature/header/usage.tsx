@@ -310,7 +310,7 @@ export function SessionUsage() {
           </Show>
         </svg>
         <Show when={step() < 2 && share()}>{(text) => <span data-vxs-part="usage-share">{text()}</span>}</Show>
-        <Show when={step() < 4 && price()}>{(text) => <span data-vxs-part="usage-price">{text()}</span>}</Show>
+        <Show when={step() < 5 && price()}>{(text) => <span data-vxs-part="usage-price">{text()}</span>}</Show>
       </Card>
     </div>
   )

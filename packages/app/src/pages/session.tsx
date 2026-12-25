@@ -3004,7 +3004,11 @@ export default function Page() {
           </Show>
           <BrowserStage />
           <SessionContextPopup />
-          <BrowserActivity sessionID={params.id} parentOf={(sessionID) => sync().session.get(sessionID)?.parentID} />
+          <BrowserActivity
+            sessionID={params.id}
+            parentOf={(sessionID) => sync().session.get(sessionID)?.parentID}
+            focusAfter={focusInput}
+          />
         </div>
 
         <Show when={!terminalInColumn()}>

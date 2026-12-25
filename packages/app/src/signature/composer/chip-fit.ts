@@ -3,14 +3,14 @@
 //
 // The chips are words only: no chevron, and a dot only while the engine has yet to take the mode. Steps: 1 Normal speed
 // is its glyph; 2 the context ring drops its percentage (its arc, its card and its pop-up say it), and a Codium plan that
-// runs low keeps only its share; 3 the model name truncates (72 px minimum); 4 the model shows only its glyph, and the
-// price behind the ring goes: a person wants to see what a session costs for as long as there is room. A pane beside the chat in a small window can leave less than that: then the row is `tight`, the Mode
-// shows only its dot and the project's, the Effort's and the Speed's names end in an ellipsis, so no chip lies over
-// another.
+// runs low keeps only its share; 3 the model name truncates (72 px minimum); 4 the model shows only its glyph; 5 the
+// price behind the ring goes, last of all: a person wants to see what a session costs for as long as there is room. A
+// pane beside the chat in a small window can leave less than that: then the row is `tight`, the Mode shows only its dot
+// and the project's, the Effort's and the Speed's names end in an ellipsis, so no chip lies over another.
 
 import { createEffect, createSignal, on, onCleanup, type Accessor } from "solid-js"
 
-export type ChipStep = 0 | 1 | 2 | 3 | 4
+export type ChipStep = 0 | 1 | 2 | 3 | 4 | 5
 
 /** Text widths in px, in each chip's own type (13 px; the branch in mono 12; the ring's words in 12 px). */
 export type ChipText = {
@@ -100,7 +100,7 @@ export function chipWidths(step: number, text: ChipText, model: number) {
 function usageWidth(step: number, usage: ChipText["usage"]) {
   if (!usage) return 0
   const share = step >= 2 || usage.share === undefined ? 0 : 5 + usage.share
-  const price = step >= 4 || usage.price === undefined ? 0 : 8 + usage.price
+  const price = step >= 5 || usage.price === undefined ? 0 : 8 + usage.price
   return GLYPH + share + price
 }
 
@@ -127,7 +127,10 @@ export function chipFit(input: ChipFitInput): ChipFit {
   if (at(2, name) <= room) return { step: 2, branch }
   const least = Math.min(name, MODEL_MIN)
   if (at(3, least) <= room) return { step: 3, branch, model: name - (at(3, name) - room) }
-  return { step: 4, branch, tight: at(4, 0) > room ? chipWidths(4, input.text, 0).least : undefined }
+  if (at(4, 0) <= room) return { step: 4, branch }
+  // A row without a price has nothing more to give.
+  const last = input.text.usage?.price === undefined ? 4 : 5
+  return { step: last, branch, tight: at(last, 0) > room ? chipWidths(last, input.text, 0).least : undefined }
 }
 
 export type UsageLabels = { share?: string; price?: string }

@@ -7,7 +7,7 @@ import "@vectordevai/ui/signature/styles"
 import "../../src/signature/styles.css"
 
 document.documentElement.dataset.shell = "signature"
-document.body.style.cssText = "margin:0;background:#17151e;color:#ecebef"
+document.body.style.cssText = "margin:0;background:#161519;color:#ecebef"
 
 const options = Array.from({ length: 49 }, (_, index) => ({ value: `${index + 1}`, label: `Sound ${index + 1}` }))
 

@@ -37,6 +37,11 @@ html[data-shell="signature"] [data-vxs-stage] {
   background: var(--vxs-main) !important;
 }
 
+/* Today's light that follows the pointer would tint the plain dark the boards draw. */
+html[data-shell="signature"] [data-vector-pointer-glow] {
+  display: none;
+}
+
 /* Sidebar column: fixed to the window's left edge; the stage is padded by the same width. */
 html[data-shell="signature"] [data-vxs-sidebar] {
   position: fixed;

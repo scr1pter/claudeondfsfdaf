@@ -75,7 +75,25 @@ async function openSession(page: Page, model = { providerID: "anthropic", modelI
   await mockVectorServer(page, {
     directory,
     project,
-    provider: { all: [], connected: [], default: {} },
+    // The model that costs nothing is known by its prices.
+    provider: {
+      all: [
+        {
+          id: "openrouter",
+          name: "OpenRouter",
+          models: {
+            "maker/text:free": {
+              id: "maker/text:free",
+              name: "Maker text",
+              limit: { context: 200_000 },
+              cost: { input: 0, output: 0, cache: { read: 0, write: 0 } },
+            },
+          },
+        },
+      ],
+      connected: ["openrouter"],
+      default: { openrouter: "maker/text:free" },
+    },
     sessions: [
       {
         id: sessionID,

@@ -168,7 +168,7 @@ html[data-shell="signature"] [data-vxs-dialog="release-notes"] > [data-vxs="dial
   top: 10px;
   right: 10px;
   margin: 0;
-  background: rgba(23, 21, 30, 0.6);
+  background: rgba(22, 21, 25, 0.6);
   color: var(--vxs-text);
 }
 

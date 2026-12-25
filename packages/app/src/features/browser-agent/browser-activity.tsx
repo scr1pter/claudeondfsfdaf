@@ -1,33 +1,55 @@
-import { For, Show, createMemo, createSignal, onCleanup, onMount } from "solid-js"
+import { For, Show, createMemo, createSignal, onMount } from "solid-js"
 import { IconButton } from "@vectordevai/ui/icon-button"
 import { useLanguage } from "@/context/language"
 import { OPEN_PREVIEW, activityLabel, applyActivity, keepClosed, stopBrowser, visibleActivity } from "./activity"
-import { browserAgentApi, type BrowserAgentActivity } from "./types"
+import { browserAgentApi, type BrowserAgentActivity, type BrowserAgentApi } from "./types"
 
-/** Kept while the app runs: another page and back does not bring a closed indicator again. */
+/**
+ * Kept while the app runs: another page and back does not bring a closed indicator again, and a browser that closes
+ * while another page shows takes its mark along, so the next one says so again.
+ */
+const [open, setOpen] = createSignal<ReadonlyMap<string, BrowserAgentActivity>>(new Map())
 const [closed, setClosed] = createSignal<ReadonlySet<string>>(new Set())
+const heard = new WeakSet<BrowserAgentApi>()
+
+function hear(api: BrowserAgentApi | undefined) {
+  if (!api?.onBrowserAgentActivity || heard.has(api)) return
+  heard.add(api)
+  api.onBrowserAgentActivity((event) => {
+    setOpen((current) => applyActivity(current, event))
+    setClosed((current) => keepClosed(current, event))
+  })
+}
 
 /**
  * The indicator that the agent drives a browser no Preview shows: Preview closed, or a helper's browser, which no
  * Preview shows. "Show" opens Preview on the session's own browser; "Stop" closes the browser, its tabs and their
  * pages; "x" puts only the indicator away. The desktop announces every agent browser's activity to every main window; elsewhere this shows nothing.
  */
-export function BrowserActivity(props: { sessionID?: string; parentOf: (sessionID: string) => string | undefined }) {
+export function BrowserActivity(props: {
+  sessionID?: string
+  parentOf: (sessionID: string) => string | undefined
+  /** Takes the keyboard once "x" put the last indicator away. */
+  focusAfter?: () => void
+}) {
   const language = useLanguage()
-  const [open, setOpen] = createSignal<ReadonlyMap<string, BrowserAgentActivity>>(new Map())
-  onMount(() => {
-    const remove = browserAgentApi()?.onBrowserAgentActivity?.((event) => {
-      setOpen((current) => applyActivity(current, event))
-      setClosed((current) => keepClosed(current, event))
-    })
-    onCleanup(() => remove?.())
-  })
+  const closers = new Map<string, HTMLButtonElement>()
+  onMount(() => hear(browserAgentApi()))
   const items = createMemo(() =>
     props.sessionID
       ? visibleActivity(open(), props.sessionID, props.parentOf).filter((item) => !closed().has(item.activity.contextId))
       : [],
   )
   const stop = (contextId: string) => void stopBrowser(browserAgentApi(), contextId)
+  // The indicator goes with the button that has the keyboard: the one after it takes it, else the one before.
+  const close = (contextId: string) => {
+    const shown = items().map((item) => item.activity.contextId)
+    const at = shown.indexOf(contextId)
+    const next = closers.get(shown[at + 1] ?? shown[at - 1] ?? "")
+    setClosed((current) => new Set([...current, contextId]))
+    if (next) return next.focus()
+    props.focusAfter?.()
+  }
   return (
     <Show when={items().length > 0}>
       <div
@@ -72,7 +94,8 @@ export function BrowserActivity(props: { sessionID?: string; parentOf: (sessionI
                 icon="close-small"
                 variant="ghost"
                 class="-mr-1.5 h-5 w-5 shrink-0"
-                onClick={() => setClosed((current) => new Set([...current, item.activity.contextId]))}
+                ref={(button: HTMLButtonElement) => closers.set(item.activity.contextId, button)}
+                onClick={() => close(item.activity.contextId)}
                 aria-label={language.t("common.dismiss")}
               />
             </div>

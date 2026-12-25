@@ -44,9 +44,10 @@ describe("chip widths", () => {
 
   test("the ring loses its percentage, then at last the price behind it, and stays", () => {
     const used = text({ usage: { share: TW.ring, price: 30 } })
-    expect([0, 1, 2, 3, 4].map((step) => chipWidths(step, used, 72).usage)).toEqual([
+    expect([0, 1, 2, 3, 4, 5].map((step) => chipWidths(step, used, 72).usage)).toEqual([
       57 + 38,
       57 + 38,
+      28 + 38,
       28 + 38,
       28 + 38,
       28,
@@ -102,6 +103,15 @@ describe("the steps", () => {
     }
     expect(chipFit({ ...used, composer: 760 }).step).toBe(0)
     expect(steps(used)).toEqual([462 + 153, 431 + 153, 402 + 84, 384 + 84])
+  })
+
+  test("the price goes last of all: the model is its glyph before it, and only then the names give way", () => {
+    const used = { ...session, text: text({ usage: { share: TW.ring, price: 30 } }) }
+    expect(chipFit({ ...used, composer: 384 + 38 })).toEqual({ step: 4, branch: false })
+    expect(chipFit({ ...used, composer: 97 + 230 + 38 })).toEqual({ step: 4, branch: false })
+    expect(chipFit({ ...used, composer: 97 + 229 + 38 })).toEqual({ step: 5, branch: false })
+    expect(chipFit({ ...used, composer: 97 + 230 })).toEqual({ step: 5, branch: false })
+    expect(chipFit({ ...used, composer: 97 + 229 })).toEqual({ step: 5, branch: false, tight: 144 })
   })
 
   test("a new session shows its branch while the whole row fits with it", () => {

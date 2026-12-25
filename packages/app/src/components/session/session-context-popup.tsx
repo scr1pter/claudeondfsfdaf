@@ -167,7 +167,7 @@ function Body(props: Pick<ComponentProps<typeof SessionContextCard>, "switching"
       limit={limit()}
       plan={plan()}
       // In today's design the side panel, where the ledger is, has no place in a narrow window. On the chat card of the
-      // browser's full view this leaves the full view, and the ring with it: the keyboard goes to the pane.
+      // browser's full view this leaves the full view: were the ring to go with it, the keyboard goes to the pane.
       onDetails={params.id && (wide() || signature()) ? () => handFocus(openDetails, AFTER_CLOSE) : undefined}
     />
   )

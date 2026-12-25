@@ -763,7 +763,7 @@ html[data-shell="signature"] [data-vxs-composer="box"] > [data-slot="drop"] {
   box-sizing: border-box;
   border: 1px dashed var(--vxs-focus);
   border-radius: inherit;
-  background: rgba(40, 38, 49, 0.94);
+  background: rgba(39, 38, 44, 0.94);
   font: 400 13px/18px var(--vxs-font-ui);
   color: var(--vxs-text);
   pointer-events: none;
@@ -1116,18 +1116,18 @@ html[data-shell="signature"] [data-vxs-composer="popover"] [data-slot="none"] {
   }
 
   html[data-shell="signature"] [data-vxs-composer="box"] [data-component="prompt-input"] {
-    font-size: 14px !important;
+    font-size: 15px !important;
     line-height: 22px !important;
     color: var(--vxs-text) !important;
   }
   html[data-shell="signature"] [data-vxs-composer="box"] [data-slot="placeholder"] {
-    font-size: 14px !important;
+    font-size: 15px !important;
     line-height: 22px !important;
     color: var(--vxs-text-3) !important;
   }
   html[data-shell="signature"] [data-vxs-composer="box"][data-terminal] [data-component="prompt-input"],
   html[data-shell="signature"] [data-vxs-composer="box"][data-terminal] [data-slot="placeholder"] {
-    font-size: 13px !important;
+    font-size: 14px !important;
   }
 
   /* The old shell squares every button in the composer at 5 px. */
