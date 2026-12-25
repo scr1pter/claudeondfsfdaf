@@ -3711,7 +3711,7 @@ it.instance("a message sent before a compaction is answered by its own agent and
 
 it.instance("work goes on after a compaction asked for in the middle of it, and the results of its last step are read", () =>
   Effect.gen(function* () {
-    const { llm } = yield* useServerConfig(providerCfg)
+    const { dir, llm } = yield* useServerConfig(providerCfg)
     const prompt = yield* SessionPrompt.Service
     const sessions = yield* Session.Service
     const compaction = yield* SessionCompaction.Service
@@ -3725,8 +3725,10 @@ it.instance("work goes on after a compaction asked for in the middle of it, and 
       yield* llm.text(`reply ${text}`)
       yield* send(text)
     }
+    // Every shell prints it without a question, and the call itself does not say what comes out.
+    yield* writeText(path.join(dir, "count.txt"), "42x\n")
     let go = () => {}
-    const call = { name: "bash", arguments: JSON.stringify({ command: "echo $((6 * 7))x", description: "count" }) }
+    const call = { name: "bash", arguments: JSON.stringify({ command: "cat count.txt", description: "count" }) }
     yield* llm.push(
       raw({
         head: [{ choices: [{ delta: { content: "at work" } }] }],
