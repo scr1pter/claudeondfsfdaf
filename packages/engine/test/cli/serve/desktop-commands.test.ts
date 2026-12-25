@@ -114,9 +114,18 @@ describe.skipIf(process.platform === "win32")("vector serve started by the deskt
             "cd . && rm notes.txt",
             unread,
             "cd . && echo hello && git status --short || true",
+            `sh -c "rm 'notes.txt'"`,
+            "bash -c 'cat notes.txt | head -1'",
           ]),
         ).toEqual({
-          told: [refused('bash "git push origin main"'), refused('bash "rm notes.txt"'), UNREAD, "completed"],
+          told: [
+            refused('bash "git push origin main"'),
+            refused('bash "rm notes.txt"'),
+            UNREAD,
+            "completed",
+            refused(`bash "rm 'notes.txt'"`),
+            "completed",
+          ],
           files: ["notes.txt"],
         })
 
@@ -250,9 +259,19 @@ describe.skipIf(process.platform === "win32")("vector serve started by the deskt
             "echo $((1+2))",
             "git commit -m \"$(cat <<'EOF'\nfix(core): one (or two), {a, b}\nEOF\n)\" || true",
             "grep KEY .env",
+            `sh -c "cat '.env'"`,
+            "sh -c 'grep -rn process.env . | head'",
           ]),
         ).toEqual({
-          told: [refused('read ".ENV"'), "completed", "completed", "completed", refused('read ".env"')],
+          told: [
+            refused('read ".ENV"'),
+            "completed",
+            "completed",
+            "completed",
+            refused('read ".env"'),
+            refused('read ".env"'),
+            "completed",
+          ],
           files: ["notes.txt"],
         })
 

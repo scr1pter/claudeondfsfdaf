@@ -182,8 +182,13 @@ type Scan = {
   enters?: boolean
   /** The shell that read the line may not be as it was before it, for the lines typed into it next. */
   lasting?: boolean
-  /** A command that is saved with any arguments may read past the folder, or be a file in it. */
+  /**
+   * A command that is saved with any arguments may read past the folder, or be a file in it, or the line hands text to
+   * a shell.
+   */
   reaches?: boolean
+  /** The folders the line may be in by the time a command of it runs. */
+  from?: (node: Node) => Effect.Effect<readonly string[]>
   /** The whole line, where "always" is saved and answered only by that, with the folder (ShellPermission.ask). */
   exact?: string
   /** Vercel and Supabase CLI calls that act on a cloud account, by permission pattern. */
@@ -383,9 +388,12 @@ function inputs(root: Node, ps: boolean) {
     const parent = node.parent
     if (!parent) return false
     if (parent.type === pipe && parent.firstNamedChild?.id !== node.id) return true
+    // The grammar keeps what follows `cat <<EOF |` with the heredoc.
+    if (parent.type === "heredoc_redirect") return true
     return (parent.type === "process_substitution" && parent.text.startsWith(">")) || behind(parent)
   }
   return {
+    behind,
     joined: redirected || root.descendantsOfType(pipe).some((node) => node && node.namedChildCount > 1),
     fed: (node: Node) => redirected || behind(node),
   }
@@ -512,6 +520,78 @@ function redirects(node: Node, ps: boolean, zsh = false) {
         return [{ text, node: redirected(item) }]
       })
   return targets.filter((target) => target.text && !DEVICES.has(target.text.toLowerCase()))
+}
+
+// Marks what a shell expands in a word, so that it still shows in the text the word becomes.
+const EXPANDED = "\uE000"
+
+// A word with what its shell expands in it marked, apart from what is known: the home folder, the folder the line is
+// in, the shell itself, and numbers of its own.
+function marked(word: string, kind: ShellID.Kind) {
+  if (kind === "cmd") return word.replace(/%[^%\s]+%/g, `${EXPANDED}$&`)
+  const unknown = /\\[\s\S]|\$(?!(?:HOME|PWD|SHELL|BASH)\b|\{(?:HOME|PWD|SHELL|BASH)\})(?=[\w({@*-])|`/g
+  const mark = (text: string) => text.replace(unknown, (item) => (item.startsWith("\\") ? item : EXPANDED + item))
+  if (kind !== "bash")
+    return word.startsWith("'")
+      ? word
+      : word.replace(/`[\s\S]|\$(?!env:|(?:HOME|PWD|PSHOME|true|false|null)\b)(?=[\w({:])/gi, (item) =>
+          item.startsWith("`") ? item : EXPANDED + item,
+        )
+  return word
+    .split(/(\\[\s\S]|\$'(?:\\[\s\S]|[^'\\])*'|'[^']*'|"(?:\\[\s\S]|[^"\\])*")/)
+    .map((part, index) => (index % 2 === 1 && !part.startsWith('"') ? part : mark(part)))
+    .join("")
+}
+
+// The line a command hands to a shell as text (`sh -c "..."`, `eval ...`, `bash <<'EOF'`), and the shell that reads it.
+// `open`: what the text holds is known only once the line runs. `word`: which word of the command it is, if one alone.
+function handed(node: Node, cwd: string, ps: boolean, shell: string) {
+  const kind = ShellID.toKind(Shell.name(shell))
+  const words = parts(node).map((item) => marked(item.text, kind))
+  const read = words.map((word) => shellWord(word, cwd, ps, shell))
+  const plain = CloudCli.nested(read)
+  // The shells that come with Git read their words themselves where cmd starts them.
+  const unix = plain && kind === "cmd" && !["cmd", "powershell", "pwsh"].includes(plain.shell ?? "cmd")
+  const given = unix ? [read[0], ...unixWords(words.slice(1).join(" "))] : read
+  const found = unix ? CloudCli.nested(given) : plain
+  if (!found) return
+  const own = !found.shell || (found.shell === "powershell" && ps) || found.shell === Shell.name(shell)
+  const line = (text: string, word = -1) => ({
+    text: text.replaceAll(EXPANDED, ""),
+    open: text.includes(EXPANDED),
+    shell: own ? shell : (found.shell ?? shell),
+    word,
+  })
+  if (found.script !== undefined)
+    return found.script.trim() ? line(found.script, given.indexOf(found.script)) : undefined
+  if (!found.input || kind !== "bash") return
+  const input = inputOf(node)
+  if (input?.type === "herestring_redirect") return line(bashWord(marked(input.lastNamedChild?.text ?? "", kind)))
+  if (input) {
+    const body = input.descendantsOfType("heredoc_body").find((item) => item !== null)?.text ?? ""
+    const start = input.descendantsOfType("heredoc_start").find((item) => item !== null)?.text ?? ""
+    return line(/['"\\]/.test(start) ? body : bashWord(marked(`"${body.replaceAll('"', '\\"')}"`, kind)))
+  }
+  // What another command prints (`curl ... | sh`, `sh <(curl ...)`).
+  const printed =
+    inputs(rootOf(node), false).behind(node) || node.children.some((child) => child?.type === "process_substitution")
+  return printed ? { ...line(""), open: true } : undefined
+}
+
+function rootOf(node: Node): Node {
+  return node.parent ? rootOf(node.parent) : node
+}
+
+// The text a line gives a command as its input, found as redirectsOf finds the command's redirects.
+function inputOf(node: Node): Node | undefined {
+  const parent = node.parent
+  const kinds = ["heredoc_redirect", "herestring_redirect"]
+  const own = node.children.findLast((child) => child !== null && kinds.includes(child.type))
+  if (own || !parent) return own ?? undefined
+  if (parent.type === "redirected_statement")
+    return parent.children.findLast((child) => child !== null && kinds.includes(child.type)) ?? undefined
+  if (!["list", "pipeline", "negated_command"].includes(parent.type) || parent.lastNamedChild?.id !== node.id) return
+  return inputOf(parent)
 }
 
 // The command a redirect belongs to: the last one of what the grammar attaches it to (see redirectsOf).
@@ -2049,8 +2129,13 @@ const scanner = Effect.gen(function* () {
     }
     const shellKind = ShellID.toKind(Shell.name(shell))
     const win = ps || shellKind === "cmd"
+    // cmd's `@` only keeps a command from being shown.
+    const shown = (text: string) => (shellKind === "cmd" ? text.replace(/^@[@\s]*/, "") : text)
     const read = commands(root).map((node) => {
-      const words = parts(node)
+      const words = parts(node).flatMap((item, index) => {
+        const text = index === 0 ? shown(item.text) : item.text
+        return text || !item.text ? [{ ...item, text }] : []
+      })
       const tokens = words.map((item) => item.text)
       const joined = tokens[0] === undefined ? undefined : glued(tokens[0], shellKind)
       const command = joined
@@ -2393,10 +2478,10 @@ const scanner = Effect.gen(function* () {
 
       // A file named as such a word would run in its place, so that one is asked for as a command too.
       if (tokens.length && (item.joined || !cmd || !CWD.has(cmd))) {
-        scan.patterns.add(source(item.node))
+        scan.patterns.add(shown(source(item.node)))
         const always = input.joined ? undefined : BashArity.always(tokens, ps)
         if (always) scan.always.add(always)
-        else asWritten(scan, source(item.node))
+        else asWritten(scan, shown(source(item.node)))
       }
       // Outside a git work tree, or once one of its paths lies outside the work tree, `git diff a b` is
       // `git diff --no-index a b` and prints both whole files, directories included, so it answers to the rules
@@ -2411,18 +2496,34 @@ const scanner = Effect.gen(function* () {
       )
         scan.patterns.add(["git", "diff", "--no-index", ...tokens.slice(2)].join(" "))
 
-      const text = renamed ? undefined : searched(item.command.map((arg) => arg.text))
-      for (const [index, arg] of item.command.entries()) if (index > 0 && index !== text) yield* askedRead(arg.text)
+      // Neither the text a search looks for nor a line for a shell, which is read on its own, names a file.
+      const texts = [
+        renamed ? undefined : searched(item.command.map((arg) => arg.text)),
+        handed(item.node, cwd, ps, shell)?.word,
+      ]
+      for (const [index, arg] of item.command.entries())
+        if (index > 0 && !texts.includes(index)) yield* askedRead(arg.text)
 
       // A file a command writes by name asks what the edit tool asks, as a redirect's does, so the edit rules and the
       // prompt guard see it, under PowerShell and cmd as under bash. A copy into a folder writes each source's name
       // inside it.
-      if (cmd) {
+      const program = cmd && (win ? path.win32.basename(cmd) : path.basename(cmd)).replace(/\.exe$/i, "")
+      // Unix programs read what cmd passes them themselves (see `list`), so of their two readings only that one counts.
+      const unix = shellKind === "cmd" && program && !CMD_FILES.has(program)
+      const operands = unix
+        ? unixWords(
+            parts(item.node)
+              .slice(1)
+              .map((arg) => arg.text)
+              .join(" "),
+          )
+        : tokens.slice(1)
+      if (program) {
         const found = ps
-          ? psWrites(cmd, psArguments(item.node))
-          : shellKind === "cmd"
-            ? cmdWrites(cmd, args)
-            : writes(cmd, tokens.slice(1))
+          ? psWrites(program, psArguments(item.node))
+          : shellKind === "cmd" && !unix
+            ? cmdWrites(program, args)
+            : writes(program, operands)
         for (const write of found) {
           const targets = yield* placed(write.target, targetPath, item.node)
           for (const folder of yield* spread(write.target)) scan.spread.add(folder)
@@ -2444,13 +2545,12 @@ const scanner = Effect.gen(function* () {
         }
       }
 
-      if (cmd) {
-        const mutationCommand = win ? path.win32.basename(cmd).toLowerCase() : path.basename(cmd)
+      if (program) {
         const mutates = ps
-          ? psMutationTargets(mutationCommand, psArguments(item.node))
-          : shellKind === "cmd"
-            ? cmdMutationTargets(mutationCommand, args)
-            : mutationTargets(mutationCommand, tokens.slice(1))
+          ? psMutationTargets(program, psArguments(item.node))
+          : shellKind === "cmd" && !unix
+            ? cmdMutationTargets(program, args)
+            : mutationTargets(program, operands)
         for (const target of mutates) {
           for (const file of yield* placed(target, targetPath, item.node)) {
             scan.mutates.add(file)
@@ -2658,13 +2758,54 @@ const scanner = Effect.gen(function* () {
 
     // What a command does with input that is not part of its text is known only for those that print whatever they get.
     // With any other, nothing of the line is saved. bash's `coproc` takes its input from the rest of the line.
+    scan.from = (node) => stands(node).pipe(Effect.map((folder) => (folder ? [folder] : [...places.all])))
     const open = (item: (typeof list)[number]) => item.cmd === "coproc" || input.fed(item.node)
     if (!list.some((item) => open(item) && !BashArity.always(item.tokens, ps))) return scan
     scan.always.clear()
     return { ...scan, fed: true }
   })
 
-  return { resolvePath, collect }
+  // What a line does, with each line it hands to a shell as text read as one of its own, from every folder it may be in.
+  const read = Effect.fn("ShellTool.read")(function* (
+    root: Node,
+    cwd: string,
+    ps: boolean,
+    shell: string,
+    instance: ScanPlace,
+    changed = false,
+    // How many lines may still be read, so that lines in one another come to an end.
+    left = { lines: 100 },
+  ): Effect.fn.Return<Scan, Effect.Error<ReturnType<typeof collect>>> {
+    const scan = yield* collect(root, cwd, ps, shell, instance, changed)
+    for (const node of commands(root)) {
+      const line = handed(node, cwd, ps, shell)
+      if (!line) continue
+      scan.reaches = true
+      const folders = scan.from ? yield* scan.from(node) : [cwd]
+      left.lines -= folders.length
+      if (line.open || left.lines < 0) unread(scan, source(node))
+      if (!line.text.trim() || left.lines < 0) continue
+      for (const folder of folders) {
+        const inner = yield* Effect.scoped(
+          Effect.acquireRelease(parse(line.text, Shell.ps(line.shell), Shell.name(line.shell) === "cmd"), (tree) =>
+            Effect.sync(() => tree.delete()),
+          ).pipe(
+            Effect.flatMap((tree) =>
+              read(tree.rootNode, folder, Shell.ps(line.shell), line.shell, instance, changed || renames(root), left),
+            ),
+          ),
+        )
+        for (const key of ["dirs", "spread", "patterns", "writes", "written", "mutates", "recursive", "reads"] as const)
+          for (const item of inner[key]) scan[key].add(item)
+        scan.git.push(...inner.git)
+        scan.gitReads.push(...inner.gitReads)
+        scan.fed ||= inner.fed
+      }
+    }
+    return scan
+  })
+
+  return { resolvePath, read }
 })
 
 /**
@@ -2683,7 +2824,7 @@ export const ShellScan = Effect.gen(function* () {
     const scan = yield* Effect.scoped(
       Effect.acquireRelease(parse(input.command, ps, Shell.name(input.shell) === "cmd"), (tree) =>
         Effect.sync(() => tree.delete()),
-      ).pipe(Effect.flatMap((tree) => lines.collect(tree.rootNode, input.cwd, ps, input.shell, input.instance))),
+      ).pipe(Effect.flatMap((tree) => lines.read(tree.rootNode, input.cwd, ps, input.shell, input.instance))),
     )
     return { ...scan, unread: [...scan.patterns].some((pattern) => pattern.startsWith(UNREAD)) }
   })
@@ -2776,7 +2917,7 @@ export const ShellPermission = Effect.gen(function* () {
               )
           })
           yield* checkComputer
-          const scan = yield* lines.collect(tree.rootNode, input.cwd, ps, input.shell, instance, input.changed)
+          const scan = yield* lines.read(tree.rootNode, input.cwd, ps, input.shell, instance, input.changed)
           if (!containsPath(input.cwd, instance)) scan.dirs.add(input.cwd)
           const line = PermissionPolicy.trimmed(input.command)
           // `cd` to the folder the line starts in changes nothing.
