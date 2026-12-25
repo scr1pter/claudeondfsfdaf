@@ -8,6 +8,7 @@ import { planComposer } from "@/components/prompt-input/plan-send"
 import { useLanguage } from "@/context/language"
 import { usePlanMode } from "@/context/plan-mode"
 import { useSDK } from "@/context/sdk"
+import { fitsBesideChat } from "@/pages/session/chat-room"
 import { LiveOrbit } from "@/signature/header/live-popover"
 import { useSidePanelState } from "@/signature/header/panels-button"
 import { Action, usePlanLimits } from "./plan-action"
@@ -20,6 +21,11 @@ import { usePlan } from "./use-plan"
 const OPENS_FROM = 1100
 // Requests the pane has answered by opening: once each, so it stays closed after the person closes it.
 const opened = new Set<string>()
+// Nor where it would lie over the chat, whose message box the person may be writing in.
+const fits = () => {
+  const row = document.querySelector<HTMLElement>("[data-vector-session-split]")?.offsetWidth
+  return !row || fitsBesideChat(row)
+}
 
 export function PlanDock(props: {
   sessionID: string | undefined
@@ -51,7 +57,7 @@ export function PlanDock(props: {
     const request = view().request
     if (view().state !== "drafting" || !request || opened.has(request)) return
     // The pane's command is there a moment after the session, so this runs again until it opened.
-    if (window.innerWidth < OPENS_FROM || open()) opened.add(request)
+    if (window.innerWidth < OPENS_FROM || (!panel().open && !fits()) || open()) opened.add(request)
   })
 
   // Plan mode is forgotten when a session is left. Coming back to a plan that waits turns it on again, once per visit.

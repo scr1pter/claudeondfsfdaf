@@ -13,6 +13,8 @@ import settingsScenario from "./settings"
 export type GithubStep = "ready" | "signin" | "bind" | "workflow" | "preview" | "stale" | "taken"
 export type GithubOptions = Parameters<typeof settingsScenario>[0] & {
   github?: GithubStep
+  /** What the repository's workflow runs with. */
+  runsOn?: "codium" | "own-key"
   working?: boolean
   /** An engine from before workflow settings. */
   old?: boolean
@@ -53,7 +55,7 @@ const run = (id: number, title: string, startedAt: number, length: number) => ({
 })
 
 /** What `window.api` answers, by step. Plain data, so it can cross into the page. */
-export function githubFake(step: GithubStep) {
+export function githubFake(step: GithubStep, runsOn: GithubOptions["runsOn"] = "codium") {
   const binding = {
     authorityId: "authority-binding",
     repositoryId: "1",
@@ -84,7 +86,7 @@ export function githubFake(step: GithubStep) {
       ...(current || step === "stale"
         ? {
             options: {
-              mode: "codium",
+              mode: runsOn,
               autoReview: false,
               share: false,
               schedules: bound
@@ -189,7 +191,7 @@ const json = (route: Route, body: unknown) =>
 
 export default function scenario(options: GithubOptions = {}): Scenario {
   const inner = settingsScenario(options)
-  const fake = { ...githubFake(options.github ?? "ready"), bind: options.bind ?? { state: "bound" } }
+  const fake = { ...githubFake(options.github ?? "ready", options.runsOn), bind: options.bind ?? { state: "bound" } }
   return {
     ...inner,
     mock: {
