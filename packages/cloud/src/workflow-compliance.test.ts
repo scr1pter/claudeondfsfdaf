@@ -176,11 +176,7 @@ describe("release workflow supply-chain policy", () => {
     }
   })
 
-  test("desktop publishing selects an exact Vercel CLI version", async () => {
-    const source = await read("packages/desktop/src/main/publish.ts")
-    expect(source).toMatch(/VERCEL_CLI_VERSION = "\d+\.\d+\.\d+"/)
-    expect(source).toContain("vercel@${VERCEL_CLI_VERSION}")
-    expect(source).not.toContain('"vercel@latest"')
+  test("nothing here deploys the website from a script", async () => {
     expect(await Bun.file(`${root}/script/deploy-cloud.sh`).exists()).toBe(false)
   })
 })

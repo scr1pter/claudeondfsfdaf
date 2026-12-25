@@ -14,7 +14,7 @@ const reviewed: Record<string, string[]> = {
   "packages/schema/src/hands.ts": ["computer use"],
   "packages/app/src/components/settings-v2/settings-registry.ts": ["computer use"],
   "packages/app/src/signature/settings/search-index.tsx": [
-    "hands computer use my computer desktop control screen recording screenshots mouse allowed blocked apps",
+    "hands computer use my computer desktop control screen recording screenshots mouse allowed blocked apps keep my screen from models that may train on it training",
   ],
   // The id of a community plugin's server, the key of its notice, and model ids of a provider.
   "packages/app/src/components/plugins/catalog.tsx": ["computer-use"],

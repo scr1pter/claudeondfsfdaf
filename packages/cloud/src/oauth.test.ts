@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { createHash, generateKeyPairSync, webcrypto } from "node:crypto"
 import { runInNewContext } from "node:vm"
-import { createCloudOAuthRelay, readCloudOAuthCallback } from "../../desktop/src/main/cloud-oauth-relay"
 import {
   createOAuthAuthorizeUrl,
   createOAuthCallbackResponse,
@@ -12,6 +11,7 @@ import {
   signOAuthState,
   verifyOAuthState,
 } from "./oauth"
+import { createCloudOAuthRelay, readCloudOAuthCallback } from "./oauth-published-app.fixture"
 
 const requestUrl = "https://vectordev.ai/api/cloud/oauth/start"
 const stateSecret = "vector-oauth-state-secret-for-tests-123456"
