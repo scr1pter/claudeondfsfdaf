@@ -24,7 +24,7 @@ import { useSync, type DirectorySync } from "@/context/sync"
 import { Identifier } from "@/utils/id"
 import { Worktree as WorktreeState } from "@/utils/worktree"
 import { buildRequestParts, withSyntheticText } from "./build-request-parts"
-import { setCursorPosition } from "./editor-dom"
+import { getCursorPosition, setCursorPosition } from "./editor-dom"
 import { formatServerError } from "@/utils/server-errors"
 import { ScopedKey, ServerScope } from "@/utils/server-scope"
 import { stopped, stopSignal, stopWaits } from "@/utils/stop-signal"
@@ -861,8 +861,8 @@ type Sending = {
   waiting: boolean
   /** It is the Plan pane's own message, whose words stand in no box. */
   prepared: boolean
-  /** Its place among the messages of its session, once it has one. */
-  slot: { key: string | undefined }
+  /** Its place among the messages of its session, once it has one, and for a first message the box of that session. */
+  slot: { key: string | undefined; box?: object }
   /** Puts what was taken from its draft back, as its words stay in their box. False: only the history has them. */
   back: () => boolean
   /** Aborted once its session is stopped. */
@@ -944,14 +944,34 @@ const sessionSendKey = (scope: Parameters<typeof ScopedKey.from>[0], sessionID: 
 const lastAsked = new Map<string, Promise<boolean>>()
 
 // The composers that show each box: a draft can be left and opened again while its message is on its way.
-type Shown = { mode: Accessor<"normal" | "shell">; remember: (message: Prompt) => void }
+type Shown = {
+  mode: Accessor<"normal" | "shell">
+  remember: (message: Prompt) => void
+  /** Its editor while the person writes in it. */
+  editor: () => HTMLElement | undefined
+  /** Called before a sent message leaves the box. */
+  clearing: () => void
+}
 const shown = new WeakMap<object, readonly Shown[]>()
+/** Where the person writes in this box now. A caret moved since the last key is in no store. */
+const caretIn = (box: object) => {
+  const editor = shown.get(box)?.flatMap((composer) => composer.editor() ?? [])[0]
+  return editor?.contains(getSelection()?.anchorNode ?? null) ? getCursorPosition(editor) : undefined
+}
+/** The box was drawn again with other words in front: the person goes on where they were. */
+const goOnAt = (box: object, cursor: number) =>
+  shown.get(box)?.forEach((composer) => {
+    const editor = composer.editor()
+    if (editor) setCursorPosition(editor, cursor)
+  })
 /** Whether what this box holds, or what is typed into it now, goes to the terminal. */
 export const terminalBox = (box: { shell: () => boolean }) =>
   box.shell() || !!shown.get(box)?.some((composer) => composer.mode() === "shell")
-// Boxes still shown after their first message went out, with what gives their session the words written there since.
-// `shell`: the box is a terminal's by now. Resolves false when there were no words.
-const started = new WeakMap<object, (shell: boolean) => boolean>()
+// Boxes still shown once their session is made, with what gives the session's box the words and the caret in them.
+// `shell`: the box is a terminal's by now. Returns false when the person had written nothing since.
+const started = new WeakMap<object, (shell: boolean, caret?: number) => boolean>()
+// First messages that wait in the box of the session made for them, which another composer shows by then.
+const firstWaits = new WeakMap<object, Sending>()
 
 type Box = ReturnType<ReturnType<typeof usePrompt>["capture"]>
 // What still has words to bring to a box, by the box it has now: a draft's may have become its session's by then.
@@ -1147,13 +1167,22 @@ export function createPromptSubmit(input: PromptSubmitInput) {
   // This composer can stay while the page goes from one box to another.
   createEffect(() => {
     const box = prompt.capture()
-    const own: Shown = { mode: () => input.mode(), remember: (message) => input.addToHistory(message, "normal") }
+    const own: Shown = {
+      mode: () => input.mode(),
+      remember: (message) => input.addToHistory(message, "normal"),
+      editor: () => {
+        const editor = input.editor()
+        return editor && document.activeElement === editor ? editor : undefined
+      },
+      clearing: () => input.beforeClear?.(),
+    }
     shown.set(box, [...(shown.get(box) ?? []), own])
     onCleanup(() => {
+      const caret = caretIn(box)
       const others = shown.get(box)!.filter((item) => item !== own)
       shown.set(box, others)
       if (others.length) return
-      if (!started.get(box)?.(input.mode() === "shell")) return
+      if (!started.get(box)?.(input.mode() === "shell", caret)) return
       // The keyboard goes along: with no box focused, a Space typed next would scroll the page and be missing.
       queueMicrotask(() => {
         if (document.activeElement !== document.body) return
@@ -1525,7 +1554,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     event.preventDefault()
     // The composer's own message on its way does not hold back a plan's button.
     if (!options?.prepared && sending()) {
-      const before = onWay.get(place())
+      const before = onWay.get(place()) ?? firstWaits.get(prompt.capture())
       const mode = planMode.enabled() ? "normal" : input.mode()
       // The same words are the same send, and an emptied box asks for nothing. Others wait for this one to go.
       if (before && prompt.dirty() && !before.same(prompt.current(), mode)) notSent(language.t("vxs.unsent.before"))
@@ -1563,6 +1592,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     const key = slot.key
     if (!key) return
     slot.key = undefined
+    if (slot.box) firstWaits.delete(slot.box)
     setSessionSends((keys) => new Set([...keys].filter((item) => item !== key)))
   }
 
@@ -2028,7 +2058,18 @@ export function createPromptSubmit(input: PromptSubmitInput) {
         shellBox = input.mode() === "shell"
         watch(created.id)
         openSession(created, sessionDirectory, from.draft, shows, upgraded)
-        submission.retarget(prompt.capture({ dir: base64Encode(sessionDirectory), id: session.id }))
+        // A command stays where it is: the session's box is a message box, which would send it to the model.
+        const command = shellBox || mode === "shell"
+        const box = prompt.capture({ dir: base64Encode(sessionDirectory), id: session.id })
+        submission.retarget(box, !command)
+        if (!command) {
+          // The words wait in the session's box from when its page is drawn, where another composer shows them.
+          own.slot.key = sessionSendKey(destination.scope, session.id)
+          own.slot.box = box
+          setSessionSends((keys) => new Set([...keys, own.slot.key!]))
+          own.same = (words, other) => other === mode && same(words, currentPrompt)
+          firstWaits.set(box, own)
+        }
       }
     }
     if (!session) {
@@ -2084,35 +2125,42 @@ export function createPromptSubmit(input: PromptSubmitInput) {
 
     // This box has started its session: what is in it now, or written there later, belongs to that one.
     const follow = (terminal = false) => {
-      if (!first) return
-      const pass = (left: boolean) => {
+      // Its words have gone there already.
+      if (!first || submission.box() !== target) return
+      const pass = (left: boolean, caret?: number) => {
         started.delete(target)
         const shell = left || target.shell()
         const words = target.current()
         const there = submission.target()
         boxMoved(target, there)
         const command =
-          there.dirty() && (isCustomCommand(promptWords(there.current())) || isCustomCommand(promptWords(words)))
+          submission.shared() && (isCustomCommand(promptWords(there.current())) || isCustomCommand(promptWords(words)))
         // As in restoreInput: the session's box would send a terminal command as a message, and a command shares no box.
         if (target.dirty() && (terminal || shell || command || terminalBox(there))) {
           input.addToHistory(words, terminal || shell ? "shell" : "normal")
           target.reset()
         }
-        if (!submission.carry()) return false
+        const more = submission.carry(caret)
         movePastes(target, there)
-        return true
+        return more
       }
       if (!shown.get(target)?.length) return void pass(false)
       started.set(target, pass)
     }
 
+    if (first && !shellBox && mode !== "shell") follow()
+
     const clearInput = () => {
+      const box = submission.box()
       const here = prompt.capture() === target
+      const caret = caretIn(box)
       if (here && !prepared) input.beforeClear?.()
+      // In its session's box, or in a box that was left and opened again, the words are on another composer's screen.
+      if (!here || left.gone) shown.get(box)?.forEach((composer) => composer.clearing())
       // The new session's box starts as a message box, where a command would go to the model. It stays in the history.
       const command = isNewSession && shellBox
       const waiting = mode === "shell" ? target.current().filter((part) => part.type === "image") : []
-      const cleared = submission.clear({ keep: !command })
+      const cleared = submission.clear({ keep: !command, caret })
       if (waiting.length) {
         const box = submission.target()
         const there = new Set(box.current().flatMap((part) => (part.type === "image" ? [part.id] : [])))
@@ -2120,18 +2168,13 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       }
       // The box is free again: the same words in it from now on are another message.
       release(own)
-      if (cleared.left && !command) restorePastes(target, "", marks)
+      if (cleared.left && !command) restorePastes(box, "", marks)
+      if (cleared.left && !command && caret !== undefined) goOnAt(box, box.cursor() ?? 0)
       if (cleared.left && command) input.addToHistory(cleared.left, "shell")
       follow()
       // The page can show another session by now, or the new one with words in its box: that box is not this one's.
       if (prepared || (!here && (cleared.used || !submission.current(prompt.capture())))) return
-      if (cleared.left && !command) {
-        const editor = input.editor()
-        // The box was drawn again, shorter: the person goes on where they were.
-        if (editor && document.activeElement === editor)
-          setCursorPosition(editor, target.cursor() ?? input.promptLength(target.current()))
-        return
-      }
+      if (cleared.left && !command) return
       input.setMode("normal")
       input.setPopover(null)
     }
@@ -2151,8 +2194,17 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       if (restored.joined && command) return false
       if (mode === "shell" && !open) return false
       if (mode !== "shell" && terminal && !open) return false
-      if (restored.joined) cameInFront(restored.target, restored.target.current(), restored.prompt)
-      restored.target.set(restored.prompt, input.promptLength(restored.prompt))
+      const before = restored.target.current()
+      const caret = caretIn(restored.target)
+      // Behind the message the person goes on where they were.
+      const cursor =
+        input.promptLength(restored.prompt) -
+        (restored.joined && caret !== undefined ? promptWords(before).length - caret : 0)
+      if (restored.joined) cameInFront(restored.target, before, restored.prompt)
+      // A word being composed (IME) keeps the editor from being drawn again, and the next key would lose the message.
+      shown.get(restored.target)?.forEach((composer) => composer.clearing())
+      restored.target.set(restored.prompt, cursor)
+      if (caret !== undefined) goOnAt(restored.target, cursor)
       restorePastes(restored.target, text)
       if (prepared) return true
       if (!open) return true
@@ -2161,8 +2213,11 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       requestAnimationFrame(() => {
         const editor = input.editor()
         if (!editor) return
-        editor.focus()
-        setCursorPosition(editor, input.promptLength(restored.prompt))
+        // Whoever writes in it already has their caret, and may be further on by now.
+        if (caret === undefined) {
+          editor.focus()
+          setCursorPosition(editor, cursor)
+        }
         input.queueScroll()
       })
       return true
@@ -2171,7 +2226,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     const stop = stopSignal(session.id)
     // The words never left their box. Those of a first message go on to the session that was made for it.
     own.back = () => {
-      restorePastes(target, "", marks)
+      restorePastes(submission.box(), "", marks)
       follow(mode === "shell")
       return !first || mode !== "shell"
     }

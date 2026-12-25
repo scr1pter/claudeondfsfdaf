@@ -161,6 +161,35 @@ async function expectSession(page: Page) {
   await expect(page.locator('[data-component="user-message"]')).toContainText(TEXT)
 }
 
+/**
+ * Sends the first message and holds the last question before it leaves until `answer`. `asked`: that was put. Its session
+ * is being made by the time this returns: words typed before would make another message of it.
+ */
+async function sendHeld(page: Page) {
+  const asked = Promise.withResolvers<void>()
+  const answer = Promise.withResolvers<void>()
+  const made = page.waitForRequest((request) => request.method() === "POST" && /\/session(?:\?|$)/.test(request.url()))
+  await send(page)
+  await made
+  await page.route(/\/zdr(?:\?|$)/, async (route) => {
+    asked.resolve()
+    await answer.promise
+    await route.fulfill(json(policy)).catch(() => undefined)
+  })
+  return { asked: asked.promise, answer: answer.resolve }
+}
+
+const pastePicture = (page: Page, name: string) =>
+  page.evaluate(async (name) => {
+    const canvas = Object.assign(document.createElement("canvas"), { width: 8, height: 8 })
+    const blob = await new Promise<Blob>((resolve) => canvas.toBlob((data) => resolve(data!), "image/png"))
+    const clipboardData = new DataTransfer()
+    clipboardData.items.add(new File([blob, name], name, { type: "image/png" }))
+    document.activeElement!.dispatchEvent(
+      new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
+    )
+  }, name)
+
 /** Within the window, as the browser's Back and Forward do: a load would forget the session this engine never lists. */
 const go = (page: Page, path: string) =>
   page.evaluate((to) => {
@@ -211,6 +240,75 @@ for (const on of [true, false]) {
     await expect(box(page)).toBeFocused()
   })
 
+  // The message still waits for its last question when its session's page is drawn: the box changes hands with it.
+  test(`${design}: words, caret and pictures go on where they were when the session opens under a waiting message`, async ({
+    page,
+  }) => {
+    const { messages, made } = await open(page, { on, hold: true, retention: true })
+    const last = await sendHeld(page)
+    await page.keyboard.type(" and name the file", { delay: 20 })
+    await pastePicture(page, "before.png")
+    // Back in front of "file", without a key that writes.
+    for (const _ of "file") await page.keyboard.press("ArrowLeft")
+    made.resolve()
+    messages.resolve()
+    await last.asked
+    await expect(page).toHaveURL(/\/session\/ses_new$/)
+    await expect(box(page)).toBeFocused()
+    await page.keyboard.type("whole ", { delay: 20 })
+    await expect(box(page)).toHaveText(`${TEXT} and name the whole file`)
+    await pastePicture(page, "after.png")
+    // The keys do not stop for the message that leaves.
+    const typing = page.keyboard.type("new ", { delay: 60 })
+    last.answer()
+    await typing
+    await expectSession(page)
+    await expect.poll(() => box(page).innerText()).toBe(" and name the whole new file")
+    await expect(page.getByText("before.png", { exact: true })).toHaveCount(1)
+    await expect(page.getByText("after.png", { exact: true })).toHaveCount(1)
+    await page.keyboard.type("test ")
+    await expect.poll(() => box(page).innerText()).toBe(" and name the whole new test file")
+  })
+
+  test(`${design}: a word being composed when the session opens stays where it stands`, async ({ page }) => {
+    const { messages, made } = await open(page, { on, hold: true, retention: true })
+    const last = await sendHeld(page)
+    await page.keyboard.type(", then ")
+    const keys = await page.context().newCDPSession(page)
+    await keys.send("Input.imeSetComposition", { text: "なま", selectionStart: 2, selectionEnd: 2 })
+    made.resolve()
+    messages.resolve()
+    await last.asked
+    await expect(page).toHaveURL(/\/session\/ses_new$/)
+    await expect(box(page)).toBeFocused()
+    await keys.send("Input.imeSetComposition", { text: "え", selectionStart: 1, selectionEnd: 1 })
+    last.answer()
+    await expectSession(page)
+    await expect.poll(() => box(page).innerText()).toBe(", then なまえ")
+    await keys.send("Input.insertText", { text: "の" })
+    await expect.poll(() => box(page).innerText()).toMatch(/^, then なまえ?の$/)
+  })
+
+  test(`${design}: words typed in another session meanwhile stay there`, async ({ page }) => {
+    const { messages, made, other } = await open(page, { on, hold: true, retention: true })
+    const last = await sendHeld(page)
+    await page.keyboard.type(", then name the file")
+    made.resolve()
+    messages.resolve()
+    await last.asked
+    await go(page, other)
+    await expect(page).toHaveURL(new RegExp(`${other.slice(other.indexOf("/session/"))}$`))
+    await expect(box(page)).toHaveText("")
+    await box(page).click()
+    await page.keyboard.type("Something else")
+    last.answer()
+    await expect(box(page)).toHaveText("Something else")
+    await go(page, sessionHref("ses_new"))
+    await expect(box(page)).toHaveText(", then name the file")
+    await go(page, other)
+    await expect(box(page)).toHaveText("Something else")
+  })
+
   test(`${design}: what was typed behind the first message waits in its session when the person left meanwhile`, async ({
     page,
   }) => {
@@ -239,6 +337,9 @@ for (const on of [true, false]) {
     await expect(box(page)).toHaveText("Then name the file")
     refused.resolve()
     await expect.poll(() => box(page).innerText()).toBe(`${TEXT}\nThen name the file`)
+    // Whoever writes in it goes on where they were, not in the message in front.
+    await page.keyboard.type(" soon")
+    await expect.poll(() => box(page).innerText()).toBe(`${TEXT}\nThen name the file soon`)
   })
 }
 
