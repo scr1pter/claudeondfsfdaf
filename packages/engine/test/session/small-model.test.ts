@@ -542,6 +542,32 @@ describe("a summary in the middle of the work", () => {
   )
 })
 
+describe("a PDF in the conversation", () => {
+  it.instance(
+    "does not shorten the reply by the length of its data",
+    () =>
+      Effect.gen(function* () {
+        const test = yield* setup()
+        yield* test.send(work(1), "large")
+        const pages = Array.from({ length: 8 }, (_, index) => `${index} 0 obj << /Type /Page /Parent 1 0 R >> endobj\n`)
+        const data = Buffer.from(`%PDF-1.4\n<< /Type /Pages /Count 8 >>\n${pages.join("")}`.padEnd(505_000, "x"))
+        const { reply, sent } = yield* test.send(work(2), "large", [
+          {
+            type: "file",
+            mime: "application/pdf",
+            filename: "report.pdf",
+            url: `data:application/pdf;base64,${data.toString("base64")}`,
+          },
+        ])
+        expect(failure(reply)).toBeUndefined()
+        expect(sent[0]!.text.length).toBeGreaterThan(600_000)
+        expect(sent.map((item) => item.asked)).toEqual([OUTPUT])
+      }),
+    { git: true },
+    60_000,
+  )
+})
+
 describe("a request the provider refuses as too long", () => {
   it.instance(
     "is told to nobody where the next one is answered, and once where the turn ends with it",
