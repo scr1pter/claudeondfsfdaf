@@ -192,19 +192,24 @@ function agentsWithModes(config: Info, person: Info, outside: Info) {
   }, config.agent ?? {})
 }
 
-// The older tools are rules that come before all others.
+// The older tools are rules that come before all others. The word of one is not written out where a rule for every tool,
+// such as "*", has the say over it: beside patterns it would come after that rule. A tool switched off after a wider one
+// is not under that one's say (ConfigPermissionV1.afterTools).
 function permissionWithTools(config: Info, person: Info, outside: Info) {
   const permission = config.permission ?? {}
   const own = person.permission ?? {}
-  return mergeDeep(
-    writtenOut(
-      toolPermissions(inOrder(config.tools ?? {}, outside.tools ?? {})),
-      permission,
-      {},
-      (tool) => !Object.hasOwn(own, tool),
-    ),
-    permission,
-  ) as ConfigPermissionV1.Info
+  const words = toolPermissions(inOrder(config.tools ?? {}, outside.tools ?? {}))
+  const names = Object.keys(words)
+  const decided = (tool: string) =>
+    Object.entries(permission).some(
+      ([key, rule]) =>
+        key !== tool &&
+        Wildcard.match(tool, key) &&
+        (words[tool] === "allow" ||
+          ((!isRecord(rule) || Object.hasOwn(rule, "*")) && !names.slice(0, names.indexOf(tool)).includes(key))),
+    )
+  const written = writtenOut(words, permission, {}, (tool) => !Object.hasOwn(own, tool) && !decided(tool))
+  return ConfigPermissionV1.afterTools(mergeDeep(written, permission) as ConfigPermissionV1.Info, permission)
 }
 
 // The last rule that fits counts, and a key keeps the place of the file that named it first. So a repository that names

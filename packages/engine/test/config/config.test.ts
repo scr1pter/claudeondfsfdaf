@@ -15,6 +15,7 @@ import { Npm } from "@vectordevai/core/npm"
 
 import { InstanceRef } from "../../src/effect/instance-ref"
 import type { InstanceContext } from "../../src/project/instance-context"
+import { Permission } from "../../src/permission"
 import { Auth } from "../../src/auth"
 import { FSUtil } from "@vectordevai/core/fs-util"
 import { Env } from "../../src/env"
@@ -3157,6 +3158,38 @@ it.instance("merges legacy tools with existing permission config", () =>
       glob: "allow",
       bash: "allow",
     })
+  }),
+)
+
+it.instance("a rule for a tool the older tools name as well keeps its place after a rule for every tool", () =>
+  Effect.gen(function* () {
+    const test = yield* TestInstance
+    const permission = { "*": "allow", bash: "deny", workflow: "ask", edit: { "docs/*": "deny" } } as const
+    const tools = { bash: true, workflow: true, edit: true, webfetch: false }
+    yield* writeTrustedConfigEffect(test.directory, {
+      $schema: "https://vectordev.ai/config.json",
+      permission,
+      tools,
+      agent: {
+        test: { permission, tools },
+        later: { permission: { "*": "allow" }, tools: { "*": true, bash: false } },
+      },
+    })
+
+    const config = yield* Config.use.get()
+    // Switched off after a wider tool, one stays off where the permission names that wider one.
+    const later = Permission.fromConfig(config.agent?.["later"]?.permission ?? {})
+    expect(Permission.evaluate("bash", "ls", later).action).toBe("deny")
+    for (const rules of [config.permission, config.agent?.["test"]?.permission]) {
+      const action = (tool: string, text: string) =>
+        Permission.evaluate(tool, text, Permission.fromConfig(rules ?? {})).action
+      expect(action("bash", "ls")).toBe("deny")
+      expect(action("workflow", "run")).toBe("ask")
+      expect(action("edit", "docs/a.md")).toBe("deny")
+      expect(action("edit", "a.ts")).toBe("allow")
+      // The older tools come before all other rules.
+      expect(action("webfetch", "https://a.example")).toBe("allow")
+    }
   }),
 )
 
