@@ -180,6 +180,8 @@ type FollowupSendInput = {
   /** The desktop's computer platform, if any. Required, so a caller that forgets it refuses a computer mention. */
   computer: Computer.ComputerPlatform | undefined
   messageID?: string
+  /** The message is in the chat already (`showDraft`). */
+  shown?: DraftEcho
   optimisticBusy?: boolean
   before?: () => Promise<boolean> | boolean
   /** The last question before the words leave, asked once more when a file map was made after `before`. */
@@ -226,13 +228,80 @@ const echoes = new Set<string>()
  */
 export const stillWaits = (messageID: string) => echoes.has(messageID)
 
+type DraftEcho = { directory: string; message: Message & { role: "user" }; parts: ReturnType<typeof buildRequestParts> }
+
+/** A draft as the chat shows it until the engine has it, and the parts it is sent with. */
+function draftEcho(input: {
+  draft: FollowupDraft
+  scope: ServerScope
+  agent: string
+  images: ReturnType<typeof draftImages>
+  text: string
+  messageID: string
+}): DraftEcho {
+  const parts = withPasted(
+    withPlan(
+      withResearchOptions(
+        buildRequestParts({
+          prompt: input.draft.prompt,
+          context: input.draft.context,
+          images: input.images,
+          text: input.text,
+          sessionID: input.draft.sessionID,
+          messageID: input.messageID,
+          sessionDirectory: input.draft.sessionDirectory,
+          paths: input.scope === ServerScope.local,
+          syntheticSlots: SYNTHETIC_SLOTS,
+        }),
+        input.agent === RESEARCH ? input.draft.research : undefined,
+      ),
+      input.draft.plan,
+    ),
+    input.draft.pasted,
+  )
+  return {
+    directory: input.draft.sessionDirectory,
+    parts,
+    message: {
+      id: input.messageID,
+      sessionID: input.draft.sessionID,
+      role: "user",
+      time: { created: Date.now() },
+      agent: input.agent,
+      model: { ...input.draft.model, variant: input.draft.variant },
+      executionMode: input.draft.executionMode,
+    },
+  }
+}
+
+const addEcho = (sync: DirectorySync, echo: DraftEcho) => {
+  echoes.add(echo.message.id)
+  sync.session.optimistic.add({
+    directory: echo.directory,
+    sessionID: echo.message.sessionID,
+    message: echo.message,
+    parts: echo.parts.optimisticParts,
+  })
+}
+
+const removeEcho = (sync: DirectorySync, echo: DraftEcho) => {
+  echoes.delete(echo.message.id)
+  sync.session.optimistic.remove({
+    directory: echo.directory,
+    sessionID: echo.message.sessionID,
+    messageID: echo.message.id,
+  })
+}
+
 /** Resolves false when `before` held it back or it was stopped: nothing went out, and its echo is gone. */
 export async function sendFollowupDraft(input: FollowupSendInput) {
   requireResearch(input.draft.agent === RESEARCH, input.sync.data.agent)
   await requireLocalEngine(input.client)
   const text = draftText(input.draft.prompt)
   const images = draftImages(input.draft.prompt)
-  const messages = input.sync.data.message?.[input.draft.sessionID] ?? []
+  const messages = (input.sync.data.message?.[input.draft.sessionID] ?? []).filter(
+    (message) => message.id !== input.shown?.message.id,
+  )
   const difficulty =
     // "Approve and run" and "Continue the plan" start real work, however short they are.
     (runsPlan(input.draft.plan) ? ("standard" as const) : undefined) ??
@@ -365,57 +434,16 @@ export async function sendFollowupDraft(input: FollowupSendInput) {
     }
   }
 
-  const messageID = input.messageID ?? Identifier.ascending("message")
-  const baseParts = withPasted(
-    withPlan(
-      withResearchOptions(
-        buildRequestParts({
-          prompt: input.draft.prompt,
-          context: input.draft.context,
-          images,
-          text,
-          sessionID: input.draft.sessionID,
-          messageID,
-          sessionDirectory: input.draft.sessionDirectory,
-          paths: input.scope === ServerScope.local,
-          syntheticSlots: SYNTHETIC_SLOTS,
-        }),
-        agent === RESEARCH ? input.draft.research : undefined,
-      ),
-      input.draft.plan,
-    ),
-    input.draft.pasted,
-  )
-
-  const message: Message = {
-    id: messageID,
-    sessionID: input.draft.sessionID,
-    role: "user",
-    time: { created: Date.now() },
-    agent,
-    model: { ...input.draft.model, variant: input.draft.variant },
-    executionMode: input.draft.executionMode,
-  }
-
-  const add = () => {
-    echoes.add(messageID)
-    input.sync.session.optimistic.add({
-      directory: input.draft.sessionDirectory,
-      sessionID: input.draft.sessionID,
-      message,
-      parts: baseParts.optimisticParts,
-    })
-  }
+  const echo =
+    input.shown ??
+    draftEcho({ ...input, agent, images, text, messageID: input.messageID ?? Identifier.ascending("message") })
+  const messageID = echo.message.id
+  const baseParts = echo.parts
 
   const takeBack = () =>
     batch(() => {
-      echoes.delete(messageID)
       setIdle()
-      input.sync.session.optimistic.remove({
-        directory: input.draft.sessionDirectory,
-        sessionID: input.draft.sessionID,
-        messageID,
-      })
+      removeEcho(input.sync, echo)
     })
 
   // With no worktree to wait for, the mention is checked before the session is marked busy or the message echoed, so a
@@ -424,7 +452,7 @@ export async function sendFollowupDraft(input: FollowupSendInput) {
 
   batch(() => {
     setBusy()
-    add()
+    if (!input.shown) addEcho(input.sync, echo)
   })
 
   try {
@@ -867,6 +895,8 @@ type Sending = {
   back: () => boolean
   /** Aborted once its session is stopped. */
   stop?: AbortSignal
+  /** Takes the message out of the chat of the session it has just made, where it stands before it was sent. */
+  unshow?: () => void
 }
 
 /**
@@ -1141,6 +1171,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     heard(own)
     releaseSlot(own.slot)
     endModelWait(own.lane)
+    own.unshow?.()
     dropped(own, own.back())
   }
 
@@ -1553,6 +1584,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     if (sessionID) watch(sessionID)
     return submit(options, first, own, watch).finally(() => {
       own.stop?.removeEventListener("abort", stop)
+      own.unshow?.()
       first?.release()
       releaseSlot(own.slot)
       release(own)
@@ -2168,6 +2200,25 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       return true
     }
 
+    // Its page opens now, while the engine is still asked whether the message may leave: the words stand in the chat
+    // meanwhile, not nowhere. A computer mention and a command are looked at first.
+    const synced = sync()
+    const shownFirst =
+      isNewSession && input.signature?.() && mode === "normal" && !marked && !text.startsWith("/")
+        ? draftEcho({
+            draft,
+            scope: destination.scope,
+            agent,
+            images: draftImages(draft.prompt),
+            text: draftText(draft.prompt),
+            messageID: Identifier.ascending("message"),
+          })
+        : undefined
+    if (shownFirst) {
+      addEcho(synced, shownFirst)
+      own.unshow = () => removeEcho(synced, shownFirst)
+    }
+
     const stop = stopSignal(session.id)
     // The words never left their box. Those of a first message go on to the session that was made for it.
     own.back = () => {
@@ -2317,7 +2368,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     }
 
     const commentItems = context.filter((item) => item.type === "file" && !!item.comment?.trim())
-    const messageID = Identifier.ascending("message")
+    const messageID = shownFirst?.message.id ?? Identifier.ascending("message")
 
     /** The words are back in the box, with their comments: nothing went out. False: the box had no place for them. */
     const restoreMessage = () => {
@@ -2361,6 +2412,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       return leave()
     }
 
+    own.unshow = undefined
     const sending = sendFollowupDraft({
       client,
       scope: destination.scope,
@@ -2369,6 +2421,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       draft,
       computer: platform.computer,
       messageID,
+      shown: shownFirst,
       optimisticBusy: !steering,
       before: waitForWorktree,
       leave,
@@ -2391,6 +2444,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       },
       (err) => {
         pending.delete(pendingKey(session.id))
+        if (shownFirst) removeEcho(synced, shownFirst)
         const refused = zdrRefusal(err)
         if (err instanceof ComputerSendGate.Refusal) refuseComputer(err)
         // Zero data retention refused it before anything was saved or sent.
