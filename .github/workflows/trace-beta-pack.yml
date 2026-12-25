@@ -670,11 +670,6 @@ jobs:
         if-no-files-found: error
         compression-level: 0
         retention-days: 1
-    - name: 'Rehearsal: keep the disk image for the start test'
-      uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
-      with:
-        path: packages/desktop/dist/vector-desktop-1.99.120-mac-arm64.dmg
-        key: trace-beta-pack-mac-${{ github.run_id }}-${{ github.run_attempt }}
     if: ${{ contains(github.event.head_commit.message, '(pack)') }}
   windows:
     name: Windows desktop apps
@@ -943,11 +938,6 @@ jobs:
         if-no-files-found: error
         compression-level: 0
         retention-days: 1
-    - name: 'Rehearsal: keep the installer for the start test'
-      uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
-      with:
-        path: packages/desktop/dist/vector-desktop-1.99.120-win.exe
-        key: trace-beta-pack-win-${{ github.run_id }}-${{ github.run_attempt }}
     if: ${{ contains(github.event.head_commit.message, '(pack)') }}
   linux:
     name: Linux desktop apps
@@ -1019,16 +1009,6 @@ jobs:
         if-no-files-found: error
         compression-level: 0
         retention-days: 1
-    - name: 'Rehearsal: is it Vector Beta'
-      run: "set -euo pipefail\nlook=\"$RUNNER_TEMP/look\"; mkdir -p \"$look\"\ncd packages/desktop/dist\ncat linux-unpacked/resources/vector-build.json; echo; ls linux-unpacked | head -40\nls -la *.AppImage *.yml | tee \"$look/files.txt\"\nsudo apt-get install -y -qq xvfb imagemagick libfuse2t64 >/dev/null 2>&1 || true\nexport DISPLAY=:77; Xvfb :77 -screen 0 1440x900x24 >/dev/null 2>&1 & sleep 2; export DISPLAY=:77\nchmod +x vector-desktop-1.99.120-linux-x86_64.AppImage\n(./vector-desktop-1.99.120-linux-x86_64.AppImage --no-sandbox > \"$look/app.txt\" 2>&1 &) \nsleep 45\nimport -window root \"$look/linux-window.png\" || true\nconvert \"$look/linux-window.png\" -quality 60 /tmp/w.jpg && { echo \"PIC linux-window BEGIN\"; base64 -w 4000 /tmp/w.jpg | sed 's/^/PIC linux-window /'; } || true\nfind \"$HOME/.config\" \"$HOME/.local\" \"$HOME/.cache\" -maxdepth 3 -iname '*vector*' | tee \"$look/folders.txt\"\ncat \"$HOME\"/.config/ai.vector.app.beta/logs/*/main.log 2>/dev/null | head -80 > \"$look/main-log.txt\" || true\ngrep -i \"updat\" \"$look/main-log.txt\" || true\ntest -d \"$HOME/.config/ai.vector.app.beta\"\ntest ! -e \"$HOME/.config/ai.vector.app\"\n"
-    - name: 'Rehearsal: pictures and lists'
-      if: ${{ always() }}
-      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-      with:
-        name: start-linux-${{ github.run_attempt }}
-        path: ${{ runner.temp }}/look
-        if-no-files-found: ignore
-        retention-days: 1
     if: ${{ contains(github.event.head_commit.message, '(pack)') }}
   windows-arm64-helper:
     name: Verify the final ARM64 helper and actual packed Main pins
@@ -1075,9 +1055,10 @@ jobs:
     if: ${{ contains(github.event.head_commit.message, '(pack)') }}
   start-windows:
     name: start-windows
-    needs:
-    - windows
-    if: ${{ !cancelled() && (needs.windows.result == 'success' || (needs.windows.result == 'skipped' && contains(github.event.head_commit.message, '(start)'))) }}
+    permissions:
+      contents: read
+      actions: read
+    if: ${{ contains(github.event.head_commit.message, '(start-windows)') }}
     runs-on: windows-2025
     timeout-minutes: 40
     steps:
@@ -1086,17 +1067,17 @@ jobs:
       with:
         persist-credentials: false
         sparse-checkout: .github/trace-beta-pack
-    - name: The packed Vector Beta
-      uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
-      with:
-        path: packages/desktop/dist/vector-desktop-1.99.120-win.exe
-        key: trace-beta-pack-win-none
-        restore-keys: trace-beta-pack-win-
-        fail-on-cache-miss: false
+    - name: The packed Vector Beta of run 51743867974
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        gh run download 51743867974 --repo "$GITHUB_REPOSITORY" --name vector-desktop-windows-v1.99.120-1 --dir packed
+        ls -la packed
     - name: Start test
       shell: powershell
       run: |
-        & "$env:GITHUB_WORKSPACE\.github\trace-beta-pack\start.ps1" -Look "$env:RUNNER_TEMP\look" -Beta "$env:GITHUB_WORKSPACE\packages\desktop\dist\vector-desktop-1.99.120-win.exe"
+        & "$env:GITHUB_WORKSPACE\.github\trace-beta-pack\start.ps1" -Look "$env:RUNNER_TEMP\look" -Beta "$env:GITHUB_WORKSPACE\packed\vector-desktop-1.99.120-win.exe"
     - name: Pictures and lists
       if: ${{ always() }}
       uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -1107,7 +1088,10 @@ jobs:
         retention-days: 1
   probe-windows:
     name: probe-windows
-    if: ${{ contains(github.event.head_commit.message, '(probe)') }}
+    permissions:
+      contents: read
+      actions: read
+    if: ${{ contains(github.event.head_commit.message, '(probe-windows)') }}
     runs-on: windows-2025
     timeout-minutes: 30
     steps:
@@ -1128,75 +1112,80 @@ jobs:
         path: ${{ runner.temp }}/look
         if-no-files-found: warn
         retention-days: 1
-  start-mac:
-    name: start-mac
-    needs:
-    - mac
-    if: ${{ !cancelled() && (needs.mac.result == 'success' || (needs.mac.result == 'skipped' && contains(github.event.head_commit.message, '(start)'))) }}
+  start-macos-15:
+    name: start-macos-15
+    permissions:
+      contents: read
+      actions: read
+    if: ${{ contains(github.event.head_commit.message, '(start-mac)') }}
     runs-on: macos-15
-    timeout-minutes: 30
+    timeout-minutes: 25
     steps:
     - name: Check out
       uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
       with:
         persist-credentials: false
         sparse-checkout: .github/trace-beta-pack
-    - name: The packed Vector Beta
-      uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
-      with:
-        path: packages/desktop/dist/vector-desktop-1.99.120-mac-arm64.dmg
-        key: trace-beta-pack-mac-none
-        restore-keys: trace-beta-pack-mac-
-        fail-on-cache-miss: false
+    - name: The packed Vector Beta of run 51743867974
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        gh run download 51743867974 --repo "$GITHUB_REPOSITORY" --name vector-desktop-mac-v1.99.120-1 --dir packed
+        ls -la packed
     - name: Start test
       shell: bash
       run: |
-        bash .github/trace-beta-pack/start-mac.sh "$RUNNER_TEMP/look" "packages/desktop/dist/vector-desktop-1.99.120-mac-arm64.dmg" "Vector Beta" ai.vector.app.beta
+        bash .github/trace-beta-pack/start-mac.sh "$RUNNER_TEMP/look" packed/vector-desktop-1.99.120-mac-arm64.dmg "Vector Beta" ai.vector.app.beta
     - name: Pictures and lists
       if: ${{ always() }}
       uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
       with:
-        name: start-mac-${{ github.run_attempt }}
+        name: start-macos-15-${{ github.run_attempt }}
         path: ${{ runner.temp }}/look
         if-no-files-found: warn
         retention-days: 1
-  start-mac-26:
-    name: start-mac-26
-    needs:
-    - mac
-    if: ${{ !cancelled() && (needs.mac.result == 'success' || (needs.mac.result == 'skipped' && contains(github.event.head_commit.message, '(start)'))) }}
+  start-macos-26:
+    name: start-macos-26
+    permissions:
+      contents: read
+      actions: read
+    if: ${{ contains(github.event.head_commit.message, '(start-mac)') }}
     runs-on: macos-26
-    timeout-minutes: 30
+    timeout-minutes: 25
     steps:
     - name: Check out
       uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
       with:
         persist-credentials: false
         sparse-checkout: .github/trace-beta-pack
-    - name: The packed Vector Beta
-      uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
-      with:
-        path: packages/desktop/dist/vector-desktop-1.99.120-mac-arm64.dmg
-        key: trace-beta-pack-mac-none
-        restore-keys: trace-beta-pack-mac-
-        fail-on-cache-miss: false
+    - name: The packed Vector Beta of run 51743867974
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        gh run download 51743867974 --repo "$GITHUB_REPOSITORY" --name vector-desktop-mac-v1.99.120-1 --dir packed
+        ls -la packed
     - name: Start test
       shell: bash
       run: |
-        bash .github/trace-beta-pack/start-mac.sh "$RUNNER_TEMP/look" "packages/desktop/dist/vector-desktop-1.99.120-mac-arm64.dmg" "Vector Beta" ai.vector.app.beta
+        bash .github/trace-beta-pack/start-mac.sh "$RUNNER_TEMP/look" packed/vector-desktop-1.99.120-mac-arm64.dmg "Vector Beta" ai.vector.app.beta
     - name: Pictures and lists
       if: ${{ always() }}
       uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
       with:
-        name: start-mac-26-${{ github.run_attempt }}
+        name: start-macos-26-${{ github.run_attempt }}
         path: ${{ runner.temp }}/look
         if-no-files-found: warn
         retention-days: 1
   probe-mac:
     name: probe-mac
-    if: ${{ contains(github.event.head_commit.message, '(probe)') }}
+    permissions:
+      contents: read
+      actions: read
+    if: ${{ contains(github.event.head_commit.message, '(probe-mac)') }}
     runs-on: macos-15
-    timeout-minutes: 30
+    timeout-minutes: 25
     steps:
     - name: Check out
       uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
@@ -1213,6 +1202,39 @@ jobs:
       uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
       with:
         name: probe-mac-${{ github.run_attempt }}
+        path: ${{ runner.temp }}/look
+        if-no-files-found: warn
+        retention-days: 1
+  start-linux:
+    name: start-linux
+    permissions:
+      contents: read
+      actions: read
+    if: ${{ contains(github.event.head_commit.message, '(start-linux)') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+    - name: Check out
+      uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+      with:
+        persist-credentials: false
+        sparse-checkout: .github/trace-beta-pack
+    - name: The packed Vector Beta of run 51743867974
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        gh run download 51743867974 --repo "$GITHUB_REPOSITORY" --name vector-desktop-linux-v1.99.120-1 --dir packed
+        ls -la packed
+    - name: Start test
+      shell: bash
+      run: |
+        bash .github/trace-beta-pack/start-linux.sh "$RUNNER_TEMP/look"
+    - name: Pictures and lists
+      if: ${{ always() }}
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      with:
+        name: start-linux-${{ github.run_attempt }}
         path: ${{ runner.temp }}/look
         if-no-files-found: warn
         retention-days: 1

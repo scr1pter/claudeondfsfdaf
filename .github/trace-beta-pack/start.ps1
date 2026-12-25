@@ -131,11 +131,24 @@ $gone = @($before.Keys | Where-Object { -not (Test-Path -LiteralPath $_) })
 "  files of the first snapshot that are gone (Vector itself ran in between): $($gone.Count)"; $gone | Select-Object -First 10 | ForEach-Object { "    $_" -replace [regex]::Escape($env:USERPROFILE), "~" }
 $app = @(Changed $before (Snapshot) | Where-Object { $_ -like "$($names.Vector)\*" }); Check ($app.Count -eq 0) "its program files are the same ($($app.Count) differ)"
 Open Vector; Front Vector; Shot "6-vector-after"; Links
-"`n7. For the record: the published installer of today, run again while both run (its question is the old one)"
-Install Beta $Beta; if (-not (Ids Beta)) { Open Beta }
+"`n7. The owner's way: a double click on Beta's installer, while Vector runs"
+$vec = Main Vector
+Start-Process explorer.exe -ArgumentList "`"$Beta`""
+$w = @(); for ($i = 0; $i -lt 150 -and $w.Count -eq 0; $i++) { Start-Sleep 1; $w = @(Windows Beta) }
+Check ($w.Count -gt 0) "Vector Beta is installed and opens by itself after $i s"
+Start-Sleep 12; Front Beta; Shot "7-double-click"
+Check ((Main Vector) -eq $vec) "Vector keeps running: before $vec; now $(Main Vector)"
+"`n8. For the record: the published installer of today, run again while both run (its question is the old one)"
 $bet = Main Beta; $vec = Main Vector; Install Vector "$env:TEMP\published.exe"; Start-Sleep 5
 "  Vector before $vec; now $(Main Vector)"
 "  Beta before $bet; now $(Main Beta)"
+"`n9. The warning on an installer from the internet"
+Shut Beta; Shut Vector
+$mark = "$env:USERPROFILE\Downloads"; New-Item -ItemType Directory -Force $mark | Out-Null; Copy-Item $Beta "$mark\vector-desktop-1.99.120-win.exe"
+Set-Content -LiteralPath "$mark\vector-desktop-1.99.120-win.exe" -Stream Zone.Identifier -Value "[ZoneTransfer]", "ZoneId=3", "HostUrl=https://github.com/"
+"  SmartScreen: $((Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer' -ErrorAction SilentlyContinue).SmartScreenEnabled)"
+Start-Process explorer.exe -ArgumentList "`"$mark\vector-desktop-1.99.120-win.exe`""; Start-Sleep 15; Shot "9-warning"
+[Win]::All() | ForEach-Object { "  window: '$($_.Title)' $((Get-Process -Id $_.Pid -ErrorAction SilentlyContinue).ProcessName)" }
 "`nBAD: $($bad.Count)"; $bad
 Stop-Transcript | Out-Null
 $pics
