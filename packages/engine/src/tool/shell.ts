@@ -1595,8 +1595,6 @@ function numbered(all: readonly Given[], shifts: boolean) {
 
 // The words bash can make of one by its variables and `$( )`, at most so many of them.
 const MOST_WORDS = 64
-// And the folders that a line may be in by what it hands on.
-const MOST_PLACES = 16
 const COMPLETES =
   /\\[\s\S]|'[^']*'|\$\(\([^)]*\)\)|\$\((?:[^()]|\([^()]*\))*\)|`[^`]*`|\$\{(?:[^{}]|\{[^{}]*\})*\}|\$\w+|\$[@*#?$!-]/g
 type Values = {
@@ -2940,6 +2938,7 @@ const scanner = Effect.gen(function* () {
     ps: boolean,
     shell: string,
     instance: ScanPlace,
+    left: { steps: number },
     changed = false,
     given?: Given,
   ) {
@@ -3260,31 +3259,33 @@ const scanner = Effect.gen(function* () {
     )
     const hands = [...leads.values()].some((words) => words.some((word) => word.told))
     type Place = { readonly at: string; readonly told: boolean }
-    const walked = { places: new Map<string, readonly Place[]>(), more: false }
+    const walked = new Map<string, readonly Place[]>()
     // `sure`: each of the changes was made. The changes before one are the same for every command behind it.
     const walk: (nodes: readonly Node[], sure: boolean) => Effect.Effect<readonly Place[]> = Effect.fnUntraced(
       function* (nodes, sure) {
         const last = nodes.at(-1)
         if (!last) return [{ at: cwd, told: false }]
-        const known = walked.places.get(`${sure} ${last.id}`)
+        const known = walked.get(`${sure} ${last.id}`)
         if (known) return known
         const words = leads.get(last.id) ?? []
         // `cd -` may lead to any folder before it.
         const moves = sure && words.length > 0
         const before = yield* walk(nodes.slice(0, -1), moves)
+        left.steps -= before.length * words.length
         const next = yield* Effect.forEach(
-          before.flatMap((from) => words.map((word) => ({ from, word }))),
+          left.steps < 0 ? [] : before.flatMap((from) => words.map((word) => ({ from, word }))),
           ({ from, word }) =>
             towards(word.to, from.at).pipe(Effect.map((at) => (at ? [{ at, told: from.told || word.told }] : []))),
         )
         const all = [...(moves ? [] : before), ...next.flat()]
         const found = [...new Map(all.map((place) => [`${place.told} ${place.at}`, place])).values()]
-        walked.places.set(`${sure} ${last.id}`, found.slice(0, MOST_PLACES))
-        walked.more ||= found.length > MOST_PLACES
-        return found.slice(0, MOST_PLACES)
+        walked.set(`${sure} ${last.id}`, found)
+        return found
       },
     )
     const told = yield* Effect.forEach(hands ? list : [], (item) => {
+      // Behind too many steps the line counts as one that may be anywhere.
+      if (left.steps < 0) return Effect.succeed([])
       const sure = made.before(item.node)
       return walk(sure ?? made.earlier(item.node), sure !== undefined).pipe(
         Effect.map((all) => [...new Set(all.flatMap((place) => (place.told ? [place.at] : [])))]),
@@ -3663,7 +3664,7 @@ const scanner = Effect.gen(function* () {
         ]
       }),
       places: [...places.all],
-      lost: places.unknown || walked.more,
+      lost: places.unknown || left.steps < 0,
       instance,
       folder,
       win,
@@ -4073,12 +4074,12 @@ const scanner = Effect.gen(function* () {
     shell: string,
     instance: ScanPlace,
     changed = false,
-    // How many lines may still be read, so that lines in one another come to an end, and how many times 200 letters of
-    // them in the folders they are sent to.
-    left = { lines: 100, sent: 100 },
+    // How many lines may still be read, so that lines in one another come to an end, how many times 200 letters of them in
+    // the folders they are sent to, and how many steps are followed for the folders they may be in by what is handed on.
+    left = { lines: 100, sent: 100, steps: 1_000 },
     given?: Given,
   ): Effect.fn.Return<Scan, Effect.Error<ReturnType<typeof collect>>> {
-    const scan = yield* collect(root, cwd, ps, shell, instance, changed, given)
+    const scan = yield* collect(root, cwd, ps, shell, instance, left, changed, given)
     const kind = ShellID.toKind(Shell.name(shell))
     const settings = kind === "bash" ? settled(root) : new Map<string, string>()
     const input = inputs(root, ps)

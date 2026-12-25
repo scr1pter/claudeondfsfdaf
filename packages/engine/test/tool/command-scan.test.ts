@@ -1879,6 +1879,7 @@ console.log(JSON.stringify(await Effect.runPromise(read.pipe(Effect.provide(Laye
         'f() { cd "$1" && grep -r x; }; f ..',
         'f() { (cd "$1" && grep -r x); }; f ..; ls',
         'cd "$(dirname ../open)" && cd src; cd - && grep -r x',
+        `f() { cd "$1"; grep -r x; }; ${Array.from({ length: 30 }, (_, index) => `f src${index}; `).join("")}f ..`,
         'run() { "$@"; }; run grep -r x ..',
         // Those of `set`.
         "set -- private; cat ../$1/b.txt",
@@ -1906,6 +1907,7 @@ console.log(JSON.stringify(await Effect.runPromise(read.pipe(Effect.provide(Laye
         '(cd "$(dirname ../open)" && ls); grep -rn x',
         '(cd "$(dirname "$0")/.." && npm test); ls -R',
         'cd "$(dirname ../open)" && ls && cd proj && grep -rn x',
+        `f() { (cd "$1" && npm test); }${Array.from({ length: 30 }, (_, index) => `; f src${index}`).join("")}`,
         'run() { echo "+ $*"; "$@"; }; run npm test; run ls ..',
         'need() { command -v "$1" > /dev/null; }; need find; need grep',
         'walk() { for e in "$1"/*; do [ -d "$e" ] && walk "$e" || cat "$e"; done; }; walk src',
