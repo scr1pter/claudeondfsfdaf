@@ -234,11 +234,21 @@ function SessionRouteErrorBoundary(
 ) {
   const settings = useSettings()
   const signature = useSignature()
+  const servers = useGlobal().servers
   return (
     <ErrorBoundary
       fallback={(error, reset) => {
         // One route shows every session of a server: another session starts afresh, not on this one's error.
         createEffect(on(() => props.sessionID, reset, { defer: true }))
+        // One its server could not be asked for comes once the server is back.
+        createEffect(
+          on(
+            () => props.serverKey && servers.health[props.serverKey]?.healthy,
+            (healthy, before) => {
+              if (healthy && before === false) reset()
+            },
+          ),
+        )
         return settings.general.newLayoutDesigns() ? (
           <SessionRouteFrame padded={props.padded}>
             <Show when={signature()}>
