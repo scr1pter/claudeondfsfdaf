@@ -110,16 +110,17 @@ describe("SF-17 normalized first review request", () => {
   test("counts the one-step agent's terminal instruction and refuses unrelated assistant history", async () => {
     const prepared = request()
     const initial = await inspect(prepared)
-    const assistant = { role: "assistant" as const, content: MAX_STEPS_PROMPT }
-    const final = await inspect({ ...prepared, messages: [...prepared.messages, assistant] })
+    const final = await inspect({
+      ...prepared,
+      messages: [...prepared.messages, { role: "user", content: MAX_STEPS_PROMPT }],
+    })
     expect(final).toBeDefined()
     expect(final!.promptTokens - initial!.promptTokens).toBeGreaterThanOrEqual(
       Math.floor(MAX_STEPS_PROMPT.length / 3.5),
     )
+    const assistant = { role: "assistant" as const, content: "old transcript" }
     expect(await inspect({ ...prepared, messages: [assistant, ...prepared.messages] })).toBeUndefined()
-    expect(
-      await inspect({ ...prepared, messages: [...prepared.messages, { ...assistant, content: "old transcript" }] }),
-    ).toBeUndefined()
+    expect(await inspect({ ...prepared, messages: [...prepared.messages, assistant] })).toBeUndefined()
   })
 
   test("measures OAuth instructions in options once and never reads credentials or transport headers", async () => {
