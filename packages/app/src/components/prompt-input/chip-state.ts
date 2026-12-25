@@ -2,12 +2,13 @@
 // truth: the access mode (Manual, Plan, Full access), the effort level, the speed, and what the send button does.
 // The pure rules sit beside the reactive wrappers, so they are tested without a browser.
 
-import type { Message } from "@vectordevai/sdk/v2/client"
+import type { Message, Part } from "@vectordevai/sdk/v2/client"
 import { createEffect, createMemo, on, type Accessor } from "solid-js"
 import { createStore } from "solid-js/store"
 import { modelVariantDescription, modelVariantLabel } from "@/context/model-variant"
 import type { ManualAsks } from "@/context/permission"
 import {
+  AGENT,
   MODES,
   browserStorage,
   modeMessage,
@@ -224,8 +225,15 @@ export function chosenSpeed(input: {
   return sendMode(chosen, input.hosted)
 }
 
-/** A speed picked here. `after`: the message that said the conversation's mode by then, if one did. */
-export type SpeedPick = { speed: Mode; after?: string }
+/** A speed picked here. `seen`: the conversation's messages by then, if they had been read. */
+export type SpeedPick = { speed: Mode; seen?: ReadonlySet<string> }
+
+/** The messages this window sends, noted before they are on screen: a queued one can leave after another pick. */
+export const sentHere = new Set<string>()
+
+/** A message the engine wrote to go on with a run, and a command line, say nothing about the speed. */
+const asks = (parts: readonly Part[] | undefined) =>
+  !!parts?.some((part) => part.type !== "compaction" && !(part.type === "text" && part.synthetic))
 
 // The speed each session was started with. Its page has another composer than the one its first message was written in.
 const begun = new Map<string, SpeedPick>()
@@ -241,12 +249,18 @@ export function createSpeed(input: {
   /** The selected model runs on a server someone hosts: Fast is hidden and sent as Normal. */
   hosted: Accessor<boolean>
   research: Accessor<boolean>
-  messages: (sessionID: string) => readonly Message[]
+  /** Nothing until they are read. */
+  messages: (sessionID: string) => readonly Message[] | undefined
   /** Terminal mode: research is off while the draft is a shell command. */
   shell: Accessor<boolean>
   storage?: () => ModeStorage | undefined
   /** The new design (`on`): what was picked here before the page was built again. */
-  left?: { on: () => boolean; get: () => SpeedPick | undefined; set: (pick: SpeedPick) => void }
+  left?: {
+    on: () => boolean
+    get: () => SpeedPick | undefined
+    set: (pick: SpeedPick) => void
+    parts: (messageID: string) => readonly Part[] | undefined
+  }
 }) {
   const storage = input.storage ?? browserStorage
   const [picked, setPicked] = createStore<Record<string, SpeedPick>>({})
@@ -256,17 +270,19 @@ export function createSpeed(input: {
   const chosen = () => {
     const pick = picked[key()] ?? input.left?.get() ?? begun.get(key())
     const sessionID = input.sessionID()
-    if (!pick || !sessionID || !input.left?.on()) return pick?.speed
-    const messages = input.messages(sessionID)
-    if (modeMessage(messages)?.id === pick.after) return pick.speed
-    return (pick.speed === "research") === (stickyMode(messages) === "research") ? pick.speed : undefined
+    const left = input.left
+    if (!pick?.seen || !sessionID || !left?.on()) return pick?.speed
+    // Its parts come after a message: until then nothing says who wrote it.
+    const last = modeMessage(input.messages(sessionID) ?? [], (id) => !sentHere.has(id) && asks(left.parts(id)))
+    if (!last || pick.seen.has(last.id)) return pick.speed
+    return (pick.speed === "research") === (last.agent === AGENT) ? pick.speed : undefined
   }
   const value = createMemo<Mode>(() => {
     const sessionID = input.sessionID()
     return chosenSpeed({
       picked: chosen(),
       sessionID,
-      messages: sessionID ? input.messages(sessionID) : [],
+      messages: (sessionID && input.messages(sessionID)) || [],
       remembered: sessionID ? undefined : rememberedMode(storage(), input.directory()),
       hosted: input.hosted(),
     })
@@ -290,10 +306,12 @@ export function createSpeed(input: {
     /** Whether it holds before the session's messages are read, which can say that it is in Deep research. */
     known: () => chosen() !== undefined,
     /** The first message has made its session: the speed it goes out with stays. */
-    begin: (sessionID: string) => void begun.set(sessionID, { speed: picked[key()]?.speed ?? value() }),
+    begin: (sessionID: string) =>
+      void begun.set(sessionID, { speed: picked[key()]?.speed ?? value(), seen: new Set() }),
     set(mode: Mode) {
       const sessionID = input.sessionID()
-      const pick = { speed: mode, after: sessionID && modeMessage(input.messages(sessionID))?.id }
+      const messages = sessionID ? input.messages(sessionID) : []
+      const pick = { speed: mode, seen: messages && new Set(messages.map((message) => message.id)) }
       begun.delete(key())
       setPicked(key(), pick)
       input.left?.set(pick)

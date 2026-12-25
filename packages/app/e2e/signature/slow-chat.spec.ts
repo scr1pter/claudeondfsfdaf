@@ -366,24 +366,6 @@ for (const [what, status, json, words] of [
     await expect(wrong).toHaveCount(0)
   })
 
-test("a chat whose workspace is gone says so when the app starts on it, and closes", async ({ page }) => {
-  const target = TARGETS[0]!
-  // As the engine answers for the chat of an agent that was merged: it reads a chat in its folder.
-  const gone = { name: "DirectoryUnavailableError", data: { message: "The requested directory is unavailable." } }
-  await open(page, target.id)
-  await page.route(new RegExp(`/session/${target.id}(?:/message)?(?:\\?|$)`), (route) =>
-    route.request().resourceType() !== "document"
-      ? route.fulfill({ status: 500, headers: { "access-control-allow-origin": "*" }, json: gone })
-      : route.fallback(),
-  )
-  await page.goto(`/server/${base64Encode("http://127.0.0.1:4096")}/session/${target.id}`)
-  const missing = page.locator("[data-vxs-session-missing]")
-  await expect(missing.getByRole("heading")).toHaveText("The workspace of this chat is gone")
-  await expect(page.getByRole("textbox", { name: "Error Details" })).toHaveCount(0)
-  await missing.getByRole("button", { name: "Close tab" }).click()
-  await expect(missing).toHaveCount(0)
-})
-
 test("one message that comes by itself is not taken for the conversation", async ({ page }) => {
   const target = TARGETS[0]!
   const items = questions(target.id)

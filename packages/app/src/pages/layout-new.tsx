@@ -3112,7 +3112,7 @@ export default function NewLayout(props: ParentProps) {
       })
       const stored = persist
         ? await teamsApi.setGraph(team.id, graph).catch((error: unknown) => {
-            setParallelError(`Pairing was not saved: ${desktopWords(error)}`)
+            setParallelError(`Pairing was not saved: ${error instanceof Error ? error.message : String(error)}`)
             return undefined
           })
         : undefined
@@ -3556,7 +3556,7 @@ export default function NewLayout(props: ParentProps) {
       return
     }
     const record = await api.run(id, Number.POSITIVE_INFINITY).catch((error: unknown) => {
-      setParallelError(desktopWords(error))
+      setParallelError(error instanceof Error ? error.message : String(error))
       return undefined
     })
     if (!record) return
@@ -3989,7 +3989,7 @@ export default function NewLayout(props: ParentProps) {
     const run = await api
       .stop(id)
       .catch((error: unknown) => {
-        setParallelError(desktopWords(error))
+        setParallelError(error instanceof Error ? error.message : String(error))
         return undefined
       })
       .finally(() => setStoppingSwarms((ids) => new Set([...ids].filter((item) => item !== id))))
@@ -4005,7 +4005,7 @@ export default function NewLayout(props: ParentProps) {
       return
     }
     const run = await api.resume(id).catch((error: unknown) => {
-      setParallelError(desktopWords(error))
+      setParallelError(error instanceof Error ? error.message : String(error))
       return undefined
     })
     if (!run) return
@@ -4077,7 +4077,7 @@ export default function NewLayout(props: ParentProps) {
       return
     }
     const run = await api.discard(id).catch((error: unknown) => {
-      setParallelError(desktopWords(error))
+      setParallelError(error instanceof Error ? error.message : String(error))
       return undefined
     })
     if (!run) return
@@ -5506,7 +5506,9 @@ export default function NewLayout(props: ParentProps) {
         await stopParallelWorkspace(id)
         await Promise.all(
           others.map((sessionID) =>
-            client?.session.abort({ sessionID }).catch((error: unknown) => setParallelError(desktopWords(error))),
+            client?.session
+              .abort({ sessionID })
+              .catch((error: unknown) => setParallelError(error instanceof Error ? error.message : String(error))),
           ),
         )
       },

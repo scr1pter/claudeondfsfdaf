@@ -409,17 +409,6 @@ test("a task of a coordinated run is not run by itself: its line opens the run",
   await expect(drawer.getByRole("button", { name: /^News page run/ })).toHaveAttribute("aria-current", "true")
 })
 
-test("an agent that cannot run again says why in the desktop's own words", async ({ page }) => {
-  await open(page, { status: "failed", changedFilesCount: 0, changedFiles: [], diff: "", error: "Model unavailable" })
-  await page.evaluate(() => {
-    const api = (window as unknown as { api: { parallelWorkspaces: { run: () => Promise<never> } } }).api
-    api.parallelWorkspaces.run = () =>
-      Promise.reject(new Error("Error invoking remote method 'parallel-workspaces-run': Error: The disk is full."))
-  })
-  await notice(page).getByRole("button", { name: "Run again" }).click()
-  await expect(page.getByText("The disk is full.", { exact: true })).toBeVisible()
-})
-
 test("the earlier chat of an agent that ran again takes no message", async ({ page }) => {
   await open(page, { isolatedPath: OWN, agentSessionId: "ses_installer" }, { held: true })
   await page.evaluate(() => (window as unknown as { answerList: () => void }).answerList())

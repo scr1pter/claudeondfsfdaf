@@ -411,7 +411,9 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
 
   /** The session store's read of one session, tried twice more when the server is busy or away. */
   const resolveAgain: typeof session.resolve = (id, options) =>
-    retry(() => session.resolve(id, options), { retryIf: isPassingError })
+    retry(() => session.resolve(id, options), {
+      retryIf: (error) => !options?.signal?.aborted && isPassingError(error),
+    })
 
   // Sessions that this window only knows by their id, as the one above a helper.
   const lookedUp = new Set<string>()
