@@ -396,11 +396,23 @@ const layer = Layer.effect(
 )
 
 function expand(pattern: string): string {
-  if (pattern.startsWith("~/")) return os.homedir() + pattern.slice(1)
+  if (pattern.startsWith("~/") || (process.platform === "win32" && pattern.startsWith("~\\")))
+    return os.homedir() + pattern.slice(1)
   if (pattern === "~") return os.homedir()
   if (pattern.startsWith("$HOME/")) return os.homedir() + pattern.slice(5)
   if (pattern.startsWith("$HOME")) return os.homedir() + pattern.slice(5)
   return pattern
+}
+
+// A folder in the one spelling folders are asked about: `~/private/`, `~//private` and `~/./private` are `~/private`.
+// Behind a wildcard the slash counts: `~/clients/*/` is what lies in each folder there, and `~/clients/*` all of it.
+// Behind `**` it does not, as that takes in the folder before it: `~/clients/**/` is all of `~/clients`.
+function folder(pattern: string) {
+  const slash = process.platform === "win32" ? "[\\\\/]" : "/"
+  const single = pattern.replace(new RegExp(`(?<=.)(${slash})(?:\\.?${slash})+`, "g"), "$1")
+  if (new RegExp(`${slash}\\*\\*${slash}$`).test(single)) return single.slice(0, -1)
+  if (new RegExp(`[*?][^\\\\/]*${slash}$`).test(single)) return `${single}*`
+  return /^(?:\w:)?[\\/]?$/.test(single) ? single : single.replace(new RegExp(`${slash}$`), "")
 }
 
 export function fromConfig(permission: ConfigPermissionV1.Info) {
@@ -411,7 +423,11 @@ export function fromConfig(permission: ConfigPermissionV1.Info) {
       continue
     }
     ruleset.push(
-      ...Object.entries(value).map(([pattern, action]) => ({ permission: key, pattern: expand(pattern), action })),
+      ...Object.entries(value).map(([pattern, action]) => ({
+        permission: key,
+        pattern: key === "external_directory" ? folder(expand(pattern)) : expand(pattern),
+        action,
+      })),
     )
   }
   return ruleset

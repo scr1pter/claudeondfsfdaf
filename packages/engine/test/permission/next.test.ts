@@ -2415,6 +2415,43 @@ test("disabled - a tool stays while a call is left that no later rule denies", (
   expect(offered({ "*": "deny", "git log *": "allow", "git *": "deny" })).toBe(false)
 })
 
+test("fromConfig - a rule for each folder in another says nothing of the files that lie beside them", () => {
+  const home = os.homedir().replaceAll("\\", "/")
+  const action = (rules: Record<string, "allow" | "ask" | "deny">, folder: string) =>
+    Permission.evaluate(
+      "external_directory",
+      `${home}/${folder}/*`,
+      Permission.fromConfig({ external_directory: rules }),
+    ).action
+  for (const pattern of ["~/clients/*/", "~/clients/*//", "~/clients/./*/", "$HOME/clients/?*/"]) {
+    expect({ pattern, action: action({ "*": "allow", [pattern]: "deny" }, "clients") }).toEqual({
+      pattern,
+      action: "allow",
+    })
+    expect({ pattern, action: action({ "*": "ask", [pattern]: "allow" }, "clients") }).toEqual({
+      pattern,
+      action: "ask",
+    })
+    // What is in each of them it holds for, however deep.
+    for (const folder of ["clients/a", "clients/a/deep"])
+      for (const effect of ["allow", "deny"] as const)
+        expect({ pattern, folder, action: action({ "*": "ask", [pattern]: effect }, folder) }).toEqual({
+          pattern,
+          folder,
+          action: effect,
+        })
+  }
+  // `**` takes in the folder before it, so the files in that one as well.
+  for (const pattern of ["~/clients/**/", "~/clients/**//", "$HOME/clients/./**/"])
+    for (const folder of ["clients", "clients/a", "clients/a/deep"])
+      for (const effect of ["allow", "deny"] as const)
+        expect({ pattern, folder, action: action({ "*": "ask", [pattern]: effect }, folder) }).toEqual({
+          pattern,
+          folder,
+          action: effect,
+        })
+})
+
 test("evaluate - a rule that denies a folder outside by its name alone holds what is in it, and only a deny does", () => {
   const action = (rule: Record<string, "allow" | "ask" | "deny">, folder: string) =>
     Permission.evaluate(
@@ -2424,7 +2461,8 @@ test("evaluate - a rule that denies a folder outside by its name alone holds wha
     ).action
   for (const folder of ["private", "private/deep"]) {
     expect(action({ "*": "allow", "~/private": "deny" }, folder)).toBe("deny")
-    expect(action({ "*": "allow", "~/private/": "deny" }, folder)).toBe("deny")
+    for (const spelled of ["~/private/", "~//private", "~/./private/", "~/private//*", "$HOME/private/./*"])
+      expect(action({ "*": "allow", [spelled]: "deny" }, folder)).toBe("deny")
     expect(action({ "*": "allow", "~/private": "ask" }, folder)).toBe("allow")
     expect(action({ "*": "ask", "~/private": "allow" }, folder)).toBe("ask")
   }

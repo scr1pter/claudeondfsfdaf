@@ -184,6 +184,20 @@ const terminal = Effect.fn("IsolationTerminalTest.terminal")(function* (
     )
 })
 
+// What a launch gives a subagent, which it keeps once its run is over: here every file of its folder.
+const assign = (session: Session.Info, parentSessionID: string, instance: InstanceContext) =>
+  Effect.sync(() => {
+    const claim = TaskClaims.reserve({
+      tree: instance.worktree,
+      directory: instance.directory,
+      parentSessionID,
+      title: session.title,
+      paths: [],
+    })
+    TaskClaims.bind(claim, session.id)
+    TaskClaims.release(claim)
+  })
+
 const alive = (pid: number) => {
   try {
     process.kill(pid, 0)
@@ -268,6 +282,7 @@ if (process.platform !== "win32")
           )
           yield* isolation.reserve({ taskID: child.id, parentSessionID: parent.id, title: "Count", agent })
           const started = yield* isolation.start(child.id)
+          yield* assign(child, parent.id, started.work)
           // The checkout reports its real path; where the temp folder is reached through a link (macOS's /var), the
           // data path is not one.
           expect(started.work.directory).toBe(yield* Effect.promise(() => fs.realpath(workPath)))
@@ -347,6 +362,8 @@ if (process.platform !== "win32")
           const child = yield* sessions.create({ parentID: parent.id, metadata: record(parent.id) })
           const grandchild = yield* sessions.create({ parentID: child.id, metadata: record(child.id) })
           const stranger = yield* sessions.create({})
+          yield* assign(child, parent.id, home)
+          yield* assign(grandchild, child.id, home)
 
           const opened: Output[] = []
           yield* Effect.addFinalizer(() => Effect.sync(() => opened.forEach(stop)))

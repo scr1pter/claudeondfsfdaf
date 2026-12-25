@@ -2917,6 +2917,7 @@ export type ProjectTrustStatus = {
   approvable: boolean
   revoked?: boolean
   changed?: boolean
+  fingerprint?: string
 }
 
 export type EffectHttpApiErrorForbidden = {
@@ -13529,6 +13530,7 @@ export type ConfigTrustApproveData = {
   query?: {
     directory?: string
     workspace?: string
+    fingerprint?: string
   }
   url: "/config/trust"
 }
