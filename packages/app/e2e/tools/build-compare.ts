@@ -6,6 +6,11 @@
 //   bunx vite build --outDir /tmp/app && bunx vite preview --outDir /tmp/app --host 127.0.0.1 --port 3221 --strictPort
 //   bun e2e/tools/build-compare.ts http://127.0.0.1:3220 http://127.0.0.1:3221 [surface ...]
 //
+// `--off` compares today's design (the switch off) in two packed apps, `main`'s and this version's, which must be drawn
+// alike. Build both the same way, `main` in a worktree of its own:
+//
+//   bun e2e/tools/build-compare.ts --off <main url> <build url> [surface ...]
+//
 // It exits 1 when a surface differs or cannot be opened. No sample data: a packed app ignores it.
 
 import { chromium, type Page } from "@playwright/test"
@@ -34,10 +39,9 @@ const pages = [
  * `path` is where it starts (the session without one); `shown` must be on screen before the comparison and after it.
  * `hold` keeps the pointer on it: a toast goes away by itself, but not from under the pointer.
  */
-const surfaces: Record<
-  string,
-  { path?: string; open: (page: Page) => Promise<unknown>; shown: string; hold?: boolean }
-> = {
+type Surface = { path?: string; open: (page: Page) => Promise<unknown>; shown: string; hold?: boolean }
+
+const signature: Record<string, Surface> = {
   sidebar: { open: async () => {}, shown: "[data-vxs-sidebar]" },
   "account popover": {
     open: (page) => page.locator("[data-vector-account-chip]").click(),
@@ -62,9 +66,71 @@ const surfaces: Record<
     shown: '[role="dialog"]',
   },
   "send feedback": { open: (page) => help(page, "Send feedback"), shown: '[role="dialog"]' },
-  toast: { path: "/place/settings", open: launch, shown: '[data-vxs="toast-region"] [role="status"]', hold: true },
+  toast: { path: "/", open: launch, shown: '[data-vxs="toast-region"] [role="status"]', hold: true },
   launcher: { open: launch, shown: "[data-vector-agent-launcher-overlay]" },
   settings: { path: "/place/settings", open: async () => {}, shown: '[data-place="settings"], [data-vxs-settings]' },
+}
+
+const press = (name: string | RegExp) => (page: Page) =>
+  page
+    .getByRole("button", { name, exact: typeof name === "string" })
+    .first()
+    .click()
+const page = (name: string): Surface => ({ open: press(name), shown: "main" })
+const menu = (name: string | RegExp): Surface => ({
+  open: press(name),
+  shown: '[role="menu"], [role="listbox"], [role="dialog"]',
+})
+/** Today's design: its pages, the panes and menus of a session, and Settings. */
+const today: Record<string, Surface> = {
+  session: { open: async () => {}, shown: "main" },
+  home: { path: "/", open: async () => {}, shown: "main" },
+  "new session": { path: "new-session", open: async () => {}, shown: "main" },
+  "branch menu": menu(/Switch branch/),
+  "session menu": menu("More options"),
+  "model menu": menu("Codium Auto"),
+  "mode menu": menu("Manual"),
+  "effort menu": menu("Balanced"),
+  "speed menu": menu("Normal"),
+  "context pane": page("View context usage"),
+  "changes pane": page("Toggle review"),
+  "tasks pane": page("Background tasks"),
+  terminal: page("Toggle terminal"),
+  "hidden sidebar": page("Hide Vector sidebar"),
+  editor: page("editor"),
+  search: { open: press(/^Search/), shown: '[role="dialog"]' },
+  "new workspace": { open: press("New workspace"), shown: '[role="dialog"], [data-vector-agent-launcher-overlay]' },
+  "agent dashboard": page("Agent Dashboard"),
+  browser: page("Browser"),
+  vectorscope: page("Vectorscope"),
+  mcp: { open: press("MCP"), shown: "main" },
+  plugins: { open: press("Plugins"), shown: "main" },
+  help: { open: press("Help"), shown: "[data-vector-help-panel], [role='dialog']" },
+  settings: { open: press("Settings"), shown: '[role="dialog"]' },
+  ...Object.fromEntries(
+    [
+      "Account",
+      "Vector Local",
+      "Usage & streak",
+      "GitHub",
+      "Agents",
+      "Providers & keys",
+      "Default models",
+      "Environment & servers",
+      "Repository trust",
+      "Permissions",
+      "Keyboard shortcuts",
+    ].map((name) => [
+      `settings ${name}`,
+      {
+        open: async (page: Page) => {
+          await press("Settings")(page)
+          await page.getByRole("tab", { name, exact: true }).click()
+        },
+        shown: '[role="dialog"]',
+      },
+    ]),
+  ),
 }
 
 /** One line per element: where it is in the page, what it is, and its styles with those of its two pseudo-elements. */
@@ -74,6 +140,11 @@ function read() {
   // The packer writes some values shorter: a gradient without its first and last place, 0 for 0%.
   const plain = (value: string) =>
     value.includes("gradient(") ? value.replace(/ (0|100)%(?=[,)])/g, "") : value.replace(/^0% 0%/, "0px 0px")
+  // With reduced motion a thousandth of a second and a hundredth of that both mean that nothing moves.
+  const still = (name: string, value: string) =>
+    /^(animation|transition)-duration$/.test(name) && value.split(", ").every((time) => parseFloat(time) <= 0.001)
+      ? "0s"
+      : value
   const drawn = (element: Element) =>
     !["SCRIPT", "STYLE", "LINK", "HEAD", "NOSCRIPT"].includes(element.tagName) && element.checkVisibility()
   const styles = (element: Element, pseudo?: string) => {
@@ -82,7 +153,7 @@ function read() {
     return Object.fromEntries(
       [...computed]
         .filter((name) => !name.startsWith("--") && !name.startsWith("margin"))
-        .map((name) => [name, plain(computed.getPropertyValue(name))]),
+        .map((name) => [name, still(name, plain(computed.getPropertyValue(name)))]),
     )
   }
   const name = (element: Element) =>
@@ -107,7 +178,7 @@ function read() {
   return walk(document.body, "")
 }
 
-async function shoot(page: Page, url: string, surface: (typeof surfaces)[string]) {
+async function shoot(page: Page, url: string, surface: Surface) {
   const setup = scenario()
   await page.clock.setFixedTime(new Date("2026-11-20T12:00:00"))
   await installScenario(page, setup, url)
@@ -115,10 +186,13 @@ async function shoot(page: Page, url: string, surface: (typeof surfaces)[string]
     route.fulfill({ json: { currentStreak: 5, lifetimeTokens: 0, codiumResponses: 40, favoriteModels: [], days: [] } }),
   )
   const { "vector.signature.sample.v1": _, ...storage } = setup.storage ?? {}
-  await seedSignature(page, { storage })
-  await page.goto(url + (surface.path ?? setup.paths.session))
+  await seedSignature(page, { on: !off, storage })
+  await page.goto(
+    url + (surface.path === "new-session" ? setup.paths["new-session"] : (surface.path ?? setup.paths.session)),
+  )
   await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 60_000 })
-  await page.locator("[data-vxs-sidebar]").first().waitFor()
+  // Attached, not shown: Settings takes the whole window.
+  if (!off) await page.locator("[data-vxs-sidebar]").first().waitFor({ state: "attached" })
   // What only the dev server draws: its debug bar, and the Settings rows of pages that nobody has built yet.
   await page.addStyleTag({
     content: `aside[aria-label="Development performance diagnostics"], [data-settings-page]:not(${pages}), [data-vxs-settings="nav"] [role="group"]:not(:has(${pages})) { display: none !important }`,
@@ -151,8 +225,10 @@ const followed = (line: string) =>
       ),
     )
 
-const [dev, build, ...only] = process.argv.slice(2)
-if (!dev || !build) throw new Error("usage: build-compare.ts <dev url> <build url> [surface ...]")
+const off = process.argv.includes("--off")
+const surfaces = off ? today : signature
+const [dev, build, ...only] = process.argv.slice(2).filter((word) => word !== "--off")
+if (!dev || !build) throw new Error("usage: build-compare.ts [--off] <dev url> <build url> [surface ...]")
 const browser = await chromium.launch({ channel: process.env.PW_CHANNEL ?? "chrome", headless: true })
 const results: boolean[] = []
 for (const [title, surface] of Object.entries(surfaces).filter(([name]) => !only.length || only.includes(name))) {
@@ -185,14 +261,19 @@ for (const [title, surface] of Object.entries(surfaces).filter(([name]) => !only
         : []
     }),
   )
-  const same = one.length === two.length && !missing.length && !differences.length
+  const names = new Set(one.map((element) => element.path + element.name))
+  const extra = two.filter((element) => !names.has(element.path + element.name))
+  const same = one.length === two.length && !missing.length && !extra.length && !differences.length
   results.push(same)
   console.log(
     `${same ? "ok  " : "FAIL"} ${title}: ${one.length} elements, ${two.length} in the build, ${differences.length} differ`,
   )
-  missing.slice(0, 5).forEach((element) => console.log(`     only on the dev server: ${element.path} ${element.name}`))
+  missing.slice(0, 5).forEach((element) => console.log(`     only on the first: ${element.path} ${element.name}`))
+  extra.slice(0, 5).forEach((element) => console.log(`     only on the second: ${element.path} ${element.name}`))
   differences.sort((a, b) => Number(followed(a)) - Number(followed(b)))
-  differences.slice(0, 8).forEach((line) => console.log(`     ${line.slice(0, 400)}`))
+  // The same change on many elements is one line.
+  const lines = Map.groupBy(differences, (line) => line)
+  ;[...lines].slice(0, 12).forEach(([line, all]) => console.log(`     ${all.length} x ${line.slice(0, 400)}`))
 }
 await browser.close()
 process.exit(results.every(Boolean) ? 0 : 1)

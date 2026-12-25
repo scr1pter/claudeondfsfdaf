@@ -932,7 +932,7 @@ html[data-shell="signature"] [data-vxs-auto="menu"] [role="menuitemradio"][aria-
 }
 
 @media (prefers-reduced-motion: reduce) {
-  html[data-shell="signature"] [data-vxs-auto="root"] * {
+  html[data-shell="signature"] [data-vxs-auto="root"][data-vxs-auto] * {
     animation: none;
     transition: none;
   }

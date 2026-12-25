@@ -185,11 +185,11 @@ html[data-shell="signature"] [data-vxs-part="inspect-status"] [data-slot="stop"]
 }
 
 /* The page as a device. Everything here is around the page; what lies on it lies on its picture, while it is hidden. */
-html[data-shell="signature"] [data-vxs-part="browser-page"] {
+html[data-shell="signature"] [data-vxs-part="browser-page"][data-vxs-part] {
   padding-bottom: calc(2px + var(--vxs-pick-room, 0px));
 }
 
-html[data-shell="signature"] [data-vxs-part="browser-page"][data-inspect] {
+html[data-shell="signature"] [data-vxs-part="browser-page"][data-vxs-part][data-inspect] {
   display: flex;
   flex-direction: column;
   align-items: center;
