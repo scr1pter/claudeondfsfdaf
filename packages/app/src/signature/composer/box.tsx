@@ -3,7 +3,7 @@
 // every handler stay in components/prompt-input.tsx, which hands the editor and the rows above it in as slots: this
 // file only draws the box. Its look is in docks.css.
 
-import { For, Show, createSignal, onCleanup, type JSX } from "solid-js"
+import { For, Show, createSignal, onCleanup, onMount, type JSX } from "solid-js"
 import { DockShellForm } from "@vectordevai/ui/dock-surface"
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import { VxsIconButton } from "@vectordevai/ui/signature/recipes/icon-button"
@@ -100,12 +100,16 @@ export function SignatureComposerBox(props: {
         <Show when={props.mic}>
           {(mic) => (
             <VxsTooltip label={mic().off ?? language.t("vxs.composer.dictation.start")} placement="top">
+              {/* Off, it stays in reach for the pointer and the keyboard, so its tooltip can say why. */}
               <VxsIconButton
                 data-action="prompt-mic"
                 label={language.t("vxs.composer.dictation.start")}
                 name="mic"
                 size={28}
-                onClick={mic().onStart}
+                aria-disabled={mic().off ? "true" : undefined}
+                onClick={() => {
+                  if (!mic().off) mic().onStart()
+                }}
               />
             </VxsTooltip>
           )}
@@ -204,8 +208,22 @@ function Dictation(props: { transcribing: boolean; onStop: () => void }) {
   const timer = setInterval(() => setSeconds((value) => value + 1), 1000)
   onCleanup(() => clearInterval(timer))
   const time = () => `${Math.floor(seconds() / 60)}:${String(seconds() % 60).padStart(2, "0")}`
+  let pill: HTMLDivElement | undefined
+  let stop: HTMLButtonElement | undefined
+  const lost = () => !document.activeElement || document.activeElement === document.body
+  // The microphone goes when the pill comes, and the pill when the microphone comes back. The keyboard goes along. Where
+  // words came, the message box takes it after that.
+  onMount(() => lost() && stop?.focus({ preventScroll: true }))
+  onCleanup(() => {
+    const end = pill?.parentElement
+    if (document.activeElement !== stop) return
+    requestAnimationFrame(() => {
+      if (lost()) end?.querySelector<HTMLElement>('[data-action="prompt-mic"]')?.focus({ preventScroll: true })
+    })
+  })
   return (
     <div
+      ref={(element) => (pill = element)}
       data-slot="dictation"
       data-transcribing={props.transcribing ? "" : undefined}
       role="group"
@@ -243,13 +261,15 @@ function Dictation(props: { transcribing: boolean; onStop: () => void }) {
       <span data-slot="status" role="status">
         {props.transcribing ? language.t("vxs.composer.dictation.transcribing") : ""}
       </span>
+      {/* Off while the words are made, but still there for the keyboard that pressed it. */}
       <button
+        ref={(element) => (stop = element)}
         type="button"
         data-slot="stop"
         aria-label={language.t("vxs.composer.dictation.stop")}
         title={language.t("vxs.composer.dictation.stop")}
-        disabled={props.transcribing}
-        onClick={props.onStop}
+        aria-disabled={props.transcribing}
+        onClick={() => !props.transcribing && props.onStop()}
       >
         <span aria-hidden="true" />
       </button>

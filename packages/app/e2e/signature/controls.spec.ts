@@ -186,6 +186,16 @@ test("behind an open dialog nothing is listed, and a search field among the rows
   ])
 })
 
+test("a toast that can be swiped away is no button, what is in it is", async ({ browser }) => {
+  const report = await checkControls({ id: "toast", app: fileStage(browser, file("toast")), region })
+  expect(report.results.map((item) => `${item.control.name}, ${item.how} ${item.verdict}`).sort()).toEqual([
+    "Dismiss, keyboard works",
+    "Dismiss, mouse works",
+    "Show the agent, keyboard dead",
+    "Show the agent, mouse works",
+  ])
+})
+
 test("a page without controls is an error, not a pass", async ({ browser }) => {
   await expect(
     checkControls({

@@ -1504,7 +1504,7 @@ html[data-shell="signature"] [data-brain="foot"] > [data-part="ask"] > p {
 }
 
 /* Held prompt files. The engine's older line over the window says the same, so it stays away while this one shows. */
-html[data-shell="signature"]:has([data-brain="guard"] > *) [data-component="prompt-trust-banner"] {
+html[data-shell="signature"][data-brain-guard] [data-component="prompt-trust-banner"] {
   display: none;
 }
 

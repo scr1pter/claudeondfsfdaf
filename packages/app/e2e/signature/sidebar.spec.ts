@@ -327,6 +327,49 @@ test("Save in Edit repository closes it and says so", async ({ page }) => {
   await expect(page.locator('[data-vxs="toast"][data-variant="line"]')).toHaveText("Repository settings saved")
 })
 
+test("Escape and a press beside Edit repository leave it open while its words are not saved; Cancel drops them", async ({
+  page,
+}) => {
+  await openTree(page)
+  const repository = page.locator('[data-vxs-part="tree-project"]').first()
+  const edit = async () => {
+    await repository.hover()
+    await repository.locator("[aria-haspopup]").click()
+    await page.getByRole("menuitem", { name: "Edit repository…" }).click()
+  }
+  await edit()
+  const dialog = page.getByRole("dialog", { name: "Edit repository" })
+  const script = dialog.getByLabel("Workspace startup script")
+  await script.fill("bun install && bun run setup")
+  await page.keyboard.press("Escape")
+  await page.mouse.click(1200, 40)
+  await page.waitForTimeout(400)
+  await expect(script).toHaveValue("bun install && bun run setup")
+  await dialog.getByRole("button", { name: "Cancel" }).click()
+  await expect(dialog).toHaveCount(0)
+  // Nothing typed: a press beside it closes it as before.
+  await edit()
+  await expect(script).toHaveValue("bun install")
+  await page.mouse.click(1200, 40)
+  await expect(dialog).toHaveCount(0)
+})
+
+test("Edit repository keeps the lines of a startup script, and one line is as tall as the name", async ({ page }) => {
+  await openTree(page)
+  const repository = page.locator('[data-vxs-part="tree-project"]').first()
+  await repository.hover()
+  await repository.locator("[aria-haspopup]").click()
+  await page.getByRole("menuitem", { name: "Edit repository…" }).click()
+  const dialog = page.getByRole("dialog", { name: "Edit repository" })
+  const script = dialog.getByLabel("Workspace startup script")
+  const height = (field: typeof script) => field.evaluate((node: HTMLElement) => node.offsetHeight)
+  expect(await height(script)).toBe(await height(dialog.getByLabel("Name")))
+  await script.fill("bun install\nbun run setup")
+  const sent = page.waitForRequest((request) => request.method() === "PATCH" && request.url().includes("/project/"))
+  await dialog.getByRole("button", { name: "Save" }).click()
+  expect((await sent).postDataJSON()).toMatchObject({ commands: { start: "bun install\nbun run setup" } })
+})
+
 test("a row's menu stands beside the sidebar at one place, in Live and in the list", async ({ page }) => {
   await openTree(page)
   const left = async (part: string) => {

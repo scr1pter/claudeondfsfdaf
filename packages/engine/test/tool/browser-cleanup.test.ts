@@ -14,7 +14,11 @@ describe("the agent browser's lifetime", () => {
     const bridge = FakeBridge.start(() => ({ ok: true }))
     try {
       await Effect.runPromise(FakeBridge.within(bridge, SessionCleanup.run(deleted("ses_gone"))))
-      expect(FakeBridge.sent(bridge)).toContainEqual({ contextId: "ses_gone", command: "closeBrowser" })
+      expect(FakeBridge.sent(bridge)).toContainEqual({
+        contextId: "ses_gone",
+        command: "closeBrowser",
+        sessionEnded: true,
+      })
     } finally {
       await bridge.close()
     }

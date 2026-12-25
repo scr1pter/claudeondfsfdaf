@@ -144,7 +144,7 @@ export function Palette(props: { scope?: Scope; close(): void }) {
 
   const open = (row: PaletteRow | undefined) => {
     if (!row) return
-    if (row.kind === "session" && !row.href) return
+    if (row.kind === "session" && !row.href && !row.open) return
     state.chosen = true
     props.close()
     if (row.kind === "command") {
@@ -152,6 +152,7 @@ export function Palette(props: { scope?: Scope; close(): void }) {
       return row.option?.onSelect?.("palette")
     }
     if (row.kind === "file") return sessionFiles()?.open(row.path)
+    if (row.kind === "session" && row.open) return row.open()
     if (row.kind === "session") return row.state === "needs" && showAsk(row.href) ? undefined : ctx.navigate(row.href!)
     if (row.kind === "artifact") return row.artifact.open()
     ctx.bridge.open.settings(row.rest)
@@ -306,7 +307,7 @@ export function Palette(props: { scope?: Scope; close(): void }) {
                             id={optionID(row)}
                             data-kind={row.kind}
                             aria-selected={active()?.id === row.id}
-                            aria-disabled={row.kind === "session" && !row.href ? true : undefined}
+                            aria-disabled={row.kind === "session" && !row.href && !row.open ? true : undefined}
                             onClick={() => open(row)}
                             onPointerMove={() => picked() !== row.id && setPicked(row.id)}
                           >

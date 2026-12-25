@@ -525,3 +525,34 @@ it.instance("background setup carries the same late after-screen guard through t
     { background: true },
   ),
 )
+
+it.instance("a command allowed just before Stop starts no process", () =>
+  fixture(
+    (state, run) =>
+      Effect.gen(function* () {
+        for (const background of [false, true]) {
+          const stop = new AbortController()
+          state.ask = () =>
+            Effect.sync(() => {
+              // The person answers, and presses Stop while Vector prepares the command.
+              stop.abort()
+              return "once" as const
+            })
+          state.backgroundStart = (input) =>
+            Effect.gen(function* () {
+              if (input.beforeSpawn) yield* input.beforeSpawn
+              state.spawns.push(input.process)
+              return yield* Effect.die(new Error("Background process started"))
+            })
+          const exit = yield* run(
+            "echo stopped",
+            { abort: stop.signal, extra: { promptOps: {} } },
+            { background },
+          ).pipe(Effect.exit)
+          expect(state.spawns.length).toBe(0)
+          expect(Exit.isFailure(exit) && Cause.hasInterrupts(exit.cause)).toBe(true)
+        }
+      }),
+    { background: true },
+  ),
+)

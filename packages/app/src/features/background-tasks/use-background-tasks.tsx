@@ -43,15 +43,21 @@ export function BackgroundTasksProvider(props: ParentProps<{ sessionID: Accessor
     )
   // The root's composer draft changes in place, attachments kept, and takes focus on the root's page.
   const compose = (rootID: string, change: (current: Prompt) => Prompt) => {
+    const byMouse = document.activeElement?.matches("button:not(:focus-visible)")
     const target = prompt.capture({ dir: sdk().directory, id: rootID })
     const next = change(target.current())
     target.set(
       next,
       next.reduce((end, part) => (part.type === "image" ? end : Math.max(end, part.end)), 0),
     )
-    // A second Enter was meant for the button: here it would send the message. Without a frame between, which on a busy
-    // computer the second Enter comes before.
-    const give = () => giveToBox(document.querySelector<HTMLElement>('[data-component="prompt-input"]'))
+    const give = () => {
+      const box = document.querySelector<HTMLElement>('[data-component="prompt-input"]')
+      // A second Enter was meant for the button: here it would send the message. After a click of the mouse the first
+      // Enter is for the message.
+      if (!byMouse) return giveToBox(box)
+      box?.focus({ preventScroll: true })
+    }
+    // Without a frame between, which on a busy computer the second Enter comes before.
     if (props.sessionID() === rootID) return give()
     open(rootID)
     requestAnimationFrame(give)

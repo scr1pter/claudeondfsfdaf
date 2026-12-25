@@ -3047,6 +3047,74 @@ it.instance("cancel interrupts loop and resolves with an assistant message", () 
   }),
 )
 
+it.instance(
+  "a stop while a message is taken in keeps it and sends nothing, and the next message is answered",
+  () =>
+    Effect.gen(function* () {
+      const { llm } = yield* useServerConfig(providerCfg)
+      const prompt = yield* SessionPrompt.Service
+      const sessions = yield* Session.Service
+      const status = yield* SessionStatus.Service
+      const chat = yield* sessions.create({ title: "Pinned" })
+      const send = (text: string, options?: SessionPrompt.PromptOptions) =>
+        prompt.prompt({ sessionID: chat.id, agent: "build", model: ref, parts: [{ type: "text", text }] }, options)
+      const stop = { accepted: prompt.cancel(chat.id) }
+
+      const held = yield* send("hold this back", stop)
+      expect(yield* llm.hits).toHaveLength(0)
+      expect(held.info).toMatchObject({ role: "assistant", error: { name: "MessageAbortedError" } })
+      const stored = yield* sessions.messages({ sessionID: chat.id })
+      expect(stored.map((message) => message.info.role)).toEqual(["user", "assistant"])
+      expect(stored[0].parts).toMatchObject([{ type: "text", text: "hold this back" }])
+      expect((yield* status.get(chat.id)).type).toBe("idle")
+
+      // One sent while a run is going is not answered either when the stop ends that run.
+      yield* llm.hang
+      const running = yield* send("go on").pipe(Effect.forkChild)
+      yield* llm.wait(1)
+      yield* send("and this", stop)
+      yield* Fiber.join(running)
+      expect(yield* llm.hits).toHaveLength(1)
+
+      yield* llm.text("answered")
+      const next = yield* send("now")
+      expect(next.parts).toContainEqual(expect.objectContaining({ type: "text", text: "answered" }))
+      expect(JSON.stringify((yield* llm.hits).at(-1)?.body)).toContain("hold this back")
+    }),
+  30_000,
+)
+
+unix(
+  "a stop while a command's snippet runs keeps its message and sends nothing",
+  () =>
+    Effect.gen(function* () {
+      const { dir, llm } = yield* useServerConfig((url) => ({
+        ...providerCfg(url),
+        command: { wait: { template: "Look at !`: > started; until [ -e go ]; do sleep 0.05; done; printf this`" } },
+      }))
+      const prompt = yield* SessionPrompt.Service
+      const sessions = yield* Session.Service
+      const chat = yield* sessions.create({ title: "Pinned" })
+      const run = yield* prompt
+        .command({ sessionID: chat.id, command: "wait", arguments: "", model: "lmstudio/test-model" })
+        .pipe(Effect.forkChild)
+      yield* pollWithTimeout(
+        Effect.promise(async () => ((await Bun.file(path.join(dir, "started")).exists()) ? true : undefined)),
+        "the snippet never started",
+        "20 seconds",
+      )
+      yield* prompt.cancel(chat.id)
+      yield* writeText(path.join(dir, "go"), "")
+      const held = yield* Fiber.join(run)
+      expect(yield* llm.hits).toHaveLength(0)
+      expect(held.info).toMatchObject({ role: "assistant", error: { name: "MessageAbortedError" } })
+      const stored = yield* sessions.messages({ sessionID: chat.id })
+      expect(stored[0].parts).toMatchObject([{ type: "text", text: "Look at this" }])
+    }),
+  { git: true },
+  30_000,
+)
+
 it.instance("cancel records MessageAbortedError on interrupted process", () =>
   Effect.gen(function* () {
     const { llm } = yield* useServerConfig(providerCfg)

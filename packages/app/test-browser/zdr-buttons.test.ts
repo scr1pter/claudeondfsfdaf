@@ -35,11 +35,19 @@ const record = (route: string) => async (input: { sessionID?: string }) => {
   sent.push({ route, sessionID: input.sessionID })
   return { data: {} }
 }
+/** The conversation as the window has it, and what an undo asks the engine to do with it. */
+const chat: { revert?: { messageID: string }; working: boolean; time: object } = { working: false, time: {} }
+const undone: string[] = []
+const undo = (route: string) => async () => (undone.push(route), { data: {} })
 const client = {
   session: {
     promptAsync: record("promptAsync"),
     resumeFreeModels: record("resumeFreeModels"),
     summarize: record("summarize"),
+    revert: undo("revert"),
+    unrevert: undo("unrevert"),
+    revertChanged: async () => ({ data: { files: [] } }),
+    abort: undo("abort"),
   },
   memory: {
     research: {
@@ -74,6 +82,7 @@ async function load() {
     sources: await import("@/features/research/sources-tab"),
     commands: await import("@/pages/session/use-session-commands"),
     ask: await import("@/features/zdr/ask"),
+    stop: await import("@/utils/stop-signal"),
   }
 }
 
@@ -85,7 +94,15 @@ const unused = (known: object = {}): object =>
 
 beforeAll(async () => {
   const user = { id: "msg_1", role: "user", sessionID: SESSION, model: { providerID: "acme", modelID: "coder" } }
-  const data = { message: { [SESSION]: [user] }, part: {}, session: [], config: {}, agent: [], command: [] }
+  const data = {
+    message: { [SESSION]: [user] },
+    part: {},
+    session: [],
+    config: {},
+    agent: [],
+    command: [],
+    session_working: () => chat.working,
+  }
   mock.module("@solidjs/router", () => ({
     useNavigate: () => () => undefined,
     useParams: () => params,
@@ -100,7 +117,7 @@ beforeAll(async () => {
     createServerSdkContext: () => undefined,
   }))
   mock.module("@/context/server-sync", () => ({ useServerSync: () => () => unused() }))
-  mock.module("@/context/sync", () => ({ useSync: () => () => ({ data, session: { get: () => undefined } }) }))
+  mock.module("@/context/sync", () => ({ useSync: () => () => ({ data, session: { get: () => chat } }) }))
   mock.module("@/context/local", () => ({
     useLocal: () => ({
       model: { current: () => ({ id: "coder", provider: { id: "acme" } }), set: () => undefined },
@@ -123,8 +140,13 @@ beforeAll(async () => {
   }))
   // The engine takes the mode the message box shows, which is told before anything is asked of a model.
   mock.module("@/context/permission", () => ({ usePermission: () => unused({ settle: async () => true }) }))
+  const box = unused({ shell: () => false, current: () => [], cursor: () => 0, context: unused({ items: () => [] }) })
+  mock.module("@/context/prompt", () => ({
+    usePrompt: () => unused({ capture: () => box }),
+    isPromptEqual: () => true,
+    DEFAULT_PROMPT: [],
+  }))
   for (const [path, hook] of [
-    ["@/context/prompt", "usePrompt"],
     ["@/context/terminal", "useTerminal"],
     ["@/context/tabs", "useTabs"],
     ["@/features/followup/followup-queue", "useFollowups"],
@@ -149,6 +171,9 @@ beforeEach(() => {
   sent.length = 0
   waits.length = 0
   toasts.length = 0
+  undone.length = 0
+  chat.revert = undefined
+  chat.working = false
   params.id = SESSION
 })
 afterEach(() => {
@@ -178,8 +203,14 @@ async function answer(known: boolean) {
   await Bun.sleep(5)
 }
 
-/** Presses, hears that the engine could not say, presses again and hears that it could. */
+/** Presses, is stopped while it waits, presses again, hears that the engine could not say and then that it could. */
 async function pressed(press: () => unknown, told: () => string, route: string) {
+  void press()
+  await Bun.sleep(5)
+  modules.stop.stopWaits(SESSION)
+  await answer(true)
+  expect(sent).toEqual([])
+
   void press()
   await Bun.sleep(5)
   expect(sent).toEqual([])
@@ -228,7 +259,9 @@ test("Wrap up in Sources waits for the answer", async () => {
   )
 })
 
-test("Compact waits for the answer, and asks once however often it is chosen", async () => {
+/** One of the conversation's own commands. */
+function chosen(id: string) {
+  commands.length = 0
   mount(() => {
     modules.commands.useSessionCommands({
       navigateMessageByOffset: () => undefined,
@@ -237,7 +270,11 @@ test("Compact waits for the answer, and asks once however often it is chosen", a
     })
     return null
   }, {})
-  const compact = commands.find((command) => command.id === "session.compact")!
+  return commands.find((command) => command.id === id)!
+}
+
+test("Compact waits for the answer, and asks once however often it is chosen", async () => {
+  const compact = chosen("session.compact")
   void compact.onSelect?.()
   await pressed(
     () => compact.onSelect?.(),
@@ -245,3 +282,22 @@ test("Compact waits for the answer, and asks once however often it is chosen", a
     "summarize",
   )
 })
+
+for (const id of ["session.undo", "session.redo"])
+  test(`${id} ends what waits and what works in the conversation first, as Stop does`, async () => {
+    const back = id === "session.undo" ? "revert" : "unrevert"
+    if (id === "session.redo") chat.revert = { messageID: "msg_1" }
+    const stops: string[] = []
+    cleanups.push(modules.stop.onStop((sessionID) => void stops.push(sessionID)))
+    const command = chosen(id)
+    // Between two runs too: a queued message can be on its way, also in another window.
+    void command.onSelect?.()
+    await Bun.sleep(5)
+    expect(stops).toEqual([SESSION])
+    expect(undone).toEqual([back])
+    chat.working = true
+    void command.onSelect?.()
+    await Bun.sleep(5)
+    expect(stops).toEqual([SESSION, SESSION])
+    expect(undone).toEqual([back, "abort", back])
+  })

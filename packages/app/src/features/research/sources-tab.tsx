@@ -8,6 +8,7 @@ import { useSync } from "@/context/sync"
 import { useSignature } from "@/signature/flag"
 import { askModel } from "@/features/zdr/ask"
 import { formatServerError } from "@/utils/server-errors"
+import { stopSignal } from "@/utils/stop-signal"
 import { showToast } from "@/utils/toast"
 import { SignatureSources } from "./signature-sources"
 import { ResearchSourceViewer } from "./source-viewer"
@@ -99,16 +100,20 @@ function LegacySources(props: ResearchSourcesProps) {
     const last = (sync().data.message?.[lead] ?? []).findLast(
       (message): message is Extract<Message, { role: "user" }> => message.role === "user",
     )
+    // Stopped or undone while it waits, no report is asked for.
+    const ended = stopSignal(lead)
     setWrapping(true)
     if (!(await permission.settle(lead, sdk().directory, client))) return void setWrapping(false)
-    await askModel(local.zdr, () =>
-      client.session.promptAsync({
-        sessionID: lead,
-        agent: AGENT,
-        ...(last ? { model: { providerID: last.model.providerID, modelID: last.model.modelID } } : {}),
-        ...(last?.model.variant ? { variant: last.model.variant } : {}),
-        parts: [{ type: "text", text: WRAP_UP }],
-      }),
+    await askModel(local.zdr, async () =>
+      ended.aborted
+        ? undefined
+        : client.session.promptAsync({
+            sessionID: lead,
+            agent: AGENT,
+            ...(last ? { model: { providerID: last.model.providerID, modelID: last.model.modelID } } : {}),
+            ...(last?.model.variant ? { variant: last.model.variant } : {}),
+            parts: [{ type: "text", text: WRAP_UP }],
+          }),
     )
       .catch((error: unknown) =>
         showToast({

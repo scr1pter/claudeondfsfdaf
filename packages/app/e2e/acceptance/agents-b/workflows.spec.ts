@@ -14,6 +14,7 @@ import {
   newSession,
   openProject,
   openSettings,
+  permissionDock,
   restartEngine,
   sendPrompt,
   test,
@@ -82,7 +83,7 @@ test("a workflow the agent writes asks with its plan, runs its stages, and repor
   await sendPrompt(page, `Survey alpha and beta in a workflow ${ask}`)
 
   // The ask shows the plan: its title, its ceilings and one line per stage.
-  const dock = page.locator('[data-component="dock-prompt"][data-kind="permission"]')
+  const dock = permissionDock(page)
   const plan = dock.locator('[data-component="workflow-plan"]')
   await expect(plan).toContainText(title)
   await expect(plan.locator('[data-slot="workflow-plan-ceilings"]')).not.toBeEmpty()
