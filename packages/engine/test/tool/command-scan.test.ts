@@ -1540,6 +1540,8 @@ console.log(JSON.stringify(await Effect.runPromise(read.pipe(Effect.provide(Laye
           // The home folder a line sets is the one `~` and `cd` alone lead to from then on.
           "HOME={outside}; cat ~/private/a.txt",
           "HOME={outside}\ncd\ncat private/a.txt",
+          "d={outside}; HOME=$d; cat ~/private/a.txt",
+          "HOME={outside}; HOME=$HOME/open; cat ~/../private/a.txt",
           "export HOME={outside}; cat ~/private/a.txt",
           "HOME={outside} bash -c 'cat ~/private/a.txt'",
           "HOME={outside} bash -c 'cd; cat private/a.txt'",

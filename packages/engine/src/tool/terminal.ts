@@ -369,8 +369,12 @@ const standingOf = (
 }
 // The words of a line that a shell may take for a command's name: the first of each command, behind its own words, the
 // values and the files it is given, and each word of a text that one of the shell's own commands runs.
-const called = (text: string) =>
-  text.split(/[;&|(){}\n`]+/).flatMap((command) => {
+const called = (text: string) => {
+  // Once as it is, and once with a blank or a sign in quotes as a part of its word.
+  const joined = text.replace(/\\[\s\S]|"(?:[^"\\]|\\[\s\S])*"|'[^']*'/g, (quoted) =>
+    quoted.replace(/[\s;&|(){}`]/g, "_"),
+  )
+  return `${text}\n${joined}`.split(/[;&|(){}\n`]+/).flatMap((command) => {
     const words = command
       .replace(/[<>]+\s*[^\s<>]+/g, " ")
       .replace(/["'\\]/g, "")
@@ -380,6 +384,7 @@ const called = (text: string) =>
       ? words.flatMap((word) => word.split("="))
       : words.slice(0, 1)
   })
+}
 const BEFORE_NAME =
   /^(?:!|\d+|[\w.:]+\+?=.*|then|do|else|elif|if|while|until|time|-p|coproc|builtin|and|or|not|begin|noglob|nocorrect)$/
 // For a line that goes back to a folder the shells have been in, or calls a function: it may be in any of those, the

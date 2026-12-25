@@ -1580,18 +1580,6 @@ function assigned(root: Node) {
   return found
 }
 
-// The values a line may find in its variables: its own, and those it is given, which something else may have changed.
-function withGiven(own: ReadonlyMap<string, readonly string[]>, given: Given["values"]) {
-  return new Map(
-    [...new Set([...own.keys(), ...given.keys()])].map((name) => {
-      const before = given.get(name) ?? []
-      if (own.has(name) || ["HOME", "CDPATH", "cdpath"].includes(name))
-        return [name, [...new Set([...(own.get(name) ?? []), ...before])]] as const
-      return [name, [...before, process.env[name] ?? UNKNOWN]] as const
-    }),
-  )
-}
-
 const MOST_VALUES = 32
 // What a line hands on: the values and links it is given, with its own.
 function passedOn(
@@ -1619,13 +1607,11 @@ function overLinks(links: Given["links"], text: string, from: string, most = 4):
   const parts = (path.isAbsolute(text) ? text : `${from}/${text}`).split(process.platform === "win32" ? /[\\/]/ : "/")
   return parts
     .flatMap((part, index) => {
-      const folder = path.resolve(parts.slice(0, index).join("/") || "/")
-      return links
-        .filter(
-          ([link]) =>
-            link === path.join(folder, part) ||
-            (/[*?[]/.test(part) && path.dirname(link) === folder && wildcard(part, false).test(path.basename(link))),
-        )
+      const open = /[*?[]/.test(part) && wildcard(part, false)
+      const named = links.filter(([link]) => (open ? open.test(path.basename(link)) : path.basename(link) === part))
+      const folder = named.length > 0 && path.resolve(parts.slice(0, index).join("/") || "/")
+      return named
+        .filter(([link]) => path.dirname(link) === folder)
         .map(([, to]) => [to, ...parts.slice(index + 1)].join("/"))
     })
     .flatMap((found) => [found, ...overLinks(links, found, from, most - 1)])
@@ -1636,11 +1622,13 @@ const COMPLETES =
   /\\[\s\S]|'[^']*'|\$\(\([^)]*\)\)|\$\((?:[^()]|\([^()]*\))*\)|`[^`]*`|\$\{(?:[^{}]|\{[^{}]*\})*\}|\$\w+|\$[@*#?$!-]/g
 function completions(
   written: string,
-  input: { values: ReadonlyMap<string, readonly string[]>; cwd: string; worktree: string },
+  // `before`: the values it is given, which something else may have changed since.
+  input: { values: Given["values"]; before: Given["values"]; cwd: string; worktree: string },
   depth = 0,
 ): string[] {
   // The home folder is the one the variable names.
-  const text = input.values.has("HOME") ? written.replace(/^~(?=\/|$)/, "$HOME") : written
+  const homes = [...(input.values.get("HOME") ?? []), ...(input.before.get("HOME") ?? [])]
+  const text = homes.length > 0 ? written.replace(/^~(?=\/|$)/, "$HOME") : written
   if (!/[$`]/.test(text)) return [text]
   if (depth > 4) return [UNKNOWN]
   const cooked = (raw: string) =>
@@ -1649,18 +1637,23 @@ function completions(
       return /\s/.test(word) ? [word, ...word.split(/\s+/)] : [word]
     })
   const variable = (name: string): string[] => {
-    const values = input.values.get(name)
     if (name === "HOME") {
-      // A value that names it again means the one before.
-      const others = { ...input, values: new Map([...input.values].filter(([other]) => other !== name)) }
-      const set = (values ?? []).flatMap((value) => completions(value, others, depth + 1))
+      // A value that names it again means one before that.
+      const before = new Map([...input.before].filter(([other]) => other !== name))
+      const set = homes.flatMap((value) => {
+        const others = depth > 1 ? [] : homes.filter((other) => other !== value)
+        return completions(value, { ...input, before, values: new Map([...input.values, [name, others]]) }, depth + 1)
+      })
       return [...set.map((value) => home(bashWord(value))), os.homedir()]
     }
-    if (values) return values.flatMap((value) => (value === UNKNOWN ? [UNKNOWN] : cooked(value)))
-    if (name === "PWD" || name === "OLDPWD") return [input.cwd]
+    const values = input.values.get(name)
+    const before = (input.before.get(name) ?? []).filter((value) => value !== UNKNOWN)
+    const found = [...(values ?? []), ...before].flatMap((value) => (value === UNKNOWN ? [UNKNOWN] : cooked(value)))
+    if (values) return found
+    if (name === "PWD" || name === "OLDPWD") return [...found, input.cwd]
     if (/^\d+$|^\W$/.test(name)) return [""]
     // A profile the shell reads may set one that is not known here.
-    return [process.env[name] ?? UNKNOWN]
+    return [...found, process.env[name] ?? UNKNOWN]
   }
   const printed = (command: string) => {
     if (command === "pwd") return [input.cwd]
@@ -3000,7 +2993,7 @@ const scanner = Effect.gen(function* () {
     const steered = win || changed || renames(root, true)
     const settings = shellKind === "bash" ? settled(root) : new Map<string, string>()
     const own = win ? new Map<string, string[]>() : assigned(root)
-    const variables = win ? undefined : { values: withGiven(own, given.values), cwd, worktree: instance.worktree }
+    const variables = win ? undefined : { values: own, before: given.values, cwd, worktree: instance.worktree }
     const complete = (text: string) =>
       variables
         ? completions(text, variables).map((word) =>
@@ -3009,7 +3002,7 @@ const scanner = Effect.gen(function* () {
         : [text]
     // `cd` looks for a folder in these as well. zsh has them as a list too.
     const cdpath = ["CDPATH", "cdpath"]
-      .flatMap((name) => [...(variables?.values.get(name) ?? []), process.env[name] ?? ""])
+      .flatMap((name) => [...(own.get(name) ?? []), ...(given.values.get(name) ?? []), process.env[name] ?? ""])
       .flatMap(complete)
       .flatMap((text) => bashWord(text).split(":"))
       .filter((text) => text !== "" && text !== ".")
