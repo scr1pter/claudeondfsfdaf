@@ -189,7 +189,7 @@ import {
   type TeamCollaborationGraph,
 } from "./layout-collaboration"
 import { noteAgentFolders } from "@/signature/data/agent-folders"
-import { agentRecord, noteAgentRecords, setAgentRecords, setAgentServer, spaced } from "@/signature/data/agent-records"
+import { agentRecord, noteAgentRecords, setAgentRecords, spaced } from "@/signature/data/agent-records"
 import { LAUNCH_ONLY, launchOnly, unused } from "@/signature/data/session-title"
 import {
   editorWorkspacePreparation,
@@ -2828,7 +2828,6 @@ export default function NewLayout(props: ParentProps) {
     const unsubscribe = window.api?.agentTasks?.onChange(read.call)
     if (unsubscribe) onCleanup(unsubscribe)
   })
-  createEffect(() => void setAgentServer(agentEngine().key))
   createEffect(() => {
     const records = parallelRecords()
     if (signature()) untrack(() => noteAgentRecords(records))
