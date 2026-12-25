@@ -115,7 +115,7 @@ function createServerCtx(
 ) {
   const queryClient = createQueryClient()
   const sdk = createServerSdkContext(conn, scope, listed)
-  const sync = createServerSyncContext(sdk)
+  const sync = createServerSyncContext(sdk, () => projects.list().map((project) => project.worktree))
 
   function enrich(project: Partial<Project> & { worktree: string; expanded: boolean }) {
     const [childStore] = sync.child(project.worktree, { bootstrap: false })

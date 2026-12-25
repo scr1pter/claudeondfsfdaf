@@ -137,7 +137,8 @@ function makeQueryOptionsApi(
 }
 export type QueryOptionsApi = ReturnType<typeof makeQueryOptionsApi>
 
-export function createServerSyncContextInner(serverSDK: ServerSDK) {
+/** `opened`: the folders the person opened on this server, whatever the engine takes them for. */
+export function createServerSyncContextInner(serverSDK: ServerSDK, opened: () => string[]) {
   const language = useLanguage()
   const owner = getOwner()
   if (!owner) throw new Error("ServerSync must be created within owner")
@@ -156,11 +157,13 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
   // The folders that were started (bootstrapInstance). A worktree or copy that only has rows in the sidebar is not.
   const started = new Set<string>()
   // Folders the engine says are not there, as those of merged agents. Until the connection comes back nothing asks for
-  // them again. A repository itself is not among them: its drive can come back, and the person should hear of it.
+  // them again. A repository itself and a folder the person opened are not among them: the drive can come back, and the
+  // person should hear of it.
   const [gone, setGone] = createStore<Record<string, boolean | undefined>>({})
   const lose = (directory: string) => {
     const key = directoryKey(directory)
-    if (globalStore.project.some((project) => directoryKey(project.worktree) === key)) return false
+    const kept = untrack(() => [...globalStore.project.map((project) => project.worktree), ...opened()])
+    if (kept.some((folder) => directoryKey(folder) === key)) return false
     setGone(key, true)
     return true
   }
@@ -1004,8 +1007,8 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
   }
 }
 
-export function createServerSyncContext(serverSDK: ServerSDK) {
-  const inner = createServerSyncContextInner(serverSDK)
+export function createServerSyncContext(serverSDK: ServerSDK, opened: () => string[]) {
+  const inner = createServerSyncContextInner(serverSDK, opened)
   return Object.assign(inner, {
     ensureDirSyncContext: createRefCountMap(
       (dir) => createDirSyncContext(dir, inner, serverSDK),

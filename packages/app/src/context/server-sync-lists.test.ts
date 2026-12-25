@@ -103,7 +103,7 @@ afterEach(() => {
   toasts.length = 0
 })
 
-async function mount(from: ReturnType<typeof engine>, options?: { silent?: boolean }) {
+async function mount(from: ReturnType<typeof engine>, options?: { silent?: boolean; opened?: string[] }) {
   const made: { sync?: Sync } = {}
   const root = document.createElement("div")
   cleanups.push(
@@ -113,7 +113,9 @@ async function mount(from: ReturnType<typeof engine>, options?: { silent?: boole
           client: new load.query!.QueryClient(),
           get children() {
             // In a root of its own, as context/global.tsx makes it: nothing it reads may make it anew.
-            made.sync = solid.untrack(() => load.sync!.createServerSyncContextInner(from.sdk))
+            made.sync = solid.untrack(() =>
+              load.sync!.createServerSyncContextInner(from.sdk, () => options?.opened ?? []),
+            )
             return undefined
           },
         }),
@@ -287,4 +289,17 @@ test("a first connection that comes late starts no folder that only has rows, an
     from.asked.filter((url) => url.searchParams.get("directory") === directory).map((url) => url.pathname)
   expect(asked("/repo")).toContain("/agent")
   expect(asked("/idle").sort()).toEqual(["/permission", "/question", "/session/status"])
+})
+
+test("a folder the person opened that is away for a moment is asked for again, also when it is no repository", async () => {
+  localStorage.setItem("vector.signature.v1", "1")
+  const from = engine([session("ses_notes", "/drive/notes")])
+  const sync = await mount(from, { opened: ["/drive/notes/"] })
+  hold(sync, ["/drive/notes"])
+  from.state.gone.push("/drive/notes")
+  await sync.project.loadSessions("/drive/notes", { refresh: true })
+  expect(toasts.map((toast) => toast.title)).toEqual(["toast.session.listFailed.title"])
+  from.state.gone.length = 0
+  await sync.project.loadSessions("/drive/notes", { refresh: true })
+  expect(count(sync, "/drive/notes")).toBe(1)
 })
