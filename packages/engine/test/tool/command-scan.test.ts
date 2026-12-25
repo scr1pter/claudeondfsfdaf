@@ -1,6 +1,6 @@
 // Core's bash tool, which scheduled and parallel agents use, is told of a line what the shell tool asks about it: the
 // same commands, folders and files, under each kind of shell.
-import { describe, expect } from "bun:test"
+import { describe, expect, spyOn } from "bun:test"
 import fs from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
@@ -579,6 +579,24 @@ describe("the scan core's bash tool gets", () => {
   )
 
   // The grammars stay unusable for the rest of a process, so this one is the test's own.
+  it.live("frees what it parsed, a line within a line included", () =>
+    Effect.gen(function* () {
+      const folder = yield* tmpdirScoped()
+      const scan = yield* CommandScan.Service
+      const read = (command: string) =>
+        scan.read({ command, cwd: folder, shell: "/bin/bash", directory: folder, worktree: folder, git: false })
+      yield* read("ls")
+      const { Parser, Tree } = yield* Effect.promise(() => import("web-tree-sitter"))
+      const [parsed, freed] = yield* Effect.acquireRelease(
+        Effect.sync(() => [spyOn(Parser.prototype, "parse"), spyOn(Tree.prototype, "delete")] as const),
+        (spies) => Effect.sync(() => spies.forEach((spy) => spy.mockRestore())),
+      )
+      yield* read(`sh -c 'eval "vercel --prod"' && ls`)
+      expect(parsed.mock.calls.length).toBeGreaterThan(2)
+      expect(freed.mock.calls.length).toBe(parsed.mock.calls.length)
+    }),
+  )
+
   it.live("says to restart Vector once no line can be read any more", () =>
     Effect.gen(function* () {
       const script = path.join(yield* tmpdirScoped(), "child.ts")
