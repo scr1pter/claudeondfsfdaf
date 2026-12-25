@@ -34,10 +34,18 @@ function root(file: string) {
  * this computer. `folders` are the project's. Nothing on the other computer is looked for.
  */
 export function away(file: string, folders: readonly string[]) {
-  if (process.platform !== "win32") return undefined
-  const given = short(FSUtil.windowsPath(file))
-  const host = elsewhere(given, folders) ? HOST.exec(given)?.[1] : undefined
-  return host ? `\\\\${host}` : lookups(folders).away(path.resolve(given))
+  return each(folders)(file)
+}
+
+/** The same for many names at once, where what is on the way to them is looked up once. */
+export function each(folders: readonly string[]) {
+  const names = lookups(folders)
+  return (file: string) => {
+    if (process.platform !== "win32") return undefined
+    const given = short(FSUtil.windowsPath(file))
+    const host = elsewhere(given, folders) ? HOST.exec(given)?.[1] : undefined
+    return host ? `\\\\${host}` : names.away(path.resolve(given))
+  }
 }
 
 /** The folder a name on another computer is in, by its text. Of a computer alone, that is all it shares. */

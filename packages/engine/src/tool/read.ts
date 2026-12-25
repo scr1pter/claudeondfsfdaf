@@ -4,6 +4,7 @@ import { NonNegativeInt } from "@vectordevai/core/schema"
 import * as path from "path"
 import * as Tool from "./tool"
 import { FSUtil } from "@vectordevai/core/fs-util"
+import { NetworkPath } from "@vectordevai/core/network-path"
 import { ProcessIsolation } from "@vectordevai/core/process-isolation"
 import { LSP } from "@/lsp/lsp"
 import { PlanShell } from "@/session/plan-shell"
@@ -112,7 +113,9 @@ export const ReadTool = Tool.define<
         Effect.catch(() => Effect.succeed([] as string[])),
       )
 
-      const admitted = yield* filterReadListing(ctx, (yield* InstanceState.context).worktree, items, (file) => file)
+      const admitted = yield* filterReadListing(ctx, (yield* InstanceState.context).worktree, items, (file) => file, {
+        folder: dir,
+      })
       if (admitted.length > 0) {
         return yield* Effect.fail(
           new Error(`File not found: ${filepath}\n\nDid you mean one of these?\n${admitted.join("\n")}`),
@@ -124,13 +127,18 @@ export const ReadTool = Tool.define<
 
     const list = Effect.fn("ReadTool.list")(function* (filepath: string) {
       const items = yield* fs.readDirectoryEntries(filepath)
+      const ins = yield* InstanceState.context
+      const away = NetworkPath.each([ins.directory, ins.worktree, filepath])
       return yield* Effect.forEach(
         items,
         Effect.fnUntraced(function* (item) {
           if (item.type === "directory") return item.name + "/"
           if (item.type !== "symlink") return item.name
+          // What a link leads to on another computer nobody allowed yet, so nothing looks whether it is a folder.
+          const link = path.join(filepath, item.name)
+          if (away(link) !== undefined) return item.name
 
-          const target = yield* fs.stat(path.join(filepath, item.name)).pipe(Effect.catch(() => Effect.void))
+          const target = yield* fs.stat(link).pipe(Effect.catch(() => Effect.void))
           if (target?.type === "Directory") return item.name + "/"
           return item.name
         }),
@@ -334,10 +342,13 @@ export const ReadTool = Tool.define<
       if (stat.type === "Directory") {
         const items = yield* list(filepath).pipe(
           Effect.flatMap((entries) =>
-            filterReadListing(ctx, instance.worktree, entries, (entry) => [
-              path.resolve(spelled, entry),
-              path.resolve(filepath, entry),
-            ]),
+            filterReadListing(
+              ctx,
+              instance.worktree,
+              entries,
+              (entry) => [path.resolve(spelled, entry), path.resolve(filepath, entry)],
+              { folder: filepath },
+            ),
           ),
         )
         const limit = params.limit ?? DEFAULT_READ_LIMIT

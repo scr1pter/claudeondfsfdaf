@@ -5,6 +5,7 @@ import { pathToFileURL } from "url"
 import { Context, Effect, Layer, Option, Schema } from "effect"
 import { FileSystem } from "../filesystem"
 import { FSUtil } from "../fs-util"
+import { NetworkPath } from "../network-path"
 import { makeLocationNode } from "../effect/app-node"
 import { AbsolutePath, PositiveInt, RelativePath } from "../schema"
 
@@ -324,6 +325,7 @@ export const read = Effect.fn("ReadTool.read")(function* (
 export const list = Effect.fn("ReadTool.list")(function* (fs: FSUtil.Interface, input: string, page: PageInput = {}) {
   const real = yield* fs.realPath(input)
   const items = yield* fs.readDirectoryEntries(real)
+  const away = NetworkPath.each([real])
   const offset = page.offset ?? 1
   const limit = Math.min(page.limit ?? MAX_READ_LINES, MAX_READ_LINES)
   const entries = yield* Effect.forEach(
@@ -331,6 +333,8 @@ export const list = Effect.fn("ReadTool.list")(function* (fs: FSUtil.Interface, 
     (item) =>
       Effect.gen(function* () {
         const absolute = path.join(real, item.name)
+        // A link out of the folder is not listed, and one to another computer is not looked for either.
+        if (away(absolute) !== undefined) return
         const target = yield* fs.realPath(absolute).pipe(Effect.catch(() => Effect.void))
         if (!target || !FSUtil.contains(real, target)) return
         const info = yield* fs.stat(target).pipe(Effect.catch(() => Effect.void))

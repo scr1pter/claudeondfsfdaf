@@ -68,7 +68,9 @@ export const GlobTool = Tool.define(
                   // Preserve the existing glob ask; filtering reports hard read denials
                   // without granting an ask or changing ordinary non-review listings.
                   Effect.flatMap((kept) =>
-                    filterReadListing(ctx, ins.worktree, kept, (file) => path.resolve(search, file.path)),
+                    filterReadListing(ctx, ins.worktree, kept, (file) => path.resolve(search, file.path), {
+                      folder: search,
+                    }),
                   ),
                   Effect.map((admitted) => ({ files, admitted })),
                 ),

@@ -198,18 +198,24 @@ export function filterReadListing<T>(
   entries: readonly T[],
   // An entry's path, or every spelling of it (the name the caller used and the one a link resolved to).
   target: (entry: T) => string | readonly string[],
+  // The folder they are in, which may be looked at.
+  options?: { readonly folder?: string },
 ) {
   if (ctx.extra?.restrictedReadListing !== true) return Effect.succeed(entries)
   if (!ctx.deniedResources)
     return Effect.die(new Error("This restricted review cannot inspect file listing permissions."))
+  const away = NetworkPath.each([worktree, ...(options?.folder ? [options.folder] : [])])
+  // Nothing looks where a link leads that lies on another computer: it counts by its name and by the one it leads to.
+  const names = (file: string) => {
+    const leads = away(file)
+    return leads === undefined
+      ? readPatterns(worktree, file)
+      : [path.relative(worktree, file), path.relative(worktree, leads)]
+  }
   const candidates = entries.map((entry) => ({
     entry,
     resources: [
-      ...new Set(
-        [...new Set([target(entry)].flat())]
-          .flatMap((file) => readPatterns(worktree, file))
-          .map((resource) => resource.replaceAll("\\", "/")),
-      ),
+      ...new Set([...new Set([target(entry)].flat())].flatMap(names).map((resource) => resource.replaceAll("\\", "/"))),
     ],
   }))
   return ctx
