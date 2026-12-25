@@ -5,7 +5,7 @@
 import { expect, test, type Page } from "@playwright/test"
 import { base64Encode } from "@vectordevai/core/util/encode"
 import { installScenario, projects } from "../tools/signature-scenarios/base"
-import scenario, { type FakeRuns } from "../tools/signature-scenarios/workflow-runs"
+import scenario, { READY_AGENT, type FakeRuns } from "../tools/signature-scenarios/workflow-runs"
 import { instructAgent, openLauncher } from "../utils/app"
 import { seedSignature } from "./flag"
 
@@ -433,6 +433,21 @@ test("in the new design, an agent launched from a new session opens once its own
   await expect(row("ses_plain").first()).toContainText("New session")
   await expect(row("ses_plain").first()).not.toContainText("2026")
   await expect(row("ses_made")).toHaveCount(0)
+})
+
+test("in the new design, the session that another installed agent was launched from stays in the list", async ({
+  page,
+}) => {
+  await open(page, { selected: "here", at: "here", on: true, slowStart: true })
+  const launcher = await launching(page, true)
+  await launcher.getByRole("button", { name: "Change the installed runtime" }).click()
+  await launcher.getByRole("radio", { name: `${READY_AGENT.name}, Ready · your installed command line` }).click()
+  await launcher.getByRole("button", { name: "Launch agent" }).click()
+  await expect.poll(() => launched(page)).toEqual(["ses_made"])
+  // Such an agent has no session of its own, so nothing else in the list leads to it.
+  await page.goto(`/server/${base64Encode(servers.here)}/session/ses_open`)
+  await expect(page.locator('[data-vxs-key="ses_plain"]').first()).toContainText("New session", { timeout: 30_000 })
+  await expect(page.locator('[data-vxs-key="ses_made"]')).toHaveCount(1)
 })
 
 test("in the new design, a workspace that cannot be made is said in the desktop's own words", async ({ page }) => {

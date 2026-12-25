@@ -2614,7 +2614,14 @@ export function createPromptSubmit(input: PromptSubmitInput) {
 
     if (mode === "shell") {
       clearInput()
-      inTurn(() => client.session.shell({ sessionID: session.id, agent, model, command: text })).catch((err) => {
+      inTurn(() => {
+        // As for a queued one: a command would leave a session made for an agent's launch out of the lists.
+        if (madeForLaunch(session)) {
+          const { vector: _, ...metadata } = session.metadata ?? {}
+          void client.session.update({ sessionID: session.id, metadata }).catch(() => undefined)
+        }
+        return client.session.shell({ sessionID: session.id, agent, model, command: text })
+      }).catch((err) => {
         showToast({
           title: language.t("prompt.toast.shellSendFailed.title"),
           description: errorMessage(err),
