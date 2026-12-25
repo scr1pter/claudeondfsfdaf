@@ -156,7 +156,7 @@ Size is for one agent: S a quarter day, M half a day, L a full day, XL two days 
 | **U51** | Fixes: frame, session, panes, overlays | the failures U50 lists | U50 | L |
 | **U52** | Fixes: Settings, places | the failures U50 lists | U50 | L |
 | **U54** | Read all the code once more | no board | U51, U52, U53B | M |
-| **U55** | Switch the new design on, delete the old deploy console, open the final pull request | flag on by default | U54 | M |
+| **U55** | Switch the new design on for everyone, put the old deploy console out of reach, open the final pull request. The console's code goes in the first change after the release | flag on by default | U54 | M |
 
 ### After the release: On-call and the iOS Simulator
 
@@ -211,7 +211,7 @@ We talk only through GitHub. Commands are in [HOW-TO.md](HOW-TO.md).
 - **The app's own surfaces carry the purple of the boards** (the owner, December 25). The boards are drawn on a purple wallpaper that shows through their sidebar; the app stands on any wallpaper or none. So the sidebar, the strip, the stage and what lies on them are a little more purple than the values written on the boards. The values are in `packages/ui/src/signature/tokens.css`; the tool that compares boards puts the boards' own values back for its pictures.
 - A running session shows once in the sidebar: in Live while it runs, otherwise in its repository.
 - **Vector says "repository", never "project",** also where a board writes "project" (Dec 23). It is the one wanted difference in words. The boards are not redrawn: `board-shot.ts` reads them that way, so pictures and words are still compared exactly. Another product's own project (Vercel, Supabase, GitLab) keeps its word; names in code and translation keys stay as they are.
-- The Vector Cloud deploy console goes away. The cloud computer, cloud workspaces and cloud agents stay.
+- The Vector Cloud deploy console goes away. The cloud computer, cloud workspaces and cloud agents stay. Since U55 nothing in the new design leads to it, and `/cloud` opens the start. Its code is removed in the first change after the release.
 - Codium shows percentages only, never tokens or prices.
 - On-call comes after the release. **Artifacts takes its place:** the fourth row of the sidebar is Artifacts, where many boards draw On-call. Until then nothing in the app mentions On-call, and the Live row that came from Slack is left out too. The boards are not redrawn. For the sidebar's position compare with the More board, which also has six rows; the Chat board has five, so its lower rows sit 30 px higher.
 
@@ -221,7 +221,7 @@ We talk only through GitHub. Commands are in [HOW-TO.md](HOW-TO.md).
 - More has: Agent Dashboard, Coordinated runs, MCP, Plugins, Connected tools, Getting started. Ignore older lists on some boards.
 - **Settings opens as its own full screen, without the sidebar** (the owner, December 24; this wins over every text that says otherwise). It is the look the Settings boards draw with `shell=takeover`: the Settings navigation, as wide as the sidebar starts (300 px), with "Back", the person and "Settings", the search and the groups on the left; the page on the right; no header bar. The pages of Settings-More use the same frame.
 - The boards' other alternate looks (`pickers=inside`, `attach=right`, `active=neutral`) are not built.
-- After launch, the old design stays one release as a hidden fallback.
+- After launch, the old design stays one release as a hidden fallback. The new one is on for everyone since U55, by the one line in `packages/app/src/signature/default.js`; whoever chose a design by hand keeps that choice.
 - The side panel opens as wide as the board of the first pane opened in it (656 px for Plan and most panes, 537 for Changes) and keeps that width while tabs change. The chat takes the rest. Once a person drags it, their width wins.
 - `/cloud` says "run a job on your cloud computer". Moving a whole session comes after v2.
 - Control of the cloud computer ends after 30 minutes, a server limit. The screen says so.

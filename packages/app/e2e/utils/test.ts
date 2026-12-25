@@ -9,6 +9,7 @@
 // saved settings itself, as e2e/signature does with signature/flag.ts, keeps what it wrote.
 
 import { test as base, type BrowserContext } from "@playwright/test"
+import { signatureByDefault } from "../../src/signature/default.js"
 import { ONBOARDING_KEY, SETTINGS_KEY, SIGNATURE_MIRROR_KEY } from "../signature/flag"
 
 export * from "@playwright/test"
@@ -16,8 +17,8 @@ export * from "@playwright/test"
 export type Design = "new" | "old"
 
 type DesignOptions = {
-  /** The design pages open in. Undefined leaves the app's own default. */
-  design: Design | undefined
+  /** The design pages open in. Without the variable or a pin it is the one the app ships with. */
+  design: Design
 }
 
 export const test = base.extend<DesignOptions>({
@@ -29,20 +30,20 @@ export const test = base.extend<DesignOptions>({
 })
 
 /**
- * Makes the app read `design` as its default; undefined leaves the app's own, and keeps only the quick tour away. Only a
- * context a spec opens itself with `browser.newContext()` needs this; the ones Playwright opens have it already.
+ * Makes the app read `design` as its default. Only a context a spec opens itself with `browser.newContext()` needs this;
+ * the ones Playwright opens have it already.
  *
  * It answers the read instead of writing an entry first, because most specs save their own `settings.v3` before the
  * page loads and that would replace whatever was written here.
  */
-export async function openIn(context: BrowserContext, design: Design | undefined) {
+export async function openIn(context: BrowserContext, design: Design) {
   await context.addInitScript(
     ({ settingsKey, mirrorKey, onboardingKey, on }) => {
       const read = Storage.prototype.getItem
       const settings = (storage: Storage) => {
         try {
           const saved = JSON.parse(read.call(storage, settingsKey) ?? "{}")
-          if (on === undefined || typeof saved.shell?.signatureChoice === "boolean") return saved
+          if (typeof saved.shell?.signatureChoice === "boolean") return saved
           return { ...saved, shell: { ...saved.shell, signatureChoice: on } }
         } catch {
           return undefined
@@ -50,11 +51,11 @@ export async function openIn(context: BrowserContext, design: Design | undefined
       }
       Storage.prototype.getItem = function (key) {
         const value = read.call(this, key)
-        if (key === settingsKey && on !== undefined) return JSON.stringify(settings(this)) ?? value
+        if (key === settingsKey) return JSON.stringify(settings(this)) ?? value
         // The app removes the mirror in the old design, so a missing one follows the settings, not `on`.
-        if (key === mirrorKey && on !== undefined) return value ?? (settings(this)?.shell.signatureChoice ? "1" : "0")
+        if (key === mirrorKey) return value ?? (settings(this)?.shell.signatureChoice ? "1" : "0")
         // The new design's quick tour opens over the first finished reply. A spec about it says so in its own flags.
-        if (key === onboardingKey && settings(this)?.shell?.signatureChoice !== false) {
+        if (key === onboardingKey && settings(this)?.shell.signatureChoice) {
           try {
             return JSON.stringify({ "tour-signature": true, ...JSON.parse(value ?? "{}") })
           } catch {
@@ -68,14 +69,14 @@ export async function openIn(context: BrowserContext, design: Design | undefined
       settingsKey: SETTINGS_KEY,
       mirrorKey: SIGNATURE_MIRROR_KEY,
       onboardingKey: ONBOARDING_KEY,
-      on: design && design === "new",
+      on: design === "new",
     },
   )
 }
 
-function designFromEnvironment(): Design | undefined {
+function designFromEnvironment(): Design {
   const value = process.env.VECTOR_E2E_DESIGN
-  if (!value) return undefined
+  if (!value) return signatureByDefault ? "new" : "old"
   if (value === "new" || value === "old") return value
   throw new Error(`VECTOR_E2E_DESIGN is "${value}". Use "new", "old", or leave it out.`)
 }
