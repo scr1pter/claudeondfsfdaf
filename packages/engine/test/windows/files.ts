@@ -230,14 +230,14 @@ test("a link to a file is asked about as the folder it leads to, and a rule for 
 
 test("a rule for a single file holds on another computer, where its folder is allowed", async () => {
   const rules: Rules = { "//srv/share/docs/*": "allow", "//srv/share/docs/a.txt": "deny" }
-  for (const target of [`${DOCS}\a.txt`, `${project}\data\a.txt`, "Z:\\docs\\a.txt"])
+  for (const target of [`${DOCS}\\a.txt`, `${project}\\data\\a.txt`, "Z:\\docs\\a.txt"])
     for (const tool of ["both", "one"] as const)
       expect({ target, tool, is: await open(conversation(rules).ctx, target, "file", tool) }).toEqual({
         target,
         tool,
         is: "refused",
       })
-  expect(await open(conversation({ ...rules, "//srv/share/docs/a.txt": "allow" }).ctx, `${DOCS}\a.txt`, "file")).toBe(
+  expect(await open(conversation({ ...rules, "//srv/share/docs/a.txt": "allow" }).ctx, `${DOCS}\\a.txt`, "file")).toBe(
     "opened",
   )
 })

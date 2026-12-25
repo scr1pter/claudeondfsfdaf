@@ -144,11 +144,14 @@ export const assertExternalDirectoryEffect = Effect.fn("Tool.assertExternalDirec
   const spelled = options?.named ?? requested
   // A rule that denies the folder a link leads to holds under the link's name as well, and one that denies a single file
   // by its name holds for that file.
-  const names = [
-    ...(!known && (itself || resolvedGlob !== glob) ? [resolvedGlob] : []),
-    ...(kind === "file" ? [slashed(requested), slashed(full)] : []),
-    ...(kind === "file" && spelled !== requested ? yield* heldName(ctx, slashed(spelled), slashed(full)) : []),
-  ]
+  const single =
+    kind === "directory"
+      ? []
+      : yield* Effect.forEach(
+          [requested, spelled].map(slashed).filter((name) => !same(name, slashed(full))),
+          (name) => heldName(ctx, name, slashed(full)),
+        ).pipe(Effect.map((held) => [slashed(full), ...held.flat()]))
+  const names = [...(!known && (itself || resolvedGlob !== glob) ? [resolvedGlob] : []), ...single]
   const denied =
     names.length > 0 && ctx.deniedResources
       ? yield* ctx.deniedResources({ permission: "external_directory", patterns: [...new Set(names)] })
