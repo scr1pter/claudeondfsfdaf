@@ -113,7 +113,7 @@ export async function securityCheck(
       status === "skipped"
         ? forbidden
           ? `Supabase's security advisors did not run, because Vector's Supabase connection is not allowed to read them. The local scan found nothing.`
-          : `Connect Supabase in Vector Cloud > Connections to run the security advisors. The local scan found nothing.`
+          : `Supabase is not connected, so its security advisors did not run. The local scan found nothing.`
         : status === "failed"
           ? errors
             ? `${errors} security problem${errors === 1 ? "" : "s"} must be fixed before a production release.`
@@ -130,12 +130,12 @@ export async function securityCheck(
 function advisorsNextStep(status: number | undefined, failed: boolean) {
   if (!failed) return
   const optional =
-    "To release without it meanwhile, make Secret scan optional under Vector Cloud > Build & runtime > Required release checks."
+    "To release without it meanwhile, make Secret scan optional (set_release_settings with requiredChecks)."
   if (status === 403) {
-    return "Reconnect Supabase in Vector Cloud > Connections and grant the access it asks for, or connect with a personal access token."
+    return "Tell the user that Vector's Supabase connection may not read the security advisors."
   }
   if (status === 401) {
-    return `Reconnect Supabase in Vector Cloud > Connections, or connect with a personal access token. ${optional}`
+    return `Supabase no longer accepts Vector's saved access. ${optional}`
   }
   return `Run the check again in a moment. ${optional}`
 }

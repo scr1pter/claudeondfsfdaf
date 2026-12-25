@@ -22,7 +22,8 @@ const V2 = "vector.backgroundTasks.pane.v2"
 beforeEach(() => {
   localStorage.removeItem(V1)
   localStorage.removeItem(V2)
-  localStorage.removeItem(SIGNATURE_MIRROR_KEY)
+  // Today's design, unless a test says otherwise.
+  localStorage.setItem(SIGNATURE_MIRROR_KEY, "0")
 })
 
 describe("background tasks layout", () => {

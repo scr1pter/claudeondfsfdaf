@@ -18,6 +18,8 @@ type Input = {
   asks?: boolean
   /** Getting started is still on offer in the More menu. */
   starting?: boolean
+  /** Someone who used Vector before the new design: the old tour and the first task are long done. */
+  updated?: boolean
   viewport?: { width: number; height: number }
   /** The person's own shortcuts. */
   keybinds?: Record<string, string>
@@ -62,6 +64,9 @@ async function open(page: Page, input: Input = {}) {
       ...setup.storage,
       [SIDEBAR_KEY]: JSON.stringify(input.sidebar ?? { mode: "expanded" }),
       ...(input.starting ? { [FLAGS_KEY]: JSON.stringify({ tour: true }) } : {}),
+      ...(input.updated
+        ? { [FLAGS_KEY]: JSON.stringify({ tour: true, dismissed: true, providerVerified: true, taskCompleted: true }) }
+        : {}),
     },
   })
   await page.goto(setup.paths[input.route ?? "session"])
@@ -171,6 +176,19 @@ test("starts after a finished reply and not on load, and Done keeps it away", as
   await expect(card(page)).toHaveCount(0)
   expect(await saved(page)).toBe(true)
   await reload(page)
+  await session.work()
+  await session.finish()
+  await wait(page)
+  await expect(card(page)).toHaveCount(0)
+})
+
+test("someone who used Vector before is offered it once too", async ({ page }) => {
+  const session = await open(page, { updated: true })
+  await session.finish()
+  await expect(card(page, "welcome")).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(card(page)).toHaveCount(0)
+  expect(await saved(page)).toBe(true)
   await session.work()
   await session.finish()
   await wait(page)

@@ -516,9 +516,13 @@ jobs:
       - name: Run package tests
         working-directory: ${{ matrix.directory }}
         env:
-          GITHUB_ACTIONS: "false"
           VECTOR_EXPERIMENTAL_DISABLE_FILEWATCHER: "true"
-        run: ${{ matrix.command }}
+        # As in the test workflow: GitHub keeps its own GITHUB_ACTIONS whatever `env` says, so the command sets it, and the
+        # names that choose what this release builds are not the tests'.
+        run: >-
+          env -u VECTOR_CHANNEL -u VECTOR_PRODUCT_NAME -u VECTOR_PRACTICE_BUILD
+          -u RELEASE_TAG -u RELEASE_PRERELEASE -u RELEASE_DRY_RUN -u HELPER_ARTIFACT_SUFFIX
+          GITHUB_ACTIONS=false ${{ matrix.command }}
 
   build:
     name: Build smoke (${{ matrix.name }})

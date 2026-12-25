@@ -137,8 +137,8 @@ export const monoDefault = "System Mono"
 export const sansDefault = "System Sans"
 export const terminalDefault = "JetBrainsMono Nerd Font Mono"
 export const newLayoutDesignsDefault = true
-/** The Signature shell for everyone who has not chosen, by the build's channel. The settings store no default. */
-export const SIGNATURE_DEFAULT = signatureByDefault(import.meta.env.VITE_VECTOR_CHANNEL)
+/** The Signature shell for everyone who has not chosen. The settings store no default. */
+export const SIGNATURE_DEFAULT = signatureByDefault
 
 const monoFallback =
   'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace'

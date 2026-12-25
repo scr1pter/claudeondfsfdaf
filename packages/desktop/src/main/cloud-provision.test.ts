@@ -232,7 +232,7 @@ describe("createCloudDatabase", () => {
       },
     )
     expect(report.ok).toBe(false)
-    expect(report.error).toContain("Reconnect Supabase")
+    expect(report.error).toContain("Supabase could not renew its connection")
     expect(JSON.stringify(report)).not.toContain("private-fixture-refresh")
     expect(paths).toEqual(["/api/cloud/oauth/refresh"])
     expect(store.get("cloud-provider-connections")!.get("records")).toEqual(records)
@@ -414,7 +414,7 @@ describe("createCloudDatabase", () => {
 
     expect(report).toMatchObject({ ok: false, needsSetup: true })
     expect(report.error).toContain("Supabase is not connected")
-    expect(report.nextStep).toContain("Vector Cloud > Connections")
+    expect(report.nextStep).toContain("Supabase is not connected")
     expect(api.calls).toHaveLength(0)
   })
 
@@ -447,7 +447,7 @@ describe("createCloudDatabase", () => {
 
     expect(report.ok).toBe(false)
     expect(report.error).toContain("INIT_FAILED")
-    expect(report.nextStep).toContain("Link another existing Supabase project in Vector Cloud > Database")
+    expect(report.nextStep).toContain("Link another existing Supabase project (supabase_projects, then link_database)")
     expect(report.nextStep).not.toContain("supabase.com")
     expect(getDatabase(project)).toBeNull()
     // Nothing is left for Finish setup or create_database to resume.
@@ -524,7 +524,7 @@ describe("createCloudDatabase", () => {
     const report = await createCloudDatabase({ projectPath: project }, { request: unauthorized, ...noWait })
 
     expect(report).toMatchObject({ ok: false, needsSetup: true })
-    expect(report.nextStep).toContain("reconnect Supabase")
+    expect(report.nextStep).toContain("Supabase no longer accepts Vector's saved access")
   })
 
   test("tells the user to start over when the project it created was deleted", async () => {
@@ -653,6 +653,19 @@ test("disconnecting a Supabase sign-in revokes it through the broker and says wh
     expect(failed.revoked).toBe(false)
     expect(failed.detail).toContain("still has access until you remove Vector")
     expect(JSON.stringify(failed)).not.toContain("fixture-")
+    expect(store.get("cloud-provider-connections")?.get("records")).toEqual([])
+
+    // Saved under another key, as in a profile that was copied from another computer: nothing can be revoked with it.
+    seed("cloud-provider-connections", "records", [
+      {
+        provider: "supabase",
+        accessToken: "v1.unreadable",
+        refreshToken: "v1.unreadable",
+        connectedAt: "2026-10-01T00:00:00.000Z",
+      },
+    ])
+    expect((await disconnectCloudProvider("supabase")).revoked).toBe(false)
+    expect(revocations).toHaveLength(2)
     expect(store.get("cloud-provider-connections")?.get("records")).toEqual([])
   } finally {
     if (previous === undefined) delete process.env.VECTOR_OAUTH_BROKER_URL

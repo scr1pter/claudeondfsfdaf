@@ -187,7 +187,7 @@ describe.skipIf(process.platform === "win32").each(buttons)("%s", (_name, press)
     expect(git(remote, "rev-list", "--count", "main")).toBe("2\n")
   })
 
-  const refusals: [name: string, refuse: (root: string) => Promise<unknown>, error: string][] = [
+  const refusals: [name: string, refuse: (root: string) => Promise<unknown>, error: string | RegExp][] = [
     [
       "a commit check refuses",
       (root) =>
@@ -208,7 +208,8 @@ describe.skipIf(process.platform === "win32").each(buttons)("%s", (_name, press)
     [
       "another git holds the index",
       (root) => writeFile(join(root, ".git", "index.lock"), ""),
-      "remove the file manually to continue",
+      // What git advises, in its older words and in its newer ones.
+      /remove the file manually to continue|the lock file may be stale/,
     ],
   ]
   test.each(refusals)("pushes nothing and says why when %s", async (_name, refuse, error) => {
@@ -220,7 +221,7 @@ describe.skipIf(process.platform === "win32").each(buttons)("%s", (_name, press)
     for (const enabled of [false, true]) {
       local(enabled)
       const result = await press(root)
-      expect(result).toMatchObject({ ok: false, error: expect.stringContaining(error) })
+      expect(result).toMatchObject({ ok: false, error: expect.stringMatching(error) })
       expect(git(remote, "branch")).toBe("")
       expect(git(root, "rev-list", "--count", "main")).toBe("1\n")
     }

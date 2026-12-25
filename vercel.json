@@ -1,8 +1,8 @@
 {
   "git": {
     "deploymentEnabled": {
-      "workspace-redesign": false,
-      "vector-only": false
+      "**": false,
+      "main": true
     }
   },
   "installCommand": "bun install",

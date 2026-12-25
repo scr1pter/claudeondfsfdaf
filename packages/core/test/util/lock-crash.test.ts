@@ -31,14 +31,16 @@ async function tmpdir() {
 function start(input: LockCrashInput) {
   const proc = spawn(process.execPath, [worker, JSON.stringify(input)], {
     cwd: root,
-    stdio: ["ignore", "ignore", "pipe"],
+    stdio: ["ignore", "pipe", "pipe"],
   })
   const stderr: Buffer[] = []
   proc.stderr.on("data", (data) => stderr.push(Buffer.from(data)))
   const ended = new Promise<{ code: number | null; signal: NodeJS.Signals | null; stderr: string }>((resolve) =>
     proc.on("close", (code, signal) => resolve({ code, signal, stderr: Buffer.concat(stderr).toString() })),
   )
-  return { proc, ended }
+  // It says so once it goes for the lock again and again.
+  const runs = Promise.race([new Promise((resolve) => proc.stdout.once("data", resolve)), ended])
+  return { proc, ended, runs }
 }
 
 /** How long this process, a living one, waits for the lock. */
@@ -261,7 +263,9 @@ describe("a process killed while it takes, holds or gives back a lock", () => {
     const slot = async (index: number) => {
       const kind = kinds[index % 2]
       const run = start({ ...input, kind })
-      await Bun.sleep(400 + Math.random() * 1_200)
+      // On a busy machine the start alone can take longer than its life after it.
+      await run.runs
+      await Bun.sleep(Math.random() * 1_200)
       run.proc.kill("SIGKILL")
       expect(await run.ended).toEqual({ code: null, signal: "SIGKILL", stderr: "" })
       if (await on()) await slot(index)
@@ -271,8 +275,12 @@ describe("a process killed while it takes, holds or gives back a lock", () => {
     expect(await fs.readFile(loop.clash, "utf8").catch(() => "")).toBe("")
     // Both implementations got through, many times.
     expect(await taken()).toBeGreaterThan(20)
-    // The last ones were killed too: whatever they left, the next one gets the lock at once.
+    // The last ones were killed too: whatever they left, the next one gets the lock at once. Windows alone makes a link in
+    // two steps, a folder and then where it leads, so one killed between them leaves a lock without an owner there.
     await fs.rm(loop.active, { force: true })
-    expect(await take(input.dir, input.key)).toBeLessThan(LockFs.OWNERLESS_MS / 2)
+    const locks = (await fs.readdir(input.dir)).filter((name) => /\.(?:lock|breaker)$/.test(name))
+    const left = await Promise.all(locks.map((name) => LockFs.inspect(path.join(input.dir, name))))
+    const halfMade = process.platform === "win32" && left.some((seen) => seen?.ownerless)
+    expect(await take(input.dir, input.key)).toBeLessThan(halfMade ? 20_000 : LockFs.OWNERLESS_MS / 2)
   }, 90_000)
 })

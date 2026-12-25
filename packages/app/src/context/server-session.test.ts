@@ -208,14 +208,16 @@ describe("server session", () => {
       answers.push(() => Promise.reject(gone))
       expect(await store.lineage.resolve("gone").catch((error: unknown) => error)).toBe(gone)
       expect(asked).toEqual(["away", "away", "gone"])
+
+      // Today's design asks once and says it at once.
+      localStorage.setItem(SIGNATURE_MIRROR_KEY, "0")
+      const away = new Error("The server is away", { cause: { status: 503 } })
+      answers.push(() => Promise.reject(away))
+      expect(await store.lineage.resolve("today").catch((error: unknown) => error)).toBe(away)
+      expect(asked).toEqual(["away", "away", "gone", "today"])
     } finally {
       localStorage.removeItem(SIGNATURE_MIRROR_KEY)
     }
-    // Today's design asks once and says it at once.
-    const away = new Error("The server is away", { cause: { status: 503 } })
-    answers.push(() => Promise.reject(away))
-    expect(await store.lineage.resolve("today").catch((error: unknown) => error)).toBe(away)
-    expect(asked).toEqual(["away", "away", "gone", "today"])
   })
 
   // The V2 engine runs the agents the desktop launches, and sends no message.updated for them.

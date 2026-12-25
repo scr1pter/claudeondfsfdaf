@@ -367,9 +367,7 @@ async function run(input: VercelBridgeInput, scope: CloudScope, options: VercelB
   if (command === "vercel_project") {
     const status = await vercelProjectStatus(projectPath, scope.directory, request, { autoLink: false })
     if (!status.connected) {
-      return vercelErrorReport(
-        new VercelError("not_connected", "Vercel is not connected. Connect it in Vector Cloud > Connections."),
-      )
+      return vercelErrorReport(new VercelError("not_connected", "Vercel is not connected."))
     }
     if (!status.link) {
       return {
@@ -714,5 +712,5 @@ function storedEnvValue(projectPath: string, key: string) {
 }
 
 function missingStoredValue(key: string) {
-  return `${key} has no value in this repository's Vector environment. Ask the user to add it in Vector Cloud > Environment variables (never in chat), then call set_env again without a value.`
+  return `${key} has no value in this repository's Vector environment. The user can set it in Vercel itself, never in chat.`
 }

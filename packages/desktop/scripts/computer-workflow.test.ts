@@ -141,6 +141,7 @@ const booleanSelectors = [
 const ordinaryJobs = [
   "computer-helper",
   "unit",
+  "desktop",
   "desktop-engine-node",
   "engine-linux",
   "windows-holder-build",

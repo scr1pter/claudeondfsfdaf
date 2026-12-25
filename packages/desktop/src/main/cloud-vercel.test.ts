@@ -1184,7 +1184,7 @@ describe("vector_cloud Vercel actions over the bridge", () => {
     const command = await bridge()
     expect(
       await command({ command: "describe", action: "set_env", key: "STRIPE_SECRET", targets: ["production"] }),
-    ).toMatchObject({ ok: false, error: expect.stringContaining("Vector Cloud > Environment variables") })
+    ).toMatchObject({ ok: false, error: expect.stringContaining("in Vercel itself, never in chat") })
     expect(await command({ command: "set_env", key: "STRIPE_SECRET", targets: ["production"] })).toMatchObject({
       ok: false,
       error: expect.stringContaining("never in chat"),

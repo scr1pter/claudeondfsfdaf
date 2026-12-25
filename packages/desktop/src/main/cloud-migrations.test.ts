@@ -335,7 +335,7 @@ describe("applyCloudMigrations", () => {
       throw new Error("no network call expected")
     })
     expect(report).toMatchObject({ ok: false, needsSetup: true })
-    expect(report.nextStep).toContain("Vector Cloud > Database")
+    expect(report.nextStep).toContain("link_database")
   })
 
   test("applies pending files through the Supabase management SQL endpoint", async () => {

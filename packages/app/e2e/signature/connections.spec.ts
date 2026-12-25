@@ -465,6 +465,8 @@ test("with nothing running a pick saves at once, and a refused save puts the old
   await page.getByRole("menuitemradio", { name: "Run", exact: true }).click()
   await expect.poll(() => app.saved.length).toBe(1)
   await expect(before).toHaveAccessibleName(/Run/)
+  // Nothing can be picked until the save is through.
+  await expect(before).not.toHaveAttribute("aria-disabled")
 
   await page.route(/\/global\/config(?:\?|$)/, (route) =>
     route.request().method() === "PATCH" ? route.fulfill({ status: 500, json: { message: "no" } }) : route.fallback(),
@@ -1393,3 +1395,79 @@ for (const sidebar of [228, 383, 460])
       if (path) await page.keyboard.press("Escape")
     }
   })
+
+/** The desktop's saved Vercel and Supabase accounts, as the deploy console of earlier versions left them. */
+const accounts = (page: Page, input: { unreadable?: boolean } = {}) =>
+  page.addInitScript((unreadable) => {
+    const left = new Map([
+      ["vercel", "acme"],
+      ["supabase", "Acme data"],
+    ])
+    const asked: string[] = []
+    const connections = {
+      list: async () => {
+        if (unreadable) throw new Error("The store cannot be read.")
+        return ["vercel", "supabase"].map((provider) => ({
+          provider,
+          configured: true,
+          connected: left.has(provider),
+          account: left.get(provider),
+          detail: "",
+        }))
+      },
+      disconnect: async (provider: string) => {
+        asked.push(provider)
+        left.delete(provider)
+        return { revoked: provider === "vercel", detail: "" }
+      },
+    }
+    Object.assign(window, { __asked: asked, api: { cloud: { connections } } })
+  }, input.unreadable)
+const asked = (page: Page) => page.evaluate(() => (window as unknown as { __asked: string[] }).__asked)
+
+test("an old Vercel or Supabase connection is there to see and to disconnect, asked twice", async ({ page }) => {
+  await accounts(page)
+  await open(page, { path: "/place/connections" })
+  const [vercel, supabase] = [tool(page, "account:vercel"), tool(page, "account:supabase")]
+  await expect(vercel).toContainText("acme")
+  await expect(supabase).toContainText("Acme data")
+
+  // A double click only asks, and leaving the question takes it back.
+  await vercel.getByRole("button", { name: "Disconnect Vercel" }).dblclick()
+  await expect(vercel.getByRole("button", { name: "Disconnect?" })).toBeFocused()
+  await page.keyboard.press("Tab")
+  await expect(vercel.getByRole("button", { name: "Disconnect Vercel" })).toBeVisible()
+  expect(await asked(page)).toEqual([])
+
+  // A key held down asks, and does no more until it is pressed again.
+  await vercel.getByRole("button", { name: "Disconnect Vercel" }).focus()
+  await page.keyboard.down("Enter")
+  await page.keyboard.down("Enter")
+  await page.keyboard.up("Enter")
+  await expect(vercel.getByRole("button", { name: "Disconnect?" })).toBeFocused()
+  expect(await asked(page)).toEqual([])
+  await page.keyboard.press("Enter")
+  await expect(vercel).toHaveCount(0)
+  await expect(page.getByText("Vercel is disconnected")).toBeVisible()
+  await expect(page.getByText("Vector’s access is removed on Vercel too.")).toBeVisible()
+  // The next row has the focus.
+  await expect(head(page, "account:supabase")).toBeFocused()
+
+  // With the list down to this row, the title has it.
+  await page.getByRole("searchbox", { name: "Filter tools" }).fill("Acme data")
+  await supabase.getByRole("button", { name: "Disconnect Supabase" }).click()
+  await supabase.getByRole("button", { name: "Disconnect?" }).click()
+  await expect(supabase).toHaveCount(0)
+  await expect(page.getByText("remove Vector or its token in Supabase’s own settings")).toBeVisible()
+  await expect(page.getByRole("heading", { name: "Connected tools", exact: true })).toBeFocused()
+  expect(await asked(page)).toEqual(["vercel", "supabase"])
+})
+
+test("connections that cannot be read are still there to disconnect", async ({ page }) => {
+  await accounts(page, { unreadable: true })
+  await open(page, { path: "/place/connections" })
+  for (const name of ["vercel", "supabase"]) {
+    await expect(tool(page, `account:${name}`)).toContainText("Could not be read")
+    await expect(tool(page, `account:${name}`).getByRole("button", { name: /^Disconnect/ })).toBeVisible()
+  }
+})

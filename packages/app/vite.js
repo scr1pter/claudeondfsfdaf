@@ -59,7 +59,7 @@ export default [
   {
     name: "vector-desktop:theme-preload",
     transformIndexHtml(html) {
-      const page = signatureByDefault(channel) ? html.replace("<html ", "<html data-signature-default ") : html
+      const page = signatureByDefault ? html.replace("<html ", "<html data-signature-default ") : html
       return page.replace(
         '<script id="vector-theme-preload-script" src="/vector-theme-preload.js"></script>',
         `<script id="vector-theme-preload-script">${readFileSync(theme, "utf8")}</script>`,

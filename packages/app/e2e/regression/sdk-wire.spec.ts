@@ -27,7 +27,8 @@ const server = createServer(async (request, response) => {
   }
   if (request.url === "/") {
     response.setHeader("content-type", "text/html")
-    response.end("<!doctype html><title>SDK HTTP receiver</title>")
+    // With an icon of its own the browser asks this server for none, which it would do at any moment.
+    response.end('<!doctype html><link rel="icon" href="data:,"><title>SDK HTTP receiver</title>')
     return
   }
   const chunks: Buffer[] = []
