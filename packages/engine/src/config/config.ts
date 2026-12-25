@@ -851,6 +851,11 @@ export interface Interface {
    */
   readonly running: () => Effect.Effect<{ trusted: boolean; settings: boolean }>
   /**
+   * Whether the repository has settings of its own by now, for work that asks often: files are read only while none are
+   * known, and what `trust` reported, which an approval covers, stays as it is.
+   */
+  readonly settingsNow: () => Effect.Effect<boolean>
+  /**
    * Whether the settings on disk are now approved, so a reload loads them trusted: settings changed since they were
    * loaded are not approved, as nobody was shown them, unless they were approved before. `asked` is the fingerprint of
    * the ones somebody was asked about, and only those are approved then.
@@ -3296,6 +3301,14 @@ const layer = Layer.effect(
       )
     })
 
+    const settingsNow = Effect.fn("Config.settingsNow")(function* () {
+      return yield* InstanceState.useEffect(state, (s) =>
+        WorkspaceTrust.hasInputs(s.trust)
+          ? Effect.succeed(true)
+          : reread(s).pipe(Effect.map((now) => now !== undefined && WorkspaceTrust.hasInputs(now.trust))),
+      )
+    })
+
     const trustStatus = async (s: State) => {
       const status = await WorkspaceTrust.status(Global.Path.state, s.trust)
       const approval = await WorkspaceTrust.hasApproval(Global.Path.state, s.trust)
@@ -3585,6 +3598,7 @@ const layer = Layer.effect(
       revoke,
       inheritTrust,
       running,
+      settingsNow,
       permissionCeiling,
       companyPermission,
       researchDomains,

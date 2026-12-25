@@ -166,11 +166,25 @@ describe("a repository's settings change while it is open", () => {
       expect((yield* running(directory)).held).toBe(false)
       yield* write(directory, denies)
       expect((yield* running(directory)).held).toBe(true)
+      expect((yield* trust(directory)).trusted).toBe(false)
       expect((yield* trust(directory, "POST")).trusted).toBe(true)
       yield* pollWithTimeout(
         running(directory).pipe(Effect.map((now) => (now.held ? undefined : true))),
         "The repository's memory stayed held after its approval.",
       )
+    }),
+  )
+
+  it.live("a chat that runs between two edits of the first settings leaves the question the person was asked", () =>
+    Effect.gen(function* () {
+      const directory = yield* folder()
+      yield* running(directory)
+      yield* write(directory, { username: "earlier" })
+      expect((yield* running(directory)).held).toBe(true)
+      yield* write(directory, denies)
+      const asked = (yield* trust(directory)).fingerprint
+      expect((yield* running(directory)).held).toBe(true)
+      expect((yield* trust(directory, "POST", asked)).trusted).toBe(true)
     }),
   )
 
