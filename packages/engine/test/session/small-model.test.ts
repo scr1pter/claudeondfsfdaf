@@ -526,6 +526,20 @@ describe("a summary in the middle of the work", () => {
     { git: true },
     60_000,
   )
+
+  it.instance(
+    "costs an agent with a limit of steps no more than the one it is written in",
+    () =>
+      Effect.gen(function* () {
+        const test = yield* setup({ agent: { build: { steps: 5 } } })
+        test.state.calls = [command("echo 1"), command(`printf '%020000d' 7`), command("echo 3"), command("echo 4")]
+        const { sent } = yield* test.send(work(1))
+        const last = sent.findIndex((item) => item.text.includes("MAXIMUM STEPS"))
+        expect(sent.slice(0, last + 1).map((item) => item.summary)).toEqual([false, false, true, false, false])
+      }),
+    { git: true },
+    60_000,
+  )
 })
 
 describe("a request the provider refuses as too long", () => {

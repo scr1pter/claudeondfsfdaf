@@ -3451,6 +3451,8 @@ const layer = Layer.effect(
       // The latest compaction that failed in this run with a message behind it.
       let passed: MessageID | undefined
       let step = 0
+      // Rounds that were no step of the agent: one that asked for a summary, or whose request was refused as too long.
+      let spared = 0
       // The latest step of this run and the model it ran on, which has the room to summarise what it read. A message that
       // came meanwhile can name one with less.
       let wrote: Pick<SessionV1.User, "id" | "model" | "selected"> | undefined
@@ -3816,6 +3818,7 @@ const layer = Layer.effect(
             ...(by.selected ? { selected: by.selected } : {}),
             auto: true,
           })
+          spared++
           continue
         }
 
@@ -3886,7 +3889,7 @@ const layer = Layer.effect(
           yield* guard.replaceFallback(sessionID, (yield* researchLimits("deep")).budget)
         }
         const maxSteps = agent.steps ?? Infinity
-        const isLastStep = step >= maxSteps
+        const isLastStep = step - spared >= maxSteps
         // The quick lane also carries Vector's lean helpers: autocomplete, and distill reading a document's sections.
         const quick = stepAgent.name === "quick" || stepAgent.name === "autocomplete" || stepAgent.name === "distill"
         // The quick lane sees this request's own messages and the end of the agent's reply before it.
@@ -4560,6 +4563,7 @@ const layer = Layer.effect(
 
           if (result === "stop") return "break" as const
           const refused = result === "compact" && !handle.message.finish
+          if (refused) spared++
           // A summary makes no room when all there is besides an earlier one is the message, with no picture to leave out.
           const alone =
             refused &&
