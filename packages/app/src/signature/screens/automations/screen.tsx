@@ -16,6 +16,7 @@ import { homeProjectFolders, useHomeServer } from "@/pages/home-data"
 import { displayName } from "@/pages/layout/helpers"
 import { legacySessionHref, sessionHref } from "@/utils/session-route"
 import { sharedAutomations } from "../../data/automations"
+import { isCovered } from "../../frame/covers"
 import { useFrameContext } from "../../frame/frame-context"
 import { Keyed } from "../../sidebar/tree/keyed"
 import { AutomationCard } from "./card"
@@ -184,8 +185,7 @@ export function AutomationsScreen() {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return
       // Anything open over the page takes Escape first.
-      if (document.querySelector('[role="dialog"], [role="alertdialog"], [data-vxs="menu"], [data-vxs="popover"]'))
-        return
+      if (isCovered()) return
       // An open form stays when Escape is pressed in the sidebar or in a panel. Without one the rule of all places
       // (places/escape.ts) closes this one from there too.
       if (document.activeElement !== document.body && !root?.contains(document.activeElement)) return

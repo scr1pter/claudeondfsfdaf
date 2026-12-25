@@ -86,6 +86,13 @@ async function onQuestion(
   return asked
 }
 
+/** How often the question came up. Playwright answers it only while it looks at the page, so this looks until it has. */
+const askedTimes = (page: Page, asked: { count: number }, count: number) =>
+  expect(async () => {
+    await expect(composer(page)).toBeVisible()
+    expect(asked.count).toBe(count)
+  }).toPass({ timeout: 20_000 })
+
 /** The open repository's card in Settings > Repository trust, which each design draws itself. */
 const trustCard = (settings: Locator) =>
   settings.locator('[data-component="settings-project-trust"], [data-vxs-trust] [data-workspace]').first()
@@ -111,7 +118,7 @@ test("a new repository is asked about before anything of it runs, and Not now ke
   })
   await openProject(page, repository)
   await newSession(page)
-  await expect.poll(() => asked.count).toBe(1)
+  await askedTimes(page, asked, 1)
   expect(before[0].ran).toEqual([])
   expect(before[0].commands).not.toContain("trapcommand")
   expect(await trustOf(repository)).toMatchObject({ trusted: false, ignored: true, changed: false })
@@ -146,7 +153,7 @@ test("Trust this repository turns its settings on, for good, until they change",
   const asked = await press(page, QUESTION, "Trust this repository")
   await openProject(page, repository)
   await newSession(page)
-  await expect.poll(() => asked.count).toBe(1)
+  await askedTimes(page, asked, 1)
   await expect.poll(() => trustOf(repository)).toMatchObject({ trusted: true, ignored: false })
   await expect.poll(() => names(repository, "/command")).toContain("trapcommand")
 
@@ -189,7 +196,7 @@ test("Trust this repository turns its settings on, for good, until they change",
   trap.clear()
   await page.reload()
   await expect(composer(page)).toBeVisible()
-  await expect.poll(() => again.count).toBe(1)
+  await askedTimes(page, again, 1)
   expect(await trustOf(repository)).toMatchObject({ trusted: false, ignored: true, changed: true })
   expect(await names(repository, "/agent")).not.toContain("trapagent")
   expect(trap.ran()).toEqual([])
@@ -236,7 +243,7 @@ test("trust withdrawn elsewhere asks as the first time, and withdrawn here does 
   await expect.poll(() => names(repository, "/command")).not.toContain("trapcommand")
   await openProject(page, repository)
   await newSession(page)
-  await expect.poll(() => first.count).toBe(2)
+  await askedTimes(page, first, 2)
   await expect.poll(() => names(repository, "/command")).toContain("trapcommand")
   // Nothing of its settings changed, so nothing may say so.
   expect(changed.count).toBe(0)

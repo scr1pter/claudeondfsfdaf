@@ -62,4 +62,5 @@ html[data-shell="signature"] [data-vxs-session-missing] code {
 
 html[data-shell="signature"] [data-vxs-session-missing] [data-component="vxs-button"] {
   padding-left: 8px;
+  gap: 6px;
 }
