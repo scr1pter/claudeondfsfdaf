@@ -1800,6 +1800,9 @@ describe("session.message-v2.asRead", () => {
     // Nor is one before it, which left its summary to it.
     const both = [...turns, compaction(ids[3], ids[2]), compaction(ids[4], ids[2]), summary(ids[5], ids[4], stopped)]
     expect(order(MessageV2.filterCompacted(both.toReversed()))).toEqual([ids[0], ids[1], ids[2]])
+    // Whoever cuts the conversation in front of the summary that failed leaves the compactions before it out as well.
+    expect(order(MessageV2.reopened(both, both.slice(0, 5)))).toEqual([ids[3], ids[4]])
+    expect(MessageV2.reopened(both, both)).toEqual([])
     // One that a later try wrote after all.
     expect(order(MessageV2.filterCompacted([...failed, summary(ids[5], ids[3]), user(ids[6])].toReversed()))).toEqual([
       ids[3],
@@ -1807,6 +1810,63 @@ describe("session.message-v2.asRead", () => {
       ids[2],
       ids[6],
     ])
+  })
+})
+
+describe("session.message-v2.filterCompacted", () => {
+  const ids = ["msg_1", "msg_2", "msg_3", "msg_4", "msg_5", "msg_6"].map((id) => MessageID.make(id))
+  const user = (id: MessageID, repeats?: MessageID): SessionV1.WithParts => ({
+    info: userInfo(id),
+    parts: [{ ...basePart(id, "text"), type: "text", text: "Go on", metadata: { [MessageV2.REPLAY]: repeats } }],
+  })
+  const reply = (id: MessageID, to: MessageID): SessionV1.WithParts => ({ info: assistantInfo(id, to), parts: [] })
+  const compaction = (id: MessageID, tail?: MessageID): SessionV1.WithParts => ({
+    info: userInfo(id),
+    parts: [{ ...basePart(id, "compaction"), type: "compaction", auto: true, tail_start_id: tail }],
+  })
+  const summary = (id: MessageID, to: MessageID, finish?: string): SessionV1.WithParts => {
+    const { finish: _, ...info } = assistantInfo(id, to) as SessionV1.Assistant
+    return { info: { ...info, summary: true, ...(finish ? { finish } : {}) }, parts: [] }
+  }
+  const sent = (...messages: SessionV1.WithParts[]) =>
+    MessageV2.filterCompacted(messages.toReversed()).map((message) => message.info.id)
+
+  test("a message put back behind the summary is not sent a second time among the kept ones", () => {
+    expect(
+      sent(
+        user(ids[0]),
+        user(ids[1]),
+        compaction(ids[2], ids[0]),
+        summary(ids[3], ids[2], "stop"),
+        user(ids[4], ids[1]),
+      ),
+    ).toEqual([ids[2], ids[3], ids[0], ids[4]])
+  })
+
+  test("a compaction that left its summary to a later one is not asked again among the kept messages", () => {
+    expect(
+      sent(
+        user(ids[0]),
+        reply(ids[1], ids[0]),
+        compaction(ids[2]),
+        compaction(ids[3], ids[0]),
+        summary(ids[4], ids[3], "stop"),
+        user(ids[5]),
+      ),
+    ).toEqual([ids[3], ids[4], ids[0], ids[1], ids[5]])
+  })
+
+  test("half a summary goes once the whole one is written", () => {
+    expect(
+      sent(
+        user(ids[0]),
+        reply(ids[1], ids[0]),
+        compaction(ids[2], ids[0]),
+        summary(ids[3], ids[2]),
+        summary(ids[4], ids[2], "stop"),
+        user(ids[5]),
+      ),
+    ).toEqual([ids[2], ids[4], ids[0], ids[1], ids[5]])
   })
 })
 

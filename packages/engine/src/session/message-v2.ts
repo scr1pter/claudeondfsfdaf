@@ -785,10 +785,23 @@ export function filterCompacted(msgs: Iterable<WithParts>) {
     : -1
   const tailIndex = part?.tail_start_id ? result.findIndex((msg) => msg.info.id === part.tail_start_id) : -1
   if (tailIndex >= 0 && tailIndex < compactionIndex && summaryIndex > compactionIndex) {
+    // A message put back after a request that was too long stands behind the summary, and is sent once.
+    const repeated = new Set(
+      all.flatMap((msg) => msg.parts.flatMap((part) => (part.type === "text" ? [part.metadata?.[REPLAY]] : []))),
+    )
     // The kept messages in the order the model read them, told while the messages their replies name are at hand. One
     // that came before the summary began stands behind them: ahead of them, a request to answer it would end with a
-    // reply.
-    const kept = new Set(result.slice(tailIndex, compactionIndex))
+    // reply. An earlier compaction among them is part of this one, whether its summary was written or not.
+    const kept = new Set(
+      result
+        .slice(tailIndex, compactionIndex)
+        .filter(
+          (msg) =>
+            !repeated.has(msg.info.id) &&
+            !msg.parts.some((part) => part.type === "compaction") &&
+            !(msg.info.role === "assistant" && msg.info.summary),
+        ),
+    )
     return [
       result[compactionIndex]!,
       result[summaryIndex]!,
@@ -802,22 +815,43 @@ export function filterCompacted(msgs: Iterable<WithParts>) {
 
 // A compaction whose summary failed or was stopped has replaced nothing and is not tried again, so the conversation goes
 // on as if it had not been asked for, and neither had an earlier one that left its summary to it. One that is still
-// needed is asked for anew, on the model in use by then.
+// needed is asked for anew, on the model in use by then. Half a summary, left when the engine ended while it was
+// written, goes once the whole one is there.
 function withoutFailedCompactions(msgs: WithParts[]) {
+  const { failed, written } = compactions(msgs)
+  return msgs.flatMap((msg) => {
+    if (msg.info.role === "assistant")
+      return msg.info.summary &&
+        (msg.info.error || failed(msg.info.parentID) || (!msg.info.finish && written.has(msg.info.parentID)))
+        ? []
+        : [msg]
+    if (!failed(msg.info.id) || !msg.parts.some((part) => part.type === "compaction")) return [msg]
+    const parts = msg.parts.filter((part) => part.type !== "compaction")
+    return parts.length > 0 ? [{ ...msg, parts }] : []
+  })
+}
+
+function compactions(msgs: readonly WithParts[]) {
   const summaries = msgs.flatMap((msg) => (msg.info.role === "assistant" && msg.info.summary ? [msg.info] : []))
   const written = new Set(summaries.flatMap((info) => (info.finish && !info.error ? [info.parentID] : [])))
   const last = summaries
     .flatMap((info) => (info.error && !written.has(info.parentID) ? [info.parentID] : []))
     .toSorted()
     .at(-1)
-  const failed = (id: MessageID) => last !== undefined && id <= last && !written.has(id)
-  return msgs.flatMap((msg) => {
-    if (msg.info.role === "assistant")
-      return msg.info.summary && (msg.info.error || failed(msg.info.parentID)) ? [] : [msg]
-    if (!failed(msg.info.id) || !msg.parts.some((part) => part.type === "compaction")) return [msg]
-    const parts = msg.parts.filter((part) => part.type !== "compaction")
-    return parts.length > 0 ? [{ ...msg, parts }] : []
-  })
+  return { written, failed: (id: MessageID) => last !== undefined && id <= last && !written.has(id) }
+}
+
+/**
+ * The compactions that would be open work again once only `left` stays of `msgs`: their failed or stopped summary, which
+ * can stand behind messages sent after them, goes. Whoever cuts a conversation there leaves them out too.
+ */
+export function reopened(msgs: readonly WithParts[], left: readonly WithParts[]) {
+  const before = compactions(msgs)
+  const after = compactions(left)
+  return left.filter(
+    (msg) =>
+      msg.parts.some((part) => part.type === "compaction") && before.failed(msg.info.id) && !after.failed(msg.info.id),
+  )
 }
 
 export const filterCompactedEffect = Effect.fnUntraced(function* (sessionID: SessionID) {

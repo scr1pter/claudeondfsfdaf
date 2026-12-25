@@ -3447,6 +3447,10 @@ const layer = Layer.effect(
       // A json_schema step that could not force the call ("auto" for thinking) and ended without a kept value gets one
       // closing step with thinking off and the call required.
       let closing: "due" | "done" | undefined
+      // Steps in a row that the provider refused as too long, each behind a new summary.
+      let overflows = 0
+      // The latest compaction that failed in this run with a message behind it.
+      let passed: MessageID | undefined
       let step = 0
       // The latest user message whose agent was checked against what the person is doing.
       let followed: MessageID | undefined
@@ -3763,6 +3767,11 @@ const layer = Layer.effect(
             // A fork's summary covers what it inherited; only its own messages can be kept word for word.
             ...(fork?.record.fork?.from ? { floor: MessageID.make(fork.record.fork.from) } : {}),
           })
+          // One that failed is left out of the history from now on, and a message sent after it still gets its answer.
+          if (result === "stop" && lastUser.id > task.messageID && passed !== task.messageID) {
+            passed = task.messageID
+            continue
+          }
           if (result === "stop") break
           // The summary may replace the message that opened the request it covers. The marker records the request,
           // so it keeps its size and its judge, and a "continue" after it has work to continue.
@@ -4530,7 +4539,28 @@ const layer = Layer.effect(
           }
 
           if (result === "stop") return "break" as const
-          if (result === "compact") {
+          const refused = result === "compact" && !handle.message.finish
+          overflows = refused ? overflows + 1 : 0
+          // A summary makes no room when all there is besides an earlier one is the message, with no picture to leave out.
+          const alone =
+            refused &&
+            msgs.every((msg) => {
+              if (msg.info.role === "assistant") return msg.info.summary || !msg.info.finish
+              if (msg.info.id !== lastUser.id) return msg.parts.some((part) => part.type === "compaction")
+              return !msg.parts.some((part) => part.type === "file" && MessageV2.isMedia(part.mime))
+            })
+          // A second summary can still help, since the first keeps recent turns word for word. A third would not.
+          if (alone || overflows > 2) {
+            handle.message.error = new SessionV1.ContextOverflowError({
+              message: "This is too long for the model. Shorten your message or choose a model with more room.",
+            }).toObject()
+            handle.message.finish = "error"
+            yield* sessions.updateMessage(handle.message)
+            yield* events.publish(Session.Event.Error, { sessionID, error: handle.message.error })
+            return "break" as const
+          }
+          // A reply cut off directly behind a summary ends the run, since another summary makes no more room for it.
+          if (result === "compact" && !(handle.message.finish === "length" && lastFinished?.summary)) {
             yield* compaction.create({
               sessionID,
               agent: lastUser.agent,

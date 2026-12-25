@@ -225,7 +225,12 @@ const layer = Layer.effect(
           ),
           Effect.catchCause((cause) => Effect.logWarning("brain revert credit failed", { cause })),
         )
-      for (const msg of remove) {
+      // A compaction that failed or was stopped does not come back either.
+      const reopened = MessageV2.reopened(
+        msgs,
+        msgs.filter((msg) => !removed.has(msg.info.id)),
+      )
+      for (const msg of [...remove, ...reopened]) {
         yield* sessions.removeMessage({ sessionID, messageID: msg.info.id })
       }
       if (target && removeParts.length > 0) {

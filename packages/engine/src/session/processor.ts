@@ -1025,6 +1025,11 @@ const layer = Layer.effect(
             )
             if (
               !ctx.assistantMessage.summary &&
+              // A finished answer needs no more room, and the next message compacts before its own request. One that was
+              // cut off goes on behind the summary.
+              (value.reason === "tool-calls" ||
+                value.reason === "length" ||
+                ctx.stepTools.some((item) => !item.providerExecuted)) &&
               isOverflow({ cfg: yield* config.get(), tokens: usage.tokens, model: ctx.model })
             ) {
               ctx.needsCompaction = true
