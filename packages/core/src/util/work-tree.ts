@@ -6,6 +6,7 @@ import {
   fstatSync,
   lstatSync,
   openSync,
+  readdirSync,
   readFileSync,
   readlinkSync,
   realpathSync,
@@ -17,6 +18,36 @@ import path from "node:path"
  * Where a repository's settings lie, read from the files git writes, without running git: what a git command run there
  * would read before Vector decides to run it. Every path is a real one, and anything that cannot be read is undefined.
  */
+
+// The decision `once` runs now, if any.
+let deciding: object | undefined
+
+/**
+ * What `decide` returns, which looks at the same paths over and over: each is looked at once, and what was seen holds
+ * until `decide` returns. It may run no other program, and nothing seen is kept for the next decision, before which a
+ * command may have changed it.
+ */
+export function once<T>(decide: () => T): T {
+  if (deciding) return decide()
+  deciding = {}
+  try {
+    return decide()
+  } finally {
+    deciding = undefined
+  }
+}
+
+function seen<T>(look: (file: string) => T) {
+  const known = new WeakMap<object, Map<string, { readonly answer: T }>>()
+  return (file: string) => {
+    if (!deciding) return look(file)
+    const answers = known.get(deciding) ?? new Map<string, { readonly answer: T }>()
+    known.set(deciding, answers)
+    const found = answers.get(file) ?? { answer: look(file) }
+    answers.set(file, found)
+    return found.answer
+  }
+}
 
 /** The folder holding `.git`, a folder or a linked checkout's file, at or above `folder`. */
 export function root(folder: string): string | undefined {
@@ -69,7 +100,7 @@ export function around(folder: string) {
  * them decides what `file` is. What is not there yet is named as it would be made. A path this user may not look at
  * (macOS keeps some behind TCC) is taken as it is written.
  */
-export function route(file: string): readonly string[] {
+export const route = seen((file): readonly string[] => {
   const windows = process.platform === "win32"
   const split = (text: string) => text.split(windows ? /[\\/]/ : "/").filter(Boolean)
   const start = windows ? path.resolve(file) : file
@@ -81,7 +112,7 @@ export function route(file: string): readonly string[] {
     while (parts.length > 0) {
       const name = parts.shift()!
       const next = path.join(current, name)
-      const info = lstatSync(next, { throwIfNoEntry: false })
+      const info = step(next)
       if (!info) return [...places, path.join(real(current), name, ...parts)]
       if (info.isDirectory()) {
         current = next
@@ -99,34 +130,46 @@ export function route(file: string): readonly string[] {
   } catch {
     return [...places, real(file)]
   }
-}
+})
+
+// One part of a way. The folders of a PATH share most of theirs.
+const step = seen((file) => lstatSync(file, { throwIfNoEntry: false }))
 
 /** The real path of `file`, or its absolute path where it does not exist. */
-export function real(file: string) {
+export const real = seen((file) => {
   try {
     return realpathSync.native(file)
   } catch {
     return path.resolve(file)
   }
-}
+})
 
 /** Any error means "not here", as a shell reads PATH: a file or a folder this user may not enter on the way to it. */
-export function stat(file: string) {
+export const stat = seen((file) => {
   try {
     return statSync(file)
   } catch {
     return undefined
   }
-}
+})
 
 /** What lies at `file` itself: a link is not followed. */
-export function entry(file: string) {
+export const entry = seen((file) => {
   try {
     return lstatSync(file)
   } catch {
     return undefined
   }
-}
+})
+
+/** The names in `folder`, or undefined where it cannot be listed. */
+export const names = seen((folder) => {
+  try {
+    return readdirSync(folder)
+  } catch {
+    return undefined
+  }
+})
 
 /** Whether `file` is `folder` or lies in it. */
 export function within(file: string, folder: string) {
@@ -135,7 +178,7 @@ export function within(file: string, folder: string) {
 }
 
 /** What the file `file` holds, or undefined where it is none: a pipe or a device would never answer, and is not read. */
-export function bytes(file: string) {
+export const bytes = seen((file) => {
   try {
     const handle = openSync(file, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0))
     try {
@@ -146,7 +189,7 @@ export function bytes(file: string) {
   } catch {
     return undefined
   }
-}
+})
 
 /** The same as text. */
 export const read = (file: string) => bytes(file)?.toString("utf8")
