@@ -25,21 +25,26 @@ import { testEffect } from "./lib/effect"
 const waiting = Deferred.makeUnsafe<void>()
 const loaded = Deferred.makeUnsafe<void>()
 const runs: boolean[] = []
+let instead: SessionRunner.Interface["run"] | undefined
 const plugins = Layer.succeed(
   PluginInternal.Service,
-  PluginInternal.Service.of({ ready: Deferred.succeed(waiting, undefined).pipe(Effect.andThen(Deferred.await(loaded))) }),
+  PluginInternal.Service.of({
+    ready: Deferred.succeed(waiting, undefined).pipe(Effect.andThen(Deferred.await(loaded))),
+  }),
 )
-const runner = Layer.succeed(
-  SessionRunner.Service,
-  SessionRunner.Service.of({
-    run: () =>
+let opened = 0
+const runner = Layer.sync(SessionRunner.Service, () => {
+  opened++
+  return SessionRunner.Service.of({
+    run: (input) =>
+      instead?.(input) ??
       Deferred.isDone(loaded).pipe(
         Effect.map((done) => {
           runs.push(done)
         }),
       ),
-  }),
-)
+  })
+})
 const projects = Layer.succeed(
   ProjectV2.Service,
   ProjectV2.Service.of({
@@ -90,6 +95,49 @@ describe("SessionExecutionLocal", () => {
           yield* Deferred.succeed(loaded, undefined)
           yield* Fiber.join(drain)
           expect(runs).toEqual([true])
+        }),
+      ),
+    ),
+  )
+
+  it.live("a folder two sessions find outdated opens anew once for both", () =>
+    Effect.acquireRelease(
+      Effect.promise(() => tmpdir()),
+      (dir) => Effect.promise(() => dir[Symbol.asyncDispose]()),
+    ).pipe(
+      Effect.flatMap((dir) =>
+        Effect.gen(function* () {
+          yield* Deferred.succeed(loaded, undefined)
+          const sessions = yield* SessionV2.Service
+          const execution = yield* SessionExecution.Service
+          const location = Location.Ref.make({ directory: AbsolutePath.make(dir.path) })
+          const [quick, slow] = [yield* sessions.create({ location }), yield* sessions.create({ location })]
+          const started = yield* Deferred.make<void>()
+          const anew = yield* Deferred.make<void>()
+          const before = opened
+          const again: { id: string; began: boolean }[] = []
+          instead = (input) =>
+            Effect.gen(function* () {
+              if (input.reopened) return void again.push({ id: input.sessionID, began: input.reopened.began })
+              if (input.sessionID === slow.id) {
+                yield* Deferred.succeed(started, undefined)
+                yield* Deferred.await(anew)
+              }
+              return yield* new SessionRunner.OutdatedError({ began: input.sessionID === slow.id })
+            })
+          yield* Effect.addFinalizer(() => Effect.sync(() => (instead = undefined)))
+          const waits = yield* execution.resume(slow.id).pipe(Effect.forkScoped)
+          yield* Deferred.await(started)
+          yield* execution.resume(quick.id)
+          expect(opened - before).toBe(2)
+
+          yield* Deferred.succeed(anew, undefined)
+          yield* Fiber.join(waits)
+          expect(opened - before).toBe(2)
+          expect(again).toEqual([
+            { id: quick.id, began: false },
+            { id: slow.id, began: true },
+          ])
         }),
       ),
     ),
