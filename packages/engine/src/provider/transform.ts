@@ -1531,6 +1531,14 @@ export function smallOptions(model: Provider.Model) {
     return mergeDeep(base, small)
   }
   if (model.providerID === "openrouter" || model.providerID === "llmgateway") {
+    // OpenRouter refuses to switch off the reasoning of a model whose catalog entry lists no way to.
+    if (
+      model.providerID === "openrouter" &&
+      model.efforts &&
+      !model.efforts.includes("none") &&
+      [undefined, "none", "low"].includes(small.reasoning?.effort)
+    )
+      return model.variants?.low ?? {}
     if (
       model.providerID === "openrouter" &&
       small.reasoning?.effort === "low" &&

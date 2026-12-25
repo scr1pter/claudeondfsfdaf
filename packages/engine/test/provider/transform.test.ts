@@ -1,9 +1,11 @@
 import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
+import { Provider } from "@/provider/provider"
 import { ProviderTransform } from "@/provider/transform"
 import { LLMRequestPrep } from "@/session/llm/request"
 import { ProviderV2 } from "@vectordevai/core/provider"
 import { ModelV2 } from "@vectordevai/core/model"
+import type { ModelCatalog } from "@vectordevai/schema/model-catalog"
 import { jsonSchema, type ModelMessage } from "ai"
 
 describe("ProviderTransform.options - setCacheKey", () => {
@@ -4894,6 +4896,37 @@ test("ProviderTransform.smallOptions disables OpenRouter reasoning when the weak
       },
     } as any),
   ).toEqual({ reasoning: { effort: "none" } })
+})
+
+test("ProviderTransform.smallOptions keeps an OpenRouter model thinking when its entry lists no way to stop", () => {
+  const small = (id: string, reasoning_options?: unknown) => {
+    const model = Provider.fromModelCatalogProvider({
+      id: "openrouter",
+      name: "OpenRouter",
+      env: [],
+      npm: "@openrouter/ai-sdk-provider",
+      models: {
+        [id]: { id, name: id, reasoning: true, limit: { context: 200_000, output: 32_000 }, reasoning_options },
+      },
+    } as unknown as ModelCatalog.Provider).models[id]
+    return ProviderTransform.smallOptions(model)
+  }
+  const effort = (...values: string[]) => [{ type: "effort", values }]
+
+  for (const [id, options] of [
+    ["openai/gpt-5", effort("minimal", "low", "medium", "high")],
+    ["google/gemini-3.8-flash", effort("low", "medium", "high")],
+    ["google/gemini-2.5-pro", [{ type: "budget_tokens", min: 128, max: 32_768 }]],
+    ["anthropic/claude-opus-5.6", effort("low", "medium", "high", "xhigh", "max")],
+  ] as const)
+    expect(small(id, options), id).toEqual({ reasoning: { effort: "low" } })
+
+  for (const [id, options] of [
+    ["openai/gpt-5.1", effort("none", "low", "medium", "high")],
+    ["anthropic/claude-sonnet-5", [{ type: "toggle" }, ...effort("low", "medium", "high")]],
+    ["google/gemini-3.8-flash", undefined],
+  ] as const)
+    expect(small(id, options), id).toEqual({ reasoning: { effort: "none" } })
 })
 
 test("ProviderTransform.smallOptions runs budget-thinking Anthropic models without thinking", () => {
