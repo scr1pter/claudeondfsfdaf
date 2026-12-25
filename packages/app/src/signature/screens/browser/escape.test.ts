@@ -2,6 +2,9 @@
 import { afterEach, expect, test } from "bun:test"
 import { onEscape } from "./escape"
 
+// The test page draws nothing, so it has no answer of its own.
+HTMLElement.prototype.checkVisibility ??= () => true
+
 afterEach(() => (document.body.innerHTML = ""))
 
 const stopped = (html: string) => {

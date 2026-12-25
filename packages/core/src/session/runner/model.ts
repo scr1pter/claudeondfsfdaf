@@ -2,7 +2,14 @@ export * as SessionRunnerModel from "./model"
 
 import { Billing } from "@vectordevai/schema/billing"
 import { makeLocationNode } from "../../effect/app-node"
-import { HttpOptions, LLMRequest, mergeJsonRecords, type Model, type ProviderMetadata } from "@vectordevai/llm"
+import {
+  GenerationOptions,
+  HttpOptions,
+  LLMRequest,
+  mergeJsonRecords,
+  type Model,
+  type ProviderMetadata,
+} from "@vectordevai/llm"
 import * as AnthropicMessages from "@vectordevai/llm/protocols/anthropic-messages"
 import * as OpenAICompatibleChat from "@vectordevai/llm/protocols/openai-compatible-chat"
 import * as OpenAIResponses from "@vectordevai/llm/protocols/openai-responses"
@@ -265,6 +272,17 @@ export const calculateCost = (model: Model, tokens: Tokens, metadata?: ProviderM
   return Math.max(0, cost)
 }
 
+/**
+ * A request as it is sent. OpenAI counts reasoning against the output limit, so its own API gets none, as from a chat: a
+ * step that thinks long would end before its answer. Compaction still keeps room for the limit the request had.
+ */
+export function sent(request: LLMRequest) {
+  if (ProviderV2.ID.make(request.model.provider) !== ProviderV2.ID.openai) return request
+  return LLMRequest.update(request, {
+    generation: GenerationOptions.make({ ...request.generation, maxTokens: undefined }),
+  })
+}
+
 // What the provider reported a step cost, whatever the catalog says.
 function reportedUsd(model: Model, metadata?: ProviderMetadata) {
   const totalNanoAiu = metadata?.copilot?.totalNanoAiu
@@ -330,7 +348,7 @@ const withDefaults = (
   return routed.with({
     provider: model.providerID,
     endpoint: model.api.url === undefined ? undefined : { baseURL: model.api.url },
-    headers: headersOf(model),
+    headers: options.betas?.length ? AnthropicMessages.withBetas(headersOf(model), options.betas) : headersOf(model),
     generation: options.generation,
     providerOptions: options.providerOptions,
     http: { body: options.body, query: queryOf(model) },
@@ -691,9 +709,8 @@ export const locationLayer = Layer.effect(
         const integrationID = provider?.integrationID ?? Integration.ID.make(selected.providerID)
         const connection = yield* integrations.connection.active(integrationID)
         const credential =
-          // A key in the settings wins over the one saved in the app, as on the other engine.
-          connection &&
-          !(connection.type === "credential" && Credential.isAppKey(connection.id) && carriesKey(selected))
+          // A key in the settings wins over the one saved in the app and the environment's, as on the other engine.
+          connection && !((connection.type === "env" || Credential.isAppKey(connection.id)) && carriesKey(selected))
             ? yield* integrations.connection.resolve(connection)
             : undefined
         if (config?.current && connection?.type === "credential" && credential?.type === "key") {

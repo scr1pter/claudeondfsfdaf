@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test"
-import { chmodSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { chmodSync, mkdtempSync, realpathSync, statSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { ConfigManaged } from "../../src/config/managed"
@@ -166,9 +166,19 @@ test.skipIf(process.platform === "win32")(
     // The user running the test may own the file, as in the test managed folder; no one else may change it.
     const options = { platform: "darwin" as const, user: true, macAcl }
     expect(ConfigManaged.check(file, options)).toBeUndefined()
-    expect(ConfigManaged.check(file, options)).toBeUndefined()
     expect(calls).toHaveLength(1)
     expect(calls[0]![0]).toBe(realpathSync(file))
+    // The temp folder is in the chain too, and another test can write there meanwhile: then both looks are repeated.
+    const changed = () => statSync(tmpdir(), { bigint: true }).ctimeNs
+    const again = (): number => {
+      const before = changed()
+      expect(ConfigManaged.check(file, options)).toBeUndefined()
+      const listed = calls.length
+      expect(ConfigManaged.check(file, options)).toBeUndefined()
+      return before === changed() ? calls.length - listed : again()
+    }
+    expect(again()).toBe(0)
+    const listed = calls.length
     // An access control list that lets another user write it changes the file's change time, and is read then.
     listing.stdout = `-rw-------+ 1 owner staff 2 Oct 23 12:00 ${realpathSync(file)}\n 0: user:intruder allow write\n`
     chmodSync(file, 0o600)
@@ -176,7 +186,7 @@ test.skipIf(process.platform === "win32")(
       reason: `${realpathSync(file)} lets user:intruder change it.`,
       kind: "untrusted",
     })
-    expect(calls).toHaveLength(2)
+    expect(calls).toHaveLength(listed + 1)
   },
 )
 

@@ -386,6 +386,69 @@ describe("Anthropic Messages route", () => {
     }),
   )
 
+  it.effect("leaves out thinking that has no signature", () =>
+    Effect.gen(function* () {
+      const prepared = yield* LLMClient.prepare<AnthropicMessages.AnthropicMessagesBody>(
+        LLM.request({
+          model,
+          messages: [
+            Message.user("One"),
+            Message.assistant([
+              { type: "reasoning", text: "signed", encrypted: "sig_1" },
+              { type: "reasoning", text: "stopped halfway" },
+              { type: "text", text: "Half an answer" },
+            ]),
+            Message.user("Two"),
+            Message.assistant({ type: "reasoning", text: "stopped before any words" }),
+            Message.user("Three"),
+          ],
+          cache: "none",
+        }),
+      )
+
+      expect(prepared.body.messages).toEqual([
+        { role: "user", content: [{ type: "text", text: "One" }] },
+        {
+          role: "assistant",
+          content: [
+            { type: "thinking", thinking: "signed", signature: "sig_1" },
+            { type: "text", text: "Half an answer" },
+          ],
+        },
+        { role: "user", content: [{ type: "text", text: "Two" }] },
+        { role: "user", content: [{ type: "text", text: "Three" }] },
+      ])
+    }),
+  )
+
+  it.effect("places a system update by the messages that are sent", () =>
+    Effect.gen(function* () {
+      const prepared = yield* LLMClient.prepare<AnthropicMessages.AnthropicMessagesBody>(
+        LLM.request({
+          model: opus48,
+          messages: [
+            Message.user("One"),
+            Message.system("Use the new date."),
+            Message.assistant({ type: "reasoning", text: "stopped before any words" }),
+            Message.user("Two"),
+          ],
+          cache: "none",
+        }),
+      )
+
+      expect(prepared.body.messages).toEqual([
+        {
+          role: "user",
+          content: [
+            { type: "text", text: "One" },
+            { type: "text", text: "<system-update>\nUse the new date.\n</system-update>" },
+          ],
+        },
+        { role: "user", content: [{ type: "text", text: "Two" }] },
+      ])
+    }),
+  )
+
   it.effect("parses text, reasoning, and usage stream fixtures", () =>
     Effect.gen(function* () {
       const body = sseEvents(

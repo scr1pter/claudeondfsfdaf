@@ -504,6 +504,12 @@ html[data-shell="signature"] [data-onboarding="custom"] :is([data-slot="identify
   color: var(--vxs-text-disabled);
 }
 
+/* While it looks, the button that was pressed keeps the keyboard, so it is not switched off, only drawn so. */
+html[data-shell="signature"] [data-onboarding="custom"] [data-component="vxs-button"][aria-disabled="true"] {
+  opacity: 0.4;
+  pointer-events: none;
+}
+
 html[data-shell="signature"] [data-onboarding="custom"] [data-slot="pair"] {
   display: flex;
   align-items: flex-start;

@@ -1070,6 +1070,40 @@ html[data-shell="signature"]
   margin-left: auto;
 }
 
+/* A lone chip keeps its place in the line when files are added: those alone stand over the message. */
+html[data-shell="signature"] [data-vxs-composer="box"][data-layout="inline"][data-chip="lone"] > [data-slot="above"] {
+  display: contents;
+}
+
+html[data-shell="signature"]
+  [data-vxs-composer="box"][data-layout="inline"][data-chip="lone"]
+  > [data-slot="above"]
+  > * {
+  order: 0;
+  flex: 0 0 100%;
+  margin-bottom: 8px;
+}
+
+html[data-shell="signature"]
+  [data-vxs-composer="box"][data-layout="inline"][data-chip="lone"]
+  > [data-slot="above"]
+  > [data-slot="picks"] {
+  order: 2;
+  flex: 0 1 auto;
+  align-self: center;
+  max-width: calc(100% - 30px);
+  margin: 0;
+  padding: 3px 0 3px 4px;
+}
+
+html[data-shell="signature"] [data-vxs-composer="box"][data-layout="inline"][data-chip="lone"] > [data-slot="editor"] {
+  flex-basis: 80px;
+}
+
+html[data-shell="signature"] [data-vxs-composer="box"][data-layout="inline"][data-chip="lone"] > [data-slot="end"] {
+  margin-left: auto;
+}
+
 html[data-shell="signature"] [data-vxs-composer="box"] [data-slot="picks"] {
   display: flex;
   flex-wrap: wrap;

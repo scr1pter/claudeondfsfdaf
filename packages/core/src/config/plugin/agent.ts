@@ -8,6 +8,7 @@ import { Config } from "../../config"
 import { ConfigAgentFiles } from "../agent-files"
 import { FSUtil } from "../../fs-util"
 import { ModelV2 } from "../../model"
+import { PermissionV2 } from "../../permission"
 
 export const Plugin = define({
   id: "config-agent",
@@ -104,6 +105,8 @@ export const Plugin = define({
             const rules = config.ceiling(current.id)
             draft.update(current.id, (agent) => agent.permissions.push(...rules))
           }
+        for (const current of draft.list())
+          draft.update(current.id, (agent) => agent.permissions.push(...savedOutput(agent.permissions)))
       }),
     )
 
@@ -115,17 +118,32 @@ export const Plugin = define({
         const documents = (yield* load()).filter((item) => item.scope === "global" && item.folder !== undefined)
         const folders = [...new Set(documents.map((item) => item.folder))]
         for (const current of draft.list())
-          draft.hold(current.id, [
-            ...(config.company ? [config.company(current.id)] : []),
-            ...(folders.length < 2 ? [] : folders).map((folder) => {
-              const own = documents.filter((item) => item.folder === folder)
-              return [
-                ...own.flatMap((item) => item.document.info.permissions ?? []),
-                ...own.flatMap((item) => item.document.info.agents?.[current.id]?.permissions ?? []),
-              ]
-            }),
-          ])
+          draft.hold(
+            current.id,
+            [
+              ...(config.company ? [config.company(current.id)] : []),
+              ...(folders.length < 2 ? [] : folders).map((folder) => {
+                const own = documents.filter((item) => item.folder === folder)
+                return [
+                  ...own.flatMap((item) => item.document.info.permissions ?? []),
+                  ...own.flatMap((item) => item.document.info.agents?.[current.id]?.permissions ?? []),
+                ]
+              }),
+            ].map((rules) => [...rules, ...savedOutput(rules)]),
+          )
       }),
     )
   }),
 })
+
+// An agent reads its own long output back wherever that is saved, unless a rule denies exactly that folder, as in the
+// engine.
+const savedOutput = (rules: PermissionV2.Ruleset) =>
+  rules.some(
+    (rule) =>
+      rule.action === AgentV2.savedOutput.action &&
+      rule.effect === "deny" &&
+      path.relative(rule.resource, AgentV2.savedOutput.resource) === "",
+  )
+    ? []
+    : [AgentV2.savedOutput]
