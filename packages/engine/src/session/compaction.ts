@@ -665,20 +665,28 @@ const layer = Layer.effect(
       }
 
       if (result === "continue" && input.auto) {
+        const stored = yield* session.messages({ sessionID: input.sessionID }).pipe(Effect.orDie)
+        const asked = stored.flatMap((message) =>
+          message.info.role === "user" && !message.parts.some((part) => part.type === "compaction")
+            ? [{ info: message.info, parts: message.parts }]
+            : [],
+        )
+        // The newest message says who goes on: it can have come, for another agent or model, after the compaction's.
+        const newest = asked.at(-1)?.info ?? userMessage
+        // One of the person's that did is answered next in any case, by its own agent and model.
+        const waits = asked.some((message) => message.info.id > input.parentID && Plan.spoken(message.parts))
         if (replay) {
           const original = replay.info
           // The person may have asked for a plan while the summary was written; the message put back must not end that.
-          const planning =
-            original.agent !== "plan" &&
-            Plan.planning(yield* session.messages({ sessionID: input.sessionID }).pipe(Effect.orDie))
+          const planning = newest.agent !== "plan" && Plan.planning(stored)
           const replayMsg = yield* session.updateMessage({
             id: MessageID.after(yield* session.newestMessageID(input.sessionID)),
             role: "user",
             sessionID: input.sessionID,
             time: { created: Date.now() },
-            agent: planning ? "plan" : original.agent,
-            model: original.model,
-            ...(original.selected ? { selected: original.selected } : {}),
+            agent: planning ? "plan" : newest.agent,
+            model: newest.model,
+            ...(newest.selected ? { selected: newest.selected } : {}),
             format: original.format,
             tools: original.tools,
             system: original.system,
@@ -710,17 +718,15 @@ const layer = Layer.effect(
           }
         }
 
-        if (!replay) {
-          const info = yield* provider.getProvider(userMessage.model.providerID)
+        if (!replay && !waits) {
+          const info = yield* provider.getProvider(newest.model.providerID)
           if (
             (yield* plugin.trigger(
               "experimental.compaction.autocontinue",
               {
                 sessionID: input.sessionID,
-                agent: userMessage.agent,
-                model: yield* provider
-                  .getModel(userMessage.model.providerID, userMessage.model.modelID)
-                  .pipe(Effect.orDie),
+                agent: newest.agent,
+                model: yield* provider.getModel(newest.model.providerID, newest.model.modelID).pipe(Effect.orDie),
                 provider: {
                   source: info.source,
                   info,
@@ -737,9 +743,9 @@ const layer = Layer.effect(
               role: "user",
               sessionID: input.sessionID,
               time: { created: Date.now() },
-              agent: userMessage.agent,
-              model: userMessage.model,
-              ...(userMessage.selected ? { selected: userMessage.selected } : {}),
+              agent: newest.agent,
+              model: newest.model,
+              ...(newest.selected ? { selected: newest.selected } : {}),
             })
             const text =
               (input.overflow
