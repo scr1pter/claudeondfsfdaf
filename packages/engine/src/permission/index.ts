@@ -405,9 +405,11 @@ function expand(pattern: string): string {
 }
 
 // A folder in the one spelling folders are asked about: `~/private/`, `~//private` and `~/./private` are `~/private`.
+// Behind a wildcard the slash counts: `~/clients/*/` is what lies in each folder there, and `~/clients/*` all of it.
 function folder(pattern: string) {
   const slash = process.platform === "win32" ? "[\\\\/]" : "/"
   const single = pattern.replace(new RegExp(`(?<=.)(${slash})(?:\\.?${slash})+`, "g"), "$1")
+  if (new RegExp(`[*?][^\\\\/]*${slash}$`).test(single)) return `${single}*`
   return /^(?:\w:)?[\\/]?$/.test(single) ? single : single.replace(new RegExp(`${slash}$`), "")
 }
 
