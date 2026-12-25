@@ -397,10 +397,31 @@ test("Review & merge shows on hover and on focus and opens that workspace's revi
   await expect(review).toHaveCSS("opacity", "1")
   await page.mouse.move(1200, 850)
   await expect(review).toHaveCSS("opacity", "0")
-  await review.focus()
+  // As a person gets there: from the row before it.
+  await drawer.locator('[data-part="workspace-open"]').first().focus()
+  await page.keyboard.press("Tab")
+  await expect(review).toBeFocused()
   await expect(review).toHaveCSS("opacity", "1")
   await page.keyboard.press("Enter")
   await expect(drawer).toHaveCount(0)
+})
+
+// A review that closes gives the focus back by script. After the mouse that is no `:focus-visible`, and Enter still
+// presses the button.
+test("Review & merge shows also when it gets the focus back after the mouse was used", async ({ page }) => {
+  const drawer = await openRuns(page, { own: true })
+  const review = drawer.getByRole("button", { name: "Review and merge Swarm worker 2" })
+  await drawer.evaluate((element) => {
+    // The press only takes the focus, as any press with the mouse does.
+    element
+      .querySelector("button")!
+      .addEventListener("click", (event) => event.stopImmediatePropagation(), { capture: true, once: true })
+  })
+  await drawer.locator("button").first().click()
+  await page.mouse.move(1200, 850)
+  await review.focus()
+  expect(await review.evaluate((element) => element.matches(":focus-visible"))).toBe(false)
+  await expect(review).toHaveCSS("opacity", "1")
 })
 
 test("a run's worker has no review of its own", async ({ page }) => {
@@ -876,6 +897,8 @@ test("the amounts are saved while typing, also when Escape closes them", async (
   await page.keyboard.press("Escape")
   await expect(page.getByRole("spinbutton")).toHaveCount(0)
   await launcher.getByRole("button", { name: "Concurrent agents: 3" }).click()
+  // The box puts the keyboard in its first field once it is open.
+  await expect(page.getByRole("spinbutton", { name: "Concurrent agents" })).toBeFocused()
   await page.getByRole("spinbutton", { name: "Max agents" }).press("ControlOrMeta+a")
   await page.keyboard.type("12")
   await page.keyboard.press("Escape")

@@ -430,6 +430,27 @@ test.describe("the menu of an agent", () => {
     expect(await removed(page)).toEqual([])
   })
 
+  for (const leave of ["Cancel", "Escape"])
+    test(`${leave} while the files are looked at once more keeps the agent`, async ({ page }) => {
+      await open(page)
+      await askRemove(page, "pw_packaging")
+      const remove = question(page).getByRole("button", { name: "Remove", exact: true })
+      await expect(remove).toBeEnabled()
+      await setFake(page, { hold: true })
+      await remove.click()
+      await expect(question(page)).toContainText("Checking its files")
+      if (leave === "Escape") await page.keyboard.press("Escape")
+      if (leave === "Cancel") await question(page).getByRole("button", { name: "Cancel" }).click()
+      await expect(question(page)).toHaveCount(0)
+      // The question about another agent stays when the first look ends.
+      await askRemove(page, "pw_hands_review")
+      await setFake(page, { hold: false })
+      await page.waitForTimeout(1_000)
+      await expect(question(page)).toHaveCount(1)
+      await expect(card(page, "pw_packaging")).toBeVisible()
+      expect(await removed(page)).toEqual([])
+    })
+
   test("changes that turn up between the question and the answer stop the removal", async ({ page }) => {
     await open(page)
     await askRemove(page, "pw_packaging")

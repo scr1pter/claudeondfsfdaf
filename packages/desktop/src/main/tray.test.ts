@@ -2,9 +2,10 @@ import { beforeEach, describe, expect, mock, test } from "bun:test"
 
 type Handler = (event: { reason?: string }) => void
 const shown: { title: string; handlers: Map<string, Handler> }[] = []
+const drawn: { tooltip: string; labels: string[] } = { tooltip: "", labels: [] }
 const electron = {
   app: { getPath: () => "", getVersion: () => "test", on: () => undefined },
-  Menu: { buildFromTemplate: (items: unknown[]) => items },
+  Menu: { buildFromTemplate: (items: { label?: string }[]) => items },
   Notification: class {
     static isSupported = () => true
     handlers = new Map<string, Handler>()
@@ -21,8 +22,12 @@ const electron = {
   },
   Tray: class {
     on() {}
-    setToolTip() {}
-    setContextMenu() {}
+    setToolTip(text: string) {
+      drawn.tooltip = text
+    }
+    setContextMenu(items: { label?: string }[]) {
+      drawn.labels = items.flatMap((item) => item.label ?? [])
+    }
     setIgnoreDoubleClickEvents() {}
     destroy() {}
   },
@@ -32,7 +37,17 @@ mock.module("electron", () => ({ default: electron, ...electron }))
 mock.module("./logging", () => ({ write: () => undefined }))
 mock.module("./store", () => ({ getStore: () => ({ get: () => undefined, set: () => undefined }) }))
 
-const { createTray, destroyTray, forgetNotices, noticeShown, notifyScheduledRunFinished } = await import("./tray")
+const {
+  createTray,
+  destroyTray,
+  forgetNotices,
+  noticeShown,
+  notifyScheduledRunFinished,
+  notifyStillWorking,
+  updateTray,
+} = await import("./tray")
+const { APP_NAMES } = await import("../shared/app-names")
+const { CHANNEL } = await import("./constants")
 
 describe("a finished scheduled task's notification", () => {
   beforeEach(() => {
@@ -88,4 +103,31 @@ describe("a finished scheduled task's notification", () => {
     forgetNotices()
     expect(noticeShown()).toBe(false)
   })
+})
+
+test("the tray says which Vector it is, for Vector Beta stands beside the published app", async () => {
+  // Tests run as the dev build, whose name is no more "Vector" than Beta's is.
+  const name = APP_NAMES[CHANNEL]!
+  expect(name).toStartWith("Vector ")
+  const computer = { state: undefined as { phase: "working"; mode: "foreground" } | undefined }
+  createTray({
+    readState: () => ({ armedTasks: 0, inFlightRuns: 0, pausedTasks: 0 }),
+    openVector: () => {},
+    runNext: () => {},
+    setAllPaused: () => {},
+    quit: () => {},
+    computer: () => computer.state,
+  })
+  await updateTray()
+  expect(drawn.tooltip).toStartWith(`${name} — `)
+  expect(drawn.labels).toContain(`Open ${name}`)
+  expect(drawn.labels).toContain(`Quit ${name} completely`)
+  computer.state = { phase: "working", mode: "foreground" }
+  await updateTray()
+  expect(drawn.tooltip).toStartWith(`${name} — `)
+  destroyTray()
+
+  shown.length = 0
+  notifyStillWorking("1 agent is working")
+  expect(shown[0]!.title).toBe(`${name} is still open`)
 })

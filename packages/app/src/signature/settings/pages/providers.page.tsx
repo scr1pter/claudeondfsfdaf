@@ -31,6 +31,8 @@ import { settingsEntry } from "../search-index"
 import { Organization } from "./organization"
 
 type ProviderItem = ReturnType<ReturnType<typeof useProviders>["connected"]>[number]
+/** A provider disconnected here keeps its row, with Connect, until the page is left. `at`: its place among the rows. */
+type Left = Record<string, { id: string; name: string; tag: string; at: number }>
 
 const PROVIDER_NOTES = [
   { match: (id: string) => id === "anthropic", key: "dialog.provider.anthropic.note" },
@@ -47,11 +49,12 @@ const POPULAR_SHOWN = 3
 function ProvidersPage() {
   const ctx = useFrameContext()
   const platform = usePlatform()
+  const [left, setLeft] = createStore<Left>({})
   return (
     <SettingsPage title={ctx.t("vxs.settings.providers.title")} subtitle={ctx.t("vxs.settings.providers.subtitle")}>
       <OffInLocal source={["cloud-inference", "chatgpt-signin", "vector-free-models"]} named />
-      <Connected />
-      <Popular />
+      <Connected left={left} onLeave={(item) => setLeft(item.id, item)} />
+      <Popular left={left} />
       <Custom />
       {/* The choice stands on Account, which a browser does not have. */}
       <Show when={!platform.vectorAccount}>
@@ -74,9 +77,10 @@ function Name(props: { name: string; tag: string }) {
   )
 }
 
-function Connected() {
+function Connected(props: { left: Left; onLeave: (item: Left[string]) => void }) {
   const ctx = useFrameContext()
   const language = useLanguage()
+  const dialog = useDialog()
   const platform = usePlatform()
   const serverSdk = useServerSDK()
   const serverSync = useServerSync()
@@ -86,6 +90,12 @@ function Connected() {
   const connected = createMemo(() => providers.connected().filter((provider) => provider.id !== "vector"))
   const codium = createMemo(() => connected().find((provider) => provider.id === Billing.CODIUM_PROVIDER_ID))
   const others = createMemo(() => connected().filter((provider) => provider.id !== Billing.CODIUM_PROVIDER_ID))
+  const rows = createMemo(() =>
+    Object.values(props.left)
+      .filter((item) => providers.all().has(item.id) && !others().some((provider) => provider.id === item.id))
+      .sort((a, b) => a.at - b.at)
+      .reduce<(ProviderItem | Left[string])[]>((list, item) => list.toSpliced(item.at, 0, item), others()),
+  )
   const [status, { refetch }] = createResource(
     () => (platform.vectorAccount?.codium ? true : false),
     () => platform.vectorAccount?.codium?.().catch(() => undefined),
@@ -169,6 +179,8 @@ function Connected() {
       await disable(item.id, name)
       return
     }
+    // It shows only once the provider is off the list.
+    props.onLeave({ id: item.id, name, tag: tag(item), at: rows().indexOf(item) })
     await disconnectProvider({
       client: serverSdk().client,
       providerID: item.id,
@@ -201,30 +213,54 @@ function Connected() {
               />
             )}
           </Show>
-          <For each={others()}>
-            {(item) => (
-              <SettingsCardRow
-                glyph="settings-provider"
-                title={<Name name={brandProviderName(item.id, item.name)} tag={tag(item)} />}
-                description={stayed(item) ?? about(item)}
-              >
-                <Show when={source(item) !== "env"}>
-                  <VxsButton
-                    kind="ghost"
-                    size={24}
-                    aria-label={ctx.t("vxs.settings.providers.disconnectNamed", {
-                      provider: brandProviderName(item.id, item.name),
-                    })}
-                    onKeyDown={oneKey}
-                    onClick={oneClick(() => void disconnect(item))}
+          <For each={rows()}>
+            {(item) => {
+              if ("at" in item)
+                return (
+                  <SettingsCardRow
+                    glyph="settings-provider"
+                    title={<Name name={item.name} tag={item.tag} />}
+                    description={ctx.t("vxs.settings.providers.notConnected")}
                   >
-                    {language.t("common.disconnect")}
-                  </VxsButton>
-                </Show>
-              </SettingsCardRow>
-            )}
+                    <VxsButton
+                      ref={(button: HTMLElement) =>
+                        // The keyboard was on Disconnect, which this one replaces.
+                        queueMicrotask(
+                          () => document.activeElement === document.body && button.focus({ preventScroll: true }),
+                        )
+                      }
+                      size={24}
+                      aria-label={ctx.t("vxs.settings.providers.connectNamed", { provider: item.name })}
+                      onClick={() => connectProvider(dialog, item.id)}
+                    >
+                      {language.t("common.connect")}
+                    </VxsButton>
+                  </SettingsCardRow>
+                )
+              return (
+                <SettingsCardRow
+                  glyph="settings-provider"
+                  title={<Name name={brandProviderName(item.id, item.name)} tag={tag(item)} />}
+                  description={stayed(item) ?? about(item)}
+                >
+                  <Show when={source(item) !== "env"}>
+                    <VxsButton
+                      kind="ghost"
+                      size={24}
+                      aria-label={ctx.t("vxs.settings.providers.disconnectNamed", {
+                        provider: brandProviderName(item.id, item.name),
+                      })}
+                      onKeyDown={oneKey}
+                      onClick={oneClick(() => void disconnect(item))}
+                    >
+                      {language.t("common.disconnect")}
+                    </VxsButton>
+                  </Show>
+                </SettingsCardRow>
+              )
+            }}
           </For>
-          <Show when={connected().length === 0}>
+          <Show when={!codium() && rows().length === 0}>
             <div data-u37="empty" role="listitem">
               {language.t("settings.providers.connected.empty")}
             </div>
@@ -235,7 +271,10 @@ function Connected() {
   )
 }
 
-function Popular() {
+const connectProvider = (dialog: ReturnType<typeof useDialog>, id: string) =>
+  dialog.show(() => <DialogProviderSteps provider={id} onBack={() => dialog.show(() => <DialogConnectModel />)} />)
+
+function Popular(props: { left: Left }) {
   const ctx = useFrameContext()
   const language = useLanguage()
   const dialog = useDialog()
@@ -246,7 +285,7 @@ function Popular() {
     return providers
       .popular()
       .filter((provider) => provider.id !== "vector" && provider.id !== Billing.CODIUM_PROVIDER_ID)
-      .filter((provider) => !connected.has(provider.id))
+      .filter((provider) => !connected.has(provider.id) && !props.left[provider.id])
       .sort((a, b) => popularProviders.indexOf(a.id) - popularProviders.indexOf(b.id))
       .slice(0, POPULAR_SHOWN)
   })
@@ -274,14 +313,7 @@ function Popular() {
                     aria-label={ctx.t("vxs.settings.providers.connectNamed", {
                       provider: brandProviderName(item.id, item.name),
                     })}
-                    onClick={() =>
-                      dialog.show(() => (
-                        <DialogProviderSteps
-                          provider={item.id}
-                          onBack={() => dialog.show(() => <DialogConnectModel />)}
-                        />
-                      ))
-                    }
+                    onClick={() => connectProvider(dialog, item.id)}
                   >
                     {language.t("common.connect")}
                   </VxsButton>
@@ -335,7 +367,7 @@ export default defineSettingsPage({
   get search(): SettingsSearchEntry[] {
     return [
       { section: "vxs.settings.providers.connected", keywords: ["api", "key", "disconnect"] },
-      { section: "vxs.settings.providers.popular", keywords: ["connect", "api", "key"] },
+      { section: "vxs.settings.providers.popular", keywords: ["connect", "api", "key", ...popularProviders] },
       { section: "vxs.settings.providers.custom", keywords: ["base", "url", "openai", "compatible", "gateway"] },
       // Stands here only where there is no Account page.
       ...(settingsShown("account")

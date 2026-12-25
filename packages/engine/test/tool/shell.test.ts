@@ -1261,7 +1261,7 @@ describe("tool.shell permissions", () => {
               // The programs that come with Git read a single quote and braces in cmd's line as bash does.
               ["cat .e'n'v", [/^\.env$/]],
               ["cat .e{n,}v", [/^\.env$/]],
-              ["sh -c 'cat .env'", [/^cat \.env$/]],
+              ["sh -c 'cat .env'", [/^\.env$/]],
               ["sh -c 'cat id_rsa & echo '", [/^id_rsa$/]],
             ],
             quiet: [

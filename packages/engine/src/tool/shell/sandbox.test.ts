@@ -338,6 +338,10 @@ test("credential stores cover the data directory, the CLI default, the earlier p
       expect(paths).toContain(path.join(root, id, "xdg-data", "vector", "vector.db"))
     }),
   )
+  // Vector Beta on Windows runs its engine in WSL from a folder of its own in the distro.
+  ;["auth.json", "mcp-auth.json", "vector.db"].forEach((file) =>
+    expect(paths).toContain(path.join(fakeHome, ".vector-beta", "xdg-data", "vector", file)),
+  )
   // The rest of the data directory (worktrees, logs, tool output) stays reachable.
   expect(paths).not.toContain(data)
 })

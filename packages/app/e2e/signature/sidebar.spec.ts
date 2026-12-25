@@ -349,6 +349,34 @@ test("Save in Edit repository closes it and says so", async ({ page }) => {
   await expect(page.locator('[data-vxs="toast"][data-variant="line"]')).toHaveText("Repository settings saved")
 })
 
+test("a save that ends late leaves Edit repository open when it was opened again meanwhile", async ({ page }) => {
+  await openTree(page)
+  const saving = Promise.withResolvers<void>()
+  await page.route(/\/project\/[^/?]+(?:\?|$)/, async (route) => {
+    if (route.request().method() !== "PATCH") return route.fallback()
+    await saving.promise
+    return route.fallback()
+  })
+  const repository = page.locator('[data-vxs-part="tree-project"]').first()
+  const edit = async () => {
+    await repository.hover()
+    await repository.locator("[aria-haspopup]").click()
+    await page.getByRole("menuitem", { name: "Edit repository…" }).click()
+  }
+  await edit()
+  const dialog = page.getByRole("dialog", { name: "Edit repository" })
+  const script = dialog.getByLabel("Workspace startup script")
+  await dialog.getByRole("button", { name: "Save" }).click()
+  await dialog.getByRole("button", { name: "Cancel" }).click()
+  await expect(dialog).toHaveCount(0)
+  await edit()
+  await script.fill("bun run setup")
+  saving.resolve()
+  await expect(page.locator('[data-vxs="toast"][data-variant="line"]')).toHaveText("Repository settings saved")
+  await expect(script).toHaveValue("bun run setup")
+  await expect(script).toBeFocused()
+})
+
 test("Escape and a press beside Edit repository leave it open while its words are not saved; Cancel drops them", async ({
   page,
 }) => {

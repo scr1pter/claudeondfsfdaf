@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test"
+import { Identifier } from "@vectordevai/core/id/id"
 import {
   adopt,
   ATTACHMENT_LIMIT,
@@ -122,6 +123,12 @@ describe("follow-up model: the gate", () => {
     expect(lastRunBefore(queued, ok, "msg_1")).toEqual(ok)
     expect(lastRunBefore({ ...queued, agent: "plan" }, ok, "msg_3")).toEqual(ok)
     expect(lastRunBefore(queued, { id: "msg_4", ended: "aborted" }, "msg_3").ended).toBe("aborted")
+    // In a conversation from before the time in an ID started over, the plan's ID says nothing about when it was written.
+    const now = Date.UTC(2026, 11, 25)
+    const later = item(Identifier.create("msg", "ascending", now))
+    const july = Identifier.create("msg", "ascending", Date.UTC(2026, 6, 20))
+    expect(lastRunBefore(later, ok, july, now - 60_000)).toEqual(ok)
+    expect(lastRunBefore(later, ok, july, now + 60_000).ended).toBe("plan")
     // Resume is the person saying it may go now.
     const queue = { items: [queued] }
     const gate = { ...open, lastRun: lastRunBefore(queued, ok, "msg_3") }

@@ -31,6 +31,7 @@ import {
   type PaletteRow,
   type SessionRow,
 } from "./model"
+import { launchOnly, shownTitle } from "../../data/session-title"
 import { sessionFiles } from "./session-files"
 
 /** Sessions read per repository, the newest first; archived ones are among them. */
@@ -151,18 +152,20 @@ export function usePalette(input: {
           ),
       ),
     )
-    const older = (stored()?.sessions ?? []).map(
-      (item): SessionRow => ({
-        kind: "session",
-        id: `session:${item.session.id}`,
-        title: item.session.title || ctx.t("vxs.palette.untitled"),
-        project: item.project,
-        state: item.session.time.archived ? "archived" : (item.session.summary?.files ?? 0) > 0 ? "ready" : "done",
-        updated: item.session.time.updated ?? item.session.time.created,
-        cloud: false,
-        href: sessionHref(item.session.id),
-      }),
-    )
+    const older = (stored()?.sessions ?? [])
+      .filter((item) => !launchOnly(item.session))
+      .map(
+        (item): SessionRow => ({
+          kind: "session",
+          id: `session:${item.session.id}`,
+          title: shownTitle(item.session.title, ctx.t("vxs.palette.untitled")) || ctx.t("vxs.palette.untitled"),
+          project: item.project,
+          state: item.session.time.archived ? "archived" : (item.session.summary?.files ?? 0) > 0 ? "ready" : "done",
+          updated: item.session.time.updated ?? item.session.time.created,
+          cloud: false,
+          href: sessionHref(item.session.id),
+        }),
+      )
     // The tree knows what a session is doing now, so its row goes before the server's.
     return [...new Map([...older, ...known].map((row) => [row.id, row])).values()]
   })

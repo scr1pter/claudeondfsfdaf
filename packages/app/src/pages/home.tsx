@@ -739,8 +739,9 @@ export function NewHome() {
         loadError={automations.error()}
         focusedRepository={selectedProject()?.worktree}
         modelIn={automations.modelIn}
+        heldIn={automations.heldIn}
         onClose={() => setAutomationsOpen(false)}
-        onCreate={automations.create}
+        onCreate={(input) => automations.create(input, automationSources.sessions())}
         onTogglePause={automations.togglePause}
         onDelete={automations.remove}
       />

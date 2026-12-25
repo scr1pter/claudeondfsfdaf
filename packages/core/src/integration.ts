@@ -233,8 +233,12 @@ export interface Interface extends State.Transformable<Draft> {
   }
 }
 
-// What a provider lists beside its key's variable: names that say where it is. The first connection is the one in use.
-const PLACE = /_(ACCOUNT_ID|ENDPOINT|HOST|LOCATION|PROJECT|REGION|RESOURCE_NAME)$/
+/**
+ * What a provider lists beside its key's variable: names that say where it is, or where the file of its sign-in is. The
+ * first connection is the one in use.
+ */
+export const PLACE =
+  /_(ACCOUNT|ACCOUNT_ID|BASE_URL|CREDENTIALS|ENDPOINT|GATEWAY_ID|HOST|LOCATION|PRODUCT_ID|PROJECT|PROJECT_ID|REGION|RESOURCE_NAME)$/
 
 export class Service extends Context.Service<Service, Interface>()("@vector/v2/Integration") {}
 

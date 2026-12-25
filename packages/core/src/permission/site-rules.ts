@@ -1,6 +1,7 @@
 export * as SiteRules from "./site-rules"
 
 import { Wildcard } from "../util/wildcard"
+import { ConfigPermissionV1 } from "../v1/config/permission"
 
 // How the permission rules about sites in Vector's browser work together, for the import of sign-ins (the desktop's
 // main process), for Settings › Browser and for the engine's start. The engine takes the last rule in the file's order
@@ -33,6 +34,31 @@ type Rule = { pattern: string; action: Action; at: number; own: boolean }
 
 const record = (value: unknown) =>
   value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {}
+
+/**
+ * The rules of a config as they count: what the older tools switch on or off comes before `permission`. A tool there
+ * that a later rule for more tools has the say over is left out.
+ */
+export function said(config: { readonly permission?: unknown; readonly tools?: unknown }): Record<string, unknown> {
+  const own = (
+    typeof config.permission === "string" ? { "*": config.permission } : record(config.permission)
+  ) as ConfigPermissionV1.Info
+  const words = Object.fromEntries(
+    Object.entries(record(config.tools)).map(([tool, on]) => [tool, on ? ("allow" as const) : ("deny" as const)]),
+  )
+  const rules = Object.entries(ConfigPermissionV1.afterTools({ ...words, ...own }, own))
+  return Object.fromEntries(
+    rules.filter(
+      ([key], at) =>
+        Object.hasOwn(own, key) ||
+        !rules
+          .slice(at + 1)
+          .some(
+            ([later, rule]) => Wildcard.match(key, later) && (typeof rule === "string" || Object.hasOwn(rule, "*")),
+          ),
+    ),
+  )
+}
 
 /** The host a pattern names, or undefined for one that may reach any. */
 export function namedHost(pattern: string) {

@@ -817,3 +817,87 @@ for (const row of ["At once", "After a check"])
     await page.keyboard.press("Escape")
     await expect(trigger).toBeFocused()
   })
+
+for (const fade of ["no-preference", "reduce"] as const)
+  for (const [name, role, field] of [
+    ["Open, then close", "dialog", "Second name"],
+    ["Close, then open", "dialog", "Second name"],
+    ["Ask, then close", "alertdialog", "Cancel"],
+    ["Close, then ask", "alertdialog", "Cancel"],
+  ] as const)
+    for (const by of ["key", "mouse"])
+      test(`a dialog that opens the next one and closes hands it the focus (${name}, ${by}, motion ${fade})`, async ({
+        page,
+      }) => {
+        await page.emulateMedia({ reducedMotion: fade })
+        await page.goto(fixture("handover"))
+        await page.getByTestId("start").click()
+        const button = page.getByRole("dialog", { name: "First" }).getByRole("button", { name })
+        if (by === "key") await button.press("Enter")
+        if (by === "mouse") await button.click()
+        const second = page.getByRole(role, { name: "Second" })
+        const at = second.getByRole(role === "dialog" ? "textbox" : "button", { name: field })
+        await expect(at).toBeFocused()
+        await expect(page.locator('[data-vxs="dialog"]')).toHaveCount(1)
+        await page.waitForTimeout(300)
+        await expect(at).toBeFocused()
+        await page.keyboard.press("Escape")
+        await expect(page.locator('[data-vxs="dialog"]')).toHaveCount(0)
+        await expect(page.getByTestId("start")).toBeFocused()
+      })
+
+test("a dialog's field with an input method open: its Escape and Enter are the input method's", async ({ page }) => {
+  await page.goto(fixture("handover"))
+  await page.getByTestId("start").click()
+  const dialog = page.getByRole("dialog", { name: "First" })
+  const field = dialog.getByRole("textbox", { name: "Name" })
+  await field.click()
+  const input = await page.context().newCDPSession(page)
+  const compose = (text: string) =>
+    input.send("Input.imeSetComposition", { text, selectionStart: text.length, selectionEnd: text.length })
+  await compose("にほ")
+  await expect(field).toHaveValue("にほ")
+  // Escape takes back what is being written and is not the dialog's.
+  await page.keyboard.press("Escape")
+  await page.waitForTimeout(200)
+  await expect(dialog).toHaveCount(1)
+  await compose("にほん")
+  // The Enter that takes a word: the browser says 229 for it and types nothing.
+  await field.evaluate((el) =>
+    el.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", keyCode: 229, isComposing: true, bubbles: true })),
+  )
+  await input.send("Input.insertText", { text: "日本" })
+  await expect(dialog).toHaveCount(1)
+  await expect(page.getByTestId("saved")).toHaveText("")
+  await page.keyboard.press("Enter")
+  await expect(dialog).toHaveCount(0)
+  await expect(page.getByTestId("saved")).toHaveText("日本")
+  await expect(page.getByTestId("start")).toBeFocused()
+  // Saved by mouse in the middle of a word: the word is in what is saved, once.
+  await page.getByTestId("start").click()
+  await field.click()
+  await compose("とう")
+  await dialog.getByRole("button", { name: "Save" }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect(page.getByTestId("saved")).toHaveText("日本|とう")
+  await expect(page.getByTestId("start")).toBeFocused()
+})
+
+test("a popover's field with an input method open keeps its Escape; the next one closes the popover", async ({
+  page,
+}) => {
+  await page.goto(fixture("keys"))
+  await page.getByTestId("keys-search").click()
+  const field = page.getByRole("searchbox", { name: "Search branches" })
+  await expect(field).toBeFocused()
+  const input = await page.context().newCDPSession(page)
+  await input.send("Input.imeSetComposition", { text: "にほ", selectionStart: 2, selectionEnd: 2 })
+  await expect(field).toHaveValue("にほ")
+  await page.keyboard.press("Escape")
+  await page.waitForTimeout(200)
+  await expect(field).toBeFocused()
+  await input.send("Input.insertText", { text: "日本" })
+  await page.keyboard.press("Escape")
+  await expect(field).toHaveCount(0)
+  await expect(page.getByTestId("keys-search")).toBeFocused()
+})

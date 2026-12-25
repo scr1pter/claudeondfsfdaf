@@ -30,9 +30,15 @@ async function open(
     on?: boolean
     storage?: Record<string, string>
     before?: () => Promise<unknown>
+    /** The model a session was last sent with. */
+    model?: Record<string, typeof OPUS>
   } = {},
 ) {
   const setup = scenario()
+  setup.mock.sessions.forEach((row) => {
+    const key = input.model?.[String(row.id)]
+    if (key) Object.assign(row, { model: { providerID: key.providerID, id: key.modelID } })
+  })
   await page.setViewportSize({ width: 1520, height: 900 })
   await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
   // Registered after the scenario's own, so this list is the one the page gets.
@@ -704,6 +710,54 @@ test("a run that continues a session takes that session's model, and one beside 
         targets: [{ directory: expect.any(String), sessionId: "ses_warn" }],
       }),
     ],
+  ])
+})
+
+const chatHeld = `“Warn on review model evidence” uses Gemini 3 Pro, which can’t run an automation. ${withheld} Send a message there with another model first.`
+
+test("a session whose model no automation can run is not continued, and the form says why", async ({ page }) => {
+  await open(page, {
+    records: [],
+    storage: lastUsed(OPUS),
+    before: () => ownKeys(page),
+    model: { ses_warn: GEMINI },
+  })
+  await button(page, "New automation").click()
+  await task(page).fill("Review the branch")
+  await page.getByRole("checkbox", { name: /^vector \d/ }).setChecked(true)
+  const note = page.locator("#vxs-auto-model")
+  await expect(note).toBeEmpty()
+  await page.getByRole("button", { name: /^Each run in vector: / }).click()
+  await page.getByRole("menuitemradio", { name: /^Continue: Warn/ }).click()
+  await expect(note).toHaveText(chatHeld)
+  await expect(create(page)).toHaveAttribute("aria-disabled", "true")
+  await expect(create(page)).toHaveAttribute("title", chatHeld)
+  await create(page).click({ force: true })
+  await expect(page.locator('[data-vxs-auto="form"]')).toBeVisible()
+  expect(await calls(page)).toEqual([])
+  await page.getByRole("button", { name: /^Each run in vector: / }).click()
+  await page.getByRole("menuitemradio").first().click()
+  await expect(note).toBeEmpty()
+  await expect(create(page)).not.toHaveAttribute("aria-disabled")
+})
+
+test("a session with a model an automation can run is continued with it", async ({ page }) => {
+  await open(page, {
+    records: [],
+    storage: lastUsed(GEMINI),
+    before: () => ownKeys(page),
+    model: { ses_warn: OPUS },
+  })
+  await button(page, "New automation").click()
+  await task(page).fill("Review the branch")
+  await page.getByRole("checkbox", { name: /^vector \d/ }).setChecked(true)
+  await page.getByRole("button", { name: /^Each run in vector: / }).click()
+  await page.getByRole("menuitemradio", { name: /^Continue: Warn/ }).click()
+  await expect(page.locator("#vxs-auto-model")).toBeEmpty()
+  await create(page).click()
+  await expect(page.getByText("Automation created", { exact: false })).toBeVisible()
+  expect(await calls(page)).toEqual([
+    ["create", expect.objectContaining({ targets: [{ directory: expect.any(String), sessionId: "ses_warn" }] })],
   ])
 })
 

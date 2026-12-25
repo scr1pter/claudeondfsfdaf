@@ -310,6 +310,14 @@ test("search and what needs the person still reach them in Settings", async ({ p
   await expect(sidebar(page)).toBeVisible()
 })
 
+test("a running session opened from Live by keyboard takes the keyboard to its page", async ({ page }) => {
+  await open(page)
+  await nav(page).locator('[data-vxs-part="live-pill"]').press("Enter")
+  await page.locator('[data-vxs-live-popover] li button[data-state="running"]').first().press("Enter")
+  await expect(root(page)).toHaveCount(0)
+  await expect(page.locator('[data-vxs-header] [data-vxs-part="header-title"]')).toBeFocused()
+})
+
 test("whose Settings these are is said by name, never by address", async ({ page }) => {
   await open(page)
   await expect(nav(page).locator('[data-part="person"]')).toHaveText("YYouSettings")

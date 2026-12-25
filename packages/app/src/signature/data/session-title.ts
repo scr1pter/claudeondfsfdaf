@@ -1,0 +1,22 @@
+// What a session without a name of its own is called, and the sessions that only hold a launched agent.
+import type { Session } from "@vectordevai/sdk/v2/client"
+
+/** The engine names a session after the moment it was made, until its first message gives it a title. */
+const UNNAMED = /^New session - \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/
+
+export const unnamed = (title: string | undefined) => !!title && UNNAMED.test(title)
+
+/** The title as the new design shows it. The stored one stays as it is. */
+export const shownTitle = (title: string, name: string) => (unnamed(title) ? name : title)
+
+/** Written into the session that an agent launched from a new session works for. Its box was empty then. */
+export const LAUNCH_ONLY = { vector: { kind: "agent-launch" } }
+
+/** Nothing was ever said in it and it was not renamed: a list has the agent, and no empty chat beside it. */
+export function launchOnly(session: Pick<Session, "title" | "metadata" | "time">) {
+  const written = session.metadata?.vector
+  if (!written || typeof written !== "object" || !("kind" in written)) return false
+  return (
+    written.kind === LAUNCH_ONLY.vector.kind && unnamed(session.title) && session.time.updated === session.time.created
+  )
+}
