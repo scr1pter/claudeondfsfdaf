@@ -85,8 +85,10 @@ export function after(prefix: keyof typeof prefixes, newest: string | undefined)
   const start = prefixes[prefix].length + 1
   const field = newest?.slice(start, start + 12)
   if (!field || !/^[0-9a-f]{12}$/.test(field) || field < id.slice(start, start + 12)) return id
-  const next = (BigInt("0x" + field) + 1n).toString(16).padStart(12, "0")
-  return `${prefixes[prefix]}_${next}${id.slice(start + 12)}`
+  const next = BigInt("0x" + field) + 1n
+  // Nothing comes after the last of all, so its other half has to sort after most.
+  if (next > 0xffffffffffffn) return `${prefixes[prefix]}_ffffffffffffz${id.slice(start + 13)}`
+  return `${prefixes[prefix]}_${next.toString(16).padStart(12, "0")}${id.slice(start + 12)}`
 }
 
 /**
