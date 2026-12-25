@@ -4918,10 +4918,10 @@ test("ProviderTransform.smallOptions keeps an OpenRouter model thinking when its
   for (const [id, options, weakest] of [
     ["openai/gpt-5", effort("minimal", "low", "medium", "high"), "minimal"],
     ["google/gemini-3.8-flash", effort("low", "medium", "high"), "low"],
-    ["google/gemini-2.5-pro", [{ type: "budget_tokens", min: 128, max: 32_768 }], "low"],
     ["anthropic/claude-opus-5.6", effort("low", "medium", "high", "xhigh", "max"), "low"],
   ] as const)
     expect(small(id, options), id).toEqual({ reasoning: { effort: weakest } })
+  expect(small("google/gemini-2.5-pro", [{ type: "budget_tokens", min: 128, max: 32_768 }])).toEqual({})
 
   for (const [id, options] of [
     ["openai/gpt-5.1", effort("none", "low", "medium", "high")],
@@ -4956,6 +4956,42 @@ test("an OpenRouter model offers the efforts its entry lists, and never none whe
   const always = Object.values(models).filter((model) => entries[model.id] && model.efforts?.includes("none") === false)
   expect(always.length).toBeGreaterThan(50)
   expect(always.filter((model) => model.variants?.none).map((model) => model.id)).toEqual([])
+})
+
+test("a small request switches reasoning off only where the entry or the name says it can be", () => {
+  const small = (provider: string, id: string) =>
+    ProviderTransform.smallOptions(Provider.fromModelCatalogProvider(shipped[provider]).models[id])
+
+  // The weakest effort the entry lists.
+  expect(small("meta", "muse-spark-1.3")).toEqual({ store: false, reasoningEffort: "minimal" })
+  expect(small("perplexity-agent", "google/gemini-3.1-pro-preview")).toMatchObject({ reasoningEffort: "low" })
+  expect(small("azure", "gpt-chat-latest")).toMatchObject({ reasoningEffort: "low" })
+  expect(small("venice", "kimi-k2-7-code")).toEqual({ reasoningEffort: "low" })
+  expect(small("pioneer", "MiniMaxAI/MiniMax-M3")).toEqual({ reasoningEffort: "low" })
+  expect(small("llmgateway", "fugu-ultra")).toEqual({ reasoningEffort: "high" })
+  expect(small("openrouter", "sakana/fugu-ultra")).toEqual({ reasoning: { effort: "high" } })
+  expect(small("openrouter", "openai/gpt-5")).toEqual({ reasoning: { effort: "minimal" } })
+  expect(small("openrouter", "x-ai/grok-4.7")).toEqual({ reasoning: { effort: "low" } })
+  // The weakest one offered, where the entry lists a weaker one Vector has no setting for.
+  expect(small("google", "gemini-flash-lite-latest")).toEqual({
+    thinkingConfig: { includeThoughts: true, thinkingLevel: "low" },
+  })
+  // A thinking budget is more than a small request needs.
+  expect(small("zenmux", "anthropic/claude-sonnet-4")).toEqual({})
+
+  // An entry that lists nothing leaves the model at its default.
+  expect(small("neosmith", "neosmith.intelligent-pro")).toEqual({ store: false })
+  expect(small("edenai", "minimax/MiniMax-M3")).toEqual({})
+  expect(small("venice", "grok-4-20")).toEqual({})
+  expect(small("openrouter", "google/gemini-2.5-pro")).toEqual({})
+
+  // What the name says comes before the list, and a listed way to switch reasoning off is used.
+  expect(small("zenmux", "openai/gpt-5.2")).toMatchObject({ reasoningEffort: "none" })
+  expect(small("llmgateway", "gpt-5.5-pro")).toEqual({ reasoningEffort: "medium" })
+  expect(small("minimax", "MiniMax-M3")).toEqual({ thinking: { type: "disabled" } })
+  expect(small("venice", "qwen3-5-35b-a3b")).toEqual({ veniceParameters: { disableThinking: true } })
+  expect(small("openrouter", "anthropic/claude-opus-4.8")).toEqual({ reasoning: { effort: "none" } })
+  expect(small("openrouter", "openai/gpt-5.1-codex-mini")).toEqual({ reasoning: { effort: "none" } })
 })
 
 test("an OpenAI model on Bedrock is asked for its effort in the field its API reads, whatever region its id names", async () => {
@@ -5032,7 +5068,7 @@ test("a model behind the Vercel gateway offers the efforts its entry lists", () 
   for (const [id, options, levels, small] of [
     ["stepfun/step-3.7-flash", effort("low", "medium", "high"), ["low", "medium", "high"], { reasoningEffort: "low" }],
     ["meta/muse-spark-1.3", effort("high", "minimal"), ["minimal", "high"], { reasoningEffort: "minimal" }],
-    ["sakana/fugu-max", effort("high", "xhigh"), ["high", "xhigh"], {}],
+    ["sakana/fugu-max", effort("high", "xhigh"), ["high", "xhigh"], { reasoningEffort: "high" }],
     ["zai/glm-5.2", effort("none", "high", "max"), ["none", "high", "max"], { reasoningEffort: "none" }],
   ] as const) {
     const model = gateway(id, options)
