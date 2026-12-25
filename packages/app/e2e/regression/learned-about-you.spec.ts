@@ -535,10 +535,9 @@ test.describe("the new design", () => {
     const settings = await openYourMemory(page)
     await expect(settings.getByRole("status").filter({ hasText: "owner" }).first()).toBeVisible()
     await expect(settings).not.toContainText("Always use tables for comparisons.")
-    // The owner's settings are not the guest's to change.
-    await expect(settings.getByRole("switch", { name: "Let Vector learn as it works" })).toBeDisabled()
-    await expect(settings.getByRole("switch", { name: "Formats" })).toBeDisabled()
-    await expect(settings.getByRole("switch", { disabled: false })).toHaveCount(0)
+    // The owner's settings are not the guest's to change, nor to see.
+    await expect(settings.getByText("Let Vector learn as it works", { exact: true })).toBeVisible()
+    await expect(settings.getByRole("switch")).toHaveCount(0)
   })
 
   test("a list that fails says so, rather than showing that nothing is remembered", async ({ page }) => {

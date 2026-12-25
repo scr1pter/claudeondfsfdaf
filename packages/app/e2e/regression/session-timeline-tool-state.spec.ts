@@ -46,32 +46,42 @@ test("preserves an expanded tool error card across duplicate delivery", async ({
   await expect(wrapper).toContainText("Command failed visibly")
 })
 
-test("renders multiple question answers and preserves open state on answer updates", async ({ page }) => {
-  const questionID = "prt_multi_question"
-  const input = {
-    questions: [
-      { header: "First", question: "First choice?", options: [] },
-      { header: "Second", question: "Second choice?", options: [], multiple: true },
-    ],
-  }
-  const timeline = await setupTimeline(page, {
-    messages: [
-      userMessage(),
-      assistantMessage([
-        toolPart(questionID, "question", "completed", input, { metadata: { answers: [["A"], ["B", "C"]] } }),
-      ]),
-    ],
+for (const design of ["old", "new"] as const)
+  test.describe(`the ${design} design`, () => {
+    test.use({ design })
+
+    test("renders multiple question answers and preserves open state on answer updates", async ({ page }) => {
+      const questionID = "prt_multi_question"
+      const input = {
+        questions: [
+          { header: "First", question: "First choice?", options: [] },
+          { header: "Second", question: "Second choice?", options: [], multiple: true },
+        ],
+      }
+      const timeline = await setupTimeline(page, {
+        messages: [
+          userMessage(),
+          assistantMessage([
+            toolPart(questionID, "question", "completed", input, { metadata: { answers: [["A"], ["B", "C"]] } }),
+          ]),
+        ],
+      })
+      const wrapper = page.locator(`[data-timeline-part-id="${questionID}"]`)
+      const trigger = wrapper.locator('[data-slot="collapsible-trigger"]')
+      // The new design leaves the answers folded until the row is pressed.
+      if (design === "new") {
+        await expect(trigger).toHaveAttribute("aria-expanded", "false")
+        await trigger.click()
+      }
+      await expect(trigger).toHaveAttribute("aria-expanded", "true")
+      await timeline.send(
+        partUpdated(
+          toolPart(questionID, "question", "completed", input, { metadata: { answers: [["Updated"], ["B", "C"]] } }),
+        ),
+        300,
+      )
+      await expect(trigger).toHaveAttribute("aria-expanded", "true")
+      await expect(wrapper).toContainText("Updated")
+      await expect(wrapper).toContainText("B, C")
+    })
   })
-  const wrapper = page.locator(`[data-timeline-part-id="${questionID}"]`)
-  const trigger = wrapper.locator('[data-slot="collapsible-trigger"]')
-  await expect(trigger).toHaveAttribute("aria-expanded", "true")
-  await timeline.send(
-    partUpdated(
-      toolPart(questionID, "question", "completed", input, { metadata: { answers: [["Updated"], ["B", "C"]] } }),
-    ),
-    300,
-  )
-  await expect(trigger).toHaveAttribute("aria-expanded", "true")
-  await expect(wrapper).toContainText("Updated")
-  await expect(wrapper).toContainText("B, C")
-})
