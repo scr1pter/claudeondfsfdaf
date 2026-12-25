@@ -18,6 +18,23 @@ test("the copy an agent works in is its repository's until the agent is merged",
   expect(agentFolders("/repo")).toEqual([])
 })
 
+test("a copy a group shares stays its repository's while one agent of the group works there", () => {
+  const open = {
+    isolation: "copy",
+    isolatedPath: "/copies/shared",
+    sourcePath: "/repo",
+    runtime: "vector",
+    mergeState: "none",
+  }
+  const discarded = { ...open, mergeState: "discarded" }
+  noteAgentFolders([open, discarded])
+  expect(agentFolders("/repo")).toEqual(["/copies/shared"])
+  noteAgentFolders([discarded, open])
+  expect(agentFolders("/repo")).toEqual(["/copies/shared"])
+  noteAgentFolders([discarded, { ...open, mergeState: "merged" }])
+  expect(agentFolders("/repo")).toEqual([])
+})
+
 test("an agent's session names its repository, and any other session none", () => {
   expect(agentSource({ metadata: { vector: { kind: "parallel-agent", sourcePath: "/repo" } } })).toBe("/repo")
   expect(agentSource({ metadata: { vector: { kind: "agent-launch" } } })).toBeUndefined()

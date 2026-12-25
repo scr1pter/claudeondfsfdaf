@@ -165,6 +165,10 @@ export function BrowserGroup(props: {
   const rest = (id: string) => {
     if (!run() || !current(id)) return show(id)
     setRunCard(layout.sessionKey(), { minimized: false, tab: "steps" })
+    // The chat goes out of sight with the button that was pressed.
+    document
+      .querySelector<HTMLElement>('[data-vxs-part="card-header"] [data-slot="item"][aria-pressed="true"]')
+      ?.focus({ preventScroll: true })
   }
   const count = () => {
     const step = last()

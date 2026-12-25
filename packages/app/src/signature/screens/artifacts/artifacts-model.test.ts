@@ -216,11 +216,12 @@ test("an undo takes its message and everything after it, or part of the message"
   expect(left({ messageID: "m2", partID: "p3" })).toEqual(["p1", "p2"])
 })
 
+// By time: the message that started it is the parent conversation's, and two conversations' IDs say nothing together.
 test("a helper's work since its last start goes with the call that started it", () => {
   const call = (id: string, messageID: string) => ({ id, messageID, type: "tool", callID: `call-${id}` }) as Part
-  const helper = (parentID: string, parentMessageID: string, callID: string) => ({
+  const helper = (parentID: string, parentMessageID: string, callID: string, startedAt: number) => ({
     parentID,
-    metadata: { subagent: { parentMessageID, callID } },
+    metadata: { subagent: { parentMessageID, callID, startedAt } },
   })
   const parts: Record<string, Part[]> = { m2: [call("p1", "m2"), call("p2", "m2")], m5: [call("p5", "m5")] }
   const since = (
@@ -230,9 +231,9 @@ test("a helper's work since its last start goes with the call that started it", 
   ) => {
     const sessions: Record<string, ReturnType<Parameters<typeof undoneSince>[1]["session"]>> = {
       root: { parentID: "elsewhere", revert },
-      early: helper("root", "m2", "call-p1"),
-      late: helper("root", "m2", "call-p2"),
-      below: helper("late", "m5", "call-p5"),
+      early: helper("root", "m2", "call-p1", 21),
+      late: helper("root", "m2", "call-p2", 22),
+      below: helper("late", "m5", "call-p5", 50),
       plain: { parentID: "root" },
     }
     return undoneSince(id, {
@@ -246,11 +247,11 @@ test("a helper's work since its last start goes with the call that started it", 
     ["root", "early", "late", "below", "plain"].map((id) => since(id, ...input))
   expect(each()).toEqual([undefined, undefined, undefined, undefined, undefined])
   expect(each({ messageID: "m3" })).toEqual([undefined, undefined, undefined, undefined, undefined])
-  expect(each({ messageID: "m1" })).toEqual([undefined, "m2", "m2", "m5", undefined])
-  expect(each({ messageID: "m2", partID: "p2" })).toEqual([undefined, undefined, "m2", "m5", undefined])
+  expect(each({ messageID: "m1" })).toEqual([undefined, 21, 22, 50, undefined])
+  expect(each({ messageID: "m2", partID: "p2" })).toEqual([undefined, undefined, 22, 50, undefined])
   // Removed by the next prompt, or not loaded yet.
-  expect(each(undefined, { root: ["m1", "m9"] })).toEqual([undefined, "m2", "m2", "m5", undefined])
+  expect(each(undefined, { root: ["m1", "m9"] })).toEqual([undefined, 21, 22, 50, undefined])
   expect(each(undefined, { root: ["m3", "m9"] })).toEqual([undefined, undefined, undefined, undefined, undefined])
   parts.m2 = [call("p1", "m2")]
-  expect(each()).toEqual([undefined, undefined, "m2", "m5", undefined])
+  expect(each()).toEqual([undefined, undefined, 22, 50, undefined])
 })

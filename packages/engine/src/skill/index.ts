@@ -201,7 +201,7 @@ const discoverSkills = Effect.fnUntraced(function* (
       yield* scan(state, root, EXTERNAL_SKILL_PATTERN, { dot: true, scope: "global" })
     }
 
-    const trusted = yield* config.trust()
+    const trusted = yield* config.running()
     const upDirs = !trusted.trusted
       ? []
       : yield* fsys

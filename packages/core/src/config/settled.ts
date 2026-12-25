@@ -39,8 +39,8 @@ export interface Settings {
   readonly info: typeof ConfigV1.Info.Type
   readonly rules: Rules
   /**
-   * The person's and the company's own rules, when a trusted repository allows or asks for anything: from their first
-   * deny on they hold again after the repository's.
+   * The person's own rules from their first deny on, when a trusted repository allows or asks for anything: they hold
+   * again after the repository's. Where they except something from a deny, what the company asks about is asked.
    */
   readonly ceiling?: Rules
   /** The company's own rules alone: what they deny holds over every other rule. */
@@ -60,6 +60,8 @@ export interface Settings {
   readonly trustInputWorkspace: string
   /** The settings of the repository are in use, under the person's approval. */
   readonly trusted: boolean
+  /** Which approval that is (WorkspaceTrust.approvalID). */
+  readonly approval: string | undefined
   /** Whether a saved key may be sent where these settings send it (Config.Interface.current). */
   readonly current: (input: {
     readonly providerID: string

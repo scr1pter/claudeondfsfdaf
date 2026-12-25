@@ -128,6 +128,7 @@ const env = (overrides: Partial<DrainEnv> = {}): DrainEnv => {
     known: () => true,
     check: async () => true,
     send: async () => true,
+    passed: () => false,
     delivered: async () => false,
     notFound: () => false,
     failed: () => {},

@@ -908,6 +908,45 @@ test("the project's dev server starts from the empty page and opens once it answ
   await expect.poll(async () => (await view(page)).shown).toBe(true)
 })
 
+/** The dev server here answers no more, its terminal is gone, and nothing told this window. */
+async function endServer(page: Page) {
+  await page.route("http://localhost:4321/**", (route) => route.abort())
+  await page.route(/\/pty\/pty_site(?:\?|$)/, (route) =>
+    route.request().method() === "GET"
+      ? route.fulfill({ status: 404, headers: { "access-control-allow-origin": "*" }, body: "" })
+      : route.fallback(),
+  )
+}
+const notStarted = (page: Page) => page.getByText(/^Could(?:n[’']t| not) start vector-web/)
+
+test("a dev server that crashes unseen can be started again, and is not said to have failed to start", async ({
+  page,
+}) => {
+  await open(page, { browser: "empty" })
+  const card = browser(page).locator('[data-slot="card"]')
+  await card.getByRole("button", { name: "Start vector-web", exact: true }).click()
+  await expect(card).toHaveCount(0)
+  await browser(page)
+    .getByRole("button", { name: /^Dev servers/ })
+    .click()
+  await expect(page.getByRole("button", { name: "Stop vector-web" })).toBeVisible()
+  await endServer(page)
+  await expect(page.getByRole("button", { name: "Start vector-web", exact: true })).toBeVisible()
+  await expect(page.getByRole("button", { name: "Stop vector-web" })).toHaveCount(0)
+  await expect(notStarted(page)).toHaveCount(0)
+})
+
+test("a dev server that ends unseen before it answers is said once not to have started", async ({ page }) => {
+  await open(page, { browser: "empty" })
+  await endServer(page)
+  const card = browser(page).locator('[data-slot="card"]')
+  await card.getByRole("button", { name: "Start vector-web", exact: true }).click()
+  await expect(notStarted(page).first()).toBeVisible()
+  await expect(card.getByRole("button", { name: "Start vector-web", exact: true })).toBeVisible()
+  await page.waitForTimeout(2_500)
+  await expect(notStarted(page)).toHaveCount(1)
+})
+
 test("a dev server that could not be stopped keeps its Stop button", async ({ page }) => {
   await open(page, { browser: "empty" })
   const removals: string[] = []
@@ -1076,6 +1115,29 @@ test("Tasks opens beside the page of the full view, not over it, and floats agai
   await expect
     .poll(() => page.evaluate(() => JSON.parse(localStorage.getItem("vector.backgroundTasks.pane.v2") ?? "{}")))
     .toMatchObject({ open: true, floating: true })
+})
+
+test("a full view opened while Tasks floats for want of room leaves it docked for later", async ({ page }) => {
+  const saved = () => page.evaluate(() => JSON.parse(localStorage.getItem("vector.backgroundTasks.pane.v2") ?? "{}"))
+  await page.addInitScript(() => {
+    const key = "vector.backgroundTasks.pane.v2"
+    if (localStorage.getItem(key)) return
+    localStorage.setItem(key, JSON.stringify({ open: true, floating: false, expanded: false }))
+  })
+  await open(page, { browser: "idle", tabs: false, stage: true })
+  // The chat would have less than its 280 px beside the sidebar and a docked Tasks.
+  await page.setViewportSize({ width: 860, height: 900 })
+  const tasks = page.getByRole("complementary", { name: "Background tasks" })
+  await expect(tasks).toHaveAttribute("data-floating", "")
+  // The floating pane may lie over the button.
+  await browser(page).getByRole("button", { name: "Expand to full view" }).press("Enter")
+  await expect(header(page)).toBeVisible()
+  await expect(tasks).toHaveAttribute("data-docked", "")
+  await browser(page).getByRole("button", { name: "Back to the side panel" }).click()
+  await expect(tasks).toHaveAttribute("data-floating", "")
+  expect(await saved()).toMatchObject({ open: true, floating: false })
+  await page.setViewportSize({ width: 1520, height: 900 })
+  await expect(tasks).toHaveAttribute("data-docked", "")
 })
 
 test("with Tasks open too, the chat gives way so that the browser's controls fit, or the browser lies over it", async ({
@@ -1927,6 +1989,28 @@ test("Settings says where a dev server on another computer is, not that it runs 
   expect(probes).toEqual([])
 })
 
+test("Settings starts the project's dev server, and the Browser pane stops it", async ({ page }) => {
+  const { posts } = await open(page, { browser: "empty" })
+  const settings = page.locator('[data-vxs-settings="root"]')
+  await page.locator("[data-vxs-sidebar]").getByRole("button", { name: "Settings", exact: true }).click()
+  await settings.locator('[data-vxs-settings="nav"]').getByText("Browser", { exact: true }).click()
+  const servers = settings.getByRole("list", { name: "Local servers" })
+  await expect(servers).toContainText("Stopped")
+  const start = servers.getByRole("button", { name: "Start vector-web" })
+  await start.focus()
+  await page.keyboard.press("Enter")
+  await expect.poll(() => posts(/\/pty$/).length).toBe(1)
+  await expect(servers).toContainText("Running")
+  const stop = servers.getByRole("button", { name: "Stop vector-web" })
+  await expect(stop).toBeFocused()
+  // The pane has it as its own.
+  await settings.locator('[data-vxs-settings="nav"]').getByText("Back", { exact: true }).click()
+  await browser(page)
+    .getByRole("button", { name: /^Dev servers/ })
+    .click()
+  await expect(page.getByRole("button", { name: "Stop vector-web" })).toBeVisible()
+})
+
 test("Settings forgets a dev server on another computer that ended", async ({ page }) => {
   await onStudio(page)
   const card = await serverRow(page)
@@ -2314,6 +2398,53 @@ test("the full view has the board's own menus, screenshots over the page, and a 
   await browser(page).getByRole("button", { name: "Expand to full view" }).click()
   await header(page).getByText("Steps").click()
   await expect(card(page).getByRole("note")).toHaveText("Waiting for you · Click and type on vectordev.ai")
+})
+
+for (const [asks, sentence, row] of [
+  ["read", "Read vectordev.ai", "Wants to read vectordev.ai"],
+  ["screenshot", "Read vectordev.ai", "Wants to read vectordev.ai"],
+  ["click", "Click and type on vectordev.ai", "Wants to click and type on vectordev.ai"],
+] as const)
+  test(`an ask to ${asks} on a page says what Vector wants there, wherever it is told`, async ({ page }) => {
+    await open(page, { browser: "waiting", tabs: false, stage: true, asks })
+    await expect(page.locator('[data-slot="permission-open"]').first()).toHaveText(sentence)
+    const hint = page.locator('[data-vxs-composer="ask"] [data-slot="permission-hint"]').first()
+    const covers = expect(hint)
+    if (asks === "click") await covers.not.toContainText("clicking")
+    if (asks !== "click") await covers.toContainText("Allow always also covers clicking and typing there")
+    await expect(page.locator("[data-vxs-sidebar]").getByText(row).first()).toBeVisible()
+    await browser(page).getByRole("button", { name: "Expand to full view" }).click()
+    await expect(
+      page.getByText(asks === "click" ? "to allow clicking and typing" : "to allow reading").first(),
+    ).toBeVisible()
+    await header(page).getByText("Steps").click()
+    await expect(card(page).getByRole("note")).toHaveText(`Waiting for you · ${sentence}`)
+  })
+
+test("in the full view the keyboard goes along to all the steps, and with a picture into the message", async ({
+  page,
+}) => {
+  await open(page, { browser: "idle", tabs: false, stage: true })
+  await browser(page).getByRole("button", { name: "Expand to full view" }).click()
+  const all = rows(page).first().getByRole("button", { name: "Show all 5 steps" })
+  const box = page.locator('[data-component="prompt-input"]')
+  await all.press("Enter")
+  await expect(card(page)).toHaveAttribute("data-vxs-card", "steps")
+  await expect(header(page).getByRole("button", { name: /^Steps/ })).toBeFocused()
+  // From a step itself.
+  await card(page).getByRole("button", { name: "Send to chat" }).first().press("Enter")
+  await expect(card(page)).toHaveAttribute("data-vxs-card", "chat")
+  await expect(box).toBeFocused()
+  // From its picture, which was opened from the list that is gone then.
+  await all.press("Enter")
+  await card(page)
+    .getByRole("button", { name: /^Step 2:/ })
+    .press("Enter")
+  const film = page.getByRole("dialog", { name: "Screenshots" })
+  await film.getByRole("button", { name: "Send to chat" }).press("Enter")
+  await expect(film).toHaveCount(0)
+  await expect(card(page)).toHaveAttribute("data-vxs-card", "chat")
+  await expect(box).toBeFocused()
 })
 
 test("a message steered into the run keeps its steps, and a picture in the queue is called a screenshot", async ({

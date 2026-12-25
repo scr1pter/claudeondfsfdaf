@@ -845,18 +845,13 @@ const layer = Layer.effect(
         }
 
         // A trusted project's config merges over the user's, so a project allow can replace a user-global deny.
-        // Replay the user's own rules from their first deny on, after everything else, so each such deny holds again
-        // and the user's later exceptions to it keep working.
+        // The user's own rules from their first deny on come again after everything else, so each such deny holds and
+        // the user's later exceptions to it keep working.
         const ceiling = yield* config.permissionCeiling()
-        const userCeiling = (name: string) => {
-          if (!ceiling) return []
-          const rules = [
-            ...Permission.fromConfig(ceiling.permission),
-            ...Permission.fromConfig(ceiling.agent[name] ?? {}),
-          ]
-          const first = rules.findIndex((rule) => rule.action === "deny")
-          return first === -1 ? [] : rules.slice(first)
-        }
+        const userCeiling = (name: string) => [
+          ...Permission.fromConfig(ceiling?.permission ?? {}),
+          ...Permission.fromConfig(ceiling?.agent[name] ?? {}),
+        ]
         const company = yield* config.companyPermission()
         const companyRules = Permission.fromConfig(company.permission)
         const holdCompany = (name: string, rules: PermissionV1.Ruleset) =>

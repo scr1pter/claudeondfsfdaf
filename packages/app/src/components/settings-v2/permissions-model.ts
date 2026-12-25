@@ -34,25 +34,31 @@ export function permissionAgent(agents: readonly Agent[]) {
   )
 }
 
-// Each tool's rule for an input no narrower rule names, and the narrower rules after it that decide otherwise. As in
-// the engine the last matching rule decides, so a narrower rule before the deciding one is overridden; with no rule at
-// all a tool asks.
+// Each tool's rule for an input no narrower rule names, and the narrower rules after it, in their order: as in the
+// engine the last one that fits decides. Left out is one that a later rule replaces, and one that says again what the
+// rules before it leave. With no rule at all a tool asks.
 export function toolDefaults(ruleset: readonly PermissionRule[]) {
   return PERMISSION_TOOLS.map((tool) => {
-    const index = ruleset.findLastIndex((rule) => rule.pattern === "*" && Wildcard.match(tool, rule.permission))
-    const action = index === -1 ? "ask" : ruleset[index]!.action
-    const narrower = new Map(
-      ruleset
-        .slice(index + 1)
-        .filter((rule) => rule.pattern !== "*" && Wildcard.match(tool, rule.permission))
-        .map((rule) => [rule.pattern, rule.action] as const),
-    )
+    const own = ruleset.filter((rule) => Wildcard.match(tool, rule.permission))
+    const index = own.findLastIndex((rule) => Wildcard.covers(rule.pattern, "*"))
+    const action = own[index]?.action ?? "ask"
+    const narrower = own
+      .slice(index + 1)
+      .filter((rule, at, rules) => !rules.slice(at + 1).some((later) => Wildcard.covers(later.pattern, rule.pattern)))
     return {
       tool,
       action,
-      rules: Array.from(narrower, (entry) => ({ pattern: entry[0], action: entry[1] })).filter(
-        (rule) => rule.action !== action,
-      ),
+      rules: narrower
+        .filter(
+          (rule, at) =>
+            rule.action !== action ||
+            narrower
+              .slice(0, at)
+              .some(
+                (before) => before.action !== action && Wildcard.overlap(before.pattern, rule.pattern)?.length !== 0,
+              ),
+        )
+        .map((rule) => ({ pattern: rule.pattern, action: rule.action })),
     }
   })
 }

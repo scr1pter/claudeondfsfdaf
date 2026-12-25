@@ -8,6 +8,7 @@ import { PluginInternal } from "../../plugin/internal"
 import { PtyHold } from "../../pty/hold"
 import { SessionRunCoordinator } from "../run-coordinator"
 import { SessionRunner } from "../runner"
+import type { SessionRunnerModel } from "../runner/model"
 import { SessionSchema } from "../schema"
 import { SessionStore } from "../store"
 import { SessionExecution } from "../execution"
@@ -37,10 +38,16 @@ const layer = Layer.effect(
     // The run's folder opens anew for the next one, and its terminals stay. Where another run opened it anew already,
     // that one's services are in use and stay too, unless an approval was given or withdrawn since: the run that goes on
     // there does not look again.
-    const reopen = Effect.fnUntraced(function* (ref: Location.Ref, runner: SessionRunner.Interface) {
+    const reopen = Effect.fnUntraced(function* (
+      ref: Location.Ref,
+      runner: SessionRunner.Interface,
+      error: SessionRunner.OutdatedError | SessionRunnerModel.SettingsChangedError,
+    ) {
       const state = locations.rcMap.state
       const entry = state._tag === "Open" ? Option.getOrUndefined(MutableHashMap.get(state.map, ref)) : undefined
       if (!entry) return
+      // Only a run that goes on waits for the folder another run is opening.
+      if (error._tag === "SessionRunnerModel.SettingsChangedError" && !(yield* Deferred.isDone(entry.deferred))) return
       const services = yield* Deferred.await(entry.deferred).pipe(Effect.option)
       if (Option.isSome(services) && Context.get(services.value, SessionRunner.Service) !== runner) {
         const config = Context.get(services.value, Config.Service)
@@ -62,7 +69,7 @@ const layer = Layer.effect(
                 Effect.tapError((error) =>
                   error._tag === "SessionRunner.OutdatedError" ||
                   error._tag === "SessionRunnerModel.SettingsChangedError"
-                    ? reopen(session.location, runner)
+                    ? reopen(session.location, runner, error)
                     : Effect.void,
                 ),
               ),

@@ -8,16 +8,17 @@ type AgentRecord = { isolation: string; isolatedPath: string; sourcePath: string
 
 const [folders, setFolders] = createSignal<ReadonlyMap<string, { folder: string; repository: string }>>(new Map())
 
-/** The folder of a merged or discarded agent is deleted. */
+/** The folder of a merged or discarded agent is deleted, unless another agent of its group works in the same copy. */
 export function noteAgentFolders(records: readonly AgentRecord[]) {
   const next = new Map(folders())
-  records
-    .filter((record) => record.isolation === "copy" && record.runtime === "vector")
-    .forEach((record) => {
-      const key = pathKey(record.isolatedPath)
-      if (record.mergeState === "merged" || record.mergeState === "discarded") return void next.delete(key)
-      next.set(key, { folder: record.isolatedPath, repository: record.sourcePath })
-    })
+  const copies = records.filter((record) => record.isolation === "copy" && record.runtime === "vector")
+  const over = (record: AgentRecord) => record.mergeState === "merged" || record.mergeState === "discarded"
+  copies.filter(over).forEach((record) => next.delete(pathKey(record.isolatedPath)))
+  copies
+    .filter((record) => !over(record))
+    .forEach((record) =>
+      next.set(pathKey(record.isolatedPath), { folder: record.isolatedPath, repository: record.sourcePath }),
+    )
   const same = next.size === folders().size && [...next.keys()].every((key) => folders().has(key))
   if (!same) setFolders(next)
 }

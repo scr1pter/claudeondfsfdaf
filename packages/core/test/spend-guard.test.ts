@@ -596,6 +596,65 @@ describe("SpendGuard service", () => {
     }),
   )
 
+  it.effect("a run begun while a stopped one still ends is its own, under the budget armed for it", () =>
+    Effect.gen(function* () {
+      const guard = yield* SpendGuard.Service
+      const stopped = yield* guard.begin(root, { usd: 1 })
+      yield* guard.leave(root)
+      yield* guard.record(root, step({ costUsd: 0.2 }))
+      yield* guard.arm(root, { usd: 0.05 })
+      expect(yield* guard.snapshot(root)).toMatchObject({ budget: { usd: 1 }, spentUsd: 0.2 })
+      const next = yield* guard.begin(root, { usd: 1 })
+      expect(next).not.toBe(stopped)
+      yield* guard.end(root, stopped)
+      expect(yield* guard.running(root)).toBe(true)
+      expect(yield* guard.record(root, step({ costUsd: 0.06, continues: true }))).toMatchObject({
+        state: "stopped",
+        reason: "cap",
+      })
+      expect(yield* guard.snapshot(root)).toMatchObject({ budget: { usd: 0.05 }, spentUsd: 0.06 })
+      yield* guard.end(root, next)
+      expect(yield* guard.running(root)).toBe(false)
+    }),
+  )
+
+  it.effect("a budget armed after a stop waits for the next run, also when the stopped one ends first", () =>
+    Effect.gen(function* () {
+      const guard = yield* SpendGuard.Service
+      const stopped = yield* guard.begin(root, { usd: 1 })
+      yield* guard.leave(root)
+      yield* guard.tighten(root, { usd: 0.05 })
+      yield* guard.end(root, stopped)
+      const next = yield* guard.begin(root, { usd: 1 })
+      expect((yield* guard.snapshot(root))?.budget).toEqual({ usd: 0.05 })
+      // Beginning twice is the same run, and a run that is not going has nothing to leave.
+      expect(yield* guard.begin(root)).toBe(next)
+      yield* guard.end(root, next)
+      yield* guard.leave(root)
+      yield* guard.begin(root, { usd: 2 })
+      expect((yield* guard.snapshot(root))?.budget).toEqual({ usd: 2 })
+    }),
+  )
+
+  it.effect("a stop takes the budget of a message it stops along, whether or not a run is going", () =>
+    Effect.gen(function* () {
+      const guard = yield* SpendGuard.Service
+      const stopped = yield* guard.begin(root, { usd: 1 })
+      yield* guard.leave(root)
+      // Sent while the stopped run still ends, and stopped before it began one of its own.
+      yield* guard.arm(root, { usd: 5 })
+      yield* guard.leave(root)
+      yield* guard.end(root, stopped)
+      const next = yield* guard.begin(root, { usd: 1 })
+      expect((yield* guard.snapshot(root))?.budget).toEqual({ usd: 1 })
+      yield* guard.end(root, next)
+      yield* guard.arm(root, { usd: 0.05 })
+      yield* guard.leave(root)
+      yield* guard.begin(root, { usd: 1 })
+      expect((yield* guard.snapshot(root))?.budget).toEqual({ usd: 1 })
+    }),
+  )
+
   it.effect("late ancillary callbacks keep the old run and cannot overwrite or bill the new run", () =>
     Effect.gen(function* () {
       const guard = yield* SpendGuard.Service

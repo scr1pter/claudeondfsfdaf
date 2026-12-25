@@ -30,7 +30,7 @@ import { createQuestionDock, type SessionQuestionDock } from "@/pages/session/co
 import type { SessionRevertDock } from "@/pages/session/composer/session-revert-dock"
 import { createTodoSummary, type SessionTodoDock } from "@/pages/session/composer/session-todo-dock"
 import { closeSignatureOverlay, openSignatureOverlays } from "@/signature/frame/overlays"
-import { askedSite } from "./asked-site"
+import { siteAsk } from "./asked-site"
 import { giveToBox, keepKeyboard, WAIT_MS } from "./keep-keyboard"
 import { DiamondGlyph, OrbitGlyph } from "@/signature/sidebar/glyphs"
 import { ReadyGlyph, SwitchGlyph } from "@/signature/sidebar/tree/glyphs"
@@ -556,8 +556,8 @@ export function SignatureQuestionDock(props: ComponentProps<typeof SessionQuesti
 export function SignatureToolAsk(props: ComponentProps<typeof SessionPermissionDock>) {
   const language = useLanguage()
   const computer = PermissionPolicy.handsAsk(props.request.permission)
-  const site = () => askedSite(props.request)
-  const open = () => language.t("vxs.browser.ask.site", { site: "\u0001" }).split("\u0001")
+  const site = () => siteAsk(props.request)
+  const open = () => language.t(`vxs.browser.ask.${site()?.words ?? "site"}`, { site: "\u0001" }).split("\u0001")
   // The files an edit would change, in the sentence a command's question has.
   const edit = () => {
     const files = props.request.permission === "edit" ? props.request.patterns : []
@@ -591,10 +591,12 @@ export function SignatureToolAsk(props: ComponentProps<typeof SessionPermissionD
               <>
                 <div data-slot="permission-open">
                   {open()[0]}
-                  <strong>{site()}</strong>
+                  <strong>{site()?.site}</strong>
                   {open()[1]}
                 </div>
-                <div data-slot="permission-hint">{language.t("vxs.browser.ask.site.hint")}</div>
+                <div data-slot="permission-hint">
+                  {language.t(site()?.words === "read" ? "vxs.browser.ask.read.hint" : "vxs.browser.ask.site.hint")}
+                </div>
               </>
             ) : (
               edit() && <div data-slot="permission-hint">{edit()}</div>

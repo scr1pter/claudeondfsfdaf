@@ -135,7 +135,7 @@ import { BrowserStage } from "@/signature/screens/browser/browser-stage"
 import { askCopies, browserRuns, chatInCard, onCopyAsks, surface } from "@/signature/screens/browser/control-store"
 import { BackgroundTasksPane } from "@/features/background-tasks/background-tasks-pane"
 import { BrowserActivity } from "@/features/browser-agent/browser-activity"
-import { backgroundTasksPane } from "@/features/background-tasks/background-tasks-state"
+import { backgroundTasksPane, DOCKED_WIDTH } from "@/features/background-tasks/background-tasks-state"
 import { BackgroundTasksProvider } from "@/features/background-tasks/use-background-tasks"
 import { SessionReviewEmptyChangesV2 } from "@vectordevai/session-ui/v2/session-review-empty-changes-v2"
 import { SessionReviewEmptyNoGitV2 } from "@vectordevai/session-ui/v2/session-review-empty-no-git-v2"
@@ -674,9 +674,23 @@ export default function Page() {
   let split: HTMLDivElement | undefined
   const [splitWidth, setSplitWidth] = createSignal<number>()
   createResizeObserver(
-    () => (signature() && desktopReviewOpen() ? split : undefined),
+    () => (signature() && (desktopReviewOpen() || backgroundTasksPane.opened()) ? split : undefined),
     () => setSplitWidth(split?.offsetWidth),
   )
+  // Docked Tasks leaves the chat its least width: with less room it floats over the chat. Its narrow width counts, since
+  // an expanded one takes only what the chat can spare. The browser's full view has no chat beside it.
+  createEffect(() => {
+    const width = splitWidth()
+    backgroundTasksPane.setCrowded(
+      signature() &&
+        isDesktop() &&
+        !!width &&
+        backgroundTasksPane.opened() &&
+        !browserRuns(sessionKey()) &&
+        width - DOCKED_WIDTH < MIN_CHAT_WIDTH,
+    )
+  })
+  onCleanup(() => backgroundTasksPane.setCrowded(false))
   // A wide window has no room for both either, once the sidebar and Tasks have taken theirs.
   const crowded = createMemo(() => {
     const width = splitWidth()

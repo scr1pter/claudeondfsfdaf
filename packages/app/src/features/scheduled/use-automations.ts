@@ -8,8 +8,8 @@ import { ServerConnection, serverName } from "@/context/server"
 import { connectedProviders } from "@/hooks/use-providers"
 import { useHomeServer } from "@/pages/home-data"
 import { showToast } from "@/utils/toast"
-import { automationModel, heldWords } from "./automation-model"
-import { automationsApi, automationsServer } from "./automations-api"
+import { automationModel, chatHeld, heldWords } from "./automation-model"
+import { automationsApi, automationsServer, type AutomationSession } from "./automations-api"
 import type { AutomationInput, AutomationRecord } from "./schedule-model"
 
 export function useAutomations(input: {
@@ -83,7 +83,16 @@ export function useAutomations(input: {
     return automationModel(models.recent.list(), connectedProviders(project.provider))
   }
 
-  async function createAutomation(input: AutomationInput) {
+  /** Why no run can continue this session, once its folder's models are read. */
+  const heldIn = (chat: AutomationSession) => {
+    const here = engine()
+    if (!here) return undefined
+    const [project] = global.ensureServerCtx(here).sync.child(chat.directory, { bootstrap: false })
+    return project.provider_loaded ? chatHeld(chat, connectedProviders(project.provider), language.t) : undefined
+  }
+
+  /** `sessions`: those it can continue, with their models. */
+  async function createAutomation(input: AutomationInput, sessions: readonly AutomationSession[] = []) {
     const api = automationsApi()
     if (!api) return false
     const here = engine()
@@ -96,6 +105,18 @@ export function useAutomations(input: {
           ? `Nothing was scheduled: this repository is on ${serverName(from)}. Switch to this computer, then choose one of its repositories.`
           : "Nothing was scheduled.",
       })
+      return false
+    }
+    const chats = input.targets.flatMap((target) => sessions.find((item) => item.id === target.sessionId) ?? [])
+    // A session's folder need not have been open: its models are read before they are judged.
+    await Promise.all(
+      chats
+        .filter((chat) => chat.model)
+        .map((chat) => global.ensureServerCtx(here).sync.providersSettled(chat.directory)),
+    )
+    const stopped = chats.map(heldIn).find((words) => words)
+    if (stopped) {
+      showToast({ variant: "error", title: "Nothing was scheduled", description: stopped })
       return false
     }
     // Only a run that opens a session needs a model: one that continues a session uses the session's own.
@@ -206,6 +227,7 @@ export function useAutomations(input: {
     error: automationsError,
     loaded,
     modelIn,
+    heldIn,
     create: createAutomation,
     togglePause: toggleAutomationPause,
     remove: deleteAutomation,

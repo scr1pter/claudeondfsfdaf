@@ -786,6 +786,235 @@ for (const [access, left] of [
     if (left) await expect.poll(() => told).toEqual([access === "Manual" ? "manual" : "full"])
   })
 
+const dock = (page: Page) => page.locator('[data-vxs-part="new-dock"]')
+/** Without a pick, the model is the one the repository's config names. */
+const configModel = (page: Page) =>
+  page.route(/\/config(?:\?|$)/, (route) =>
+    route.request().resourceType() === "document" || new URL(route.request().url()).pathname !== "/config"
+      ? route.fallback()
+      : route.fulfill({
+          headers: { "access-control-allow-origin": "*" },
+          json: { model: "vector-plan/claude-haiku-5-5" },
+        }),
+  )
+/** Settings is a page of its own here: opened and closed again. */
+const settingsAndBack = async (page: Page) => {
+  await page.getByRole("button", { name: "Settings", exact: true }).click()
+  await expect(page).toHaveURL(/\/place\/settings/)
+  await page.getByRole("button", { name: "Back to Vector", exact: true }).click()
+}
+
+test("Settings opened from a new session leaves its model, effort, speed and mode as they were picked", async ({
+  page,
+}) => {
+  const sent = await open(page, {}, { before: () => configModel(page) })
+  await expect(chip(page, "model")).toHaveText("Claude Haiku 5.5")
+  await chip(page, "model").click()
+  const models = page.getByRole("dialog", { name: "Choose model" })
+  await models.getByRole("textbox", { name: "Search models" }).fill("Sonnet 5.5")
+  await models.getByRole("button", { name: /^Claude Sonnet 5\.5/ }).click()
+  await chip(page, "effort").click()
+  await page.getByRole("radio", { name: "Extra" }).click()
+  await page.keyboard.press("Escape")
+  await page.locator('[data-vxs-part="new-dock"] [data-chip="speed"]').click()
+  await page.getByRole("menuitemradio", { name: /^Fast/ }).click()
+  await page.locator('[data-vxs-part="new-dock"] [data-chip="mode"]').click()
+  await page.getByRole("menuitemradio", { name: /^Plan/ }).click()
+  const row = page.locator('[data-vxs-part="new-dock"] [data-component="vxs-chip"]')
+  const picked = async () => (await row.allInnerTexts()).map((text) => text.trim())
+  await expect(chip(page, "model")).toHaveText(/Sonnet 5\.5/)
+  await expect(chip(page, "effort")).toHaveText(/Extra/)
+  const before = await picked()
+  expect(before).toEqual(expect.arrayContaining(["Plan", "Fast", "Extra"]))
+
+  // Search opens over the page.
+  await page
+    .locator("[data-vxs-sidebar]")
+    .getByRole("button", { name: /^Search/ })
+    .first()
+    .click()
+  await expect(page.getByRole("combobox").last()).toBeFocused()
+  await page.keyboard.press("Escape")
+  await expect(row.first()).toBeVisible()
+  expect(await picked()).toEqual(before)
+
+  await settingsAndBack(page)
+  await expect(page).toHaveURL(/\/new-session/)
+  await expect.poll(picked).toEqual(before)
+
+  await editor(page).click()
+  await page.keyboard.type("Tidy the changelog")
+  await page.keyboard.press("Enter")
+  await expect.poll(() => sent.prompts.length).toBe(1)
+  expect(JSON.parse(sent.prompts[0]!.body)).toMatchObject({ model: { modelID: expect.stringContaining("sonnet") } })
+
+  // The same in the conversation it became, and the next new session starts afresh.
+  await expect(page).toHaveURL(/ses_new/)
+  const inChat = (name: string) => page.locator(`[data-component="vxs-chip"][data-chip="${name}"]`)
+  await expect(inChat("mode")).toHaveText("Plan")
+  await expect(inChat("speed")).toHaveText("Fast")
+  await settingsAndBack(page)
+  await expect(page).toHaveURL(/ses_new/)
+  await expect(inChat("mode")).toHaveText("Plan")
+  await expect(inChat("speed")).toHaveText("Fast")
+  await page
+    .locator("[data-vxs-sidebar]")
+    .getByRole("button", { name: /^New session/ })
+    .first()
+    .click()
+  await expect(page).toHaveURL(/\/new-session/)
+  await expect(inChat("mode")).toHaveText("Manual")
+  await expect(inChat("speed")).toHaveText("Normal")
+})
+
+test("two new sessions each keep their own picks, by Back and Forward, and a reload mixes nothing", async ({
+  page,
+}) => {
+  await open(page, {}, { before: () => configModel(page) })
+  const pick = async (model: string, speed: string, mode: string) => {
+    await chip(page, "model").click()
+    const models = page.getByRole("dialog", { name: "Choose model" })
+    await models.getByRole("textbox", { name: "Search models" }).fill(model)
+    await models
+      .getByRole("button", { name: new RegExp(`^${model}`) })
+      .first()
+      .click()
+    await dock(page).locator('[data-chip="speed"]').click()
+    await page.getByRole("menuitemradio", { name: new RegExp(`^${speed}`) }).click()
+    await dock(page).locator('[data-chip="mode"]').click()
+    await page.getByRole("menuitemradio", { name: new RegExp(`^${mode}`) }).click()
+  }
+  const shows = async (words: string, ...picks: string[]) => {
+    await expect(editor(page)).toHaveText(words)
+    for (const [index, name] of ["model", "speed", "mode"].entries())
+      await expect(dock(page).locator(`[data-chip="${name}"]`)).toHaveText(picks[index]!)
+  }
+  await expect(chip(page, "model")).toHaveText("Claude Haiku 5.5")
+  await pick("Claude Sonnet 5.5", "Fast", "Plan")
+  await editor(page).click()
+  await page.keyboard.type("First")
+  await page
+    .locator("[data-vxs-sidebar]")
+    .getByRole("button", { name: /^New session/ })
+    .first()
+    .click()
+  await shows("", "Claude Haiku 5.5", "Normal", "Manual")
+  await pick("GPT-6 Luna", "Quick", "Manual")
+  await editor(page).click()
+  await page.keyboard.type("Second")
+  await page.goBack()
+  await shows("First", "Claude Sonnet 5.5", "Fast", "Plan")
+  await page.goForward()
+  await shows("Second", "GPT-6 Luna", "Quick", "Manual")
+  await page.goBack()
+  await shows("First", "Claude Sonnet 5.5", "Fast", "Plan")
+
+  // The words are saved, the picks last as long as the window.
+  await page.reload()
+  await shows("First", "Claude Haiku 5.5", "Normal", "Manual")
+  await page.goForward()
+  await shows("Second", "Claude Haiku 5.5", "Normal", "Manual")
+})
+
+test("Plan picked in a new session is not on in a chat opened from the sidebar, and is there again after it", async ({
+  page,
+}) => {
+  await open(page)
+  const mode = page.locator('[data-component="vxs-chip"][data-chip="mode"]')
+  await mode.click()
+  await page.getByRole("menuitemradio", { name: /^Plan/ }).click()
+  await expect(mode).toHaveText("Plan")
+  await editor(page).click()
+  await page.keyboard.type("Plan the next release")
+  await page
+    .locator("[data-vxs-sidebar]")
+    .getByRole("button", { name: /^Recheck keyboard focus/ })
+    .click()
+  await expect(page).toHaveURL(/\/session\//)
+  await expect(page.locator('[data-vxs-part="new-dock"]')).toHaveCount(0)
+  await expect(mode).toHaveText("Manual")
+  await page.goBack()
+  await expect(page).toHaveURL(/\/new-session/)
+  await expect(mode).toHaveText("Plan")
+})
+
+// Every full page. Those without a button in the sidebar are opened by a command or another page.
+for (const [place, verb] of [
+  ["artifacts", "Artifacts"],
+  ["automations", "Automations"],
+  ["settings", "Settings"],
+  ["connections", undefined],
+  ["vectorscope", undefined],
+  ["agent-dashboard", undefined],
+] as const) {
+  test(`the page ${place} opened from a new session gives back its words, files and picks, by Escape, Close and Back`, async ({
+    page,
+  }) => {
+    const sent = await open(page, {}, { before: () => configModel(page) })
+    await expect(chip(page, "model")).toHaveText("Claude Haiku 5.5")
+    await chip(page, "model").click()
+    const models = page.getByRole("dialog", { name: "Choose model" })
+    await models.getByRole("textbox", { name: "Search models" }).fill("Sonnet 5.5")
+    await models.getByRole("button", { name: /^Claude Sonnet 5\.5/ }).click()
+    await chip(page, "effort").click()
+    await page.getByRole("radio", { name: "Extra" }).click()
+    await page.keyboard.press("Escape")
+    await dock(page).locator('[data-chip="speed"]').click()
+    await page.getByRole("menuitemradio", { name: /^Fast/ }).click()
+    await dock(page).locator('[data-chip="mode"]').click()
+    await page.getByRole("menuitemradio", { name: /^Plan/ }).click()
+    await editor(page).click()
+    await page.keyboard.type("Plan the next release")
+    await dock(page)
+      .locator('input[type="file"]')
+      .setInputFiles(
+        ["one.txt", "two.txt"].map((name) => ({ name, mimeType: "text/plain", buffer: Buffer.from(name) })),
+      )
+    const files = dock(page).getByRole("button", { name: /^Remove (one|two)\.txt$/ })
+    await expect(files).toHaveCount(2)
+    const picked = async () =>
+      (await dock(page).locator('[data-component="vxs-chip"]').allInnerTexts()).map((text) => text.trim())
+    const before = await picked()
+    expect(before).toEqual(expect.arrayContaining(["Claude Sonnet 5.5", "Plan", "Fast", "Extra"]))
+
+    const close = page
+      .locator('[data-vxs="route-close"], [data-vxs="cover-back"]')
+      .or(page.getByRole("button", { name: "Close Connected tools" }))
+    for (const back of [() => page.keyboard.press("Escape"), () => close.click(), () => page.goBack()]) {
+      if (verb)
+        await page
+          .locator("[data-vxs-sidebar]")
+          .getByRole("button", { name: new RegExp(`^${verb}`) })
+          .first()
+          .click()
+      if (!verb)
+        await page.evaluate((path) => {
+          history.pushState(null, "", path)
+          dispatchEvent(new PopStateEvent("popstate"))
+        }, `/place/${place}`)
+      await expect(page).toHaveURL(new RegExp(`/place/${place}`))
+      await expect(close).toBeVisible()
+      await back()
+      await expect(page).toHaveURL(/\/new-session/)
+      await expect.poll(picked).toEqual(before)
+      await expect(editor(page)).toHaveText("Plan the next release")
+      await expect(files).toHaveCount(2)
+    }
+
+    await editor(page).click()
+    await page.keyboard.press("Enter")
+    await expect.poll(() => sent.prompts.length).toBe(1)
+    const body = JSON.parse(sent.prompts[0]!.body)
+    expect(body).toMatchObject({
+      agent: "plan",
+      model: { modelID: "claude-sonnet-5-5" },
+      variant: "high",
+      executionMode: "fast",
+      parts: [{ text: "Plan the next release" }, { filename: "one.txt" }, { filename: "two.txt" }],
+    })
+  })
+}
+
 test("a message that waited keeps its model, effort and speed", async ({ page }) => {
   const sent = await open(page, { home: true })
   await chip(page, "model").click()

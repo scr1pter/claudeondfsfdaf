@@ -15,7 +15,7 @@ import { beginningServer, setBeginningServer, setStartedServer, startedServer } 
 import { devServers, elsewhereOf, packageManager, startedOn, type DevServer } from "./dev-servers"
 
 const POLL_MS = 1_000
-const SLOW_MS = 60_000
+export const SLOW_MS = 60_000
 /** A server elsewhere that ends sooner than this did not start. */
 const SETTLE_MS = 3_000
 /** How often, and how many times, a restart looks whether the old server has let go of its port. */
@@ -97,6 +97,16 @@ export function createDevServers(input: {
       void probePreviewUrl(`http://${address(server)}`).then((up) => {
         const id = key(server)
         setState("up", id, up)
+        const tab = startedServer(id)
+        // The end of one started in Settings, or by a window that is gone, is told to nobody here.
+        if (!up && tab)
+          void endedThere(sdk().client, tab).then((ended) => {
+            if (!ended || startedServer(id) !== tab) return
+            const failed = !!beginningServer(id)
+            setStartedServer(id, undefined)
+            setBeginningServer(id, undefined)
+            if (failed) notStarted(server)
+          })
         const begun = beginningServer(id)
         if (!begun) return
         if (up) {

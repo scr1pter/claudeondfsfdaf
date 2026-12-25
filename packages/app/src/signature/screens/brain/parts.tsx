@@ -254,10 +254,13 @@ export function More(props: ParentProps<{ label: string; title: string; always?:
           as={VxsIconButton}
           label={props.label}
           title={props.title}
-          name="more"
           data-brain="more"
           data-always={props.always ? "" : undefined}
-        />
+        >
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+            <For each={[2.2, 7.2, 12.2]}>{(x) => <rect x={x} y="7.2" width="1.6" height="1.6" rx="0.4" />}</For>
+          </svg>
+        </VxsMenuTrigger>
       </span>
       <VxsMenuContent
         data-brain="menu"
