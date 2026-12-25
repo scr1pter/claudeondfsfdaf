@@ -3439,6 +3439,12 @@ it.instance("a message that comes in after a later one of the same conversation 
     expect(refused).toMatchObject({
       data: { message: "The conversation went on while this message was on its way, so it was not sent. Send it again." },
     })
+    // The first message of a window can wait long, as for its worktree, with an ID made before that. The clock is not
+    // all there is to blame then.
+    const waited = MessageID.make(Identifier.create("msg", "ascending", Date.now() - 8_000))
+    const told = yield* SessionPrompt.requireNewest(sessions, chat.id, waited).pipe(Effect.flip)
+    expect(told.data.message).toContain("The conversation went on while this message was on its way")
+    expect(told.data.message).toContain("Send it again.")
     const users = (yield* sessions.messages({ sessionID: chat.id })).filter((message) => message.info.role === "user")
     expect(users).toHaveLength(1)
     // The same message sent again is a retry.

@@ -298,9 +298,9 @@ const standing = Effect.fnUntraced(function* (
 
 /**
  * Refuses a client's message whose ID sorts before a finished reply or a later message. A run would take it for
- * answered, or Undo and Fork would take that reply for a later one. The clock of the device is behind, or the
- * conversation went on meanwhile, which the distance between the two tells: in a conversation from before the time field
- * last wrapped no ID says when it was made. An ID that is stored already is a retry, which goes on as ever. A reply
+ * answered, or Undo and Fork would take that reply for a later one. The conversation went on meanwhile, or, when the two
+ * are further apart, the clock of the device may be behind: in a conversation from before the time field last wrapped no
+ * ID says when it was made. An ID that is stored already is a retry, which goes on as ever. A reply
  * still being written refuses nothing: a message can be on its way as it begins, and is answered after it
  * (MessageV2.latest).
  */
@@ -334,12 +334,13 @@ export const requireNewest = Effect.fn("SessionPrompt.requireNewest")(function* 
           "This conversation is from before August 14, 2026, and the app that sent this message is too old to go on with it, so the message was not sent. Update the app, then send again.",
       }),
     )
-  // One right before the last came from an app that knew what stood before it. A clock that is behind is further off.
+  // One right before the last came from an app that knew what stood before it. A clock that is behind is further off,
+  // and so is a message that waited long, as for its worktree.
   if (timeField(last) - timeField(messageID) > MESSAGE_ID_AHEAD)
     return yield* Effect.fail(
       new NamedError.Unknown({
         message:
-          "This device's clock is behind the server's, so the message would stand before the last answer and was not sent. Check the date and time on this device and on the server, then send again.",
+          "The conversation went on while this message was on its way, or this device's clock is behind the server's, so it was not sent. Send it again. If that does not help, check the date and time on this device and on the server.",
       }),
     )
   return yield* Effect.fail(new NamedError.Unknown({ message: WENT_ON }))
