@@ -2454,6 +2454,26 @@ test("hold - a company's long list with questions in it stays as long as it is, 
   ).toEqual(["ask", "ask", "ask", "allow", "allow", "deny", "ask", "allow", "deny"])
 })
 
+test("hold - what an agent opens again inside its own refusal stays open, however many lines it has", () => {
+  const company = Permission.fromConfig({ bash: { "curl *": "deny" } })
+  const open = (spelled: (at: number) => string) =>
+    Object.fromEntries(Array.from({ length: 60 }, (_, at) => [spelled(at), "allow"] as const))
+  const own = Permission.fromConfig({
+    read: { "*.env": "deny", ...open((at) => `pkg${at}/*`) },
+    bash: { "*--force*": "deny", ...open((at) => `git push --force origin x${at}*`) },
+  })
+  const rules = Permission.hold(Permission.merge(Permission.fromConfig({ "*": "allow" }), company, own), company)
+  expect(
+    [
+      ["read", "pkg3/.env"],
+      ["read", "other/.env"],
+      ["bash", "git push --force origin x3"],
+      ["bash", "git push --force origin main"],
+      ["bash", "curl x"],
+    ].map(([permission, pattern]) => Permission.evaluate(permission!, pattern!, rules).action),
+  ).toEqual(["allow", "deny", "allow", "deny", "deny"])
+})
+
 test("joined - a session's own rules lift what its agent refuses, and nothing the company refuses", () => {
   const company = Permission.fromConfig({
     bash: { "git push*": "deny", "git push --dry-run*": "allow" },

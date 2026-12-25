@@ -580,7 +580,7 @@ function lasting(rules: PermissionV1.Ruleset) {
         return near.every(
           (other) =>
             other.at < at ||
-            (near.length > 50
+            (near.length > 50 && own.includes("://") && other.pattern.includes("://")
               ? !Wildcard.covers(own, other.pattern) && !Wildcard.covers(other.pattern, own)
               : Wildcard.overlap(own, other.pattern)?.length === 0),
         )
