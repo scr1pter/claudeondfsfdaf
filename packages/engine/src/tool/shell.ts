@@ -3035,7 +3035,7 @@ const scanner = Effect.gen(function* () {
           // Where a change of folder leads is known from above.
           for (const file of CWD.has(cmd) ? [] : yield* placed(arg, argPath, item.node)) {
             if (!file || containsPath(file, instance)) continue
-            scan.dirs.add((yield* fs.isDir(file)) ? file : path.dirname(file))
+            scan.dirs.add(kindOf(file) === "folder" ? file : path.dirname(file))
           }
         }
       }
@@ -3120,7 +3120,7 @@ const scanner = Effect.gen(function* () {
               write.sources.length > 0 &&
               (write.folder ||
                 (win ? /[\\/]$/ : /\/$/).test(targetWord(write.target, cwd, ps, shell)) ||
-                (yield* fs.isDir(target)))
+                kindOf(target) === "folder")
             const name = (source: string) =>
               win ? path.win32.basename(shellWord(source, cwd, ps, shell)) : path.basename(bashWord(source))
             for (const file of into ? write.sources.map((source) => path.join(target, name(source))) : [target]) {
