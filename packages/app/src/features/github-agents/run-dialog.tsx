@@ -13,7 +13,8 @@ export function GithubRunDialog(props: { cwd: string; status: AgentsStatus; onCl
     if (previous instanceof HTMLElement && previous.isConnected) previous.focus()
   })
   return (
-    <Portal>
+    // Opened from Settings it goes into that dialog: on the body it lies under it, and the dialog keeps the keyboard.
+    <Portal mount={previous?.closest<HTMLElement>('[data-slot="dialog-content"]') ?? undefined}>
       <div class="github-agents-dialog-backdrop">
         <div
           class="github-agents github-agents-dialog"
@@ -22,6 +23,8 @@ export function GithubRunDialog(props: { cwd: string; status: AgentsStatus; onCl
           aria-modal="true"
           aria-label="Run in GitHub"
           tabIndex={-1}
+          // Escape closes this window and not Settings under it.
+          data-dialog-keys="capture"
           onKeyDown={(event) => {
             if (event.key === "Escape") {
               event.stopPropagation()

@@ -123,6 +123,7 @@ import { useSignature } from "@/signature/flag"
 import { sessionPermissionRequest, sessionQuestionRequest } from "@/pages/session/composer/session-request-tree"
 import { SignatureComposerBox } from "@/signature/composer/box"
 import {
+  hasLoneChip,
   SignatureAttachments,
   SignatureContextChips,
   SignatureDropOverlay,
@@ -168,6 +169,7 @@ import { ImagePreview } from "@vectordevai/ui/image-preview"
 import type { ReferenceInfo } from "@vectordevai/sdk/v2/client"
 import { modelVariantDescription, modelVariantLabel, visibleModelVariants } from "@/context/model-variant"
 import { pickerModelName } from "@/utils/provider-brand"
+import type { UnreadQueue } from "@/features/followup/unread"
 import { stopSignal, stopWaits } from "@/utils/stop-signal"
 import { freeModelTrainingLabel } from "@vectordevai/core/free-model-choice"
 import { detectParallelIntent } from "@/features/delegation/delegation"
@@ -311,7 +313,7 @@ export interface PromptInputProps {
   onQueue?: (draft: FollowupDraft) => boolean | void
   onAbort?: () => void
   /** Keeps the messages a stopped run had not read. */
-  unread?: (sessionID: string) => (drafts: FollowupDraft[]) => Promise<boolean>
+  unread?: (sessionID: string) => UnreadQueue
   onSubmit?: () => void
   toolbar?: JSX.Element
   /** Signature: the chips row's where group (host, project, branch). Left out, the composer shows its own. */
@@ -570,6 +572,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   const imageAttachments = createMemo(() =>
     prompt.current().filter((part): part is ImageAttachmentPart => part.type === "image"),
   )
+  const loneChip = createMemo(() => signature() && hasLoneChip(imageAttachments()))
 
   const [store, setStore] = createPromptInputTransientState(
     () => prompt.capture(),
@@ -2447,6 +2450,8 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   // Mirrors the submit guard: with no connected provider, a send points here instead of failing.
   const needsModel = createMemo(() => sync().data.provider_loaded && props.controls.model.selection.list().length === 0)
   const [modelStartNudge, setModelStartNudge] = createSignal(0)
+  // The question whether a free model may train on the message is open: the message waits for the person, not to go.
+  const [trainingAsked, setTrainingAsked] = createSignal(false)
 
   /** False when the queue did not take the message, so its words stay. The queue says why itself; without one, this does. */
   const enqueue = (draft: FollowupDraft) => {
@@ -2510,7 +2515,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       },
       plan,
       onAbort: props.onAbort,
-      unread: (sessionID) => props.unread?.(sessionID) ?? (() => Promise.resolve(false)),
+      unread: (sessionID) => props.unread?.(sessionID),
       onSubmit: () => {
         tellHands()
         props.onSubmit?.()
@@ -2560,8 +2565,9 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
         return freeModelTrainingGate({
           model,
           consent: () => client.provider.freeModels.consent().then((result) => result.data?.training === true),
-          ask: () =>
-            new Promise<boolean>((resolve) =>
+          ask: () => {
+            setTrainingAsked(true)
+            return new Promise<boolean>((resolve) =>
               dialog.show(
                 () => {
                   // Also when another dialog takes its place, which closes nothing: the send must not wait for ever.
@@ -2579,7 +2585,8 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                 },
                 () => resolve(false),
               ),
-            ),
+            ).finally(() => setTrainingAsked(false))
+          },
           accept: () =>
             acceptFreeModelTraining(client.provider.freeModels, (description) =>
               showToast({ title: "Nothing was sent", description, variant: "error" }),
@@ -2589,7 +2596,9 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     })
   const { abort } = submission
   // Esc and Ctrl+G stop what runs, or a message that still waits to go to a conversation where nothing does.
-  const stoppable = () => working() || (!!props.controls.session.id && (!!early() || submission.sending?.() === true))
+  const stoppable = () =>
+    working() ||
+    (!!props.controls.session.id && !trainingAsked() && (!!early() || submission.sending?.() === true))
   const stopHere = () => (working() ? void abort() : stopWaits(props.controls.session.id!))
   // The new design's button does the same for such a message; today's only says that it is busy.
   const stopsWait = () => signature() && !working() && stoppable()
@@ -3192,6 +3201,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
             class={props.class}
             dragging={store.draggingType !== null}
             terminal={store.mode === "shell"}
+            loneChip={loneChip()}
             onSubmit={submitDraft}
             overlay={
               <SignatureDropOverlay

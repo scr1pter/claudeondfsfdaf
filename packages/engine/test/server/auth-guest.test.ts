@@ -1701,9 +1701,10 @@ describe("event stream presence", () => {
             authorization: basic("vector", "anything"),
             ...(profile ? { "x-vector-profile": profile } : {}),
           })
-        const first = yield* window("ada")
+        // Names that no id can hold by chance.
+        const first = yield* window("linus")
         yield* next(first.events, "server.connected")
-        const second = yield* window("ada")
+        const second = yield* window("linus")
         yield* next(second.events, "server.connected")
         second.close()
 
@@ -1713,12 +1714,12 @@ describe("event stream presence", () => {
         yield* next(other.events, "server.connected")
         const seen = yield* next(other.events, "client.joined")
         expect(seen.properties.clientID).not.toBe(joined.properties.clientID)
-        expect(JSON.stringify([joined, seen])).not.toMatch(/ada|grace/)
+        expect(JSON.stringify([joined, seen])).not.toMatch(/linus|grace/)
 
         // A guest who learned the mark does not pass for the owner's window: relayed guests have the owner's name.
         const guest = yield* openAbortableEventStream(directory, {
           authorization: basic("vector", "anything"),
-          "x-vector-profile": "ada",
+          "x-vector-profile": "linus",
           [GUEST_REQUEST_HEADER]: "1",
         })
         const unmasked = yield* next(first.events, "client.joined")

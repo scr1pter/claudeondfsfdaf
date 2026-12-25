@@ -4173,12 +4173,13 @@ export class Vcs extends HeyApiClient {
   /**
    * Get VCS status
    *
-   * Retrieve changed files in the current working tree without patches.
+   * Retrieve changed files in the current working tree without patches. With stats=false the lines are not counted and every count is 0, which is much faster with many untracked files.
    */
   public status<ThrowOnError extends boolean = false>(
     parameters?: {
       directory?: string
       workspace?: string
+      stats?: boolean | "true" | "false"
     },
     options?: Options<never, ThrowOnError>,
   ) {
@@ -4189,6 +4190,7 @@ export class Vcs extends HeyApiClient {
           args: [
             { in: "query", key: "directory" },
             { in: "query", key: "workspace" },
+            { in: "query", key: "stats" },
           ],
         },
       ],

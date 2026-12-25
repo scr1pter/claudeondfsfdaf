@@ -71,7 +71,7 @@ import { withoutShots, withShots } from "@/features/preview-inspect/preview-insp
 import { NO_CAPABILITIES, type EngineCapabilities } from "@/features/background-tasks/engine-capabilities"
 import { NO_HELPERS, stopSession, type HelperTargets, type StopScope } from "@/features/background-tasks/stop-helpers"
 import { backgroundTasksPane } from "@/features/background-tasks/background-tasks-state"
-import { forgetSent, noteSent, takeUnread } from "@/features/followup/unread"
+import { beforeStop, forgetSent, noteSent, type UnreadQueue } from "@/features/followup/unread"
 import { WORKFLOW_EVENT, workflowOpen, type WorkflowOpenDetail } from "@/features/background-tasks/workflow-model"
 import { readSignatureMirror } from "@/signature/flag"
 import { messageSent } from "@/signature/frame/sent"
@@ -233,6 +233,9 @@ const SYNTHETIC_SLOTS = 2
 
 // Messages on screen whose words have not gone to the engine yet.
 const echoes = new Set<string>()
+// Settles once every message on its way out of a conversation has left or was taken back. The engine answers messages in
+// the order of their ids: one that came after a younger one had been answered would never be.
+const leaving = new Map<string, Promise<unknown>>()
 /**
  * Whether a message on screen still waits to go out, for its worktree or its file map. The engine has not heard of it:
  * once its conversation is stopped, it goes back by itself to where it was sent from, so there is nothing to undo.
@@ -447,7 +450,13 @@ export async function sendFollowupDraft(input: FollowupSendInput) {
 
   const echo =
     input.shown ??
-    draftEcho({ ...input, agent, images, text, messageID: input.messageID ?? Identifier.ascending("message") })
+    draftEcho({
+      ...input,
+      agent,
+      images,
+      text,
+      messageID: input.messageID ?? Identifier.next(input.sync.data.message?.[input.draft.sessionID]),
+    })
   const messageID = echo.message.id
   const baseParts = echo.parts
 
@@ -465,6 +474,11 @@ export async function sendFollowupDraft(input: FollowupSendInput) {
     setBusy()
     if (!input.shown) addEcho(input.sync, echo)
   })
+  const earlier = leaving.get(input.draft.sessionID)
+  const left = Promise.withResolvers<void>()
+  // One that was stopped does not go any more, whatever it still waits for.
+  const all = Promise.all([earlier, Promise.race([left.promise, ...(input.stop ? [stopped(input.stop)] : [])])])
+  leaving.set(input.draft.sessionID, all)
 
   try {
     if (!(await wait())) {
@@ -491,7 +505,9 @@ export async function sendFollowupDraft(input: FollowupSendInput) {
       configured: input.sync.data.config.budget?.run,
       policy: await cachedSpendPolicy(),
     })
-    if (input.stop?.aborted || (mapping && input.leave && !(await input.leave()))) {
+    // Words that need no file map would overtake a first message that still waits for its own.
+    if (earlier) await Promise.race([earlier, ...(input.stop ? [stopped(input.stop)] : [])])
+    if (input.stop?.aborted || ((mapping || earlier) && input.leave && !(await input.leave()))) {
       takeBack()
       return false
     }
@@ -518,6 +534,11 @@ export async function sendFollowupDraft(input: FollowupSendInput) {
     forgetSent(input.draft.sessionID, messageID)
     takeBack()
     throw err
+  } finally {
+    left.resolve()
+    void all.then(() => {
+      if (leaving.get(input.draft.sessionID) === all) leaving.delete(input.draft.sessionID)
+    })
   }
 }
 
@@ -1128,7 +1149,7 @@ type PromptSubmitInput = {
   plan?: { waiting: Accessor<boolean>; close: () => Promise<boolean> }
   onAbort?: () => void
   /** Asked at a Stop: what keeps the messages the run had not read. True once kept; they then leave the conversation. */
-  unread?: (sessionID: string) => (drafts: FollowupDraft[]) => Promise<boolean>
+  unread?: (sessionID: string) => UnreadQueue | undefined
   /** What Stop, Esc and Ctrl+G stop when no scope is named (Settings → General → Stop button). */
   stopScope?: Accessor<StopScope>
   /** The live background helpers under the root session, for "Stop including helpers" and the toast after a Stop. */
@@ -1378,16 +1399,13 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     client: sdk().client,
     capabilities: input.capabilities?.() ?? serverSync().capabilities?.() ?? NO_CAPABILITIES,
     targets: input.helpers?.() ?? NO_HELPERS,
-    unread: input.unread?.(sessionID),
+    // What the stopped run had not read waits above the box again.
+    queue: input.unread?.(sessionID),
   })
-
-  // What the stopped run had not read waits above the box again.
-  const takeBackUnread = (target: ReturnType<typeof stopTarget>) => {
-    if (target.unread) void takeUnread({ client: target.client, sessionID: target.sessionID, keep: target.unread })
-  }
 
   // "Stop including helpers": the main turn and every helper this conversation started (5.I.2).
   const stopAll = async (target: ReturnType<typeof stopTarget>) => {
+    const unread = beforeStop(target)
     const result = await stopSession(target).catch((error: unknown) => {
       showToast({
         variant: "error",
@@ -1396,8 +1414,9 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       })
       return undefined
     })
+    if (!result || result.goesOn) unread.failed()
     if (!result) return
-    takeBackUnread(target)
+    if (!result.goesOn) void unread.stopped()
     if (result.failed > 0) {
       showToast({
         variant: "error",
@@ -1453,6 +1472,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
 
     if (pending.has(pendingKey(sessionID))) return Promise.resolve()
     if (scope === "all") return stopAll(target)
+    const unread = beforeStop(target)
     const stopped = await target.client.session
       .abort({
         sessionID,
@@ -1467,7 +1487,8 @@ export function createPromptSubmit(input: PromptSubmitInput) {
         title: language.t("prompt.toast.stopFailed.title"),
         description: language.t("prompt.toast.stopFailed.description"),
       })
-    if (stopped) takeBackUnread(target)
+    if (!stopped) unread.failed()
+    if (stopped) void unread.stopped()
     const left = target.targets.count
     if (left === 0 || !stopped) return stopped
     showToast({
@@ -2532,7 +2553,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     }
 
     const commentItems = context.filter((item) => item.type === "file" && !!item.comment?.trim())
-    const messageID = shownFirst?.message.id ?? Identifier.ascending("message")
+    const messageID = shownFirst?.message.id ?? Identifier.next(synced.data.message?.[session.id])
 
     /** The words are back in the box, with their comments: nothing went out. False: the box had no place for them. */
     const restoreMessage = () => {

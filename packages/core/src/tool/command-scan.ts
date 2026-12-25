@@ -29,6 +29,8 @@ export type Line = {
   /** The files it writes, and those it reads whose name says they hold secrets, relative to the checkout. */
   readonly writes: readonly string[]
   readonly reads: readonly string[]
+  /** What Vector asks about every time, whatever the rules say, such as a deploy by another service's own tool. */
+  readonly asks: readonly { readonly action: string; readonly resource: string }[]
 }
 
 export interface Interface {
@@ -47,6 +49,7 @@ export const whole = (command: string, unread: string): Line => ({
   directories: [],
   writes: [],
   reads: [],
+  asks: [],
 })
 
 export const node = makeGlobalNode({

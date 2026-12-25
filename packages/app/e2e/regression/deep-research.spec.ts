@@ -871,52 +871,75 @@ test("with the browser's storage failing, the composer starts in Normal and Deep
   await expect(page.getByText("Something went wrong")).toHaveCount(0)
 })
 
-test("Settings > Memory > Research lists the repository's runs, opens a report and forgets one source", async ({
-  page,
-}) => {
-  await setup(page, { messages: [user, assistant(finished)] })
-  // After the mock engine's routes: the Memory page's own, and forgetting a source.
-  const forgotten: string[] = []
-  await page.route(new RegExp(`/memory/research/${runID}/sources/S1(?:\\?|$)`), (route) => {
-    if (route.request().method() !== "DELETE") return route.fallback()
-    forgotten.push("S1")
-    return route.fulfill({ json: true })
+for (const design of ["old", "new"] as const)
+  test.describe(`the ${design} design`, () => {
+    test.use({ design })
+
+    test("Settings > Memory > Research lists the repository's runs, opens a report, and asks before it forgets a source", async ({
+      page,
+    }) => {
+      await setup(page, { messages: [user, assistant(finished)] })
+      // After the mock engine's routes: the Memory page's own, and forgetting a source.
+      const forgotten: string[] = []
+      await page.route(new RegExp(`/memory/research/${runID}/sources/S1(?:\\?|$)`), (route) => {
+        if (route.request().method() !== "DELETE") return route.fallback()
+        forgotten.push("S1")
+        return route.fulfill({ json: true })
+      })
+      await page.route(/\/memory(?:\?|$)/, (route) =>
+        route.fulfill({
+          json: {
+            entries: [],
+            stats: { active: 0, review: 0, archived: 0, rules: 0, learned: 0, digestTokens: 0, learning: true },
+            files: { memory: "", rules: "", repository: [] },
+            held: false,
+          },
+        }),
+      )
+      await page.route(/\/memory\/settings(?:\?|$)/, (route) =>
+        route.fulfill({ json: { learning: true, repositoryDocs: true, keepOriginals: false } }),
+      )
+      const settings = await openSettings(page, "Memory")
+      if (await signature(page)) {
+        // The runs stand under Documents, each with its report behind its question.
+        await settings.getByRole("tab", { name: "Documents", exact: true }).click()
+        const run = settings.getByRole("article", { name: plan.question })
+        await expect(run).toContainText("1 source · not kept in memory yet")
+        await run.getByRole("button", { name: plan.question }).click()
+        await expect(run).toContainText("1 source · 1 note · 4 KB")
+        await expect(run).toContainText("Heat pumps in cold climates")
+        await run.getByRole("button", { name: "Forget source" }).click()
+        await expect(run.getByText("Forget this source’s page? Notes that quoted it will say so.")).toBeVisible()
+        expect(forgotten).toEqual([])
+        await page.waitForTimeout(500)
+        await run
+          .getByRole("group")
+          .getByRole("button", { name: /^Forget/ })
+          .click()
+        await expect.poll(() => forgotten).toEqual(["S1"])
+        await expect(page.getByText(/^Forgot S1\./).first()).toBeVisible()
+        return
+      }
+      await settings.getByRole("tab", { name: "Research", exact: true }).click()
+      const row = settings.locator('[data-component="settings-memory-research-run"]')
+      await expect(row).toContainText(plan.question)
+      await expect(row).toContainText("1 source · 1 note · 4 KB")
+      await expect(row).toContainText("Not kept")
+      await row.getByRole("button", { name: "Open the report" }).click()
+      await expect(row).toContainText("Heat pumps in cold climates")
+      // It asks first, also when the button is pressed twice in a row.
+      const ask = row.getByRole("button", { name: "Forget source" })
+      const question = row.getByText("Forget this source's page? Notes that quoted it will say so.")
+      await ask.dblclick()
+      await expect(question).toBeVisible()
+      await page.waitForTimeout(300)
+      expect(forgotten).toEqual([])
+      const source = question.locator("..")
+      await source.getByRole("button", { name: "Cancel", exact: true }).click()
+      await expect(question).toHaveCount(0)
+      await ask.click()
+      await source.getByRole("button", { name: "Forget", exact: true }).click()
+      await expect.poll(() => forgotten).toEqual(["S1"])
+      await expect(settings).toContainText("Forgot S1.")
+    })
   })
-  await page.route(/\/memory(?:\?|$)/, (route) =>
-    route.fulfill({
-      json: {
-        entries: [],
-        stats: { active: 0, review: 0, archived: 0, rules: 0, learned: 0, digestTokens: 0, learning: true },
-        files: { memory: "", rules: "", repository: [] },
-        held: false,
-      },
-    }),
-  )
-  await page.route(/\/memory\/settings(?:\?|$)/, (route) =>
-    route.fulfill({ json: { learning: true, repositoryDocs: true, keepOriginals: false } }),
-  )
-  const settings = await openSettings(page, "Memory")
-  if (await signature(page)) {
-    // The runs stand under Documents, each with its report behind its question.
-    await settings.getByRole("tab", { name: "Documents", exact: true }).click()
-    const run = settings.getByRole("article", { name: plan.question })
-    await expect(run).toContainText("1 source · not kept in memory yet")
-    await run.getByRole("button", { name: plan.question }).click()
-    await expect(run).toContainText("1 source · 1 note · 4 KB")
-    await expect(run).toContainText("Heat pumps in cold climates")
-    await run.getByRole("button", { name: "Forget source" }).click()
-    await expect.poll(() => forgotten).toEqual(["S1"])
-    await expect(page.getByText(/^Forgot S1\./).first()).toBeVisible()
-    return
-  }
-  await settings.getByRole("tab", { name: "Research", exact: true }).click()
-  const row = settings.locator('[data-component="settings-memory-research-run"]')
-  await expect(row).toContainText(plan.question)
-  await expect(row).toContainText("1 source · 1 note · 4 KB")
-  await expect(row).toContainText("Not kept")
-  await row.getByRole("button", { name: "Open the report" }).click()
-  await expect(row).toContainText("Heat pumps in cold climates")
-  await row.getByRole("button", { name: "Forget source" }).click()
-  await expect.poll(() => forgotten).toEqual(["S1"])
-  await expect(settings).toContainText("Forgot S1.")
-})

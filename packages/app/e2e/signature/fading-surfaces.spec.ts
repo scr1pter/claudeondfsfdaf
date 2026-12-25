@@ -148,6 +148,41 @@ test("right after a pick in a list of Settings, keys and clicks are the page's",
   await expect(list).toContainText("Show a slim rail")
 })
 
+// A finger's click comes only after it has left the glass, and is aimed anew then: the list is closed by that time.
+test.describe("by touch", () => {
+  test.use({ hasTouch: true })
+  test("a finger that picks a row does not press what lies under it", async ({ page }) => {
+    await start(page)
+    await settings(page, "Appearance")
+    const list = page.locator('[data-vxs-settings="root"] button[aria-haspopup]', {
+      hasText: /Hide completely|slim rail/,
+    })
+    const tabs = page.getByRole("switch", { name: "Show open sessions as tabs" })
+    await expect(tabs).not.toBeChecked()
+    const under = (await tabs.locator("xpath=..").boundingBox())!
+    await list.tap()
+    await expect(shown(page, "menu")).toHaveCount(1)
+    await drawn(page)
+    // The switch lies under this row of the list.
+    const row = (await shown(page, "menu").getByRole("menuitemradio", { name: "Show a slim rail" }).boundingBox())!
+    const at = {
+      x: Math.max(under.x, row.x) + 4,
+      y: (Math.max(under.y, row.y) + Math.min(under.y + under.height, row.y + row.height)) / 2,
+    }
+    expect(at.x).toBeLessThan(Math.min(under.x + under.width, row.x + row.width))
+    expect(at.y).toBeGreaterThan(Math.max(under.y, row.y))
+    await page.touchscreen.tap(at.x, at.y)
+    await expect(list).toContainText("Show a slim rail")
+    await expect(fading(page, "menu")).toHaveCount(1)
+    // A click that comes late has come by then.
+    await page.waitForTimeout(500)
+    await expect(tabs).not.toBeChecked()
+    // The next tap is the switch's own.
+    await page.touchscreen.tap(at.x, at.y)
+    await expect(tabs).toBeChecked()
+  })
+})
+
 test("right after a menu closes, keys and clicks are the page's", async ({ page }) => {
   await start(page)
   const more = verb(page, "More")
@@ -168,6 +203,56 @@ test("right after a menu closes, keys and clicks are the page's", async ({ page 
   await open()
   await clickNow(page, page.locator("[data-vxs-sidebar]").getByRole("button", { name: "Settings", exact: true }))
   await expect(place(page, "settings")).toHaveCount(1)
+})
+
+test("right after a dialog closes, its button has the focus and a second Enter or click saves nothing", async ({
+  page,
+}) => {
+  await start(page)
+  const saves: unknown[] = []
+  await page.route(/\/project\/[^/?]+(?:\?|$)/, (route) => {
+    if (route.request().method() !== "PATCH") return route.fallback()
+    saves.push(route.request().postDataJSON())
+    return route.fulfill({ json: {}, headers: { "access-control-allow-origin": "*" } })
+  })
+  const repository = page.locator('[data-vxs-part="tree-project"]').first()
+  const more = repository.locator("[aria-haspopup]")
+  const dialog = page.getByRole("dialog", { name: "Edit repository" })
+  const edit = async () => {
+    await repository.hover()
+    await more.click()
+    await page.getByRole("menuitem", { name: "Edit repository…" }).click()
+    await expect(dialog.getByRole("textbox").first()).toBeFocused()
+    await finish(page, "menu")
+  }
+  await edit()
+  await page.keyboard.type("Renamed")
+  await page.keyboard.press("Enter")
+  await expect(fading(page, "dialog")).toHaveCount(1)
+  await expect(more).toBeFocused()
+  expect(saves).toHaveLength(1)
+  // The second Enter is the page's: it opens the menu of the button that has the focus.
+  await page.keyboard.press("Enter")
+  await expect(shown(page, "menu").locator(":focus")).toHaveCount(1)
+  expect(saves).toHaveLength(1)
+  await page.keyboard.press("Escape")
+  await finish(page, "scrim")
+  await finish(page, "dialog")
+  await finish(page, "menu")
+  // A double click on Save: the second click hits neither the form nor what lies under the dialog.
+  await edit()
+  const at = (await dialog.getByRole("button", { name: "Save", exact: true }).boundingBox())!
+  const url = page.url()
+  await page.mouse.click(at.x + at.width / 2, at.y + at.height / 2)
+  await expect(fading(page, "dialog")).toHaveCount(1)
+  await page.mouse.click(at.x + at.width / 2, at.y + at.height / 2)
+  await expect(fading(page, "dialog")).toHaveCount(1)
+  await expect(more).toBeFocused()
+  expect(saves).toHaveLength(2)
+  expect(page.url()).toBe(url)
+  await finish(page, "scrim")
+  await finish(page, "dialog")
+  await expect(more).toBeFocused()
 })
 
 test("right after a popover closes, keys and clicks are the page's", async ({ page }) => {

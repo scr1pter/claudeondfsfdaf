@@ -77,7 +77,12 @@ export function DialogCustomModel(props: { directory?: Accessor<string | undefin
                 )}
               </For>
             </div>
-            <VxsButton size={24} data-slot="find" disabled={looking()} onClick={() => void custom.find()}>
+            <VxsButton
+              size={24}
+              data-slot="find"
+              aria-disabled={looking() || undefined}
+              onClick={() => void custom.find()}
+            >
               {language.t(looking() ? "vxs.onboarding.custom.finding" : "vxs.onboarding.custom.find", {
                 place: custom.place(),
               })}
@@ -130,7 +135,8 @@ export function DialogCustomModel(props: { directory?: Accessor<string | undefin
               <VxsButton
                 kind="ghost"
                 data-slot="identify"
-                disabled={looking() || !custom.form.baseURL.trim()}
+                disabled={!custom.form.baseURL.trim()}
+                aria-disabled={looking() || undefined}
                 onClick={() => void custom.identifyTyped()}
               >
                 {language.t("vxs.onboarding.custom.identify")}
@@ -180,7 +186,7 @@ export function DialogCustomModel(props: { directory?: Accessor<string | undefin
             </Show>
             <For each={custom.form.models}>
               {(model, index) => (
-                <div data-slot="model">
+                <div data-slot="model" data-row={model.row}>
                   <div data-slot="pair">
                     <Field
                       quiet
@@ -252,7 +258,7 @@ export function DialogCustomModel(props: { directory?: Accessor<string | undefin
             </div>
             <For each={custom.form.headers}>
               {(header, index) => (
-                <div data-slot="pair">
+                <div data-slot="pair" data-row={header.row}>
                   <Field
                     quiet
                     label={language.t("provider.custom.headers.key.label")}
@@ -287,7 +293,7 @@ export function DialogCustomModel(props: { directory?: Accessor<string | undefin
               {failed()}
             </p>
           </Show>
-          <VxsButton kind="primary" type="submit" disabled={custom.saveMutation.isPending}>
+          <VxsButton kind="primary" type="submit" aria-disabled={custom.saveMutation.isPending || undefined}>
             {language.t(custom.saveMutation.isPending ? "common.saving" : "common.submit")}
           </VxsButton>
         </VxsDialogFooter>
@@ -300,6 +306,7 @@ const Remove = (props: { label: string; disabled: boolean; onRemove: () => void 
   <button
     type="button"
     data-slot="remove"
+    data-remove-row
     aria-label={props.label}
     title={props.label}
     disabled={props.disabled}

@@ -368,6 +368,60 @@ describe("vector serve with settings in every place", () => {
   )
 
   cliIt.live(
+    "an organization's server that fails or never answers is named, and work goes on once it answers",
+    ({ vector, home }) =>
+      Effect.gen(function* () {
+        const place = yield* fixture(home)
+        const model = yield* DesktopServe.modelServer(() => Promise.resolve({ text: "Done." }))
+        const organization = { answer: () => Promise.resolve(new Response("Down", { status: 500 })) }
+        const server = yield* Effect.acquireRelease(
+          Effect.sync(() => Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => organization.answer() })),
+          (running) => Effect.promise(() => running.stop(true)),
+        )
+        yield* save(path.join(place.own, "vector.json"), {
+          provider: {
+            house: { npm: COMPATIBLE, name: "House", options: { baseURL: model.url }, models: { m: { name: "M" } } },
+          },
+        })
+        const engine = yield* DesktopServe.start(vector, { profile: place.profile })
+        yield* engine.send("PUT", "/auth/house", { type: "api", key: "made-up-house" })
+        yield* engine.send("PUT", `/auth/${encodeURIComponent(server.url.origin)}`, {
+          type: "wellknown",
+          key: "ORGANIZATION_TOKEN",
+          token: "made-up-token",
+        })
+        const told = (why: string) => `Your organization's settings could not be loaded: ${server.url.host} ${why}.`
+        const refused = (why: string) =>
+          `${told(why)} No agent works in its own workspace until they load, and nothing was sent to a model.`
+        const chat = Effect.promise(() => engine.reply("POST", engine.at("/session", "directory", place.workspace), {}))
+        const until = (text: string) =>
+          chat.pipe(
+            Effect.filterOrFail((reply) => reply.text.includes(text)),
+            Effect.retry(Schedule.spaced("1 second")),
+            Effect.timeout("40 seconds"),
+          )
+
+        const failed = yield* ask(engine, place.workspace, "house")
+        expect(failed.error).toBe(refused("answered with an error (HTTP 500)"))
+        yield* until(told("answered with an error (HTTP 500)"))
+
+        organization.answer = () => new Promise(() => {})
+        const hung = yield* ask(engine, place.workspace, "house", { session: failed.session }).pipe(
+          Effect.timeout("60 seconds"),
+        )
+        expect(hung.error).toBe(refused("did not answer"))
+        yield* until(told("did not answer"))
+        expect(model.requests).toEqual([])
+
+        organization.answer = () => Promise.resolve(Response.json({ config: {} }))
+        expect((yield* ask(engine, place.workspace, "house", { session: failed.session })).error).toBeUndefined()
+        yield* until('"id":"ses_')
+        expect(model.requests.map((request) => request.key)).toEqual(["Bearer made-up-house"])
+      }),
+    180_000,
+  )
+
+  cliIt.live(
     "the first request in a folder nobody has opened is already refused what the settings refuse",
     ({ vector, home }) =>
       Effect.gen(function* () {

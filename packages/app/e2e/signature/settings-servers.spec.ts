@@ -277,6 +277,25 @@ test.describe("Environment & servers", () => {
     await button(page, "Add server").click()
     await expect(page.getByRole("menuitem", { name: "Add WSL server", exact: true })).toBeVisible()
   })
+
+  test("with the switch off the menus of today's page open above its window", async ({ page }) => {
+    await start(page, { on: false, wsl: true })
+    await page.getByRole("button", { name: "Settings", exact: true }).first().click()
+    const settings = page.getByRole("dialog")
+    await settings.getByRole("tab", { name: "Environment & servers" }).click()
+    await settings.getByRole("button", { name: "Add server", exact: true }).click()
+    await page.getByRole("menuitem", { name: "Add WSL server", exact: true }).click()
+    const add = page.getByRole("dialog", { name: "Add WSL server" })
+    await expect(add).toBeVisible()
+    await page.keyboard.press("Escape")
+    await expect(add).toHaveCount(0)
+    await settings
+      .locator(".settings-v2-servers-row", { hasText: "Ubuntu" })
+      .getByRole("button", { name: "More options" })
+      .click()
+    await page.getByRole("menuitem", { name: "Delete", exact: true }).click()
+    await expect.poll(() => calls(page, "wsl.removeServer")).toEqual([["wsl:Ubuntu"]])
+  })
 })
 
 test.describe("a server's password", () => {
@@ -1042,6 +1061,8 @@ test.describe("what the review found", () => {
     await page.route(/-box\.local.*\/global\/health/, (route) => route.fulfill({ status: 503, body: "{}" }))
     await down
     await pick(page, "Renamed", "Edit")
+    // Another person's name: the app uses a server's last answer for a moment, and that one was good.
+    await field(page, "Username (optional)").fill("someone")
     await field(page, "Server name (optional)").fill("Again")
     await save(page, "Edit server").click()
     await expect(field(page, "Server address")).toHaveAttribute("aria-invalid", "true")

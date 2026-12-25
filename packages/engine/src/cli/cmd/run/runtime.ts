@@ -609,6 +609,18 @@ async function runInteractiveRuntime(input: RunRuntimeInput, deps: RunRuntimeDep
           })
         }
       },
+      newestMessageID:
+        ctx.resume === true
+          ? () =>
+              ctx.sdk.session.messages({ sessionID: state.sessionID, limit: 20 }).then(
+                (result) =>
+                  (result.data ?? [])
+                    .map((message) => message.info.id)
+                    .toSorted()
+                    .at(-1),
+                () => undefined,
+              )
+          : undefined,
       onNewSession: createSession
         ? async () => {
             try {
