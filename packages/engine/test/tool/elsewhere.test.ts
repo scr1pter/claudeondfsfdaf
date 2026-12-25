@@ -327,6 +327,55 @@ describe("a file on another computer", () => {
     }),
   )
 
+  it.instance("is asked about first behind a link, and one refused by name is refused under each name", () =>
+    Effect.gen(function* () {
+      if (process.platform !== "win32") return
+      const { directory } = yield* TestInstance
+      const folder = yield* tmpdirScoped()
+      const outside = yield* Effect.promise(() => fs.realpath(folder))
+      // This computer, as others in its network name it.
+      const share = `\\\\localhost\\${outside[0]}$${outside.slice(2)}`
+      yield* Effect.promise(async () => {
+        await Bun.write(path.join(outside, "docs/a.txt"), "Words\n")
+        await Bun.write(path.join(outside, "docs/b.txt"), "Words\n")
+        await fs.symlink(`${share}\\docs`, path.join(directory, "far"), "dir")
+        await fs.symlink(path.join(outside, "docs"), path.join(directory, "near"), "junction")
+      })
+      for (const tool of ["read", "grep", "glob", "edit", "write"] as const)
+        for (const [link, place] of [
+          ["far", share],
+          ["near", outside],
+        ] as const) {
+          const looked: string[] = []
+          const requests: Request[] = []
+          const exit = yield* noted(looked, run(tool, `${link}\\b.txt`, context(requests, [rule("ask", "*")])))
+          const asked = requests.filter((request) => request.permission === "external_directory")
+          expect({
+            tool,
+            link,
+            exit: exit._tag,
+            named: asked[0]?.patterns.some((item) =>
+              item.replaceAll("\\", "/").toLowerCase().startsWith(`${place}\\docs`.replaceAll("\\", "/").toLowerCase()),
+            ),
+            looked: looked.filter((item) => item.toLowerCase().includes("localhost")),
+          }).toEqual({ tool, link, exit: "Failure", named: true, looked: [] })
+        }
+      for (const [link, place] of [
+        ["far", share],
+        ["near", outside],
+      ] as const)
+        for (const tool of ["read", "grep"] as const) {
+          const rules = [allow, rule("deny", `${place}\\docs\\a.txt`)]
+          for (const file of [`${place}\\docs\\a.txt`, `${link}\\a.txt`]) {
+            const exit = yield* run(tool, file, context([], rules))
+            expect({ tool, file, exit: exit._tag }).toEqual({ tool, file, exit: "Failure" })
+          }
+          const exit = yield* run(tool, `${link}\\b.txt`, context([], rules))
+          expect({ tool, link, exit: exit._tag }).toEqual({ tool, link, exit: "Success" })
+        }
+    }),
+  )
+
   it.instance("is opened once it is allowed, and not through a link into a folder a rule denies", () =>
     Effect.gen(function* () {
       if (process.platform !== "win32") return
