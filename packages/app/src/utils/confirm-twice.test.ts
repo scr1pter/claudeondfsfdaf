@@ -1,16 +1,18 @@
 import { expect, test } from "bun:test"
 import { createRoot } from "solid-js"
-import { createConfirm as supabase } from "@/features/cloud/supabase/supabase-ui"
-import { createConfirm as vercel } from "@/features/cloud/vercel/vercel-ui"
+
+// Both panels name it `createConfirm`.
+const supabase = await import("@/features/cloud/supabase/supabase-ui")
+const vercel = await import("@/features/cloud/vercel/vercel-ui")
 
 // What a press on a button of Vector Cloud that asks first comes down to, in both panels.
 const panels = {
   Supabase: () => {
-    const confirm = supabase()
+    const confirm = supabase.createConfirm()
     return { press: confirm.ask, armed: (id: string) => confirm.armed() === id }
   },
   Vercel: () => {
-    const confirm = vercel()
+    const confirm = vercel.createConfirm()
     return { press: confirm.request, armed: confirm.armed }
   },
 }

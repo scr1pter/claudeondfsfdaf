@@ -874,8 +874,8 @@ export const useSessionTaskCommands = () => {
           next,
           next.reduce((end, part) => (part.type === "image" ? end : Math.max(end, part.end)), 0),
         )
-        // A second Enter was meant for the button: here it would send the message. The form, which closes now, can give
-        // the box the focus before the next frame, so it is guarded at once; the focus itself waits until the form is gone.
+        // A second Enter was meant for the button: here it would send the message. The box is guarded at once, because the
+        // closing form can give it the focus before the next frame; ours waits until the form is gone.
         const box = document.querySelector<HTMLElement>('[data-component="prompt-input"]')
         if (!box) return
         guardBox(box)
