@@ -3590,9 +3590,13 @@ describe("tool.shell what always-allow saves", () => {
             return found
           })
           expect(yield* stopped(more)).toEqual(more)
-          // With a drive's `:` a line is not of plain words, so Git Bash gets the path as it writes it itself.
-          const full = typed(directory).replace(/^([A-Za-z]):/, (_, drive: string) => `/${drive.toLowerCase()}`)
-          expect(yield* stopped([...same, `cd ${full} && npm test`])).toEqual([])
+          const full = typed(directory)
+          // As Git Bash writes a folder of Windows itself.
+          const mounted = full.replace(/^([A-Za-z]):/, (_, drive: string) => `/${drive.toLowerCase()}`)
+          for (const folder of [full, mounted])
+            expect(yield* stopped([...same, `cd ${folder} && npm test`, `cd ${folder}; npm test`])).toEqual([])
+          for (const folder of [`${full}/src`, `${mounted}/src`, path.posix.dirname(full), "/tmp"])
+            expect(yield* stopped([`cd ${folder} && npm test`])).toEqual([`cd ${folder} && npm test`])
         }),
       ),
     120_000,
@@ -3603,9 +3607,11 @@ describe("tool.shell what always-allow saves", () => {
     () =>
       inEach(["pwsh"], () =>
         Effect.gen(function* () {
+          const { directory } = yield* InstanceState.context
           const lines = [
             "Write-Output \u201ca\u201d",
             "Write-Output 'a\u2019 ; Get-Date ; \u2018b'",
+            `cd ${path.join(directory, "src")}; Get-Location`,
             "Get-Content \u2013LiteralPath a.txt",
             "Get-ChildItem \u2013Recurse",
             "foreach ($p in 1) { Get-Content a.txt }",
@@ -3623,6 +3629,7 @@ describe("tool.shell what always-allow saves", () => {
             "Get-Content a.txt | Select-String x",
             "Get-ChildItem -Name src; Get-Location",
             "Get-Content 'a b.txt' -Tail 5",
+            `cd ${directory}; Get-Location`,
           ])
             if (stops(yield* asks(line), cmdlets)) stopped.push(line)
           expect(stopped).toEqual(lines)
@@ -3644,9 +3651,17 @@ describe("tool.shell what always-allow saves", () => {
   it.live("under cmd a saved answer counts only for a line of plain words", () =>
     inEach(["cmd"], () =>
       Effect.gen(function* () {
-        const lines = ["echo 'x & ver'", "echo 'a | ver'", "echo %PATH:~0,1%", "echo a^b", "cd.. && echo c"]
+        const { directory } = yield* InstanceState.context
+        const lines = [
+          "echo 'x & ver'",
+          "echo 'a | ver'",
+          "echo %PATH:~0,1%",
+          "echo a^b",
+          "cd.. && echo c",
+          `cd ${path.join(directory, "src")} && echo c`,
+        ]
         const stopped: string[] = []
-        for (const line of [...lines, 'echo "a b" & echo c', 'echo "a b" && echo c'])
+        for (const line of [...lines, 'echo "a b" & echo c', 'echo "a b" && echo c', `cd ${directory} && echo c`])
           if (stops(yield* asks(line), saved)) stopped.push(line)
         expect(stopped).toEqual([...lines, 'echo "a b" & echo c'])
       }),
