@@ -56,8 +56,9 @@ export function readDesign(value: unknown): WindowDesign | undefined {
 const CLEAR = "#00000000"
 /** --vxs-main, under the page while there is no material. */
 const SOLID = { dark: "#17151e", light: "#FFFFFF" }
-/** The 12 px traffic lights centred in the 40 px strip above the app (packages/app/src/components/native-window-chrome). */
-const LIGHTS = { x: 12, y: 14 }
+/** The 12 px traffic lights centred in the header (44 px at the design's own zoom), and where they are in today's. */
+const LIGHTS = { x: 16, y: 18 }
+const TODAY_LIGHTS = { x: 12, y: 14 }
 /** How long a window waits for its page before it goes solid: the time after which it shows without one (windows.ts). */
 const SILENT_MS = 5_000
 /** The Browser's page leaves the window for a moment between two sessions. The sidebar must not blink with it. */
@@ -70,7 +71,7 @@ type State = {
   material: WindowMaterial
   /** Undefined without the new design: the window has the app's own background colour (windows.ts). */
   background: string | undefined
-  /** Whether the Windows caption buttons have the new design's colour. */
+  /** Whether the window's own buttons stand where the new design has them. */
   signature: boolean
   /** A view has just gone. Until this runs out the window counts as having one, whatever else happens. */
   returning?: ReturnType<typeof setTimeout>
@@ -85,7 +86,7 @@ export function createWindowMaterials(deps: {
   dark(win?: BrowserWindow): boolean
   /** The background colour of a window without the new design. */
   background(): string
-  /** Redraws the Windows caption buttons, whose colour follows `signature(win)`. */
+  /** Redraws the Windows caption buttons, whose size and colour follow `signature(win)`. */
   updateTitlebar(win: BrowserWindow): void
   /** The build opens in the new design until a page says otherwise (packages/app/src/signature/default.js). */
   readonly signatureByDefault?: boolean
@@ -131,8 +132,10 @@ export function createWindowMaterials(deps: {
     if (background !== state.background) win.setBackgroundColor(background ?? deps.background())
     state.material = material
     state.background = background
-    if (state.signature === design.signature) return changed
+    // Full screen has no traffic lights to move; leaving it applies this again.
+    if (state.signature === design.signature || (on("darwin") && win.isFullScreen())) return changed
     state.signature = design.signature
+    if (on("darwin")) win.setWindowButtonPosition(design.signature ? LIGHTS : TODAY_LIGHTS)
     deps.updateTitlebar(win)
     return changed
   }
@@ -168,7 +171,7 @@ export function createWindowMaterials(deps: {
           ? { vibrancy: "sidebar" as const, visualEffectState: "followWindow" as const }
           : {}),
         ...(material === "mica" ? { backgroundMaterial: "mica" as const } : {}),
-        ...(on("darwin") ? { trafficLightPosition: LIGHTS } : {}),
+        ...(on("darwin") ? { trafficLightPosition: design.signature ? LIGHTS : TODAY_LIGHTS } : {}),
       }
       return { design, material, background, options }
     },

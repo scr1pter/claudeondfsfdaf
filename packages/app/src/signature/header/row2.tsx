@@ -1,17 +1,20 @@
-// Header row 2 (BLEND 4.2; SESSION 8.2 option a): today's sticky title row inside the transcript scroller, 32 tall.
-// Left: the subagent breadcrumb (root sessions show nothing; the title is on row 1). Right: the usage pill, the
-// context ring and the session menu. message-timeline.tsx renders it under the flag and offsets its rows by 32 px.
+// What the transcript knows of its session and the header shows: the session menu, which stands beside the header's title
+// (room.ts). A subagent's session has a row of its own under the header, 32 tall and sticky in the transcript's scroller:
+// the way back to its parent. A transcript without that header (the Editor) has the menu there. message-timeline.tsx
+// renders it and offsets its rows by the row's height. The usage and the context ring stand under the typing bar
+// (usage.tsx).
 import { Show } from "solid-js"
+import { Portal } from "solid-js/web"
 import type { useSessionActions } from "@/components/session/session-actions"
 import { useLanguage } from "@/context/language"
+import { headerRoom } from "./room"
 import { SessionMenu } from "./session-menu"
-import { SessionUsage } from "./usage"
 
 /**
- * Row 2's height: the offset of the transcript's virtual rows and where its sticky headers stop under the flag
- * (today's row is 64 and 48). The 8 px before the first block is the first row's own top padding.
+ * The row's height: where the transcript's sticky headers stop (today's row is 64 and 48). The list starts 8 px higher,
+ * which the first row's own top padding gives back.
  */
-export const SIGNATURE_ROW2_HEIGHT = 32
+export const signatureRow2Height = (parentID?: string) => (parentID || !headerRoom() ? 32 : 0)
 
 export function SignatureRow2(props: {
   sessionID?: string
@@ -22,8 +25,9 @@ export function SignatureRow2(props: {
   onParent(): void
 }) {
   const language = useLanguage()
+  const room = () => (props.parentID ? undefined : headerRoom())
   return (
-    <div data-session-title data-vxs-row2>
+    <div data-session-title data-vxs-row2 data-bare={room() ? "" : undefined}>
       <Show when={props.parentID}>
         <nav data-vxs-part="crumb" aria-label={language.t("vxs.header.subagentOf")}>
           <button
@@ -54,15 +58,23 @@ export function SignatureRow2(props: {
           </Show>
         </nav>
       </Show>
-      <span data-vxs-part="header-spacer" />
-      <Show when={props.sessionID} keyed>
+      <Show when={!props.parentID && props.sessionID} keyed>
         {(id) => (
-          <>
-            <SessionUsage />
-            <Show when={!props.parentID}>
-              <SessionMenu sessionID={id} actions={props.actions} />
-            </Show>
-          </>
+          <Show
+            when={room()}
+            fallback={
+              <>
+                <span data-vxs-part="header-spacer" />
+                <SessionMenu sessionID={id} actions={props.actions} />
+              </>
+            }
+          >
+            {(room) => (
+              <Portal mount={room()}>
+                <SessionMenu sessionID={id} actions={props.actions} />
+              </Portal>
+            )}
+          </Show>
         )}
       </Show>
     </div>

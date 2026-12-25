@@ -34,24 +34,23 @@ test.describe("the old design", () => {
 test.describe("the new design", () => {
   test.use({ design: "new" })
 
-  test("the usage pill reads in the accent color with muted tokens, on a faint fill", async ({ page }) => {
+  test("the usage under the typing bar is quiet words, as the choices beside it, with no box of its own", async ({ page }) => {
     await openSession(page)
     const pill = page.getByRole("button", { name: "Session usage: $0.05", exact: true })
     await expect(pill).toHaveText("$0.05·4.6k")
     const style = await pill.locator('[data-vxs-part="usage-pill"]').evaluate((element) => ({
-      text: getComputedStyle(element).color,
+      text: getComputedStyle(element.querySelector('[data-vxs-part="usage-label"]')!).color,
       tokens: getComputedStyle(element.querySelector('[data-vxs-part="usage-tokens"]')!).color,
       background: getComputedStyle(element).backgroundColor,
-      border: getComputedStyle(element).borderTopColor,
-      page: getComputedStyle(element.closest("[data-vxs-row2]")!).color,
+      border: getComputedStyle(element).borderTopWidth,
+      page: getComputedStyle(element.closest('[data-vxs-composer="box"], [data-component="vxs-chip-row"]')!).color,
     }))
-    // A color that does not resolve falls back to the row's own full-brightness text, and to no fill.
-    expect(style.text).toBe("rgb(182, 159, 247)")
+    // A color that does not resolve falls back to the row's own full-brightness text.
+    expect(style.text).toBe("rgb(149, 146, 156)")
+    expect(style.tokens).toBe(style.text)
     expect(style.page).not.toBe(style.text)
-    expect(alpha(style.tokens), style.tokens).toBeLessThan(0.7)
-    expect(alpha(style.background), style.background).toBeGreaterThan(0)
-    expect(alpha(style.background), style.background).toBeLessThan(0.1)
-    expect(alpha(style.border), style.border).toBeGreaterThan(0)
+    expect(alpha(style.background), style.background).toBe(0)
+    expect(style.border).toBe("0px")
   })
 })
 

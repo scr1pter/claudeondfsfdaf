@@ -52,9 +52,9 @@ html[data-shell="signature"] [data-vxs-startup] [data-part="tile"] {
   display: grid;
   place-items: center;
   flex: none;
-  width: 28px;
-  height: 28px;
-  border-radius: 8px;
+  width: 56px;
+  height: 56px;
+  border-radius: 13px;
   box-shadow: 0 4px 14px rgba(124, 77, 255, 0.22);
 }
 
@@ -81,7 +81,8 @@ html[data-shell="signature"] [data-vxs-startup] [data-part="note"] {
 }
 
 html[data-shell="signature"] [data-vxs-startup="launch"] [data-part="note"] {
-  margin-top: 12px;
+  margin-top: 16px;
+  font: 400 13px/18px var(--vxs-font-ui);
 }
 
 /* The page's own launch screen is still up and says it itself. */

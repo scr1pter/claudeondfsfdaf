@@ -18,16 +18,23 @@ export function NativeWindowChrome(
     const height = root.style.getPropertyValue("--vector-native-chrome-height")
     root.setAttribute("data-vector-native-chrome", current.os)
     root.style.setProperty("--vector-native-chrome-height", `${current.height}px`)
+    if (props.signature) {
+      root.style.setProperty("--vxs-window-left", `${current.left}px`)
+      root.style.setProperty("--vxs-window-right", `${current.right}px`)
+    }
     onCleanup(() => {
       root.removeAttribute("data-vector-native-chrome")
       if (previous !== null) root.setAttribute("data-vector-native-chrome", previous)
       root.style.removeProperty("--vector-native-chrome-height")
+      root.style.removeProperty("--vxs-window-left")
+      root.style.removeProperty("--vxs-window-right")
       if (height) root.style.setProperty("--vector-native-chrome-height", height)
     })
   })
 
   return (
-    <Show when={layout()}>
+    // The new design's sidebar and headers move the window themselves.
+    <Show when={props.signature ? undefined : layout()}>
       {(current) => (
         // A separate portal keeps native dragging available when a modal hides the app root.
         <Portal>

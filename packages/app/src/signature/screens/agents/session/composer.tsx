@@ -31,10 +31,17 @@ import { RevealRow } from "../../../composer/where-chips"
 import { HostChip } from "../../../composer/where-chips"
 import { CustomModelDialog } from "./custom-model"
 import type { AgentRecord, InstalledAgentHost } from "./host"
+import { hasContext } from "./model"
 
 const MODEL_CHIP = '[data-action="external-agent-model"]'
 
-export function AgentComposer(props: { record: AgentRecord; host: InstalledAgentHost; name: string }) {
+export function AgentComposer(props: {
+  record: AgentRecord
+  host: InstalledAgentHost
+  name: string
+  /** Opens what Vector gave the agent. */
+  onContext: () => void
+}) {
   const language = useLanguage()
   const platform = usePlatform()
   const command = useCommand()
@@ -128,7 +135,7 @@ export function AgentComposer(props: { record: AgentRecord; host: InstalledAgent
           <VxsIconButton
             data-action="prompt-attach"
             label={language.t("vxs.agentSession.attach")}
-            name="paperclip"
+            name="plus"
             size={28}
             onClick={attach}
           />
@@ -190,6 +197,25 @@ export function AgentComposer(props: { record: AgentRecord; host: InstalledAgent
           <div data-part="how-inner">
             <AgentModelChip record={props.record} host={props.host} name={props.name} />
           </div>
+          {/* Its maker reports no context window, so the ring has no arc: it opens what Vector gave the agent. */}
+          <Show when={hasContext(props.record)}>
+            <div data-part="usage">
+              <button
+                type="button"
+                data-component="vxs-header-control"
+                data-vxs-part="ring"
+                aria-label={language.t("vxs.agentSession.context.view")}
+                title={language.t("vxs.agentSession.context.tip", {
+                  tokens: (props.record.contextTokenEstimate ?? 0).toLocaleString(),
+                })}
+                onClick={() => props.onContext()}
+              >
+                <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
+                  <circle data-vxs-part="ring-track" cx="7" cy="7" r="5.5" fill="none" stroke-width="1.5" />
+                </svg>
+              </button>
+            </div>
+          </Show>
         </div>
       </div>
       <Show
@@ -285,9 +311,6 @@ function RepositoryChip(props: { path: string }) {
           aria-label={language.t("vxs.agentSession.repository", { name: name() })}
         >
           <span data-slot="label">{name()}</span>
-          <span data-slot="chevron" aria-hidden="true">
-            <VxsIcon name="chevron-down" size={12} />
-          </span>
         </VxsMenuTrigger>
       </VxsTooltip>
       <VxsMenuContent data-vxs-chips="project" width={240} label={language.t("vxs.agentSession.repository.menu")}>
@@ -389,13 +412,7 @@ function AgentModelChip(props: { record: AgentRecord; host: InstalledAgentHost; 
             data-action="external-agent-model"
             aria-label={language.t("vxs.agentSession.model.aria", { name: props.name, model: model() })}
           >
-            <span data-slot="glyph" aria-hidden="true">
-              <VxsIcon name="generic-provider" size={14} />
-            </span>
             <span data-slot="label">{model()}</span>
-            <span data-slot="chevron" aria-hidden="true">
-              <VxsIcon name="chevron-down" size={12} />
-            </span>
           </VxsMenuTrigger>
         </VxsTooltip>
         <VxsMenuContent

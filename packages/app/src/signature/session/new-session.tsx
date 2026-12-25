@@ -160,7 +160,7 @@ export function NewSessionStage(
         <div data-vxs-part="new-column">
           <div data-vxs-part="new-hero">
             <span data-vxs-part="new-tile" aria-hidden="true">
-              <VectorLogo size={32} />
+              <VectorLogo size={48} />
             </span>
             <h1>{language.t("vxs.new.headline")}</h1>
           </div>

@@ -60,7 +60,7 @@ export type CompareOptions = { masks?: Mask[]; composite?: boolean; compositeSca
  * system draws on the desktop app, not the app (packages/desktop/src/main/windows.ts, `createMainWindow`). On macOS
  * the window keeps the system frame with `titleBarStyle: "hidden"` and a `trafficLightPosition`, so the system draws
  * the three window buttons, the rounded corners and the window's outline; the app has no element for any of them
- * (components/native-window-chrome.tsx is an invisible drag strip). Everything else on the window's edge is the
+ * and only keeps their room free (components/native-window-chrome.tsx). Everything else on the window's edge is the
  * app's to draw and is compared.
  */
 export function windowChromeMasks(width: number, height: number): Mask[] {

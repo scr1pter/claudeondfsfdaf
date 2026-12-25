@@ -945,9 +945,9 @@ html[data-vector-launch-look="signature"] .vector-launch[data-state] .vector-lau
 html[data-vector-launch-look="signature"] .vector-launch[data-state] .vector-launch-tile {
   display: grid;
   place-items: center;
-  width: 28px;
-  height: 28px;
-  border-radius: 8px;
+  width: 56px;
+  height: 56px;
+  border-radius: 13px;
   corner-shape: round;
   background: linear-gradient(164deg, rgb(194 171 242), rgb(153 139 227) 50%, rgb(128 125 224));
   box-shadow: 0 4px 14px rgba(124, 77, 255, 0.22);
@@ -966,10 +966,10 @@ html[data-vector-launch-look="signature"] .vector-launch-glyph {
 html[data-vector-launch-look="signature"] .vector-launch[data-state] .vector-launch-hint {
   position: static;
   max-width: calc(100% - 64px);
-  margin: 12px 0 0;
+  margin: 16px 0 0;
   color: #95929c;
-  font-size: 12px;
-  line-height: 16px;
+  font-size: 13px;
+  line-height: 18px;
   opacity: 1;
   text-wrap: wrap;
   transform: none;

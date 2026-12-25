@@ -102,7 +102,7 @@ function fakeWindow(calls: unknown[][]) {
     }
     events.set(key, [...(events.get(key) ?? []), first])
   }
-  const state = { destroyed: false, crashed: false }
+  const state = { fullScreen: false, destroyed: false, crashed: false }
   const record =
     (name: string) =>
     (...args: unknown[]) =>
@@ -111,9 +111,11 @@ function fakeWindow(calls: unknown[][]) {
     on: listen("window:"),
     once: once("window:"),
     isDestroyed: () => state.destroyed,
+    isFullScreen: () => state.fullScreen,
     setVibrancy: record("vibrancy"),
     setBackgroundMaterial: record("mica"),
     setBackgroundColor: record("color"),
+    setWindowButtonPosition: record("lights"),
     webContents: {
       on: listen("page:"),
       once: once("page:"),
@@ -208,6 +210,7 @@ describe("the switch at run time", () => {
     expect(taken()).toEqual([
       ["vibrancy", "sidebar"],
       ["color", "#00000000"],
+      ["lights", { x: 16, y: 18 }],
       ["titlebar"],
       ["send", "window-material", "vibrancy"],
     ])
@@ -216,6 +219,7 @@ describe("the switch at run time", () => {
     expect(taken()).toEqual([
       ["vibrancy", null],
       ["color", "#today"],
+      ["lights", { x: 12, y: 14 }],
       ["titlebar"],
       ["send", "window-material", "solid"],
     ])
@@ -270,6 +274,7 @@ describe("the switch at run time", () => {
       "vibrancy",
     ])
     expect(calls.filter((call) => call[0] === "color").at(-1)).toEqual(["color", "#00000000"])
+    expect(calls.filter((call) => call[0] === "lights").at(-1)).toEqual(["lights", { x: 16, y: 18 }])
     expect(store.value).toEqual(on)
   })
 
@@ -288,6 +293,21 @@ describe("the switch at run time", () => {
     // Without this answer the page would stay opaque for good, over a window that is see-through already.
     expect(taken().at(-1)).toEqual(["send", "window-material", "vibrancy"])
   })
+
+  test("a full-screen Mac window moves its traffic lights once it is out of full screen", () => {
+    const { materials, open, taken } = setup()
+    const { win, state, emit } = open()
+    state.fullScreen = true
+    materials.set(win, on)
+    expect(taken()).toEqual([
+      ["vibrancy", "sidebar"],
+      ["color", "#00000000"],
+      ["send", "window-material", "vibrancy"],
+    ])
+    state.fullScreen = false
+    emit("window:leave-full-screen")
+    expect(taken()).toEqual([["lights", { x: 16, y: 18 }], ["titlebar"]])
+  })
 })
 
 describe("a build that opens in the new design", () => {
@@ -298,7 +318,7 @@ describe("a build that opens in the new design", () => {
       backgroundColor: "#00000000",
       vibrancy: "sidebar",
       visualEffectState: "followWindow",
-      trafficLightPosition: { x: 12, y: 14 },
+      trafficLightPosition: { x: 16, y: 18 },
     })
     for (const design of [on, on]) materials.set(win, design)
     expect(taken()).toEqual([
@@ -325,7 +345,7 @@ describe("a window that opens with the stored choice", () => {
       backgroundColor: "#00000000",
       vibrancy: "sidebar",
       visualEffectState: "followWindow",
-      trafficLightPosition: { x: 12, y: 14 },
+      trafficLightPosition: { x: 16, y: 18 },
     })
     emit("page:did-navigate")
     materials.set(win, on)
@@ -344,7 +364,7 @@ describe("a window that opens with the stored choice", () => {
     expect(light.open().look.options).toEqual({ backgroundColor: "#FFFFFF" })
     expect(setup({ stored: solid }).open().look.options).toEqual({
       backgroundColor: "#17151e",
-      trafficLightPosition: { x: 12, y: 14 },
+      trafficLightPosition: { x: 16, y: 18 },
     })
   })
 

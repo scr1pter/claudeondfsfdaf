@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-License-Identifier: MIT
 
+import { signatureZoom } from "@vectordevai/app/signature-default"
 import { createSignal } from "solid-js"
 
 const OS_NAME = (() => {
@@ -98,7 +99,8 @@ const setPinchZoomEnabled = (enabled: boolean) => {
   return window.api.setPinchZoomEnabled(enabled)
 }
 
-const resetZoom = () => applyZoom(1)
+/** Back to 100 %, which in the new design is a zoom of its own. */
+const resetZoom = () => applyZoom(scaling ? signatureZoom : 1)
 const zoomIn = () => applyZoom(clamp(requestedZoom + 0.2))
 const zoomOut = () => applyZoom(clamp(requestedZoom - 0.2))
 

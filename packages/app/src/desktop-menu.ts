@@ -154,7 +154,7 @@ export const DESKTOP_MENU: DesktopMenu[] = [
         label: "Actual Size",
         action: "view.resetZoom",
         role: "resetZoom",
-        accelerator: { windows: "Ctrl+0" },
+        accelerator: { macos: "Cmd+0", windows: "Ctrl+0" },
       },
       { type: "item", label: "Zoom In", action: "view.zoomIn", role: "zoomIn", accelerator: { windows: "Ctrl++" } },
       { type: "item", label: "Zoom Out", action: "view.zoomOut", role: "zoomOut", accelerator: { windows: "Ctrl+-" } },

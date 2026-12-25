@@ -48,16 +48,17 @@ export function EngineStoppedGate(props: ParentProps) {
               </div>
             }
           >
-            {/* The window is moved by its strip, which went with the app. */}
+            {/* Says where the window's own buttons are; the page moves the window itself. */}
             <NativeWindowChrome
               enabled={!platform.surface}
               platform={platform.platform}
               os={platform.os}
               zoom={platform.webviewZoom?.()}
+              signature
             />
             <div data-vxs-screen="engine-stopped">
               <span data-part="tile" aria-hidden="true">
-                <VectorLogo size={28} />
+                <VectorLogo size={56} />
               </span>
               <p role="alert">{language.t("app.engine.stopped")}</p>
               <VxsButton kind="primary" onClick={() => void platform.restart()}>

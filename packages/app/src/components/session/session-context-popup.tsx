@@ -21,7 +21,7 @@ import { ContextPopupSurface } from "./session-context-popup-surface"
 import { useSessionContext } from "./use-session-context"
 
 /**
- * The context pop-up. The session page mounts it once; the ring in the header and the /context command open it through
+ * The context pop-up. The session page mounts it once; the ring under the typing bar and the /context command open it through
  * contextPopup.
  */
 export function SessionContextPopup() {

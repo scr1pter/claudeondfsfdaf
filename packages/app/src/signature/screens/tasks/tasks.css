@@ -87,18 +87,11 @@ html[data-shell="signature"] [data-vxs-tasks][data-docked][data-expanded] {
 /* Popped out. */
 html[data-shell="signature"] [data-vxs-tasks][data-floating] {
   position: fixed;
-  top: var(--vxs-tasks-top, calc(var(--vector-native-chrome-height, 0px) + 52px));
+  top: var(--vxs-tasks-top, 52px);
   right: var(--vxs-tasks-right, 12px);
   z-index: 30;
   max-width: calc(calc(100vw / var(--vxs-zoom, 1)) - 24px);
-  height: clamp(
-    220px,
-    calc(
-      calc(100vh / var(--vxs-zoom, 1)) - var(--vxs-tasks-top, calc(var(--vector-native-chrome-height, 0px) + 52px)) -
-        190px
-    ),
-    640px
-  );
+  height: clamp(220px, calc(calc(100vh / var(--vxs-zoom, 1)) - var(--vxs-tasks-top, 52px) - 190px), 640px);
   border-radius: 12px;
   box-shadow: var(--vxs-menu-shadow);
   animation: vxs-tasks-in var(--vxs-dur-pop-in) var(--vxs-ease);

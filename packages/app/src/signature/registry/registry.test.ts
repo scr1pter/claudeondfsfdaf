@@ -400,7 +400,7 @@ describe("overlays", () => {
 })
 
 describe("frame helpers", () => {
-  test("columns: 300 / 52 / 0, header padding 20 / 20 / 12", () => {
+  test("columns: 300 / 52 / 0, header padding 20 / 20 / 12 and the three buttons, or the room of the window's buttons", () => {
     expect(sidebarColumnWidth({ mode: "expanded", width: SIDEBAR_EXPANDED })).toBe(300)
     expect(sidebarColumnWidth({ mode: "rail", width: 400 })).toBe(52)
     expect(sidebarColumnWidth({ mode: "hidden", width: 400 })).toBe(0)
@@ -409,8 +409,8 @@ describe("frame helpers", () => {
     expect(clampSidebarWidth(Number.NaN)).toBe(300)
     expect([headerPaddingLeft("expanded"), headerPaddingLeft("rail"), headerPaddingLeft("hidden")]).toEqual([
       "20px",
-      "20px",
-      "12px",
+      "max(20px, calc(var(--vxs-window-left, 0px) - 52px))",
+      "calc(max(12px, var(--vxs-window-left, 0px)) + 96px)",
     ])
   })
 

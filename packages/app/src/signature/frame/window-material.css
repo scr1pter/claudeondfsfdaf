@@ -31,8 +31,7 @@ html[data-shell="signature"][data-vxs-material][data-vector-high-contrast="true"
      colour of the first paint. */
   html[data-shell="signature"][data-vxs-material="vibrancy"],
   html[data-shell="signature"][data-vxs-material="mica"] {
-    background: linear-gradient(var(--vxs-main), var(--vxs-main)) var(--vxs-toast-left, 0px)
-      var(--vector-native-chrome-height, 0px) no-repeat transparent !important;
+    background: linear-gradient(var(--vxs-main), var(--vxs-main)) var(--vxs-toast-left, 0px) 0 no-repeat transparent !important;
   }
 
   html[data-shell="signature"][data-vxs-material="vibrancy"] body,

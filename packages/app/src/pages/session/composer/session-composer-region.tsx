@@ -53,6 +53,7 @@ import {
 import { siteAsk } from "@/signature/composer/asked-site"
 import { useSignature } from "@/signature/flag"
 import { useShellBridge } from "@/signature/frame/shell-bridge"
+import { UsageRow } from "@/signature/header/usage"
 import { SignaturePromptSourceAsk } from "@/signature/screens/brain/in-session"
 import { browserControl } from "@/signature/screens/browser/control-store"
 import { isBrowserTool, plain, rowCall } from "@/signature/screens/browser/steps"
@@ -567,6 +568,9 @@ export function SessionComposerRegion(props: {
                     </Show>
                   </div>
                 </Show>
+              </Show>
+              <Show when={signature() && (controller.child() || agent() || closed())}>
+                <UsageRow />
               </Show>
             </div>
           </Show>

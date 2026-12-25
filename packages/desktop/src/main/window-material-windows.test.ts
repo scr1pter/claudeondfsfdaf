@@ -1,4 +1,5 @@
 import { afterAll, beforeEach, describe, expect, jest, mock, test } from "bun:test"
+import { signatureZoom } from "@vectordevai/app/signature-default"
 import os from "node:os"
 
 // Drives the real windows.ts with inert native edges; no Electron process or OS window is created. The first test says
@@ -51,10 +52,12 @@ class FakeWindow {
     this.on(event, fn)
   }
   isDestroyed = () => this.destroyed
+  isFullScreen = () => false
   loadURL = () => Promise.resolve()
   setBackgroundColor = (color: string) => void this.calls.push(["color", color])
   setVibrancy = (type: unknown) => void this.calls.push(["vibrancy", type])
   setBackgroundMaterial = (type: unknown) => void this.calls.push(["mica", type])
+  setWindowButtonPosition = (at: unknown) => void this.calls.push(["lights", at])
   setTitleBarOverlay = (overlay: unknown) => void this.calls.push(["overlay", overlay])
 }
 
@@ -114,7 +117,7 @@ const open = (id = "main") => main.createMainWindow(id) as unknown as FakeWindow
 const say = (win: FakeWindow, value: unknown) => main.setWindowDesign(win.webContents as never, value)
 const taken = (win: FakeWindow) => win.calls.splice(0)
 const titlebar = { color: "#00000000", symbolColor: "white", height: 40 }
-const buttons = { color: "#00000000", symbolColor: "#ECEBEF", height: 40 }
+const buttons = { color: "#00000000", symbolColor: "#ECEBEF", height: 44 }
 const base = {
   x: 10,
   y: 20,
@@ -182,6 +185,7 @@ describe("with the new design", () => {
     expect(taken(win)).toEqual([
       ["vibrancy", "sidebar"],
       ["color", "#00000000"],
+      ["lights", { x: 16, y: 18 }],
       ["send", "window-material", "vibrancy"],
     ])
     main.setBackgroundColor("#abcdef")
@@ -190,6 +194,7 @@ describe("with the new design", () => {
     expect(taken(win)).toEqual([
       ["vibrancy", null],
       ["color", "#abcdef"],
+      ["lights", { x: 12, y: 14 }],
       ["send", "window-material", "solid"],
     ])
   })
@@ -202,7 +207,7 @@ describe("with the new design", () => {
       vibrancy: "sidebar",
       visualEffectState: "followWindow",
       backgroundColor: "#00000000",
-      trafficLightPosition: { x: 12, y: 14 },
+      trafficLightPosition: { x: 16, y: 18 },
     })
     expect(options).not.toHaveProperty("transparent")
   })
@@ -220,7 +225,7 @@ describe("with the new design", () => {
     ])
     win.zoom = 1.5
     main.updateTitlebar(win as never)
-    expect(taken(win)).toEqual([["overlay", { ...buttons, height: 60 }]])
+    expect(taken(win)).toEqual([["overlay", { ...buttons, height: 66 }]])
     expect(open("next").options).toMatchObject({ backgroundMaterial: "mica", titleBarOverlay: buttons })
     machine.release = "10.0.19045"
     expect(open("old").options).toMatchObject({ backgroundColor: "#17151e", titleBarOverlay: buttons })
@@ -332,8 +337,26 @@ describe("UI scaling", () => {
     zoom(win, 1, false)
   })
 
+  test("a window opens at the new design's normal size, and today's design at 100 %", () => {
+    system("darwin")
+    expect(open().zoom).toBe(signatureZoom)
+    expect(main.normalZoom()).toBe(1)
+    stored.set("windowDesign", today)
+    expect(open("second").zoom).toBe(1)
+  })
+
+  test("Actual Size goes back to the design's normal size once its page has said its scale", () => {
+    system("darwin")
+    const win = open()
+    zoom(win, 1.25 * signatureZoom, true)
+    expect(main.normalZoom()).toBe(signatureZoom)
+    zoom(win, 1, false)
+    expect(main.normalZoom()).toBe(1)
+  })
+
   test("today's zoom ends with the pinch switch and is not given to a new window", () => {
     system("win32")
+    stored.set("windowDesign", today)
     const win = open()
     zoom(win, 1.6, false)
     expect(open("second").zoom).toBe(1)

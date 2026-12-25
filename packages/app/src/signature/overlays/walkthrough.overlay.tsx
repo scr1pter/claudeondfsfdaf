@@ -7,7 +7,6 @@ import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { menuButton } from "@vectordevai/ui/signature/recipes/menu-button"
 import { VectorLogo } from "@vectordevai/ui/signature/vector-logo"
 import { batch, createEffect, createSignal, createUniqueId, For, on, onCleanup, onMount, Show } from "solid-js"
-import { Portal } from "solid-js/web"
 import { useCommand } from "@/context/command"
 import { rectsDiffer } from "@/features/onboarding/spotlight-geometry"
 import { useLiveItems } from "../data/live-items"
@@ -216,10 +215,6 @@ function Walkthrough(props: WalkthroughProps) {
       onMouseDown={(event) => event.preventDefault()}
     >
       <div data-part="blocker" aria-hidden="true" />
-      {/* The strip with the window's own buttons lies over the shell and all that is in it, so its shade does too. */}
-      <Portal>
-        <div data-vxs-tour-strip aria-hidden="true" />
-      </Portal>
       <Show when={hole()} fallback={<div data-part="scrim" aria-hidden="true" />}>
         {(lit) => (
           <div

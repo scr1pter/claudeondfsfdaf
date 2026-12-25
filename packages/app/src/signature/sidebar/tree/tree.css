@@ -226,9 +226,9 @@ html[data-shell="signature"] [data-component="vxs-tree-project"] {
   align-items: center;
   gap: 8px;
   width: 100%;
-  height: 28px;
+  height: 32px;
   padding: 0 10px;
-  border-radius: 7px;
+  border-radius: 8px;
 }
 
 html[data-shell="signature"] [data-component="vxs-tree-project"] [data-slot="chevron"] {
@@ -346,11 +346,11 @@ html[data-shell="signature"] [data-vxs-part="tree-moved"] {
   white-space: nowrap;
 }
 
-/* Hover actions take the meta's place: on a project (right 12, top 6) and on a session row (right 12, top 2). */
+/* Hover actions take the meta's place: on a project (right 12, top 8) and on a session row (right 12, top 4). */
 html[data-shell="signature"] [data-vxs-part="tree-actions"] {
   position: absolute;
   z-index: 2;
-  top: 2px;
+  top: 4px;
   right: 12px;
   display: flex;
   align-items: center;
@@ -361,7 +361,14 @@ html[data-shell="signature"] [data-vxs-part="tree-actions"] {
 }
 
 html[data-shell="signature"] [data-vxs-part="tree-project"] [data-vxs-part="tree-actions"] {
-  top: 6px;
+  top: 8px;
+}
+
+html[data-shell="signature"]
+  [data-vxs-part="sidebar-scroller"][data-density="compact"]
+  [data-vxs-part="tree-row"]
+  [data-vxs-part="tree-actions"] {
+  top: 2px;
 }
 
 /* The keyboard brings them too. A press with the mouse leaves the focus on its row, which then shows its time again. */
@@ -420,10 +427,10 @@ html[data-shell="signature"] [data-component="vxs-tree-row"] {
   align-items: flex-start;
   gap: 8px;
   width: 100%;
-  min-height: 28px;
-  padding: 5px 10px;
-  border-radius: 7px;
-  font: var(--vxs-type-row);
+  min-height: 32px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  font: var(--vxs-type-row-comfortable);
   color: var(--vxs-text-row);
   transition: background-color 120ms;
 }
@@ -433,42 +440,43 @@ html[data-shell="signature"] [data-component="vxs-tree-row"][data-level="1"] {
 }
 
 html[data-shell="signature"] [data-component="vxs-tree-row"][data-lines="2"] {
+  min-height: 48px;
+}
+
+html[data-shell="signature"]
+  [data-vxs-part="sidebar-scroller"][data-density="compact"]
+  [data-component="vxs-tree-row"] {
+  min-height: 28px;
+  padding-top: 5px;
+  padding-bottom: 5px;
+  font: var(--vxs-type-row);
+}
+
+html[data-shell="signature"]
+  [data-vxs-part="sidebar-scroller"][data-density="compact"]
+  [data-component="vxs-tree-row"][data-lines="2"] {
   min-height: 44px;
 }
 
 html[data-shell="signature"]
-  [data-vxs-part="sidebar-scroller"][data-density="compact"]
-  [data-component="vxs-tree-row"] {
-  min-height: 26px;
-  padding-top: 4px;
-  padding-bottom: 4px;
-}
-
-html[data-shell="signature"]
-  [data-vxs-part="sidebar-scroller"][data-density="compact"]
-  [data-component="vxs-tree-row"][data-lines="2"] {
-  min-height: 40px;
-}
-
-html[data-shell="signature"]
   [data-vxs-part="sidebar-scroller"][data-density="comfortable"]
   [data-component="vxs-tree-row"] {
-  min-height: 32px;
-  padding-top: 7px;
-  padding-bottom: 7px;
+  min-height: 36px;
+  padding-top: 8px;
+  padding-bottom: 8px;
 }
 
 html[data-shell="signature"]
   [data-vxs-part="sidebar-scroller"][data-density="comfortable"]
   [data-component="vxs-tree-row"][data-lines="2"] {
-  min-height: 50px;
+  min-height: 56px;
 }
 
 /* Larger click targets: the one line of a 42 px row stands in its middle. */
 html[data-shell="signature"][data-vector-larger-targets="true"]
   [data-component="vxs-tree-row"]:not([data-lines="2"], [data-level="1"]) {
-  padding-top: 12px;
-  padding-bottom: 12px;
+  padding-top: 11px;
+  padding-bottom: 11px;
 }
 
 html[data-shell="signature"] [data-component="vxs-tree-row"][data-emphasis] {
@@ -491,7 +499,7 @@ html[data-shell="signature"] [data-component="vxs-tree-row"] [data-slot="glyph"]
   display: grid;
   place-items: center;
   width: 16px;
-  height: 18px;
+  height: 1lh;
   color: var(--vxs-text-3);
 }
 
@@ -522,7 +530,7 @@ html[data-shell="signature"] [data-component="vxs-tree-row"] [data-slot="line1"]
   display: flex;
   align-items: center;
   gap: 8px;
-  height: 18px;
+  height: 1lh;
 }
 
 html[data-shell="signature"] [data-component="vxs-tree-row"] [data-slot="title"] {
@@ -592,7 +600,7 @@ html[data-shell="signature"] [data-vxs-part="tree-row"] [data-slot="trunk"] {
 
 html[data-shell="signature"] [data-vxs-part="tree-row"] [data-slot="elbow"] {
   position: absolute;
-  top: 8px;
+  top: 10px;
   left: 25px;
   box-sizing: border-box;
   width: 7px;
@@ -605,7 +613,7 @@ html[data-shell="signature"] [data-vxs-part="tree-row"] [data-slot="elbow"] {
 html[data-shell="signature"] [data-vxs-part="tree-row"] [data-slot="node"] {
   position: absolute;
   z-index: 1;
-  top: 12px;
+  top: 14px;
   left: 31px;
   width: 4px;
   height: 4px;
@@ -637,6 +645,19 @@ html[data-shell="signature"] [data-vxs-part="tree-row"][data-selected] [data-slo
   background: var(--vxs-text);
 }
 
+html[data-shell="signature"] [data-vxs-part="sidebar-scroller"][data-density="compact"] [data-slot="elbow"] {
+  top: 8px;
+}
+html[data-shell="signature"] [data-vxs-part="sidebar-scroller"][data-density="compact"] [data-slot="node"] {
+  top: 12px;
+}
+html[data-shell="signature"] [data-vxs-part="sidebar-scroller"][data-density="comfortable"] [data-slot="elbow"] {
+  top: 12px;
+}
+html[data-shell="signature"] [data-vxs-part="sidebar-scroller"][data-density="comfortable"] [data-slot="node"] {
+  top: 16px;
+}
+
 /* "Show N more". */
 html[data-shell="signature"] [data-vxs-part="tree-more"] {
   padding: 0 8px;
@@ -646,9 +667,9 @@ html[data-shell="signature"] [data-component="vxs-tree-more"] {
   display: flex;
   align-items: center;
   width: 100%;
-  height: 26px;
+  height: 28px;
   padding: 0 10px 0 34px;
-  border-radius: 7px;
+  border-radius: 8px;
   font: var(--vxs-type-line2);
   color: var(--vxs-text-3);
 }
@@ -962,15 +983,14 @@ html[data-shell="signature"] [data-vxs-part="rail-fill"] {
 }
 
 /*
- * Hidden sidebar (FRAME 3.11): Show sidebar, Back and Forward at the stage's top left, where the header keeps
- * their room: three 28 px buttons. The frame draws them, so they are there on every
- * route; the header (header/index.tsx) only keeps their room, so there is one set of controls.
+ * Hidden sidebar (FRAME 3.11): Show sidebar, Back and Forward at the window's top left, beside the Mac's own buttons,
+ * where the header keeps the room of three 28 px buttons. The frame draws them, so they are there on every route; the header (header/index.tsx) only keeps their room, so there is one set of controls.
  * They sit on the sidebar's layer (50): over the header (20), under dialogs, tooltips (70) and toasts (60).
  */
 html[data-shell="signature"] [data-vxs-part="hidden-chrome"] {
   position: fixed;
-  top: calc(var(--vector-native-chrome-height, 0px) + 8px);
-  left: 12px;
+  top: 8px;
+  left: max(12px, var(--vxs-window-left, 0px));
   z-index: 50;
   display: flex;
   align-items: center;

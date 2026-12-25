@@ -62,7 +62,7 @@ export const settingsGeneral = {
   "vxs.settings.appearance.frame.inset": "Inset card",
   "vxs.settings.appearance.density": "Density",
   "vxs.settings.appearance.density.text":
-    "Row heights in the sidebar: 26, 28 or 32 px. Density never changes on its own.",
+    "Row heights in the sidebar: 28, 32 or 36 px. Density never changes on its own.",
   "vxs.settings.appearance.density.compact": "Compact",
   "vxs.settings.appearance.density.default": "Default",
   "vxs.settings.appearance.density.comfortable": "Comfortable",

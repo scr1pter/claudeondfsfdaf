@@ -1,4 +1,5 @@
-// Row 2's usage pill and context ring with their hover cards (FRAME 5.3). The figures are the ones today's readout
+// The context ring and the session's usage with their hover cards. They stand at the end of the row under the typing bar,
+// or under the note in its place, and nowhere else in a chat (the owner, 2026-12-25). The figures are the ones today's readout
 // and ring show (components/session-cost-readout.tsx, session-context-usage.tsx), built from the same helpers: the
 // task's spend with its subagents and helpers, the run guard's figure while a capped run goes, and the engine's own
 // reading of the context. A Codium session reads "Codium", never tokens or a price. The pill opens the Context pane,
@@ -6,7 +7,7 @@
 import { Tooltip } from "@kobalte/core/tooltip"
 import { CodiumUsage } from "@vectordevai/core/codium-usage"
 import { Billing } from "@vectordevai/schema/billing"
-import { createMemo, For, onCleanup, Show, type JSX } from "solid-js"
+import { createEffect, createMemo, For, onCleanup, Show, type JSX } from "solid-js"
 import { createStore } from "solid-js/store"
 import { contextPopup } from "@/components/session/session-context-popup-state"
 import { useSessionContext } from "@/components/session/use-session-context"
@@ -30,6 +31,7 @@ import { useProviders } from "@/hooks/use-providers"
 import { createSessionTabs } from "@/pages/session/helpers"
 import { useSessionLayout } from "@/pages/session/session-layout"
 import { compactTokens, formatSessionCost, sessionSpend, sessionTokens } from "@/utils/session-cost"
+import { useChipRow } from "../composer/chip-row"
 import { AFTER_CLOSE, handFocus } from "../frame/hand-focus"
 
 type CardRow = { label: string; value?: string; head?: boolean; indent?: number }
@@ -55,8 +57,8 @@ function Card(props: {
   const shown = () => card.open && !props.dialog?.opened()
   return (
     <Tooltip
-      placement="bottom-end"
-      gutter={4}
+      placement="top-end"
+      gutter={6}
       openDelay={300}
       closeDelay={0}
       skipDelayDuration={300}
@@ -115,6 +117,7 @@ export function SessionUsage() {
   const providers = useProviders(() => sdk().directory)
   const tasks = useBackgroundTasks()
   const { params, tabs, view } = useSessionLayout()
+  const row = useChipRow()
   const [state, setState] = createStore({ shown: false })
 
   const info = createMemo(() => (params.id ? sync().session.get(params.id) : undefined))
@@ -166,6 +169,13 @@ export function SessionUsage() {
   })
   const spent = () => spend().cost > 0 || (tokens() ?? 0) > 0 || codium() > 0
   const label = () => (spent() ? pill().label : `Desktop ${taskCost(desktop())}`)
+  const shown = () => spent() || desktop().length > 0
+  const tokenText = () =>
+    (tokens() ?? 0) > 0 ? CodiumUsage.withCodium(compactTokens(tokens() ?? 0), codium()) : undefined
+  // The row under the typing bar counts these words, and says how many of them it has room for (chip-fit.ts).
+  createEffect(() => row?.setUsage(shown() ? { word: label(), tokens: tokenText() } : {}))
+  onCleanup(() => row?.setUsage(undefined))
+  const step = () => row?.fit().step ?? 0
   const partText = (part: { cost: number; unpricedSteps: number; codiumSteps: number; tokens: number }) =>
     `${formatSessionCost({
       cost: part.cost,
@@ -262,29 +272,7 @@ export function SessionUsage() {
   }
 
   return (
-    <>
-      <Show when={spent() || desktop().length > 0}>
-        <Card
-          part="usage"
-          label={language.t("vxs.header.usage.label", { value: label() })}
-          state={pill().warn ? "warn" : undefined}
-          rows={usageRows()}
-          notes={usageNotes()}
-          onShown={(shown) => setState("shown", shown)}
-          // On the chat card of the browser's full view this leaves the full view, and the card with it.
-          onClick={() => handFocus(toggleContext, AFTER_CLOSE)}
-        >
-          <span data-vxs-part="usage-pill">
-            <span data-vxs-part="usage-label">{label()}</span>
-            <Show when={(tokens() ?? 0) > 0}>
-              <span data-vxs-part="usage-dot" aria-hidden="true">
-                ·
-              </span>
-              <span data-vxs-part="usage-tokens">{CodiumUsage.withCodium(compactTokens(tokens() ?? 0), codium())}</span>
-            </Show>
-          </span>
-        </Card>
-      </Show>
+    <div data-part="usage">
       <Card
         part="ring"
         label={language.t("context.usage.view")}
@@ -322,6 +310,43 @@ export function SessionUsage() {
           </Show>
         </svg>
       </Card>
-    </>
+      <Show when={shown() && step() < 2}>
+        <Card
+          part="usage"
+          label={language.t("vxs.header.usage.label", { value: label() })}
+          state={pill().warn ? "warn" : undefined}
+          rows={usageRows()}
+          notes={usageNotes()}
+          onShown={(shown) => setState("shown", shown)}
+          // On the chat card of the browser's full view this leaves the full view, and the card with it.
+          onClick={() => handFocus(toggleContext, AFTER_CLOSE)}
+        >
+          <span data-vxs-part="usage-pill">
+            <span data-vxs-part="usage-label">{label()}</span>
+            <Show when={step() < 1 && tokenText()}>
+              {(text) => (
+                <>
+                  <span data-vxs-part="usage-dot" aria-hidden="true">
+                    ·
+                  </span>
+                  <span data-vxs-part="usage-tokens">{text()}</span>
+                </>
+              )}
+            </Show>
+          </span>
+        </Card>
+      </Show>
+    </div>
+  )
+}
+
+/** The usage under a note that stands in the typing bar's place: a subagent's session, or an agent at work. */
+export function UsageRow() {
+  return (
+    <div data-component="vxs-chip-row">
+      <div data-part="how">
+        <SessionUsage />
+      </div>
+    </div>
   )
 }

@@ -145,7 +145,6 @@ test("flag on: Send is off while the box is empty, on with text, and Enter sends
   await open(page)
   const box = page.locator('[data-vxs-composer="box"]')
   await expect(box).toHaveAttribute("data-component", "session-composer")
-  await expect(box).toHaveAttribute("data-layout", "inline")
   const send = box.locator('[data-action="prompt-submit"]')
   await expect(send).toHaveAccessibleName("Send")
   await expect(send).toBeDisabled()

@@ -47,8 +47,3 @@ test("a narrow window beside an open sidebar gives it the whole width", () => {
     y2: 148,
   })
 })
-
-test("at the top it also leaves the strip of the window's own buttons free", () => {
-  const full = { left: 0, right: 1600, top: 40, bottom: 1000 }
-  expect(toastSpot({ ...base, strip: 40, keep: [full] })).toMatchObject({ y: 96 })
-})

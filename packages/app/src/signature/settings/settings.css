@@ -108,7 +108,7 @@ html[data-shell="signature"] [data-vxs-settings="nav"] [data-part="chrome"] {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 8px 0 13px;
+  padding: 0 8px 0 max(13px, var(--vxs-window-left, 0px));
   app-region: drag;
 }
 

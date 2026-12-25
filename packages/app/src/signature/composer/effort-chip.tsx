@@ -3,7 +3,6 @@
 // command does.
 
 import { Index } from "solid-js"
-import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import { VxsPopover, VxsPopoverContent, VxsPopoverTrigger } from "@vectordevai/ui/signature/recipes/popover"
 import { VxsTooltip } from "@vectordevai/ui/signature/recipes/tooltip"
 import type { createEffort } from "@/components/prompt-input/chip-state"
@@ -12,8 +11,6 @@ import { useLanguage } from "@/context/language"
 
 export function EffortChip(props: {
   effort: ReturnType<typeof createEffort>
-  /** The chevron waits for hover, focus or open (row step 3 and up). */
-  quiet: boolean
 }) {
   const language = useLanguage()
   const command = useCommand()
@@ -40,14 +37,10 @@ export function EffortChip(props: {
             data-kind="blend"
             data-chip="effort"
             data-action="prompt-model-variant"
-            data-cc={props.quiet ? "" : undefined}
             data-max={props.effort.isMax() ? "" : undefined}
             aria-label={language.t("vxs.composer.effort.aria", { label: props.effort.label() })}
           >
             <span data-slot="label">{props.effort.label()}</span>
-            <span data-slot="chevron" aria-hidden="true">
-              <VxsIcon name="chevron-down" size={12} />
-            </span>
           </VxsPopoverTrigger>
         </VxsTooltip>
       </div>

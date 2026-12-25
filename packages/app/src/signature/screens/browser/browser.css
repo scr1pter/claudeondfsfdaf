@@ -39,17 +39,6 @@ html[data-shell="signature"]
   }
 }
 
-/*
- * This board draws no line under header row 1 at rest, as the Chat board does; the other panes' boards always do
- * (panel-host.css). Once the transcript has scrolled the header draws its own.
- */
-html[data-shell="signature"]
-  [data-vxs-header]:not([data-scrolled]):has(
-    + [data-vector-session-split] > [data-vector-review-panel][data-vxs-pane="preview"]:not([inert])
-  ) {
-  box-shadow: none;
-}
-
 html[data-shell="signature"] [data-vxs-browser] {
   display: flex;
   flex: 1;

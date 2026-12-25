@@ -182,27 +182,6 @@ test("starts after a finished reply and not on load, and Done keeps it away", as
   await expect(card(page)).toHaveCount(0)
 })
 
-test("the strip with the window's own buttons is as dim as the app under it", async ({ page }) => {
-  const session = await open(page)
-  await page.evaluate(() => {
-    document.documentElement.setAttribute("data-vector-native-chrome", "windows")
-    document.documentElement.style.setProperty("--vector-native-chrome-height", "40px")
-    const strip = document.createElement("div")
-    strip.dataset.vectorNativeWindowChrome = ""
-    document.body.append(strip)
-  })
-  const strip = { x: 0, y: 0, width: 200, height: 39 }
-  const plain = await page.screenshot({ clip: strip })
-  await session.finish()
-  await expect(card(page, "welcome")).toBeVisible()
-  const shade = page.locator("[data-vxs-tour-strip]")
-  expect(await shade.boundingBox()).toEqual({ x: 0, y: 0, width: 1360, height: 40 })
-  expect((await page.screenshot({ clip: strip })).equals(plain)).toBe(false)
-  await button(page, "Skip").click()
-  await expect(shade).toHaveCount(0)
-  expect((await page.screenshot({ clip: strip })).equals(plain)).toBe(true)
-})
-
 test("someone who used Vector before is offered it once too", async ({ page }) => {
   const session = await open(page, { updated: true })
   await session.finish()

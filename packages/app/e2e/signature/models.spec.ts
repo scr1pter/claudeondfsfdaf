@@ -937,20 +937,16 @@ for (const width of [228, 460])
     expect(await picker.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
   })
 
-test("flag on: in a low window of the desktop app the picker ends under the strip that moves the window", async ({
+test("flag on: in a low window the picker stays in the window, and over the header it takes its clicks itself", async ({
   page,
 }) => {
   await open(page, {}, { width: 1100, height: 480 })
-  await page.evaluate(() => {
-    document.documentElement.setAttribute("data-vector-native-chrome", "windows")
-    document.documentElement.style.setProperty("--vector-native-chrome-height", "40px")
-    const strip = document.createElement("div")
-    strip.dataset.vectorNativeWindowChrome = ""
-    document.body.append(strip)
-  })
   const picker = await openPicker(page)
   await settled(picker)
-  await expect.poll(async () => (await picker.boundingBox())!.y).toBeGreaterThanOrEqual(48)
+  await expect.poll(async () => (await picker.boundingBox())!.y).toBeGreaterThanOrEqual(8)
+  // The header moves the window on the desktop.
+  await expect(page.locator("[data-vxs-header]")).toHaveCSS("app-region", "drag")
+  await expect(page.locator("[data-popper-positioner]").filter({ has: picker })).toHaveCSS("app-region", "no-drag")
   await expect(searchOf(picker)).toBeInViewport({ ratio: 1 })
   await expect(picker.getByRole("button", { name: "Manage models…" })).toBeInViewport({ ratio: 1 })
 })

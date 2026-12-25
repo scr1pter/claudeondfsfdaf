@@ -23,9 +23,9 @@ export function ModelChip(props: {
   /** The "Choose model" shortcut. */
   keys: string
   selection: ModelSelectorModelState
-  /** The name's width in px while it is truncated (row steps 2 to 4). */
+  /** The name's width in px while it is truncated (row step 2). */
   truncate?: number
-  /** Only the glyph shows (row step 5); the chevron then waits for hover, focus or open. */
+  /** Only the glyph shows (row step 3). */
   glyph: boolean
   onClose: () => void
 }) {
@@ -65,7 +65,6 @@ export function ModelChip(props: {
             "data-kind": "blend",
             "data-chip": "model",
             "data-action": "prompt-model",
-            "data-cc": props.glyph ? "" : undefined,
             "data-missing": props.missing ? "" : undefined,
             "data-other-open": otherModelOpen() ? "" : undefined,
             "aria-label": props.missing ? props.name : language.t("vxs.composer.model.aria", { name: props.name }),
@@ -73,10 +72,14 @@ export function ModelChip(props: {
           }}
           onClose={props.onClose}
         >
-          <span data-slot="glyph" aria-hidden="true">
-            <VxsIcon name="generic-provider" size={14} />
-          </span>
-          <Show when={!props.glyph}>
+          <Show
+            when={!props.glyph}
+            fallback={
+              <span data-slot="glyph" aria-hidden="true">
+                <VxsIcon name="generic-provider" size={14} />
+              </span>
+            }
+          >
             <span
               data-slot="label"
               data-truncated={props.truncate === undefined ? undefined : ""}
@@ -85,9 +88,6 @@ export function ModelChip(props: {
               {props.name}
             </span>
           </Show>
-          <span data-slot="chevron" aria-hidden="true">
-            <VxsIcon name="chevron-down" size={12} />
-          </span>
         </ModelSelectorPopoverV2>
       </VxsTooltip>
     </Show>

@@ -37,11 +37,10 @@ html[data-shell="signature"] [data-vxs-stage] {
   background: var(--vxs-main) !important;
 }
 
-/* Sidebar column: fixed to the window's left edge under the strip of the window's own buttons
-   (components/native-window-chrome.css); the stage is padded by the same width. */
+/* Sidebar column: fixed to the window's left edge; the stage is padded by the same width. */
 html[data-shell="signature"] [data-vxs-sidebar] {
   position: fixed;
-  top: var(--vector-native-chrome-height, 0px);
+  top: 0;
   bottom: 0;
   left: 0;
   z-index: 50;
@@ -99,12 +98,17 @@ html[data-shell="signature"][data-vxs-scaled] [data-component="dialog"] {
   }
 }
 
+/*
+ * The window's own buttons stand in the first row, in one line with Vector's (components/native-window-chrome.tsx sets
+ * the room they need, and 0 everywhere else): the Mac's at the row's start (--vxs-window-left), those of Windows at its
+ * end (--vxs-window-right). A row at the window's top left or top right keeps that room free.
+ */
 html[data-shell="signature"] [data-vxs-part="sidebar-chrome"] {
   flex: none;
   height: 44px;
   display: flex;
   align-items: center;
-  padding: 0 8px 0 12px;
+  padding: 0 8px 0 max(12px, var(--vxs-window-left, 0px));
   app-region: drag;
 }
 
@@ -130,6 +134,13 @@ html[data-shell="signature"] [data-vxs-part="rail-spacer"] {
   app-region: drag;
 }
 
+/* On the Mac the window's own buttons stand there and reach over the rail's edge: it is the header's colour and line. */
+html[data-shell="signature"][data-vector-native-chrome="macos"] [data-vxs-part="rail-spacer"] {
+  height: 44px;
+  background: var(--vxs-main);
+  box-shadow: 0 1px 0 var(--vxs-hairline);
+}
+
 html[data-shell="signature"] [data-vxs-part="rail-group"] {
   display: flex;
   flex-direction: column;
@@ -143,7 +154,7 @@ html[data-shell="signature"] [data-vxs-rail-button] {
   border-radius: 8px;
 }
 
-/* Header row 1 (FRAME 4): the left padding (20 / 20 / 12) is set inline from the sidebar mode. */
+/* Header row 1 (FRAME 4): the left padding is set inline from the sidebar mode (sidebar-store.ts). */
 html[data-shell="signature"] [data-vxs-header] {
   flex: none;
   position: relative;
@@ -153,7 +164,7 @@ html[data-shell="signature"] [data-vxs-header] {
   display: flex;
   align-items: center;
   gap: 4px;
-  padding-right: 12px;
+  padding-right: calc(12px + var(--vxs-window-right, 0px));
   background: var(--vxs-main);
   box-shadow: 0 1px 0 transparent;
   transition: box-shadow 120ms;
@@ -162,25 +173,40 @@ html[data-shell="signature"] [data-vxs-header] {
   app-region: drag;
 }
 
+/* With the session tabs shown, their strip is the window's first row (session-tabs.css). */
+html[data-shell="signature"] [data-vxs-stage][data-vxs-tabbed] [data-vxs-header] {
+  padding-right: 12px;
+}
+
 html[data-shell="signature"] [data-vxs-header] button {
   app-region: no-drag;
 }
 
+/* A menu or picker that reaches over a header in a low window takes its clicks itself. */
+html[data-shell="signature"] [data-popper-positioner] {
+  app-region: no-drag;
+}
+
 /*
- * Hidden sidebar: the room of the frame's three 28 px buttons (hidden-chrome.tsx, sidebar/tree/tree.css). On the
- * desktop app it is cut out of the header's drag region too, so the buttons over it take their clicks.
+ * Hidden sidebar: the room of the frame's three 28 px buttons (hidden-chrome.tsx, sidebar/tree/tree.css), which the
+ * header's padding keeps (sidebar-store.ts): what a header folds by is the width it has beside them. On the desktop app
+ * it is cut out of the header's drag region too, so the buttons over it take their clicks.
  */
 html[data-shell="signature"] [data-vxs-part="header-sidebar-room"] {
-  flex: none;
+  position: absolute;
+  top: 8px;
+  left: max(12px, var(--vxs-window-left, 0px));
   width: 84px;
   height: 28px;
-  margin-right: 8px;
   app-region: no-drag;
 }
 
 html[data-shell="signature"] [data-vxs-part="header-title-group"] {
   flex: 0 1 auto;
   min-width: 0;
+  /* With hardly any room left the glyph is cut too, instead of lying over what follows. */
+  overflow: clip;
+  overflow-clip-margin: 4px;
   max-width: 52%;
   display: flex;
   align-items: center;

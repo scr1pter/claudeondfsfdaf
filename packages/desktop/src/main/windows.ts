@@ -1,5 +1,5 @@
 import windowState from "electron-window-state"
-import { signatureByDefault } from "@vectordevai/app/signature-default"
+import { signatureByDefault, signatureZoom } from "@vectordevai/app/signature-default"
 import { resolveThemeVariant } from "@vectordevai/ui/theme/resolve"
 import type { DesktopTheme } from "@vectordevai/ui/theme/types"
 import vectorModernThemeJson from "../../../ui/src/theme/themes/vector-modern.json"
@@ -97,6 +97,7 @@ const materials = createWindowMaterials({
   write: (design) => (design ? getStore().set(WINDOW_DESIGN_KEY, design) : getStore().delete(WINDOW_DESIGN_KEY)),
 })
 const titlebarHeight = 40
+const signatureTitlebarHeight = 44
 const maxZoomLevel = 10
 const minZoomLevel = 0.2
 
@@ -172,10 +173,15 @@ function defaultBackgroundColor() {
 
 function overlay(theme: Partial<TitlebarTheme> = {}, zoom = 1, signature = false) {
   const mode = theme.mode ?? tone()
-  const symbols = signature ? { dark: "#ECEBEF", light: "#1C1B21" } : { dark: "white", light: "black" }
+  if (signature)
+    return {
+      color: "#00000000",
+      symbolColor: mode === "dark" ? "#ECEBEF" : "#1C1B21",
+      height: Math.max(signatureTitlebarHeight, Math.round(signatureTitlebarHeight * zoom)),
+    }
   return {
     color: "#00000000",
-    symbolColor: symbols[mode],
+    symbolColor: mode === "dark" ? "white" : "black",
     height: Math.max(titlebarHeight, Math.round(titlebarHeight * zoom)),
   }
 }
@@ -673,9 +679,13 @@ export function setPageZoom(win: BrowserWindow | null, contents: WebContents, fa
   if (win) updateTitlebar(win)
 }
 
+/** What "Actual Size" goes back to. */
+export const normalZoom = () => (uiScale === undefined ? 1 : signatureZoom)
+
 function wireZoom(win: BrowserWindow) {
   pinchZoomEnabled.set(win, getPinchZoomEnabled())
-  win.webContents.setZoomFactor(uiScale ?? 1)
+  // Before its page has said what the person's scale is, the window has the design's normal size.
+  win.webContents.setZoomFactor(uiScale ?? (materials.signature(win) ? signatureZoom : 1))
   win.webContents.on("zoom-changed", (event, zoomDirection) => {
     event.preventDefault()
     if (pinchZoomEnabled.get(win)) {

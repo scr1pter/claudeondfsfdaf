@@ -1,7 +1,6 @@
-// The Signature composer box (FRAME 7.2 to 7.4, BLEND 4.3): attach on the left, the editor, then dictation, the stop
-// menu and Send. One wrapping row on a session; on New session the editor sits over a bar of buttons. The state and
-// every handler stay in components/prompt-input.tsx, which hands the editor and the rows above it in as slots: this
-// file only draws the box. Its look is in docks.css.
+// The Signature composer box: a plus that attaches on the left, the editor, then dictation, the stop menu and Send. One
+// line, 44 px high, that grows with what is written. The state and every handler stay in components/prompt-input.tsx,
+// which hands the editor and the rows above it in as slots: this file only draws the box. Its look is in docks.css.
 
 import { For, Show, createSignal, onCleanup, onMount, type JSX } from "solid-js"
 import { DockShellForm } from "@vectordevai/ui/dock-surface"
@@ -22,8 +21,6 @@ const BARS = [6, 10, 14, 8, 12, 5, 9, 14, 7, 11, 4, 13, 8, 10, 6, 12, 9, 5]
 export function SignatureComposerBox(props: {
   /** The pinned hook: `session-composer` on a session, `session-new-composer` on New session. */
   name: "session-composer" | "session-new-composer"
-  /** New session: the editor over a bar of buttons. Otherwise one row. */
-  stacked: boolean
   class?: string
   /** Something is being dragged over the window. */
   dragging: boolean
@@ -74,7 +71,6 @@ export function SignatureComposerBox(props: {
       }}
       data-component={props.name}
       data-vxs-composer="box"
-      data-layout={props.stacked ? "stacked" : "inline"}
       data-terminal={props.terminal ? "" : undefined}
       data-dragging={props.dragging ? "" : undefined}
       data-chip={props.loneChip ? "lone" : undefined}
@@ -87,7 +83,7 @@ export function SignatureComposerBox(props: {
         <VxsIconButton
           data-action="prompt-attach"
           label={props.attach.label}
-          name="paperclip"
+          name="plus"
           size={28}
           onClick={props.attach.onPick}
         />
@@ -95,9 +91,6 @@ export function SignatureComposerBox(props: {
       {props.input}
       {props.editor}
       <div data-slot="research">{props.research}</div>
-      <Show when={props.stacked}>
-        <span data-slot="spacer" aria-hidden="true" />
-      </Show>
       <div data-slot="end" data-dictating={props.dictation ? "" : undefined}>
         <div data-slot="tools">{props.tools}</div>
         <Show when={props.terminal}>

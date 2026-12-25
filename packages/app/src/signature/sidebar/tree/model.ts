@@ -111,18 +111,24 @@ export function rowAge(from: number, now: number) {
 
 /** A row's own height by density: one line, or two when it has a second line. */
 export function rowHeight(density: ViewOptions["density"], lines: 1 | 2) {
-  if (density === "compact") return lines === 2 ? 40 : 26
-  if (density === "comfortable") return lines === 2 ? 50 : 32
-  return lines === 2 ? 44 : 28
+  if (density === "compact") return lines === 2 ? 44 : 28
+  if (density === "comfortable") return lines === 2 ? 56 : 36
+  return lines === 2 ? 48 : 32
+}
+
+/** How far down a child's row its connector turns: 6 px over the middle of the first line (tree.css draws the turn). */
+export function elbow(density: ViewOptions["density"]) {
+  if (density === "compact") return 8
+  return density === "comfortable" ? 12 : 10
 }
 
 /**
  * The trunk of a child's connector, in px from the row's top: it starts 8 px above the first child (to reach the
  * parent's glyph) and stops at the elbow of the last one.
  */
-export function connector(pos: TreeRow["pos"], height: number) {
+export function connector(pos: TreeRow["pos"], height: number, turn: number) {
   const top = pos === "first" || pos === "only" ? -8 : 0
-  const end = pos === "last" || pos === "only" ? 8 : height
+  const end = pos === "last" || pos === "only" ? turn : height
   return { top, height: end - top }
 }
 

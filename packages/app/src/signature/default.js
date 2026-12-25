@@ -5,3 +5,11 @@
  * @type {boolean}
  */
 export const signatureByDefault = true
+
+/**
+ * The zoom at which the desktop's windows show the Signature shell at 100 % (Settings › Accessibility › UI scaling). Its
+ * 13 px words are then 14 on the screen and a chat's text is 15, as large as the owner wants them (2026-12-25), with
+ * every row, button and space in proportion. A browser has a zoom of its own, which this leaves alone.
+ * @type {number}
+ */
+export const signatureZoom = 1.08

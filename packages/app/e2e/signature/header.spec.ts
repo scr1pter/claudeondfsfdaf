@@ -43,10 +43,12 @@ const box = (page: Page, selector: string) =>
 const focused = (page: Page) =>
   page.evaluate(() => document.activeElement?.getAttribute("data-vxs-part") ?? document.activeElement?.tagName)
 
-test("flag on: two rows, and the toolbar keeps today's hooks", async ({ page }) => {
+test("flag on: one row with the session's menu beside its title, and the toolbar keeps today's hooks", async ({ page }) => {
   await open(page)
   expect((await box(page, "[data-vxs-header]")).height).toBe(44)
-  expect((await box(page, "[data-vxs-row2]")).height).toBe(32)
+  // The transcript's own row holds nothing here and takes no room.
+  expect((await box(page, "[data-vxs-row2]")).height).toBe(0)
+  await expect(page.locator('[data-vxs-header] [data-vxs-part="header-menu"]')).toBeVisible()
   // Today's three tools keep the hook; Panels joins them once a pane file is registered.
   expect(
     await page
@@ -207,7 +209,7 @@ test("flag on: the context ring opens the small pop-up, and the usage pill the C
   await popup.getByRole("button", { name: "Session details" }).click()
   await expect(popup).toHaveCount(0)
   await expect(panel.locator('[data-vxs-part="panel-body"]')).toHaveAttribute("data-pane", "context")
-  const pill = page.locator('[data-vxs-row2] [data-vxs-part="usage"]')
+  const pill = page.locator('[data-component="vxs-chip-row"] [data-vxs-part="usage"]')
   await pill.click()
   await expect(page.locator('[data-vxs-header] [data-vxs-tool="panels"]')).toHaveAttribute("aria-pressed", "false")
   await pill.click()
@@ -486,8 +488,17 @@ test("flag on, hidden: Show sidebar, Back and Forward sit in row 1's room with t
   await expect(page.locator('[data-vxs-sidebar][data-mode="expanded"]')).toBeVisible()
 })
 
-test("flag on, 1100 wide: the toolbar labels fold away and the branch chip stays", async ({ page }) => {
+test("flag on: the tools keep their words beside the sidebar until the header has no room for them", async ({ page }) => {
   await open(page, { width: 1100 })
+  const words = ["tasks", "changes", "terminal"].map((tool) =>
+    page.locator(`[data-vxs-tool="${tool}"] > [data-slot="label"]`),
+  )
+  await expect(words[0]!).toHaveText("Tasks")
+  for (const word of words) await expect(word).toBeVisible()
+  await expect(page.locator('[data-vxs-part="header-status"]')).toBeVisible()
+
+  await page.setViewportSize({ width: 1000, height: 900 })
+  for (const word of words) await expect(word).toBeHidden()
   expect((await box(page, '[data-vxs-tool="tasks"]')).width).toBe(29)
   // The number of changed files comes once the checkout is read.
   await expect(page.locator('[data-vxs-tool="changes"] [data-vector-session-count]')).toHaveText("6")

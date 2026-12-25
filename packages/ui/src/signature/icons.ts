@@ -61,6 +61,7 @@ export const icons = {
     { d: "M18 18V2L2 2L2 18H18Z", fill: true, fillOpacity: 0.1, stroke: true },
     { d: "M7 14.5H13M7 8H13M10 5V11" },
   ]),
+  speed: def(20, 14, 1.5, "M4.6 15.4A7.5 7.5 0 1 1 15.4 15.4M10 10.6L13.2 7"),
   terminal: def(20, 14, 1.5, "M6.5 8L8.64 10L6.5 12M10.93 12H13.5M2 18H18V2H2V18Z"),
   "session-branch": def(
     16,

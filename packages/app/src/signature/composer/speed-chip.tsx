@@ -16,16 +16,14 @@ import { ChipMenuRadioItem } from "./chip-menu"
 
 export function SpeedChip(props: {
   speed: ReturnType<typeof createSpeed>
-  /** The chevron waits for hover, focus or open (row step 3 and up). */
-  quiet: boolean
-  /** Normal shows only its dot (row step 4 and up). */
-  dot: boolean
+  /** Normal, which most messages go out with, shows only its glyph (row step 1 and up). */
+  glyph: boolean
   /** Its name can end in an ellipsis (a tight row), so the title says it whole. */
   cut: boolean
 }) {
   const language = useLanguage()
   const label = () => language.t("vxs.composer.speed.aria", { label: props.speed.meta().label })
-  const dotOnly = () => props.dot && props.speed.value() === "normal"
+  const bare = () => props.glyph && props.speed.value() === "normal"
   return (
     <VxsMenu placement="top-end" modal={false}>
       <VxsMenuTrigger
@@ -35,22 +33,14 @@ export function SpeedChip(props: {
         data-chip="speed"
         data-action="prompt-execution-mode"
         data-mode={props.speed.value()}
-        data-cc={props.quiet ? "" : undefined}
-        data-dot={dotOnly() ? "" : undefined}
         aria-label={label()}
-        title={dotOnly() || props.cut ? label() : undefined}
+        title={bare() || props.cut ? label() : undefined}
       >
-        <span data-slot="dot" aria-hidden="true" style={{ "--vxs-chip-dot": props.speed.meta().dot }} />
-        <Show when={!dotOnly()}>
-          <span data-slot="label">{props.speed.meta().label}</span>
+        <Show when={bare()} fallback={<span data-slot="label">{props.speed.meta().label}</span>}>
+          <span data-slot="glyph" aria-hidden="true">
+            <VxsIcon name="speed" size={14} />
+          </span>
         </Show>
-        {/* A narrow row keeps the name whole and leaves the pill to the menu. */}
-        <Show when={props.speed.value() === "research" && !props.quiet}>
-          <span data-slot="preview">{PREVIEW}</span>
-        </Show>
-        <span data-slot="chevron" aria-hidden="true">
-          <VxsIcon name="chevron-down" size={12} />
-        </span>
       </VxsMenuTrigger>
       <VxsMenuContent
         data-vxs-chips="speed"

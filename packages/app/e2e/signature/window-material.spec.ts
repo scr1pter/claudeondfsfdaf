@@ -164,21 +164,6 @@ test("full views, the palette and the quick tour show no wallpaper beside the si
   expect((await seen(page)).box, "tour").toEqual({ left: 0, top: 0, right: 300, bottom: 860 })
 })
 
-test("the strip of the desktop app is solid, and the wallpaper starts under it", async ({ page }) => {
-  await open(page)
-  await wear(page, "mica")
-  await page.evaluate(() => {
-    document.documentElement.setAttribute("data-vector-native-chrome", "windows")
-    document.documentElement.style.setProperty("--vector-native-chrome-height", "40px")
-    const strip = document.createElement("div")
-    strip.dataset.vectorNativeWindowChrome = ""
-    document.body.append(strip)
-  })
-  const found = await seen(page, [[100, 20]])
-  expect(found.box).toEqual({ left: 0, top: 40, right: 300, bottom: 860 })
-  expectColour(found.points[0], [41, 38, 52, 255])
-})
-
 test("the window follows a sidebar that is hidden and shown again", async ({ page }) => {
   await open(page)
   await wear(page, "mica")

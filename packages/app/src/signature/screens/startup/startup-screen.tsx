@@ -16,7 +16,7 @@ export function StartupScreen(props: ParentProps<{ name: StartupScreenName }>) {
     <div data-vxs-startup={props.name}>
       <div data-part="column">
         <div data-part="tile" aria-hidden="true">
-          <VectorLogo size={28} />
+          <VectorLogo size={56} />
         </div>
         {props.children}
       </div>

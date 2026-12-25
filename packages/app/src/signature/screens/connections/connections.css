@@ -48,7 +48,7 @@ html[data-shell="signature"] [data-vxs-connections="header"] {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 0 12px 0 20px;
+  padding: 0 calc(12px + var(--vxs-window-right, 0px)) 0 20px;
   background: var(--vxs-main);
   box-shadow: 0 1px 0 transparent;
   transition: box-shadow 120ms;

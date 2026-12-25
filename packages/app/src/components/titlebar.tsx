@@ -232,6 +232,7 @@ export function Titlebar() {
         platform={platform.platform}
         os={platform.os}
         zoom={zoom()}
+        signature={signature()}
         onMouseDown={drag}
         onDblClick={maximize}
       />

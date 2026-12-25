@@ -88,7 +88,7 @@ import { refusal } from "@vectordevai/session-ui/signature/refused"
 import { Orbit } from "@vectordevai/session-ui/signature/tool-glyph"
 import { useSignature } from "@/signature/flag"
 import { EditedFileArtifact } from "@/signature/screens/artifacts/from-chat"
-import { SIGNATURE_ROW2_HEIGHT, SignatureRow2 } from "@/signature/header/row2"
+import { SignatureRow2, signatureRow2Height } from "@/signature/header/row2"
 import { deniedError, DeniedLine, DeniedTurn } from "@/signature/session/denied-turn"
 import { PlanMessage, PlanStopped } from "@/signature/screens/plan/plan-rows"
 import { useSessionActions } from "@/components/session/session-actions"
@@ -324,10 +324,13 @@ export function MessageTimeline(props: {
   const showHeader = createMemo(() =>
     settings.general.newLayoutDesigns() ? !!sessionID() : !!(titleValue() || parentID()),
   )
-  // The sticky title row's height plus the gap under it; the virtual rows start below it. Signature draws a
-  // 32 px row, and its list starts 8 px higher (signature.css), so the row, the scroll margin and the sticky stop
-  // change together.
-  const headerOffset = () => (showHeader() ? (vxs() ? SIGNATURE_ROW2_HEIGHT - 8 : 64) : 0)
+  // The sticky title row's height plus the gap under it; the virtual rows start below it. Signature has a row only in a
+  // subagent's session, and its list starts 8 px higher (signature.css), so the row, the scroll margin and the sticky
+  // stop change together.
+  const headerOffset = () => {
+    if (!showHeader()) return 0
+    return vxs() ? Math.max(0, signatureRow2Height(parentID()) - 8) : 64
+  }
   // The room under the last row: 28 px on the boards.
   const endSpace = () => (vxs() ? 28 : 64)
   // The session opened with older messages still to load. It stays true once they are there, or could not be read, so a
@@ -1527,7 +1530,7 @@ export function MessageTimeline(props: {
           onClick={props.onAutoScrollInteraction}
           class="relative min-w-0 w-full h-full"
           style={{
-            "--sticky-accordion-top": showHeader() ? (vxs() ? `${SIGNATURE_ROW2_HEIGHT}px` : "48px") : "0px",
+            "--sticky-accordion-top": showHeader() ? (vxs() ? `${signatureRow2Height(parentID())}px` : "48px") : "0px",
           }}
         >
           <Show when={settings.general.newLayoutDesigns() && timelineRows().length === 0}>

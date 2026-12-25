@@ -100,22 +100,6 @@ html[data-shell="signature"] [data-vxs-agent="session"] [data-slot="conversation
   flex-direction: column;
 }
 
-html[data-shell="signature"] [data-vxs-agent="session"] [data-slot="row2"] {
-  flex: none;
-  position: relative;
-  z-index: 6;
-  box-sizing: border-box;
-  height: 32px;
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding: 0 12px 0 20px;
-}
-
-html[data-shell="signature"] [data-vxs-agent="session"] [data-slot="row2"] [data-slot="ring"] {
-  color: var(--vxs-hairline-strong);
-}
-
 html[data-shell="signature"] [data-vxs-agent] [data-slot="space"] {
   flex: 1;
 }

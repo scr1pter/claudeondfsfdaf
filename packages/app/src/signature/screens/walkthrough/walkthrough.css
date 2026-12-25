@@ -24,15 +24,6 @@ html[data-shell="signature"] [data-vxs-tour-layer] > [data-part="scrim"] {
   pointer-events: none;
 }
 
-html[data-shell="signature"] [data-vxs-tour-strip] {
-  position: fixed;
-  inset: 0 0 auto;
-  z-index: 2;
-  height: var(--vector-native-chrome-height, 0px);
-  background: rgba(10, 9, 13, 0.55);
-  pointer-events: none;
-}
-
 /* The scrim is the hole's own shadow, so the hole keeps its round corners while it moves. */
 html[data-shell="signature"] [data-vxs-tour-layer] > [data-part="hole"] {
   position: fixed;

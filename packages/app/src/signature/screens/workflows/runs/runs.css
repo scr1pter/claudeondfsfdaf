@@ -52,7 +52,7 @@ html[data-shell="signature"] .vxs-launcher :is(input, textarea)[data-part="field
 html[data-shell="signature"] .vxs-runs {
   position: fixed;
   z-index: 70;
-  top: var(--vector-native-chrome-height, 0px);
+  top: 0;
   right: 0;
   bottom: 0;
   width: 920px;

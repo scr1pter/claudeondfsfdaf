@@ -9,7 +9,6 @@ import { Portal } from "solid-js/web"
 import { useSessionActions } from "@/components/session/session-actions"
 import { provideChat } from "../../composer/ask-on-screen"
 import { SessionMenu } from "../../header/session-menu"
-import { SessionUsage } from "../../header/usage"
 import { handFocus } from "../../frame/hand-focus"
 import type { BrowserController } from "./controller"
 import { usePlatform } from "@/context/platform"
@@ -116,7 +115,6 @@ function Full(props: Parameters<typeof RunCardParts>[0]) {
           </VxsSegmentedItem>
         </VxsSegmented>
         <span data-slot="gap" />
-        <SessionUsage />
         <SessionMenu sessionID={props.browser.contextId} actions={actions} />
         <button
           type="button"

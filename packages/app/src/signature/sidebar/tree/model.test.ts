@@ -243,15 +243,15 @@ describe("counts, grouping and order", () => {
 
 describe("drawing helpers", () => {
   test("a child's trunk starts above the first child and stops at the last one's elbow", () => {
-    expect(connector("first", 28)).toEqual({ top: -8, height: 36 })
-    expect(connector("mid", 28)).toEqual({ top: 0, height: 28 })
-    expect(connector("last", 44)).toEqual({ top: 0, height: 8 })
-    expect(connector("only", 28)).toEqual({ top: -8, height: 16 })
+    expect(connector("first", 32, 10)).toEqual({ top: -8, height: 40 })
+    expect(connector("mid", 32, 10)).toEqual({ top: 0, height: 32 })
+    expect(connector("last", 48, 10)).toEqual({ top: 0, height: 10 })
+    expect(connector("only", 28, 8)).toEqual({ top: -8, height: 16 })
   })
 
   test("row heights follow the density", () => {
-    expect([rowHeight("compact", 1), rowHeight("default", 1), rowHeight("comfortable", 1)]).toEqual([26, 28, 32])
-    expect([rowHeight("compact", 2), rowHeight("default", 2), rowHeight("comfortable", 2)]).toEqual([40, 44, 50])
+    expect([rowHeight("compact", 1), rowHeight("default", 1), rowHeight("comfortable", 1)]).toEqual([28, 32, 36])
+    expect([rowHeight("compact", 2), rowHeight("default", 2), rowHeight("comfortable", 2)]).toEqual([44, 48, 56])
   })
 
   test("accessible name and tooltip", () => {

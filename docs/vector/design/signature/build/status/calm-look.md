@@ -1,0 +1,25 @@
+# The calmer, larger look
+
+The owner's orders of the evening of December 25, with a reference picture for sizes and spacing and a picture of the top row they want to keep. They win over the boards.
+
+## What it is
+
+- **The top row stays as it was**: the branch in its box, the status in its box ("Ready", "Waiting for you"), then Tasks, Changes and Terminal with their icons, words and numbers, then the panels button. Only what the session has used and its context left it. A thin line stands under the row at all times, and the session's "…" stands beside its title, so a chat no longer has a second row. A subagent's chat keeps a row for the way back to its parent.
+- The row folds by its own width, not the window's: at 800 the repository's name goes, at 690 the tools' words and the status, at 540 the branch's name, at 360 its chip, at 262 Tasks.
+- **Everything about the context, Codium and the provider stands under the typing bar, and nowhere else**: the ring that opens the context pop-up, what the session has used ("Codium", or a price with its tokens), then the ring of the Codium share, which the boards have there. This holds in a chat, in a helper's chat, in the Editor's chat, in the browser's chat card and on the page of an agent. Where a note stands in place of the typing bar, the usage stands under the note. A new session has nothing to show yet. The context pop-up opens over the typing bar.
+- **The typing bar is one line**: "+", the text, the microphone and the send button, 44 px high and up to 760 wide, with a neutral thin border and no glow. It grows with what is typed.
+- **The choices under it are plain words** without arrows: host and repository at the left; model, access, effort and speed at the right. In a narrow chat they give way in this order: the tokens go and Normal speed becomes its icon; the usage's word and the Codium percentage go; the model's name is cut; the model becomes its icon. `composer/chip-fit.ts` counts it.
+- Under a reply stand only Copy and how long it took. Agent, model and size are in its hint.
+- Rows of the sidebar are 32 px high with 14 px words (compact 28, comfortable 36).
+- **The desktop app's normal size is 8 % larger** (`signatureZoom` in `signature/default.js`): text of 13 px is 14 on the screen, a chat's text 15, the typing bar 48 high and 820 wide, the sidebar 324. Settings › Accessibility › UI scaling calls that 100 %, and Actual Size goes back to it. The sizes in the code and in this folder are those before it. A browser is not enlarged.
+- **The logo** is the app icon on the launch screen, the page of a stopped engine and an unreachable server (56 px) and over "What should we build?" (48 px).
+- The notices "Agent is using the browser" and "A helper is using the browser" have an "x". It puts only the notice away: the browser goes on, and a browser opened after that one has closed says so again.
+- Session tabs stay off until a person switches them on (Settings › Appearance).
+
+## For whoever compares boards
+
+Wanted differences, not faults: everything above.
+
+## Only a person can check
+
+The size on a real screen of the Mac and of Windows, and the notices' "x" with a real helper's browser.
