@@ -107,8 +107,7 @@ html[data-shell="signature"] [data-vxs-tour] [data-part="tile"] {
   width: 28px;
   height: 28px;
   border-radius: 8px;
-  background: rgba(255, 255, 255, 0.06);
-  color: var(--vxs-text-2);
+  box-shadow: 0 4px 14px rgba(124, 77, 255, 0.22);
 }
 
 html[data-shell="signature"] [data-vxs-tour] h2 {

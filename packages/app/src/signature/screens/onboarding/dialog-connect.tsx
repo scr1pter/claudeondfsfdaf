@@ -5,6 +5,7 @@ import { providerRuntimeEnabled } from "@vectordevai/schema/provider-policy"
 import { useDialog } from "@vectordevai/ui/context/dialog"
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { VxsDialogBody, VxsDialogHeader } from "@vectordevai/ui/signature/recipes/dialog"
+import { VectorGlyph } from "@vectordevai/ui/signature/vector-logo"
 import { createMemo, createSignal, For, Show, type Accessor, type JSX, type ParentProps } from "solid-js"
 import { useLanguage } from "@/context/language"
 import { useServerSDK } from "@/context/server-sdk"
@@ -16,7 +17,7 @@ import { DialogCustomModel } from "./dialog-custom"
 import { Field, Mark, Panel } from "./dialog-parts"
 import { DialogProviderSteps } from "./dialog-provider"
 import { useAsksToSignIn, VECTOR } from "./first-run"
-import { ChipGlyph, KeyGlyph, LinkGlyph, ScreenGlyph } from "./glyphs"
+import { KeyGlyph, LinkGlyph, ScreenGlyph } from "./glyphs"
 import { providerLists } from "./onboarding-model"
 import { useSignIn } from "./sign-in"
 import { openSignatureOverlay } from "../../frame/overlays"
@@ -111,7 +112,7 @@ export function DialogConnectModel(props: { directory?: Accessor<string | undefi
           <h3>{language.t("vxs.onboarding.connect.vector")}</h3>
           <Box>
             <Row
-              mark={<ChipGlyph />}
+              mark={<VectorGlyph />}
               title={language.t("vxs.onboarding.connect.codium")}
               detail={language.t("vxs.onboarding.connect.codium.detail")}
               action={language.t("vxs.onboarding.connect.signIn")}
@@ -119,7 +120,7 @@ export function DialogConnectModel(props: { directory?: Accessor<string | undefi
               onAction={start}
             />
             <Row
-              mark={<ChipGlyph />}
+              mark={<VectorGlyph />}
               title={language.t("vxs.onboarding.connect.free")}
               detail={language.t("vxs.onboarding.connect.free.detail")}
               action={language.t("vxs.onboarding.connect.signIn")}

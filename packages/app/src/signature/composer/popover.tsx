@@ -6,6 +6,7 @@
 import { createMemo, For, Match, Show, Switch, type JSX } from "solid-js"
 import { getDirectory, getFilename } from "@vectordevai/core/util/path"
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
+import { VectorGlyph } from "@vectordevai/ui/signature/vector-logo"
 import type { AtOption, PromptPopoverProps, SlashCommand } from "@/components/prompt-input/slash-popover"
 import { useLanguage } from "@/context/language"
 import { slashGroupLabels, type IconName } from "../commands/slash-catalogue"
@@ -25,12 +26,6 @@ const Glyph = (props: { children: JSX.Element }) => (
   >
     {props.children}
   </svg>
-)
-const AgentGlyph = () => (
-  <Glyph>
-    <rect x="7" y="7" width="10" height="10" rx="2.5" />
-    <path d="M10 3.5V7M14 3.5V7M10 17v3.5M14 17v3.5M3.5 10H7M3.5 14H7M17 10h3.5M17 14h3.5" />
-  </Glyph>
 )
 const FileGlyph = () => (
   <Glyph>
@@ -83,7 +78,7 @@ function mention(item: AtOption, t: (key: string) => string) {
       about: item.disabled && t(item.disabled),
     }
   }
-  if (item.type === "agent") return { glyph: <AgentGlyph />, name: item.name, about: item.description }
+  if (item.type === "agent") return { glyph: <VectorGlyph />, name: item.name, about: item.description }
   if (item.type === "resource" || item.type === "reference")
     return { glyph: <FileGlyph />, name: item.name, about: item.description }
   if (item.path.endsWith("/")) return { glyph: <FileGlyph />, name: item.path, about: undefined }

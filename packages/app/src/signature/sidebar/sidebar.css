@@ -75,6 +75,10 @@ html[data-shell="signature"] [data-component="vxs-mode-segment"][aria-pressed="t
   color: var(--vxs-text);
 }
 
+html[data-shell="signature"] [data-component="vxs-mode-segment"][aria-pressed="false"] [data-component="vxs-logo"] {
+  opacity: 0.55;
+}
+
 /* Larger click targets: the track grows with its 42 px segments. */
 html[data-shell="signature"][data-vector-larger-targets="true"] [data-vxs-part="mode-switch"] {
   height: 46px;

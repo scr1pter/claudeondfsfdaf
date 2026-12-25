@@ -1,6 +1,7 @@
 // The workspace route before its record loads, or after loading it failed (AgentDashboard view=opening). A poll clears
 // the window's error a moment after it is set, so the card keeps the message until Retry or the record arrives.
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
+import { VectorGlyph } from "@vectordevai/ui/signature/vector-logo"
 import { createEffect, createSignal, onCleanup, onMount } from "solid-js"
 import { giveToBox } from "../../../composer/keep-keyboard"
 import { useFrameContext } from "../../../frame/frame-context"
@@ -34,19 +35,7 @@ export function OpeningCard(props: { id: string; host: InstalledAgentHost; onBac
     >
       <div data-slot="card" role="group" aria-labelledby="vxs-agent-opening">
         <span data-slot="tile" aria-hidden="true">
-          <svg
-            width="16"
-            height="16"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.75"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-          >
-            <rect x="7" y="7" width="10" height="10" rx="2.5" />
-            <path d="M10 3.5V7M14 3.5V7M10 17v3.5M14 17v3.5M3.5 10H7M3.5 14H7M17 10h3.5M17 14h3.5" />
-          </svg>
+          <VectorGlyph size={16} />
         </span>
         <h1 id="vxs-agent-opening">{ctx.t("vxs.agentSession.opening")}</h1>
         <p role={error() ? "alert" : "status"}>{error() || ctx.t("vxs.agentSession.opening.detail")}</p>

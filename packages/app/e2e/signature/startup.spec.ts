@@ -47,7 +47,7 @@ const anyScreen = (page: Page) => page.locator("[data-vxs-startup]")
 /** The launch screen in the page itself (features/launch): the glass, or with the switch on the board's. */
 const launching = (page: Page) => page.locator("#vector-launch")
 const GLASS =
-  ".vector-launch-ground, .vector-launch-ghost, .vector-launch-aurora, .vector-launch-glass, .vector-launch-glyph"
+  ".vector-launch-ground, .vector-launch-ghost, .vector-launch-aurora, .vector-launch-glass, .vector-launch-gloss"
 const shell = (page: Page) => page.locator("[data-vxs-shell]")
 const calls = (page: Page) => page.evaluate(() => (window as { __startup?: { calls: string[] } }).__startup!.calls)
 const reports = async (page: Page) => (await calls(page)).filter((call) => call.startsWith("report "))
@@ -171,7 +171,10 @@ async function watchFrames(page: Page) {
       if (node)
         frames.push({
           glass: [...node.querySelectorAll(glass)].some((part) => part.checkVisibility()),
-          board: !!node.querySelector(".vector-launch-mark")?.checkVisibility(),
+          // The board's tile is a quarter of the glass's, with the same picture of the chip in it.
+          board:
+            !!node.querySelector(".vector-launch-glyph")?.checkVisibility() &&
+            node.querySelector<HTMLElement>(".vector-launch-tile")!.offsetWidth === 28,
           read: !!node.nextElementSibling,
         })
       requestAnimationFrame(look)

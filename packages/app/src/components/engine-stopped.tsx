@@ -2,6 +2,7 @@ import { Show, createSignal, onCleanup, type ParentProps } from "solid-js"
 import { Button } from "@vectordevai/ui/button"
 import { Splash } from "@vectordevai/ui/logo"
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
+import { VectorLogo } from "@vectordevai/ui/signature/vector-logo"
 import { useLanguage } from "@/context/language"
 import { usePlatform } from "@/context/platform"
 import { ServerConnection, useServer } from "@/context/server"
@@ -56,10 +57,7 @@ export function EngineStoppedGate(props: ParentProps) {
             />
             <div data-vxs-screen="engine-stopped">
               <span data-part="tile" aria-hidden="true">
-                <svg width="16" height="16" viewBox="0 0 24 24">
-                  <rect x="7" y="7" width="10" height="10" rx="2.5" />
-                  <path d="M10 3.5V7M14 3.5V7M10 17v3.5M14 17v3.5M3.5 10H7M3.5 14H7M17 10h3.5M17 14h3.5" />
-                </svg>
+                <VectorLogo size={28} />
               </span>
               <p role="alert">{language.t("app.engine.stopped")}</p>
               <VxsButton kind="primary" onClick={() => void platform.restart()}>

@@ -5,6 +5,7 @@
 import { useDialog } from "@vectordevai/ui/context/dialog"
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { menuButton } from "@vectordevai/ui/signature/recipes/menu-button"
+import { VectorLogo } from "@vectordevai/ui/signature/vector-logo"
 import { batch, createEffect, createSignal, createUniqueId, For, on, onCleanup, onMount, Show } from "solid-js"
 import { useCommand } from "@/context/command"
 import { rectsDiffer } from "@/features/onboarding/spotlight-geometry"
@@ -243,19 +244,7 @@ function Walkthrough(props: WalkthroughProps) {
             style={position()}
           >
             <span data-part="tile" aria-hidden="true">
-              <svg
-                width="16"
-                height="16"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="1.75"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-              >
-                <path d="M5 5.5l7 13 7-13" />
-                <path d="M9 5.5h6" />
-              </svg>
+              <VectorLogo size={28} />
             </span>
             <h2 id={`${id}-title`}>{ctx.t("vxs.walkthrough.welcome.title")}</h2>
             <p id={`${id}-body`} data-part="body">
