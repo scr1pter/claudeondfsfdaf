@@ -2416,6 +2416,15 @@ test("fromConfig - a rule for each folder in another says nothing of the files t
           action: effect,
         })
   }
+  // `**` takes in the folder before it, so the files in that one as well.
+  for (const pattern of ["~/clients/**/", "~/clients/**//", "$HOME/clients/./**/"])
+    for (const folder of ["clients", "clients/a", "clients/a/deep"])
+      for (const effect of ["allow", "deny"] as const)
+        expect({ pattern, folder, action: action({ "*": "ask", [pattern]: effect }, folder) }).toEqual({
+          pattern,
+          folder,
+          action: effect,
+        })
 })
 
 test("evaluate - a rule that denies a folder outside by its name alone holds what is in it, and only a deny does", () => {
