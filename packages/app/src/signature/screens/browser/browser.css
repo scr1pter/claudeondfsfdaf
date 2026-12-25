@@ -215,7 +215,7 @@ html[data-shell="signature"] [data-vxs-part="browser-tabs"] [data-slot="page"] >
 
 html[data-shell="signature"]
   [data-vxs-part="browser-tabs"]
-  [data-slot="page"]:is(:hover, :focus-within, [data-selected])
+  [data-slot="page"]:is(:hover, :focus-visible, :has(:focus-visible), [data-selected])
   > [data-slot="close"] {
   opacity: 1;
 }
@@ -463,6 +463,33 @@ html[data-shell="signature"] [data-vxs-part="browser-address"] [data-slot="share
   border: 0;
   border-radius: 5px;
   background: transparent;
+}
+
+/* "Open URL", while the field is written in (Browser-C board). */
+html[data-shell="signature"] [data-vxs-part="browser-address"] [data-slot="go"] {
+  display: none;
+  flex: none;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  color: var(--vxs-text-3);
+  background: transparent;
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-address"]:focus-within [data-slot="go"] {
+  display: grid;
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-address"] [data-slot="go"] svg {
+  width: 12px;
+  height: 12px;
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-address"] [data-slot="go"]:hover {
+  background: var(--vxs-row-hover);
 }
 
 html[data-shell="signature"] [data-vxs-part="browser-address"] [data-slot="shared"]:hover:not(:disabled) {
@@ -916,11 +943,17 @@ html[data-shell="signature"] [data-vxs-part="browser-steps"] [data-slot="send"] 
   opacity: 0;
 }
 
-html[data-shell="signature"] [data-vxs-part="browser-steps"] [data-shot]:is(:hover, :focus-within) [data-slot="send"] {
+html[data-shell="signature"]
+  [data-vxs-part="browser-steps"]
+  [data-shot]:is(:hover, :focus-visible, :has(:focus-visible))
+  [data-slot="send"] {
   opacity: 1;
 }
 
-html[data-shell="signature"] [data-vxs-part="browser-steps"] [data-shot]:is(:hover, :focus-within) [data-slot="time"] {
+html[data-shell="signature"]
+  [data-vxs-part="browser-steps"]
+  [data-shot]:is(:hover, :focus-visible, :has(:focus-visible))
+  [data-slot="time"] {
   opacity: 0;
 }
 

@@ -250,6 +250,8 @@ html[data-shell="signature"] [data-vxs="toast"][data-stacked]:has([data-vxs-work
   flex-wrap: nowrap;
   align-items: center;
   width: 440px;
+  /* 26 px over the message box, where the others stand 8. */
+  margin-bottom: 18px;
   padding: 10px 10px 10px 14px;
   text-rendering: auto;
 }
@@ -259,10 +261,11 @@ html[data-shell="signature"] [data-vxs="toast"][data-stacked]:has([data-vxs-work
   margin-top: 0;
   color: var(--vxs-running);
 }
+/* It goes by itself and by Escape, so the board draws no ×. */
 html[data-shell="signature"]
   [data-vxs="toast"][data-stacked]:has([data-vxs-workflow-started])
   [data-vxs="toast-close"] {
-  margin-top: 0;
+  display: none;
 }
 html[data-shell="signature"] [data-vxs="toast"][data-stacked]:has([data-vxs-workflow-started]) [data-part="title"] {
   font: 500 13px/18px var(--vxs-font-ui);

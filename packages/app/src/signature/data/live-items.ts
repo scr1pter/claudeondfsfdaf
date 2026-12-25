@@ -162,7 +162,7 @@ export function useLiveItems() {
     }),
   )
   const items = createMemo(() => orderLive([...sessions(), ...unlisted().map(source), ...feeds(), ...sample], now()))
-  const summary = createMemo(() => summarizeLive(items()))
+  const summary = createMemo(() => summarizeLive(items(), params.id))
   /** False while nothing is live, and while no repository is open: Live is not drawn at all. */
   const show = createMemo(() => projects().length > 0 && items().length > 0)
   return {
