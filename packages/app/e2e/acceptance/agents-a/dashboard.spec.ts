@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test"
-import { openSidebarEntry } from "../../utils/app"
+import { openSidebarEntry, signature } from "../../utils/app"
 import { expect, newProject, newSession, openProject, sendPrompt, test, waitForReply } from "../helpers"
 import { engineJSON, rootSession, token, type SessionInfo } from "./support"
 
@@ -15,7 +15,10 @@ import { engineJSON, rootSession, token, type SessionInfo } from "./support"
 async function openDashboard(page: Page) {
   const entry = { name: "Agent Dashboard", exact: true }
   await openSidebarEntry(page, page.getByRole("button", entry).or(page.getByRole("menuitem", entry)))
-  const dashboard = page.getByRole("dialog", { name: "Agent Dashboard" })
+  // A sheet over the task in the old design, a place of its own in the new one.
+  const dashboard = page
+    .getByRole("dialog", { name: "Agent Dashboard" })
+    .or(page.getByRole("region", { name: "Agent Dashboard", exact: true }))
   await expect(dashboard).toBeVisible()
   return dashboard
 }
@@ -31,7 +34,8 @@ test("in the browser the Agent Dashboard opens empty and closes", async ({ page,
   await expect(dashboard.getByRole("heading", { name: "Agent Dashboard", level: 1 })).toBeVisible()
   await expect(dashboard).toContainText("No agents yet")
   await expect(dashboard).toContainText("Start an isolated workspace and its live status will appear here.")
-  await expect(dashboard).toContainText("0 agents")
+  // The new design counts agents only once there are some.
+  if (!(await signature(page))) await expect(dashboard).toContainText("0 agents")
   await dashboard.getByRole("button", { name: "Close Agent Dashboard", exact: true }).click()
   await expect(dashboard).toBeHidden()
   // Escape closes it too.
@@ -182,37 +186,39 @@ test("with a desktop's workspace records the dashboard groups agents, flags a sh
   const dashboard = await openDashboard(page)
   await expect(dashboard).toContainText("3 agents")
 
-  // Grouped by where each stands.
+  // Grouped by where each stands. The new design names an agent by its task, and says its look rather than its state.
+  const design = await signature(page)
+  const lexer = design ? "Open Rewrite the lexer, Running" : "Open Lexer agent: Rewrite the lexer, Editing"
+  const parser = design ? "Open Rewrite the parser, Needs you" : "Open Parser agent: Rewrite the parser, Needs Review"
+  const docs = design ? "Open Document the grammar, Failed" : "Open Docs agent: Document the grammar, Failed"
+  const agent = (name: string) => dashboard.getByRole("button", { name, exact: true })
   const column = (name: string) => dashboard.getByRole("region", { name })
-  await expect(
-    column("Running").getByRole("button", { name: /^Open Lexer agent: Rewrite the lexer, Editing$/ }),
-  ).toBeVisible()
-  await expect(
-    column("Needs you").getByRole("button", { name: /^Open Parser agent: Rewrite the parser, Needs Review$/ }),
-  ).toBeVisible()
-  await expect(
-    column("Needs you").getByRole("button", { name: /^Open Docs agent: Document the grammar, Failed$/ }),
-  ).toBeVisible()
+  await expect(column("Running").getByRole("button", { name: lexer, exact: true })).toBeVisible()
+  await expect(column("Needs you").getByRole("button", { name: parser, exact: true })).toBeVisible()
+  await expect(column("Needs you").getByRole("button", { name: docs, exact: true })).toBeVisible()
 
   // Two live agents hold the same file.
   const conflicts = dashboard.getByRole("region", { name: "File conflicts" })
   await expect(conflicts).toContainText("Two agents are editing the same file")
   await expect(conflicts).toContainText("src/shared.ts · Lexer agent, Parser agent")
 
-  // The team's agents messaged each other, and the dashboard shows the conversation.
-  await dashboard.getByText("Parser team").click()
+  // The team's agents messaged each other, and the dashboard shows the conversation: the new design opens it itself.
+  const team = dashboard.getByText("Parser team")
+  if (design) await expect(team).toBeVisible()
+  else await team.click()
   await expect(dashboard).toContainText("I renamed Token to LexToken in src/shared.ts.")
   await expect(dashboard).toContainText("Thanks, the parser uses LexToken now.")
 
   // Search narrows the board.
-  await dashboard.getByRole("textbox", { name: "Search agents" }).fill("grammar")
-  await expect(dashboard.getByRole("button", { name: /^Open Docs agent:/ })).toBeVisible()
-  await expect(dashboard.getByRole("button", { name: /^Open Lexer agent:/ })).toHaveCount(0)
-  await dashboard.getByRole("textbox", { name: "Search agents" }).fill("")
-  await expect(dashboard.getByRole("button", { name: /^Open Lexer agent:/ })).toBeVisible()
+  const search = dashboard.getByLabel("Search agents", { exact: true })
+  await search.fill("grammar")
+  await expect(agent(docs)).toBeVisible()
+  await expect(agent(lexer)).toHaveCount(0)
+  await search.fill("")
+  await expect(agent(lexer)).toBeVisible()
 
   // Opening an agent closes the dashboard and shows its session.
-  await dashboard.getByRole("button", { name: /^Open Parser agent:/ }).click()
+  await agent(parser).click()
   await expect(dashboard).toBeHidden()
   await expect(page).toHaveURL(new RegExp(`/session/${sessions.parser}`))
 })

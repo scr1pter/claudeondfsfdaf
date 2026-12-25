@@ -95,6 +95,62 @@ test("flag on: the Panels menu opens a pane, + lists the panes, and the last chi
   await expect(panel(page)).toHaveAttribute("aria-hidden", "true")
 })
 
+test("flag on: in a window too narrow for both, a pane lies over the chat, and closing it brings the chat back", async ({
+  page,
+}) => {
+  await open(page)
+  await page.setViewportSize({ width: 740, height: 800 })
+  const chat = page.locator("[data-vector-session-conversation]")
+  const composer = page.locator('[data-component="prompt-input"]')
+  const over = async () => {
+    // All of the chat's place, with nothing of the chat above it, and the keyboard cannot go behind it.
+    await expect
+      .poll(async () => [await panel(page).boundingBox(), await chat.boundingBox()].map((box) => box?.width))
+      .toEqual([420, 420])
+    await expect(chat).toHaveAttribute("inert")
+    const box = (await panel(page).boundingBox())!
+    for (const at of [0.1, 0.5, 0.95]) {
+      expect(
+        await page.evaluate(([x, y]) => !!document.elementFromPoint(x!, y!)?.closest("#review-panel"), [
+          box.x + box.width / 2,
+          box.y + box.height * at,
+        ]),
+      ).toBe(true)
+    }
+  }
+
+  await page.locator('[data-vxs-tool="changes"]').click()
+  await expect(panel(page)).toHaveAttribute("aria-hidden", "false")
+  await expect(panel(page).locator('[data-vxs-part="panel-body"]')).toHaveAttribute("data-pane", "review")
+  await over()
+  await strip(page).getByRole("button", { name: "Close panel" }).click()
+  await expect(panel(page)).toHaveAttribute("aria-hidden", "true")
+  await composer.click()
+  await page.keyboard.type("still here")
+  await expect(composer).toContainText("still here")
+  // By its key, from the message box: that is behind the pane then, and the keyboard goes along.
+  await page.keyboard.press("Control+Shift+R")
+  await over()
+  await expect(panel(page).locator(":focus")).toHaveCount(1)
+
+  for (const [pane, id] of [
+    ["Context", "context"],
+    ["Browser", "preview"],
+  ]) {
+    await page.locator('[data-vxs-tool="panels"]').click()
+    await page.locator("[data-vxs-panels-menu]").getByRole("menuitemradio", { name: pane }).click()
+    // The menu that chose it stands over the panel until it has closed.
+    await expect(page.locator("[data-vxs-panels-menu]")).toHaveCount(0)
+    await expect(panel(page).locator('[data-vxs-part="panel-body"]')).toHaveAttribute("data-pane", id)
+    await over()
+  }
+  // Wide enough again, they stand side by side.
+  await page.setViewportSize({ width: 1520, height: 900 })
+  await expect(composer).toContainText("still here")
+  await expect.poll(() => width(page, "[data-vector-session-conversation]")).toBe(600)
+  await expect(chat).not.toHaveAttribute("inert")
+})
+
 test("flag on: the + menu is the Panels menu and works by keyboard", async ({ page }) => {
   await open(page)
   await page.locator('[data-vxs-tool="panels"]').click()

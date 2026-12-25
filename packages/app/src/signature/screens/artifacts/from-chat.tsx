@@ -118,7 +118,7 @@ function Row(props: ToolProps & { children: JSX.Element }) {
   const open = (id: string) => {
     const part = root?.closest<HTMLElement>("[data-timeline-part-id]")?.dataset.timelinePartId
     if (openArtifact(ctx, id === "shot:" ? `shot:${part ?? ""}` : id)) return
-    // A narrow window has no side panel, so a picture opens as it does today.
+    // Without a side panel to open it in, a picture opens as it does today.
     const url = picture()
     if (url) dialog.show(() => <ImagePreview src={url} />)
   }

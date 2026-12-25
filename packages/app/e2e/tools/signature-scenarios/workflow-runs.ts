@@ -30,6 +30,8 @@ export type WorkflowRunsOptions = ScenarioOptions & {
   reason?: string
   /** Stop, Resume, Discard and Merge fail with this. */
   refuseRun?: string
+  /** The branch every run's work started from, as the folder it is put together in says. */
+  startBranch?: string
   /** Saving who may message whom fails. */
   refusePairing?: boolean
   cores?: number
@@ -421,6 +423,18 @@ export async function installRuns(page: Page, options: WorkflowRunsOptions = {})
         list: async (scope?: { parentSessionId?: string }) => {
           await note("workspace.list")
           const parent = scope?.parentSessionId
+          // As the desktop: the folder a run is put together in is listed under the run, never under the task.
+          const run = runs.find((item) => parent === `swarm:${item.id}`)
+          const staging = {
+            ...spaces[0]!,
+            id: `staging_${run?.id}`,
+            parentSessionId: parent,
+            swarmRunId: run?.id,
+            swarmRole: "coordinator",
+            sourceBranch: input.startBranch,
+          }
+          if (run && input.startBranch)
+            return structuredClone([...spaces.filter((space) => space.parentSessionId === parent), staging])
           return structuredClone(parent ? spaces.filter((space) => space.parentSessionId === parent) : spaces)
         },
         refresh: async (id: string) => structuredClone(spaces.find((item) => item.id === id)),
@@ -516,6 +530,7 @@ export async function installRuns(page: Page, options: WorkflowRunsOptions = {})
       refuse: options.refuse ?? "",
       refuseStart: options.refuseStart ?? "",
       refuseRun: options.refuseRun ?? "",
+      startBranch: options.startBranch ?? "",
       refusePairing: options.refusePairing === true,
       cores: options.cores ?? 12,
     },

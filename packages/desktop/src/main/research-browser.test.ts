@@ -585,7 +585,7 @@ describe("research browsers", () => {
     expect(given[0]).toEqual(["prevented"])
     expect(given[1]![0]).toBe(USER)
     expect(given.slice(2)).toEqual([["prevented"], []])
-    // A client certificate request is answered with none.
+    // A client certificate request is answered with none, said as null: Electron does not take an empty call for one.
     const certificates: unknown[][] = []
     view.webContents.emit(
       "select-client-certificate",
@@ -594,7 +594,7 @@ describe("research browsers", () => {
       [{ subjectName: "user" }],
       (...answer: unknown[]) => certificates.push(answer),
     )
-    expect(certificates).toEqual([["prevented"], []])
+    expect(certificates).toEqual([["prevented"], [null]])
     // The page's scripts are held in the debugger between commands, and file choosers never open.
     const methods = view.webContents.devtools.map(
       (item) =>

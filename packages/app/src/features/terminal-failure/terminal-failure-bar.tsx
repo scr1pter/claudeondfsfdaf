@@ -120,8 +120,8 @@ export function TerminalFailureBar() {
       .catch((error: unknown) => console.error("Failed to dismiss a failed command", error))
   }
 
-  /** `pressed`: by the bar's button, which goes with it. */
-  const send = async (pressed = false) => {
+  /** `byKey`: a key pressed the bar's button, which goes with it. */
+  const send = async (byKey = false) => {
     const item = current()
     if (!item || sending()) return
     // The message being written now is the one it is for, wherever the user goes while the output is read.
@@ -149,9 +149,10 @@ export function TerminalFailureBar() {
     // Shell mode runs a line and carries no attachments, so the message box goes back to writing a message.
     command.trigger("prompt.mode.normal")
     command.trigger("input.focus")
-    // A second Enter was meant for the button. In the message box it would send what is half written there.
+    // A second Enter was meant for the button. In the message box it would send what is half written there. After a click
+    // of the mouse the first Enter is for the message.
     const box = document.activeElement
-    if (pressed && box instanceof HTMLElement && box.matches('[data-component="prompt-input"]')) giveToBox(box)
+    if (byKey && box instanceof HTMLElement && box.matches('[data-component="prompt-input"]')) giveToBox(box)
   }
 
   command.register("terminal-failure", () => [
@@ -198,7 +199,7 @@ export function TerminalFailureBar() {
                 data-action="terminal-failure-send"
                 disabled={sending()}
                 aria-busy={sending()}
-                onClick={() => void send(true)}
+                onClick={(event: MouseEvent) => void send(event.detail === 0)}
               >
                 {language.t("terminal.failure.send")}
                 <Show when={command.keybind(SEND_FAILURE_ID)}>

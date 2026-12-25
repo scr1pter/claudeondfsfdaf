@@ -47,6 +47,14 @@ export function queueKey(server: string, session: string) {
   return `queue:${encodeURIComponent(server)}:${encodeURIComponent(session)}`
 }
 
+/** The queue a localStorage key holds. */
+function queueOf(key: string | null): FollowupChange | undefined {
+  const start = `${FOLLOWUP_STORAGE}:queue:`
+  if (!key?.startsWith(start)) return undefined
+  const [server, session] = key.slice(start.length).split(":").map(decodeURIComponent)
+  return server && session ? { server, session } : undefined
+}
+
 function parse(raw: string | null) {
   if (raw === null) return undefined
   try {
@@ -243,8 +251,17 @@ export function broadcastChannel(name = CHANNEL): FollowupChannel | undefined {
         if (typeof data?.server === "string" && typeof data.session === "string")
           listener({ server: data.server, session: data.session })
       }
+      // The message can come before this window can read what the other one wrote to localStorage. This event does not.
+      const stored = (event: StorageEvent) => {
+        const change = queueOf(event.key)
+        if (change) listener(change)
+      }
       channel.addEventListener("message", handler)
-      return () => channel.removeEventListener("message", handler)
+      globalThis.addEventListener("storage", stored)
+      return () => {
+        channel.removeEventListener("message", handler)
+        globalThis.removeEventListener("storage", stored)
+      }
     },
     close: () => channel.close(),
   }

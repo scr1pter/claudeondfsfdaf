@@ -811,7 +811,9 @@ describe("computer bridge protocol", () => {
       features: { background: false, uiTree: true, zoom: true, clipboard: true, locked: true },
     })
     accepts(Computer.BridgeFailure, { ok: false, code: "not_granted", error: "Numbers is not allowed for this task." })
+    accepts(Computer.BridgeFailure, { ok: false, code: "stale_ref", error: "That control is gone.", done: 2 })
     rejects(Computer.BridgeFailure, { ok: false, code: "nope", error: "x" })
+    rejects(Computer.BridgeFailure, { ok: false, code: "stale_ref", error: "x", done: -1 })
   })
 })
 

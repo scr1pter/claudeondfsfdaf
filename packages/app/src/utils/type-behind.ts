@@ -16,8 +16,10 @@ const SEND = Symbol("send")
 /** How long a page that has come may go without a message box: one of an agent has none. */
 const NO_BOX_MS = 3_000
 
+const DIALOG = '[role="dialog"], [role="alertdialog"]'
+
 const composers = new Set<Composer>()
-const state: { hold?: ReturnType<typeof hold>; quiet: boolean } = { quiet: false }
+const state: { hold?: ReturnType<typeof hold>; quiet: boolean; dialog?: string } = { quiet: false }
 
 /** The page a path shows, without what else its address says, or nothing for one without a message box. */
 export function conversationOf(path: string) {
@@ -43,6 +45,11 @@ export function movesAlone(move: () => void) {
   state.quiet = false
 }
 
+/** A dialog opens once this draft's page is there: the words are for that. */
+export function dialogFollows(draftID: string) {
+  state.dialog = `draft:${draftID}`
+}
+
 export function useTypeBehind(composer: Composer) {
   onMount(() => composers.add(composer))
   onCleanup(() => composers.delete(composer))
@@ -50,6 +57,7 @@ export function useTypeBehind(composer: Composer) {
 
 function hold(first: string, route: { path: () => string; routing: () => boolean }) {
   const old = new Set([...composers].map((item) => item.box()))
+  const dialogs = new Set(document.querySelectorAll(DIALOG))
   const started = performance.now()
   const pieces: Piece[] = []
   const now = { to: first, catching: true, arrived: 0, frame: 0, composing: false }
@@ -68,6 +76,7 @@ function hold(first: string, route: { path: () => string; routing: () => boolean
   const keydown = (event: KeyboardEvent) => {
     if (!now.catching || !event.isTrusted) return
     const target = event.composedPath()[0]
+    if (yielded()) return
     const typing = editable(target)
     const mod = event.metaKey || event.ctrlKey
     const paste = mod && !event.altKey && event.key.toLowerCase() === "v"
@@ -130,7 +139,22 @@ function hold(first: string, route: { path: () => string; routing: () => boolean
     field.remove()
     state.hold = undefined
   }
+  // A dialog that opened since, such as the launcher for another repository, has the keyboard for itself, and the words
+  // from before it was there too. One that was there at the press, such as the search palette, is on its way out.
+  const yielded = () => {
+    const at = document.activeElement
+    const dialog = at?.closest(DIALOG)
+    if (!at || !dialog || dialogs.has(dialog)) return false
+    cut()
+    end()
+    if (editable(at))
+      pieces
+        .filter((piece) => typeof piece === "string")
+        .forEach((text) => document.execCommand("insertText", false, text))
+    return true
+  }
   const look = () => {
+    if (yielded()) return
     now.frame = requestAnimationFrame(look)
     if (conversationOf(route.path()) !== now.to) {
       // The move was called off.
@@ -143,6 +167,7 @@ function hold(first: string, route: { path: () => string; routing: () => boolean
       if (performance.now() - now.arrived > NO_BOX_MS) end()
       return
     }
+    if (state.dialog === now.to && performance.now() - now.arrived < NO_BOX_MS) return
     if (!composer.ready() || now.composing) return
     const editor = composer.editor()!
     cut()

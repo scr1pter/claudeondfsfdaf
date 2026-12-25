@@ -46,7 +46,9 @@ async function startSession(page: Page, model: ModelServer) {
 
 /** A tab's wrapper, which holds the tab and its close button. */
 function tabWrapper(panel: Locator, name: string | RegExp) {
-  return panel.locator('[data-slot="tabs-trigger-wrapper"]').filter({ has: panel.page().getByRole("tab", { name }) })
+  return panel
+    .locator('[data-slot="tabs-trigger-wrapper"], [data-vxs-part="terminal-tab"]')
+    .filter({ has: panel.page().getByRole("tab", { name }) })
 }
 
 // Each test's terminals end with it, passed or not.
@@ -91,7 +93,7 @@ test("the terminal panel runs what the user types, and its tabs open, rename and
     .getByText("Terminal 2")
     .dblclick()
   // The name's field covers the tab, beside the wrapper that holds the tab's button.
-  const input = panel.locator('input[type="text"]')
+  const input = panel.locator('input[type="text"], input[data-slot="rename"]')
   await expect(input).toBeFocused()
   await input.fill("Logs")
   await input.press("Enter")
@@ -101,7 +103,8 @@ test("the terminal panel runs what the user types, and its tabs open, rename and
   // Closing a tab ends its terminal.
   const logs = tabWrapper(panel, /Logs/)
   await logs.hover()
-  await logs.getByRole("button", { name: "Close terminal" }).click()
+  // The new design's button names the terminal it closes.
+  await logs.getByRole("button", { name: /^Close (terminal|Logs)$/ }).click()
   await expect(panel.getByRole("tab")).toHaveCount(1)
   await expect.poll(async () => (await ptys(project)).map((item) => item.id)).toEqual([first.id])
   await expect.poll(() => alive(second.pid!)).toBe(false)
@@ -139,7 +142,8 @@ test("the agent's terminal joins the panel as its tab, and the agent types, wait
   const panel = await openPanel(page)
   const tab = panel.getByRole("tab", { name: /Agent shell/ })
   await expect(tab).toBeVisible()
-  await expect(tab).toContainText("Opened by an agent")
+  // Words for assistive technology alone; the new design's are the name of the tab's glyph.
+  await expect(tab).toHaveAccessibleName(/Opened by an agent/)
   await expect(panel.getByRole("tab")).toHaveCount(1)
   expect((await ptys(project)).map((item) => item.id)).toEqual([terminal.id])
 
@@ -195,7 +199,8 @@ test("an agent's reveal opens the closed panel at its terminal", async ({ page, 
   await expect(panel).toBeVisible()
   const tab = panel.getByRole("tab", { name: /Shown shell/ })
   await expect(tab).toHaveAttribute("aria-selected", "true")
-  await expect(tab).toContainText("Opened by an agent")
+  // Words for assistive technology alone; the new design's are the name of the tab's glyph.
+  await expect(tab).toHaveAccessibleName(/Opened by an agent/)
 })
 
 test.describe("the terminal shell setting", () => {

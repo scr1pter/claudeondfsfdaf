@@ -1,6 +1,16 @@
 export * as WorkTree from "./work-tree"
 
-import { lstatSync, readFileSync, readlinkSync, realpathSync, statSync } from "node:fs"
+import {
+  closeSync,
+  constants,
+  fstatSync,
+  lstatSync,
+  openSync,
+  readFileSync,
+  readlinkSync,
+  realpathSync,
+  statSync,
+} from "node:fs"
 import path from "node:path"
 
 /**
@@ -124,10 +134,19 @@ export function within(file: string, folder: string) {
   return relative === "" || (relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative))
 }
 
-function read(file: string) {
+/** What the file `file` holds, or undefined where it is none: a pipe or a device would never answer, and is not read. */
+export function bytes(file: string) {
   try {
-    return readFileSync(file, "utf8")
+    const handle = openSync(file, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0))
+    try {
+      return fstatSync(handle).isFile() ? readFileSync(handle) : undefined
+    } finally {
+      closeSync(handle)
+    }
   } catch {
     return undefined
   }
 }
+
+/** The same as text. */
+export const read = (file: string) => bytes(file)?.toString("utf8")

@@ -126,8 +126,9 @@ export async function openReview(
   page: Page,
   options: VectorscopeOptions = {},
   size?: { width: number; height: number },
+  more?: More,
 ) {
-  const opened = await open(page, { review: true, ...options }, size)
+  const opened = await open(page, { review: true, ...options }, size, more)
   await list(page)
     .getByRole("button", { name: /Warn on review/ })
     .click()

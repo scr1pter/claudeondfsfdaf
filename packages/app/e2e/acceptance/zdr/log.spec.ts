@@ -1,6 +1,7 @@
 import { readdir, readFile, rm } from "node:fs/promises"
 import path from "node:path"
-import type { Page } from "@playwright/test"
+import type { Locator, Page } from "@playwright/test"
+import { signature } from "../../utils/app"
 import {
   expect,
   harness,
@@ -9,6 +10,7 @@ import {
   openSettings,
   restartEngine,
   sendPrompt,
+  settingsPanel,
   test,
   waitForIdle,
   waitForReply,
@@ -80,7 +82,8 @@ test("nothing is recorded while zero data retention is off", async ({ page, mode
 
   const log = await openFromSettings(page)
   await expect(log.getByText("Nothing yet. The log records requests while zero data retention is on.")).toBeVisible()
-  await expect(log.getByText(NOT_LOGGED)).toBeVisible()
+  // The new design sets the same words with a typographic apostrophe.
+  await expect(log.getByText((await signature(page)) ? NOT_LOGGED.replaceAll("'", "’") : NOT_LOGGED)).toBeVisible()
 })
 
 test("a conversation's model calls are listed, and the composer's badge opens them", async ({ page, model }) => {
@@ -100,7 +103,8 @@ test("a conversation's model calls are listed, and the composer's badge opens th
 
   // From the keyboard: the badge opens on what this session sent, and its first item is the log.
   const badge = page.getByRole("button", { name: CHIP })
-  await expect(badge).toHaveText("ZDR")
+  // A shield alone in the new design, with the same name.
+  await expect(badge).toHaveText((await signature(page)) ? "" : "ZDR")
   await page.mouse.move(0, 0)
   await badge.focus()
   await page.keyboard.press("Enter")
@@ -113,13 +117,13 @@ test("a conversation's model calls are listed, and the composer's badge opens th
 
   const log = page.getByRole("dialog", { name: "What Vector sent" })
   await expect(log).toContainText("requests Vector decided while zero data retention was on")
-  await expect(log.getByRole("checkbox", { name: "This session only" })).toBeChecked()
+  await expectThisSession(log)
   const call = log.getByRole("row").filter({ hasText: "Agent: build" }).first()
   await expect(call).toContainText("Model servers on this computer")
   await expect(call).toContainText(new URL(harness().model).host)
   await expect(call).toContainText("Scripted")
   await expect(call).toContainText("Allowed")
-  await expect(call).toContainText("This model server runs on this computer.")
+  await expect(await opened(call)).toContainText("This model server runs on this computer.")
   await expect(log.getByRole("row").filter({ hasText: "Conversation title" }).first()).toContainText("Allowed")
   // Only zero data retention was on, so there is nothing to tell apart.
   await expect(log.getByRole("columnheader", { name: "Decided by" })).toHaveCount(0)
@@ -156,11 +160,11 @@ test("a model call it refuses is listed with why, though nothing was sent", asyn
   await page.getByRole("menuitem", { name: "What Vector sent" }).click()
   const log = page.getByRole("dialog", { name: "What Vector sent" })
   await log.getByRole("button", { name: "Blocked or asked" }).click()
-  const rows = log.locator("tbody").getByRole("row")
+  const rows = requests(log)
   await expect(rows).toHaveCount(1)
   await expect(rows).toContainText("Archive")
   await expect(rows).toContainText("Blocked")
-  await expect(rows).toContainText("30-day data retention")
+  await expect(await opened(rows)).toContainText("30-day data retention")
   expect((await events()).filter((event) => event.decision === "block")).toMatchObject([
     {
       origin: harness().model,
@@ -190,10 +194,10 @@ test("after Vector starts again, the badge and the log still have what was sent 
   expect(said[2]).toBe("1")
   await popover.getByRole("menuitem", { name: "What Vector sent" }).click()
   const log = page.getByRole("dialog", { name: "What Vector sent" })
-  await expect(log.getByRole("checkbox", { name: "This session only" })).toBeChecked()
-  const rows = log.locator("tbody").getByRole("row")
+  await expectThisSession(log)
+  const rows = requests(log)
   await expect(rows.filter({ hasText: "Agent: build" }).filter({ hasText: "Allowed" }).first()).toBeVisible()
-  await expect(rows.filter({ hasText: "Archive" })).toContainText("30-day data retention")
+  await expect(await opened(rows.filter({ hasText: "Archive" }))).toContainText("30-day data retention")
   await expect(rows).toHaveCount(Number(said[1]) + 1)
   await page.keyboard.press("Escape")
   await expect(log).toBeHidden()
@@ -213,7 +217,10 @@ test("with Vector Local on too, one log says which setting decided each request"
 
   const log = await openFromSettings(page)
   await expect(log).toContainText("requests Vector decided while Vector Local or zero data retention was on")
-  await expect(log.getByRole("columnheader", { name: "Decided by" })).toBeVisible()
+  // Who decided has a column in today's log; in the new design a request says it once it is opened, as it does why. The
+  // one of this turn is the newest.
+  if (await signature(page)) await opened(requests(log).filter({ hasText: "Agent: build" }).first())
+  if (!(await signature(page))) await expect(log.getByRole("columnheader", { name: "Decided by" })).toBeVisible()
   const both = log.getByRole("row").filter({ hasText: "Vector Local, Zero data retention" })
   await expect(both.filter({ hasText: "Agent: build" })).toHaveCount(1)
   await expect(both.filter({ hasText: "Agent: build" })).toContainText(
@@ -237,7 +244,7 @@ test("exports what it keeps and clears it after asking", async ({ page }) => {
   await openProject(page)
   await newSession(page)
   const log = await openFromSettings(page)
-  await expect(log.locator("tbody").getByRole("row").first()).toBeVisible()
+  await expect(requests(log).first()).toBeVisible()
   const [file] = await Promise.all([
     page.waitForEvent("download"),
     log.getByRole("button", { name: "Export CSV" }).click(),
@@ -248,11 +255,12 @@ test("exports what it keeps and clears it after asking", async ({ page }) => {
   expect(csv).toContain("Archive")
 
   await log.getByRole("button", { name: "Clear" }).click()
-  const ask = page.getByRole("dialog", { name: "Erase the network log?" })
+  const erase = { name: "Erase the network log?" }
+  const ask = page.getByRole("dialog", erase).or(page.getByRole("alertdialog", erase))
   await expect(ask).toContainText("Vector Local and zero data retention keep one log, so it erases both.")
   await ask.getByRole("button", { name: "Erase" }).click()
-  await expect(log.getByRole("status")).toHaveText("The network log is erased.")
-  await expect(log.getByRole("row").filter({ hasText: "Archive" })).toHaveCount(0)
+  await expect(log.getByRole("status").filter({ hasText: /^The network log is erased\.$/ })).toBeVisible()
+  await expect(requests(log).filter({ hasText: "Archive" })).toHaveCount(0)
   expect((await events()).some((event) => event.provider === "Archive")).toBe(false)
 })
 
@@ -285,9 +293,27 @@ async function send(method: string, route: string, body: unknown) {
 /** Settings › Zero data retention › Network log › Open. */
 async function openFromSettings(page: Page) {
   const settings = await openSettings(page, "Zero data retention")
-  const pane = settings.getByRole("tabpanel", { name: "Zero data retention" })
-  await pane.getByRole("button", { name: "Open the network log" }).click()
+  await settingsPanel(settings, "Zero data retention").locator('[data-action="settings-zdr-open-log"]').click()
   const log = page.getByRole("dialog", { name: "What Vector sent" })
   await expect(log).toBeVisible()
   return log
+}
+
+/** The log's requests, without the line of its columns' names. */
+function requests(log: Locator) {
+  return log.locator("tbody tr, [role=row][data-decision]")
+}
+
+/** The one request with why it was decided so on screen: today's log always says it, the new design's on a press. */
+async function opened(request: Locator) {
+  if (await signature(request.page())) await request.getByRole("button").click()
+  return request
+}
+
+/** The log shows this session's requests alone. */
+async function expectThisSession(log: Locator) {
+  if (!(await signature(log.page())))
+    return expect(log.getByRole("checkbox", { name: "This session only" })).toBeChecked()
+  const sessions = log.getByRole("group", { name: "Sessions" })
+  await expect(sessions.getByRole("button", { name: "This session" })).toHaveAttribute("aria-pressed", "true")
 }

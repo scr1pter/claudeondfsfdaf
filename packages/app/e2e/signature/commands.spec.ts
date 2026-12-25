@@ -462,6 +462,23 @@ test("opening another session during the Hands check sends nothing and opens no 
   await expect(editor(page)).toHaveText(`@${Hands.MENTION} open Notes`)
 })
 
+test("words typed before the page is drawn again stand behind the pill, not in front of it", async ({ page }) => {
+  await open(page, { hands: READY, engineHands: ENGINE_READY })
+  await type(page, "/hands")
+  // A busy window: the next frame comes late, and the first words before it.
+  await page.evaluate(() => {
+    const frame = window.requestAnimationFrame.bind(window)
+    window.requestAnimationFrame = (run) => window.setTimeout(() => frame(run), 300)
+  })
+  await page.keyboard.press("Enter")
+  await expect(pill(page)).toHaveCount(1)
+  await page.keyboard.type("open Notes")
+  await expect(editor(page)).toHaveText(`@${Hands.MENTION} open Notes`)
+  await page.waitForTimeout(700)
+  await page.keyboard.type(" now")
+  await expect(editor(page)).toHaveText(`@${Hands.MENTION} open Notes now`)
+})
+
 test("the pill's × takes it out with its space, and what is typed next goes where it stood", async ({ page }) => {
   await open(page, { hands: READY, engineHands: ENGINE_READY })
   const sends = watchSends(page)

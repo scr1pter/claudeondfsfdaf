@@ -596,7 +596,13 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
     const key = directoryKey(directory)
     const event = e.details
     const reconnected = event.type === "server.connected" && connected
-    const recent = !reconnected && Date.now() - bootedAt < 1500
+    const recent = coveredByBootstrap({
+      event: event.type,
+      connected: reconnected,
+      booting: false,
+      bootedAt,
+      now: Date.now(),
+    })
     const wasArchived =
       (event.type === "session.updated" || event.type === "session.deleted") &&
       wasArchivedBefore(key, event.properties.info, event.type === "session.deleted")
@@ -617,7 +623,8 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
         project: globalStore.project,
         refresh: () => {
           const booting = event.type === "server.connected" && bootstrap.isFetching
-          if (coveredByBootstrap({ connected: reconnected, booting, bootedAt, now: Date.now() })) return
+          if (coveredByBootstrap({ event: event.type, connected: reconnected, booting, bootedAt, now: Date.now() }))
+            return
           bootstrap.refetch()
         },
         setGlobalProject: setProjects,
@@ -717,6 +724,8 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
     watch,
     /** Whether the engine may have more of a folder's sessions than its store's `sessionCount` says. */
     uncounted: (directory: string) => uncounted[directoryKey(directory)] ?? false,
+    /** Whether a folder's sessions were read, or could not be: until then its empty list says nothing. */
+    listed: (directory: string) => uncounted[directoryKey(directory)] !== undefined,
     readRoots,
     /** Deletes a workspace of the project at `root`. The engine disposes its instance, which must not load it again. */
     async removeWorkspace(root: string, directory: string) {

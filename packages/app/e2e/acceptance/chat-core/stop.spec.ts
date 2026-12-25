@@ -171,7 +171,7 @@ test.describe("helpers", () => {
     const run = await startHelper(page, model)
     await expect(page.locator('[data-action="prompt-stop-menu"]')).toBeVisible()
     await page.locator('[data-action="prompt-stop-menu"]').click()
-    await page.getByRole("menuitem", { name: "Stop including helpers (1)" }).click()
+    await page.getByRole("menuitem", { name: /^Stop including helpers \(?1\)?$/ }).click()
 
     await expectAllStopped(page, [run.id, run.helper])
     const helper = (await tasks(run.id)).find((task) => task.sessionID === run.helper)

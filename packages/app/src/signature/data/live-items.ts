@@ -163,8 +163,8 @@ export function useLiveItems() {
   )
   const items = createMemo(() => orderLive([...sessions(), ...unlisted().map(source), ...feeds(), ...sample], now()))
   const summary = createMemo(() => summarizeLive(items()))
-  /** False while no repository is open: the strip is not drawn at all. */
-  const show = createMemo(() => projects().length > 0)
+  /** False while nothing is live, and while no repository is open: Live is not drawn at all. */
+  const show = createMemo(() => projects().length > 0 && items().length > 0)
   return {
     items,
     summary,

@@ -9,11 +9,11 @@ import { useGlobal } from "@/context/global"
 import { useLanguage } from "@/context/language"
 import { useServer } from "@/context/server"
 import { useServerSync } from "@/context/server-sync"
+import { oneClick, oneKey } from "@/utils/one-press"
 import { defineSettingsPage } from "../../registry/settings-pages"
 import { useSettingsFolder } from "../page-data"
 import { SettingsCard, SettingsCardRow, SettingsPage, SettingsRow, SettingsSection } from "../parts"
 import { settingsEntry } from "../search-index"
-import { onePress } from "./one-press"
 
 function PermissionsPage() {
   const global = useGlobal()
@@ -138,7 +138,8 @@ function FolderPermissions(props: { client: VectorClient; folder: string }) {
                           permission: title(rule.permission),
                           pattern: rule.pattern,
                         })}
-                        onClick={onePress(() => void remove(rule))}
+                        onKeyDown={oneKey}
+                        onClick={oneClick(() => void remove(rule))}
                       >
                         {language.t("settings.permissions.approved.remove")}
                       </VxsButton>

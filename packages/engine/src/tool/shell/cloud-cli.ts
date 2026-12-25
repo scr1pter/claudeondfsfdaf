@@ -11,8 +11,9 @@ import path from "node:path"
 // shell does (`ve''rcel`), and sees the CLI behind wrappers, package runners,
 // node running its entry file and `sh -c` strings (`script`), but not behind a
 // project script (`npm run deploy`), a variable (`$CLI --prod`), an alias, a
-// wrapper it does not list or a program that calls the API itself. Only the
-// shell sandbox, which hides the CLI logins, closes those routes.
+// heredoc or an echo piped into a shell, a wrapper it does not list or a
+// program that calls the API itself. Only the shell sandbox, which hides the
+// CLI logins, closes those routes.
 
 export type Permission =
   | "vector_cloud_publish"
@@ -51,9 +52,9 @@ export function script(tokens: readonly string[]): string | undefined {
 
 // The words as a POSIX shell runs them, with quotes and backslash escapes removed (`ve''rcel`, `v\ercel`,
 // `"supa"base`), and as written apart from enclosing quotes, where a backslash separates Windows folders
-// (`C:\tools\vercel.cmd`).
+// (`C:\tools\vercel.cmd`), without and with the escapes of PowerShell and Command Prompt (`ver`cel`, `ver^cel`).
 function readings(tokens: readonly string[]) {
-  return [tokens.map(word), tokens.map(unquote)]
+  return [tokens.map(word), tokens.map(unquote), tokens.map((token) => unquote(token).replace(/[`^]/g, ""))]
 }
 
 type Invocation = { cli: "vercel" | "supabase"; args: string[] } | { script: string }
@@ -102,6 +103,12 @@ const WRAPPERS: Record<string, { values: Set<string>; positional?: number }> = {
   chronic: { values: new Set() },
   unbuffer: { values: new Set() },
   setsid: { values: new Set() },
+  coproc: { values: new Set() },
+  busybox: { values: new Set() },
+  // `flock deploy.lock vercel --prod`
+  flock: { values: new Set(["-w", "--timeout", "-E", "--conflict-exit-code"]), positional: 1 },
+  // Command Prompt's `call vercel --prod`.
+  call: { values: new Set() },
   // Run the command under another architecture, a tracer or a package manager shim:
   // `arch -arm64 vercel`, `strace -f vercel`, `corepack pnpm dlx vercel`.
   arch: { values: new Set(["-e", "-d"]) },
@@ -140,6 +147,7 @@ const SCRIPT_VALUE_FLAGS = new Set(["-t", "-T", "-F", "-E", "--echo", "-I", "--l
 // Shells whose `-c` runs the argument after it as a command line.
 const SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh", "fish"])
 const SHELL_VALUE_FLAGS = new Set(["-o", "+o", "-O", "+O", "--rcfile", "--init-file"])
+const START_VALUE_FLAGS = new Set(["-WorkingDirectory", "-WindowStyle", "-Verb"])
 const WATCH_VALUE_FLAGS = new Set(["-n", "--interval", "-d", "--differences", "-q", "--equexit"])
 const FIND_EXEC = new Set(["-exec", "-execdir", "-ok", "-okdir"])
 
@@ -151,6 +159,19 @@ function unwrap(tokens: string[]): Invocation | undefined {
   if (name === "supabase") return { cli: "supabase", args: rest }
   // `eval` and `watch` join their arguments into one command line.
   if (name === "eval") return { script: rest.join(" ") }
+  if (name === "iex" || name === "invoke-expression") return { script: skipOptions(rest, new Set()).join(" ") }
+  if (name === "cmd") {
+    const run = rest.findIndex((token) => /^\/[ck]$/i.test(token))
+    return run === -1 ? undefined : { script: rest.slice(run + 1).join(" ") }
+  }
+  // `Start-Process -FilePath vercel -ArgumentList '--prod'`, and Command Prompt's `start "" /b vercel --prod`.
+  if (name === "start-process" || name === "saps" || name === "start")
+    return unwrap(
+      skipOptions(
+        rest.filter((token) => token !== "" && !/^\/\w+$/.test(token)),
+        START_VALUE_FLAGS,
+      ),
+    )
   if (name === "watch") return { script: skipOptions(rest, WATCH_VALUE_FLAGS).join(" ") }
   if (SHELLS.has(name)) return shell(rest, false)
   if (name === "find") return find(rest)

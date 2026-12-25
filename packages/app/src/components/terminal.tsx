@@ -5,7 +5,7 @@ import type { HexColor } from "@vectordevai/ui/theme/types"
 import { showToast } from "@/utils/toast"
 import type { FitAddon, Ghostty, Terminal as Term } from "ghostty-web"
 import ghosttyWasmURL from "ghostty-web/ghostty-vt.wasm?url&no-inline"
-import { type ComponentProps, createEffect, createMemo, onCleanup, onMount, splitProps } from "solid-js"
+import { type ComponentProps, createEffect, createMemo, createSignal, onCleanup, onMount, splitProps } from "solid-js"
 import { SerializeAddon } from "@/addons/serialize"
 import { matchKeybind, parseKeybind, useCommand } from "@/context/command"
 import { useLanguage } from "@/context/language"
@@ -149,29 +149,32 @@ const useTerminalUiBindings = (input: {
   input.cleanups.push(() => input.term.textarea?.removeEventListener("blur", handleTextareaBlur))
 }
 
-const persistTerminal = (input: {
-  term: Term | undefined
-  addon: SerializeAddon | undefined
-  cursor: number
-  id: string
-  onCleanup?: (pty: Partial<LocalPTY> & { id: string }) => void
-}) => {
-  if (!input.addon || !input.onCleanup || !input.term) return
+const terminalScreen = (term: Term, addon: SerializeAddon) => {
   const buffer = (() => {
     try {
-      return input.addon.serialize()
+      return addon.serialize()
     } catch {
       debugTerminal("failed to serialize terminal buffer")
       return ""
     }
   })()
+  return { buffer, rows: term.rows, cols: term.cols }
+}
 
+const persistTerminal = (input: {
+  term: Term | undefined
+  addon: SerializeAddon | undefined
+  /** The screen to store in place of the one that shows. */
+  kept: ReturnType<typeof terminalScreen> | undefined
+  cursor: number
+  id: string
+  onCleanup?: (pty: Partial<LocalPTY> & { id: string }) => void
+}) => {
+  if (!input.addon || !input.onCleanup || !input.term) return
   input.onCleanup({
     id: input.id,
-    buffer,
+    ...(input.kept ?? terminalScreen(input.term, input.addon)),
     cursor: input.cursor,
-    rows: input.term.rows,
-    cols: input.term.cols,
     scrollY: input.term.getViewportY(),
   })
 }
@@ -305,6 +308,22 @@ export const Terminal = (props: TerminalProps) => {
 
   const signature = useSignature()
   const terminalColors = createMemo(() => (signature() ? terminalLook.colors : getTerminalColors()))
+
+  // The last line of a terminal whose process ended, once the server has sent all it printed. The screen is stored as it
+  // was before that line, or it would stand there twice the next time.
+  const [closed, setClosed] = createSignal(false)
+  let kept: ReturnType<typeof terminalScreen> | undefined
+  createEffect(() => {
+    const code = local.pty.exitCode
+    if (!signature() || !closed() || code === undefined) return
+    output?.flush(() => {
+      if (disposed || kept || !term) return
+      kept = terminalScreen(term, serializeAddon)
+      const at = term.buffer.active
+      const space = `${at.cursorX > 0 ? "\r\n" : ""}${at.cursorX + at.cursorY > 0 ? "\r\n" : ""}`
+      term.write(`${space}\u001b[0;${terminalLook.note}m${language.t("vxs.terminal.ended", { code })}\u001b[0m`)
+    })
+  })
 
   const scheduleFit = () => {
     if (disposed) return
@@ -693,6 +712,7 @@ export const Terminal = (props: TerminalProps) => {
           socket.removeEventListener("error", handleError)
           socket.removeEventListener("close", handleClose)
           if (disposed) return
+          setClosed(true)
           // The server replays a finished terminal and closes; when its PTY is gone, the screen it kept is all there is.
           if (local.readOnly) return
           if (event.code === 1000) {
@@ -741,7 +761,7 @@ export const Terminal = (props: TerminalProps) => {
     if (ws && ws.readyState !== WebSocket.CLOSED && ws.readyState !== WebSocket.CLOSING) ws.close(1000)
 
     const finalize = () => {
-      persistTerminal({ term, addon: serializeAddon, cursor, id, onCleanup: props.onCleanup })
+      persistTerminal({ term, addon: serializeAddon, kept, cursor, id, onCleanup: props.onCleanup })
       cleanup()
     }
 
