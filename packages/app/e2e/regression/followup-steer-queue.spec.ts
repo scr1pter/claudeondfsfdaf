@@ -307,8 +307,9 @@ test("an undo between two runs holds a queued message that still waits for its l
   await reverted
   gate.resolve()
 
+  // The last run ended by itself, so nothing is said of it.
   const paused = followups(page).getByRole("status")
-  await expect(paused).toContainText("Queue paused")
+  await expect(paused.locator("span").first()).toHaveText("Queue paused")
   await page.waitForTimeout(500)
   expect(posts(app.capture.session, prompt)).toHaveLength(0)
   await paused.getByRole("button", { name: "Resume", exact: true }).click()

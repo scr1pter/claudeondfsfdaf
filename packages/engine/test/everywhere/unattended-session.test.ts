@@ -326,7 +326,8 @@ it.live("a session without the unattended mark still hears the owner's particula
   expect(ownerHeard.recall).toBe("")
   expect(JSON.stringify(yield* llm.inputs)).toContain(RECALLED)
   expect(ownerHeard.read).toContain(MEMORY_FOR)
-  expect(ownerHeard.read).toContain(ATTACHED)
+  expect(ownerHeard.read).not.toContain(ATTACHED)
+  expect(JSON.stringify(yield* llm.inputs)).toContain(ATTACHED)
   yield* llm.reset
 
   // A guest-marked session as the runner prompts it: no personal fact, but the guest mark alone screens nothing.

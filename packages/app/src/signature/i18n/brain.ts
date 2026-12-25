@@ -347,7 +347,7 @@ export const brain = {
   "vxs.brain.transfer.exported": "Exported as {{name}}.",
   "vxs.brain.transfer.failed": "Vector could not export its memory. Try again in a moment.",
   "vxs.brain.transfer.long": "Vector imports at most 2 MB at a time.",
-  "vxs.brain.transfer.unread": "Vector could not read that file.",
+  "vxs.brain.transfer.unread": "Vector could not read that file, or it is empty.",
   "vxs.brain.transfer.encoding": "This file is not UTF-8 text. Save it as UTF-8, then import it.",
   "vxs.brain.transfer.approve": "Approve all {{count}}",
   "vxs.brain.transfer.approved": "Approved {{count}}. Vector uses them now.",
@@ -374,6 +374,7 @@ export const brain = {
     "This erases everything Vector learned about you, in every repository. Vector cannot restore it.",
   "vxs.brain.erase.all.text":
     "This erases everything Vector learned, in every repository and about you, and every Deep research run. Vector cannot restore it.",
+  "vxs.brain.erase.files": "Erasing never touches files you or your team wrote.",
 
   "vxs.brain.open": "Open",
   "vxs.brain.keep": "Keep",

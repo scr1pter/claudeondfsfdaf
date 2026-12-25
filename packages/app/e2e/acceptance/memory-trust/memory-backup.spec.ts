@@ -1,6 +1,5 @@
 import { readFile } from "node:fs/promises"
 import type { Page } from "@playwright/test"
-import { signature } from "../../utils/app"
 import {
   composer,
   expect,
@@ -14,19 +13,27 @@ import {
   waitForReply,
 } from "../helpers"
 import {
+  card,
+  choose,
   closeSettings,
   dataDir,
+  editEntry,
   entries,
+  eraseOnPage,
   holding,
+  listed,
   memory,
+  memoryPage,
   openMemory,
   remember,
   remembered,
   scratch,
+  signature,
   vector,
+  whose,
   type Entry,
 } from "./support-b"
-import { act, choose, listed, openPanel, showEntries, showScope } from "./panel"
+import { LEFT } from "./support-a"
 
 // Export, import, erase and backup of memory (feature 59): what goes out comes back whole on another computer, waiting
 // for the person's approval; a broken, hostile or repeated file does no harm; and what is erased is gone from the disk,
@@ -65,16 +72,14 @@ async function importFile(page: Page, file: string) {
 }
 
 /** The page's own words after an export or an import. */
-const said = (page: Page) =>
-  page
-    .locator('[data-component="settings-memory-transfer"], [data-section="vxs.brain.section.transfer"]')
-    .getByRole("status")
+const said = (page: Page) => card(page.locator("body"), "Export and import").getByRole("status")
 
 async function eraseAll(directory: string) {
   const erased = await memory(directory, "/erase", { method: "POST", body: { scope: "all" } })
   expect(erased.status, erased.text).toBe(200)
 }
 
+test.use({ allowedErrors: LEFT })
 test.afterAll(async () => {
   await eraseAll(harness().project)
 })
@@ -88,7 +93,7 @@ test("an export brought to another computer gives back the same memory, waiting 
   }
   const panel = await openMemory(page, project)
   await remember(panel, "I prefer tables for comparisons", "personal")
-  await remember(panel, "The API retries three times, then gives up", "repository", "Fact")
+  await remember(panel, "The API retries three times, then gives up", "repository", "fact")
 
   await choose(panel, "What to export", "Both")
   const json = await exported(page, "JSON")
@@ -172,9 +177,13 @@ test("a file from somebody else puts nothing in use, and what reads as an instru
       .toSorted(),
   ).toEqual([plain, script].toSorted())
   // The markup is shown as the text it is.
-  await showEntries(panel, "In use")
-  await showScope(panel, "repository")
-  await expect(listed(panel).getByText(script, { exact: true })).toBeVisible()
+  await panel
+    .getByRole("tablist", { name: "Which entries" })
+    .getByRole("tab", { name: "In use" })
+    .or(panel.getByRole("group", { name: "Show", exact: true }).getByRole("button", { name: /^In use/ }))
+    .click()
+  await whose(panel, "repository")
+  await expect(listed(panel, script)).toBeVisible()
   expect(dialogs).toEqual([])
 
   await closeSettings(page)
@@ -189,7 +198,7 @@ test("a file from somebody else puts nothing in use, and what reads as an instru
 })
 
 test.describe("a file an import cannot use", () => {
-  test.use({ allowedErrors: { "the engine refuses the file": /400|413/ } })
+  test.use({ allowedErrors: { ...LEFT, "the engine refuses the file": /400|413/ } })
 
   test("is named as cut off, newer or too large, and changes nothing", async ({ page }) => {
     const project = await newProject("memory-broken")
@@ -207,7 +216,11 @@ test.describe("a file an import cannot use", () => {
       ["latin1.md", Buffer.from("## Preferences\n- Meet at the café\n", "latin1"), /^This file is not UTF-8 text\./],
       ["utf16.json", Buffer.from(whole, "utf16le"), /could not read this file/],
       ["newer.json", whole.replace('"version": 1', '"version": 7'), /needs a newer version of Vector/],
-      ["empty.md", "", /^Nothing new to import\.$/],
+      [
+        "empty.md",
+        "",
+        (await signature(page)) ? /^Vector could not read that file, or it is empty\.$/ : /^Nothing new to import\.$/,
+      ],
       ["huge.md", `## Preferences\n${"- I like tables\n".repeat(150_000)}`, /2 MB/],
     ] as const
     for (const [name, body, words] of cases) {
@@ -248,7 +261,7 @@ test("an import an engine restart cuts short is finished by importing the file a
   expect(half).toBeGreaterThan(5)
 
   await page.reload()
-  await openPanel(page)
+  await memoryPage(page)
   await importFile(page, file)
   await expect(said(page)).toHaveText(
     `Imported ${400 - half} items. Imported items wait for your approval. ${half} were already in memory.`,
@@ -299,18 +312,11 @@ test("what is erased is gone from the disk, from an open conversation and from a
   const other = await context.newPage()
   await other.goto(page.url())
   await expect(composer(other)).toBeVisible()
-  const theirs = await openPanel(other)
-  await showScope(theirs, "personal")
-  await act(listed(theirs).filter({ hasText: about }), "Edit")
+  const theirs = await memoryPage(other)
+  await whose(theirs, "personal")
+  await editEntry(theirs, about)
 
-  const panel = await openPanel(page)
-  if (await signature(page)) {
-    await panel.getByRole("button", { name: "Erase…", exact: true }).click()
-    await choose(panel, "What to erase", "All learned memory")
-  } else await panel.getByRole("button", { name: "Erase all learned memory", exact: true }).click()
-  await expect(panel.getByText(/Vector cannot restore it/)).toBeVisible()
-  await panel.getByRole("button", { name: "Erase", exact: true }).click()
-  await expect(panel.getByText("Erased.", { exact: true })).toBeVisible()
+  await eraseOnPage(await memoryPage(page))
   expect(await entries(project)).toEqual([])
   expect((await memory(project, "/documents")).json().documents).toEqual([])
 

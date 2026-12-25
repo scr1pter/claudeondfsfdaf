@@ -114,6 +114,12 @@ html[data-shell="signature"] [data-vxs-composer="permission"] [data-slot="projec
   color: var(--vxs-text);
 }
 
+/* A long command scrolls in its place, so its end stays within reach and the buttons on screen. */
+html[data-shell="signature"] [data-vxs-composer="permission"] [data-slot="commands"] {
+  max-height: 40dvh;
+  overflow-y: auto;
+}
+
 html[data-shell="signature"] [data-vxs-composer="permission"] [data-slot="command"] {
   margin: 8px 0 0;
   padding: 8px 10px;

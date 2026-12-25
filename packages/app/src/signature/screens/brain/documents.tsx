@@ -34,12 +34,12 @@ import {
   type ReviewRow,
 } from "@/components/settings-v2/memory-documents-model"
 import { ServerConnection } from "@/context/server"
-import { SettingsRow, SettingsSwitch } from "../../settings/parts"
+import { SettingsSwitch } from "../../settings/parts"
 import { useBrain } from "./brain"
 import { DocumentPage } from "./document"
 import { typographic } from "./format"
 import { Helpers } from "./helpers"
-import { Action, Caption, Confirm, Diamond, Gate, Glyph, More, Tag, Unseen } from "./parts"
+import { Action, Caption, Confirm, Diamond, Gate, Glyph, More, OwnerRow, Tag, Unseen } from "./parts"
 import { createOnce, keepFocus, lost, useHandOver, usePolling } from "./read"
 import { Research } from "./research"
 import { SearchModel } from "./search-model"
@@ -242,7 +242,7 @@ function Documents(props: { from?: string; onOpen: (id: string, review?: boolean
           }}
         />
       </div>
-      <SettingsRow
+      <OwnerRow
         title={<span title={typographic(REPOSITORY_DOCS)}>{t("vxs.brain.documents.repository")}</span>}
         description={
           <>
@@ -270,8 +270,8 @@ function Documents(props: { from?: string; onOpen: (id: string, review?: boolean
             }
           />
         )}
-      </SettingsRow>
-      <SettingsRow
+      </OwnerRow>
+      <OwnerRow
         title={<span title={KEEP_ORIGINALS}>{t("vxs.brain.documents.copies")}</span>}
         description={
           <>
@@ -293,7 +293,7 @@ function Documents(props: { from?: string; onOpen: (id: string, review?: boolean
             }
           />
         )}
-      </SettingsRow>
+      </OwnerRow>
       <Show when={list.value?.worker?.mode === "in-process"}>
         <p data-brain="warning">
           {t("vxs.brain.documents.worker")}

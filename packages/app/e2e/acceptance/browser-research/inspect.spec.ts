@@ -32,6 +32,7 @@ const PAGE = `<!doctype html><title>Plans</title>
   main { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 16px; padding: 16px }
   @media (max-width: 800px) { main { grid-template-columns: 1fr } }
   .card { border: 1px solid #ccc; border-radius: 10px; padding: 16px; height: 150px }
+  @media (prefers-color-scheme: light) { body { background: rgb(250, 240, 200) } }
   .far { position: absolute; left: 0; top: 700px; width: 100% }
   @media (min-height: 900px) { .far { top: 960px } }
 </style>
@@ -281,4 +282,65 @@ test("a page stays the device it is shown as through a crash, developer tools an
   // The app starts without Inspect, and the page has its own size again.
   await openPreview(page)
   await expect.poll(size).toEqual([shop.room.width, shop.room.height])
+})
+
+test("a page follows light in Inspect alone, through a reload and in another tab, until it is switched off", async ({
+  page,
+  model,
+}) => {
+  test.setTimeout(120_000)
+  const shop = await openShop(page, model)
+  /** What the page's media query says, and what the page draws for it. */
+  const look = () =>
+    desktop().page<unknown[]>(
+      "[matchMedia('(prefers-color-scheme: light)').matches, getComputedStyle(document.body).backgroundColor]",
+    )
+  const [light, dark] = [
+    [true, "rgb(250, 240, 200)"],
+    [false, "rgb(255, 255, 255)"],
+  ]
+  const turn = async (on: boolean) => {
+    await button(page, "More").click()
+    const row = page.getByRole("menuitemcheckbox", { name: "Show the page in light" })
+    await expect(row).toHaveAttribute("aria-checked", String(!on))
+    await row.click()
+    await expect(row).toHaveAttribute("aria-checked", String(on))
+    await page.keyboard.press("Escape")
+    await expect(page.getByRole("menu")).toHaveCount(0)
+  }
+  await desktop().dark(true)
+  await expect.poll(look).toEqual(dark)
+  await openInspect(page)
+  expect(await look()).toEqual(dark)
+
+  await turn(true)
+  await expect.poll(look).toEqual(light)
+  await desktop().page("window.before = true")
+  await button(page, "Reload page").click()
+  await expect.poll(() => desktop().page("window.before === undefined")).toBe(true)
+  expect(await look()).toEqual(light)
+
+  // A tab opened after it, and the first one again.
+  await button(page, "New tab").click()
+  await goTo(page, `http://127.0.0.1:${shop.port}/`)
+  await expect.poll(look).toEqual(light)
+  await tab(page, /localhost/).click()
+  await expect.poll(() => desktop().page<string>("location.hostname")).toBe("localhost")
+  await expect.poll(look).toEqual(light)
+
+  await turn(false)
+  await expect.poll(look).toEqual(dark)
+  await tab(page, /127\.0\.0\.1/).click()
+  await expect.poll(() => desktop().page<string>("location.hostname")).toBe("127.0.0.1")
+  await expect.poll(look).toEqual(dark)
+
+  // It ends with Inspect, and is there again with it.
+  await turn(true)
+  await expect.poll(look).toEqual(light)
+  await button(page, "Inspect").click()
+  await expect.poll(look).toEqual(dark)
+  await button(page, "More").click()
+  await page.getByRole("menuitem", { name: "Inspect device sizes and console" }).click()
+  await expect.poll(look).toEqual(light)
+  await desktop().dark(false)
 })

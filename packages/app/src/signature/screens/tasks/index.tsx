@@ -25,6 +25,7 @@ import { useHostedComputer, type HostedComputer } from "@/features/cloud/hosted/
 import { settled } from "@/features/cloud/hosted/hosted-pane-model"
 import { useComputerState } from "@/features/computer/use-computer-state"
 import { ConnectTaskRows } from "@/features/connect/task-rows-section"
+import { startedUnderZdr } from "@/features/zdr/started"
 import { signatureSample } from "@/signature/data/sample"
 import { legacySessionHref, requireServerKey, sessionHref } from "@/utils/session-route"
 import { TaskCardView } from "./cards"
@@ -92,8 +93,10 @@ function Pane(props: { tasks: BackgroundTasks }) {
     const client = sdk().client
     const directory = sdk().directory
     const settle = () => permission.settle(sessionID, directory)
+    const sessions = sync().session
+    const started = () => startedUnderZdr(sessionID, sessions.get)
     void import("@/features/race/dialog").then((module) =>
-      dialog.show(() => <module.DialogRace client={client} sessionID={sessionID} settle={settle} />),
+      dialog.show(() => <module.DialogRace client={client} sessionID={sessionID} settle={settle} started={started} />),
     )
   }
 

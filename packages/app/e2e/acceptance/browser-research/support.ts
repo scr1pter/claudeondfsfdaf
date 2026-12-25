@@ -257,6 +257,8 @@ export async function startDesktop() {
     devtools: (open: boolean) => control("/devtools", { open }),
     /** Ends that page's process, as a crash does. */
     crash: () => control("/crash", {}),
+    /** The app's look, which its pages are told as the person's own. */
+    dark: (on: boolean) => control("/dark", { on }),
     /** Where the view of that page is in the window, and a picture of it as it is drawn. */
     view: (): Promise<{ bounds?: { x: number; y: number; width: number; height: number }; picture?: string }> =>
       control("/view"),

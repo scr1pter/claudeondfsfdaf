@@ -100,7 +100,13 @@ export function permissionOptions(state: PermissionBodyState): PermissionOption[
   return []
 }
 
+/** What the prompt shows of a request, with the characters a terminal would act on or hide spelled out. */
 export function permissionInfo(request: PermissionRequest): PermissionInfo {
+  const info = describe(request)
+  return { ...info, title: PermissionPolicy.readable(info.title), lines: info.lines.map(PermissionPolicy.readable) }
+}
+
+function describe(request: PermissionRequest): PermissionInfo {
   const write = connectedWriteDetails(request)
   if (write) {
     return {
@@ -152,7 +158,8 @@ export function permissionAlwaysLines(request: PermissionRequest): string[] {
 
   return [
     "This will allow the following patterns until Vector is restarted.",
-    ...request.always.map((item) => `- ${item}`),
+    ...request.always.map((item) => `- ${PermissionPolicy.readable(item)}`),
+    ...(PermissionPolicy.allowsByName(request.permission, request.always) ? [PermissionPolicy.BY_NAME_ASKS] : []),
   ]
 }
 

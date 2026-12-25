@@ -180,6 +180,18 @@ test.describe("sidebar", () => {
     await expect(tree(page).getByText("No repositories yet")).toBeVisible()
   })
 
+  test("with a repository open the row keeps its circle and opens the account's page", async ({ page }) => {
+    await open(page, { desktop: { account: "out" }, repository: true })
+    const row = tree(page).locator("[data-vector-account-chip]")
+    await expect(row).toHaveAccessibleName("Sign in to Vector")
+    const circle = (await row.locator('[data-slot="ring"]').boundingBox())!
+    expect([circle.width, circle.height]).toEqual([24, 24])
+    await row.focus()
+    await page.keyboard.press("Enter")
+    await expect(page).toHaveURL(/\/place\/settings\/account/)
+    expect(await bridgeCalls(page)).toEqual([])
+  })
+
   test("on a web build Sign in to Vector says where to sign in", async ({ page }) => {
     await open(page)
     await tree(page).getByRole("button", { name: "Sign in to Vector" }).click()
@@ -244,6 +256,12 @@ test.describe("connect a model", () => {
     await page.keyboard.press("Enter")
     await expect(step.getByRole("alert")).toHaveText("API key is required")
     await expect(field).toHaveAttribute("aria-invalid", "true")
+    // Asked for and in focus: its border stays the red of the sentence under it.
+    await expect(field).toBeFocused()
+    await expect(field).toHaveCSS(
+      "border-top-color",
+      await step.getByRole("alert").evaluate((alert) => getComputedStyle(alert).color),
+    )
     expect(writes.filter((item) => item.path.startsWith("/auth"))).toEqual([])
 
     // The engine refuses it and repeats it; the dialog does not.
@@ -285,6 +303,39 @@ test.describe("connect a model", () => {
     expect(writes.filter((item) => item.path !== "/auth/vercel" && item.body.includes(KEY))).toEqual([])
     expect(await readable(page)).not.toContain(KEY)
     expect(errors).toEqual([])
+  })
+
+  test("connected with a key and no model picked yet, the card says where to pick one", async ({ page }) => {
+    await open(page, { providers: true })
+    // The engine has the provider's models once its key is saved. Vector never picks one of this provider's by itself.
+    const known = scenario({ codium: true }).mock.provider as {
+      all: { models: Record<string, Record<string, unknown>> }[]
+    }
+    const model = { ...Object.values(known.all[0]!.models)[0]!, id: "one", providerID: "openrouter", name: "Model One" }
+    await engine(page, /\/auth\/openrouter(?:\?|$)/, 200, true)
+    await engine(page, /\/provider(?:\?|$)/, 200, {
+      all: PROVIDERS.map((item) =>
+        item.id === "openrouter"
+          ? { ...item, source: "api", env: [], options: {}, models: { one: model } }
+          : { ...item, source: "custom", env: [], options: {}, models: {} },
+      ),
+      connected: ["openrouter"],
+      default: {},
+    })
+    await (await connect(page)).getByRole("button", { name: "Connect Provider B" }).click()
+    const step = dialog(page, "Connect Provider B")
+    await step.getByLabel("Provider B API key").fill(KEY)
+    await step.getByRole("button", { name: "Continue" }).click()
+    await expect(card(page)).toContainText("1 of 3")
+    await expect(card(page)).toContainText(
+      "Connected with your own API key. Pick one of its models in the model picker.",
+    )
+  })
+
+  test("Codium connected and no model picked yet: the card does not speak of a key", async ({ page }) => {
+    await open(page, { codium: true }, { "vector.global.dat:model": "{}" })
+    await expect(card(page)).toContainText("1 of 3")
+    await expect(card(page)).toContainText("Connected. Pick a model in the model picker.")
   })
 
   test("two ways in: the method is asked, and Back walks up to the list", async ({ page }) => {

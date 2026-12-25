@@ -14,8 +14,13 @@ import type {
   MemoryModelStatus,
   MemoryRecord,
   MemoryResearchDetail,
+  MemoryReviewItem,
+  MemoryReviewResult,
   MemorySettings,
   MemorySkill,
+  MemorySkillDetail,
+  MemorySkillList,
+  MemoryTidy,
   MemoryWorkflowArm,
   MemoryWorkflowInsights,
 } from "@vectordevai/sdk/v2/client"
@@ -705,8 +710,9 @@ function engine(options: Options) {
     status: 400,
     body: { name: "MemoryError", data: { code: "refused", message } },
   })
+  // As the real engine answers it: MemoryApiError is always a 400, and its code says why.
   const missing: Reply = {
-    status: 404,
+    status: 400,
     body: { name: "MemoryError", data: { code: "not-found", message: "It is not in memory any more." } },
   }
 
@@ -758,9 +764,29 @@ function engine(options: Options) {
 
   const skillRoute = (request: Request): Reply => {
     const [, , id, share] = request.path
-    if (!id) return { body: { skills: state.skills, settings: state.settings } }
+    if (!id)
+      return {
+        body: {
+          skills: state.skills,
+          settings: { skills: state.settings.skills, skillDrafter: state.settings.skillDrafter },
+        } satisfies MemorySkillList,
+      }
     const found = state.skills.find((item) => item.id === id)
     if (!found?.skill) return missing
+    const skill = found.skill
+    const whole = (): MemorySkillDetail => ({
+      entry: found,
+      evidence: ["ses_a", "ses_b"].map((sessionID) => ({ type: "run", sessionID, createdAt: ago(3) })),
+      versions: Array.from({ length: skill.version }, (_, index) => ({
+        ...skill,
+        version: index + 1,
+        entryID: found.id,
+        actor: "vector",
+        reason: index === 0 ? "learned" : "edited",
+        createdAt: ago(30 - index * 5),
+      })),
+      uses: skill.uses,
+    })
     if (share === "share") {
       const path = `.vector/skills/${found.skill.name}/SKILL.md`
       if (request.method === "GET")
@@ -770,25 +796,10 @@ function engine(options: Options) {
       Object.assign(found.skill, { sharedPath: path })
       return { body: { path, trust: "changed", reload: "when-idle" } }
     }
-    if (request.method === "GET")
-      return {
-        body: {
-          entry: found,
-          evidence: ["ses_a", "ses_b"].map((sessionID) => ({ type: "run", sessionID, createdAt: ago(3) })),
-          versions: Array.from({ length: found.skill.version }, (_, index) => ({
-            ...found.skill,
-            version: index + 1,
-            entryID: found.id,
-            actor: "vector",
-            reason: index === 0 ? "learned" : "edited",
-            createdAt: ago(30 - index * 5),
-          })),
-          uses: found.skill.uses,
-        },
-      }
+    if (request.method === "GET") return { body: whole() }
     if (request.method === "DELETE" || request.body.action === "reject") {
       state.skills = state.skills.filter((item) => item !== found)
-      return { body: true }
+      return { body: request.method === "DELETE" ? { forgotten: true } : whole() }
     }
     change(found, request.body)
     Object.assign(found.skill, {
@@ -798,7 +809,7 @@ function engine(options: Options) {
       ...(request.body.action === "approve" ? { approvedBy: "user", approvedAt: NOW } : {}),
       ...(request.body.action === "rollback" ? { version: found.skill.version + 1 } : {}),
     })
-    return { body: found }
+    return { body: whole() }
   }
 
   /** Codium is the only model here, so while the helpers are off the engine refuses every document alike. */
@@ -919,7 +930,8 @@ function engine(options: Options) {
         archived: own.filter((item) => item.status === "archived").length,
         passages: document.stats.passages,
       },
-      records: { records: active.slice(0, 5), cursor: "5" },
+      // What waits for review is listed with the rest, as the engine lists it.
+      records: { records: [...active.slice(0, 5), ...own.filter((item) => item.hold)], cursor: "5" },
       anchors: own.length
         ? [
             {
@@ -1060,33 +1072,30 @@ function engine(options: Options) {
     if (second === "records") return recordRoute(request)
     if (second === "review") {
       const found = state.records.find((item) => item.id === third)
-      if (!third)
-        return {
-          body: state.records
-            .filter((item) => item.hold)
-            .map((item) => ({
-              id: item.id,
-              kind: "held",
-              a: item.id,
-              subject: state.documents.find((document) => document.id === item.document)?.title ?? item.document,
-              detail: {
-                type: "record",
-                hold: item.hold,
-                document: item.document,
-                title: state.documents.find((document) => document.id === item.document)?.title ?? item.document,
-                page: item.page,
-                text: item.card,
-                suggested: item.origin === "distilled",
-              },
-              status: "open",
-              createdAt: item.createdAt,
-              updatedAt: item.updatedAt,
-            })),
-        }
+      const held = (item: MemoryRecord): MemoryReviewItem => ({
+        id: item.id,
+        kind: "held",
+        a: item.id,
+        subject: state.documents.find((document) => document.id === item.document)?.title ?? item.document,
+        detail: {
+          type: "record",
+          hold: item.hold,
+          document: item.document,
+          title: state.documents.find((document) => document.id === item.document)?.title ?? item.document,
+          page: item.page,
+          text: item.card,
+          suggested: item.origin === "distilled",
+        },
+        status: "open",
+        createdAt: item.createdAt,
+        updatedAt: item.updatedAt,
+      })
+      if (!third) return { body: state.records.filter((item) => item.hold).map(held) }
       if (!found) return missing
+      const item = { ...held(found), status: "resolved" as const }
       if (request.body.action === "approve") Object.assign(found, { status: "active", hold: undefined })
       if (request.body.action !== "approve") state.records = state.records.filter((item) => item !== found)
-      return { body: true }
+      return { body: { item } satisfies MemoryReviewResult }
     }
     if (second === "model") {
       if (request.method === "GET") return { body: state.model }
@@ -1107,7 +1116,10 @@ function engine(options: Options) {
       return { body: state.model }
     }
     if (second === "workflow") {
-      if (request.method !== "GET") state.reset = true
+      if (request.method !== "GET") {
+        state.reset = true
+        return { body: { removed: 12 } }
+      }
       const read = insights(state.settings)
       return {
         body: state.reset
@@ -1131,13 +1143,13 @@ function engine(options: Options) {
             retain: 30,
           },
         }
-      if (!third) {
-        state.research = []
-        return { body: true }
-      }
+      if (!third) return { body: state.research.splice(0).length }
       if (!found) return missing
       if (request.path[3] === "export") return { body: found.report }
-      if (request.path[3] === "keep") Object.assign(found.run, { kept: request.body.kept })
+      if (request.path[3] === "keep") {
+        Object.assign(found.run, { kept: true })
+        return { body: found }
+      }
       if (request.path[3] === "sources") found.sources = []
       if (request.method === "DELETE" && !request.path[3]) state.research = []
       return { body: request.method === "GET" ? found : true }
@@ -1156,11 +1168,13 @@ function engine(options: Options) {
           })),
         },
       }
-    if (second === "tidy") return { body: { merged: 0, archived: 0 } }
+    if (second === "tidy")
+      return { body: { merged: 0, promoted: 0, archived: 0, dropped: 0, stale: 0 } satisfies MemoryTidy }
     if (second === "erase") {
       const scope = String(request.body.scope)
+      const before = state.memory.length
       state.memory = state.memory.filter((item) => scope !== "all" && item.entry.scope !== scope)
-      return { body: true }
+      return { body: before - state.memory.length }
     }
     if (second === "sessions") return { body: 1 }
     if (second === "export")
@@ -1202,7 +1216,7 @@ function engine(options: Options) {
     if (request.method === "GET") return { body: { entry: found.entry, evidence: found.evidence, related: [] } }
     if (request.method === "DELETE" || request.body.action === "reject") {
       state.memory = state.memory.filter((item) => item !== found)
-      return { body: true }
+      return { body: request.method === "DELETE" ? true : found.entry }
     }
     change(found.entry, request.body)
     return { body: found.entry }

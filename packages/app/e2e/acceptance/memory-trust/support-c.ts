@@ -1,6 +1,8 @@
+import { readdir, rm } from "node:fs/promises"
+import path from "node:path"
 import type { Locator, Page } from "@playwright/test"
 import { base64Encode } from "@vectordevai/core/util/encode"
-import { signature } from "../../utils/app"
+import { readPermission } from "../../utils/app"
 import { expect, harness, messagesOf, newSession, openProject, sendPrompt, textOf, type Hit } from "../helpers"
 
 // Steps the permission specs share: the question above the message box, the engine's own list of waiting questions and
@@ -13,12 +15,6 @@ export type Ask = {
   patterns: string[]
   always: string[]
   metadata: Record<string, unknown>
-}
-
-/** The time a person takes to read a question before they answer it. */
-async function readPermission(page: Page) {
-  await expect(dock(page)).toBeVisible()
-  await page.waitForTimeout(600)
 }
 
 /** The permission question above the message box, in either design. */
@@ -41,6 +37,11 @@ export function asked(page: Page): Locator {
   return dock(page).locator(
     '[data-slot="permission-patterns"] code, [data-slot="permission-statement"] pre, [data-slot="command"]',
   )
+}
+
+/** The app's notices, in either design. */
+export function toasts(page: Page): Locator {
+  return page.locator('[data-component="toast"], [data-component="toast-v2"], [data-vxs="toast"]')
 }
 
 function route(path: string, directory: string) {
@@ -131,19 +132,18 @@ export async function calls(sessionID: string) {
     }))
 }
 
-/** Picks a mode from the message box: today's Mode menu, or the new design's Mode chip. */
-export async function pickMode(page: Page, mode: "Manual" | "Full access") {
-  if (await signature(page)) {
-    await page.locator('[data-chip="mode"]').click()
-    await page.getByRole("menuitemradio", { name: new RegExp(`^${mode}`) }).click()
-    await expect(page.locator('[data-chip="mode"]')).toHaveText(new RegExp(mode))
-    return
-  }
-  const trigger = page.locator('[data-action="prompt-mode"]')
-  await trigger.click()
-  await page
-    .getByRole("group", { name: "Mode" })
-    .getByRole("button", { name: new RegExp(`^${mode}`) })
-    .click()
-  await expect(trigger).toHaveText(mode)
+/**
+ * Zero data retention keeps its confirmed state in the engine's state folder, which an engine restart keeps: a spec that
+ * turned it on removes it, or every later engine of the run would start with it on.
+ */
+export const zdrState = {
+  async clear() {
+    const state = path.join(harness().root, "xdg/state/vector")
+    const files = await readdir(state).catch(() => [])
+    await Promise.all(
+      files
+        .filter((file) => file.startsWith("zdr-confirmed-"))
+        .map((file) => rm(path.join(state, file), { force: true })),
+    )
+  },
 }

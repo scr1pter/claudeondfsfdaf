@@ -2,7 +2,7 @@ import { appendFileSync, readFileSync, statSync } from "node:fs"
 import { writeFile } from "node:fs/promises"
 import path from "node:path"
 import { ONBOARDING_KEY } from "../signature/flag"
-import { settingsAt, signature } from "../utils/app"
+import { readPermission, settingsAt, signature } from "../utils/app"
 import { test as base, expect, type Locator, type Page, type Request } from "../utils/test"
 import { createProject, harness, type EngineChange } from "./harness"
 import { lastUserText, type Hit, type Reply } from "./model-server"
@@ -433,13 +433,8 @@ export function sessionStatus(page: Page) {
   return page.locator('[data-vector-session-status], [data-vxs-part="header-status"]').first()
 }
 
-/**
- * Waits until the question on screen takes an answer. In the new design it takes none in its first moment, so that a
- * press meant for something else does not answer it.
- */
-export async function questionTakesAnswer(page: Page) {
-  await expect(page.locator("[data-vxs-ask]:not([data-armed])")).toHaveCount(0)
-}
+/** Waits until the question on screen takes an answer: in both designs it takes none in its first moment. */
+export const questionTakesAnswer = readPermission
 
 /** The permission the session is waiting on, above the composer. The new design has a dock of its own for a command. */
 export function permissionDock(page: Page) {

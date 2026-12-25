@@ -13,6 +13,7 @@ import {
   VxsMenuTrigger,
 } from "@vectordevai/ui/signature/recipes/menu"
 import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js"
+import { useNotZdr } from "@/components/model-picker-parts"
 import { useCommand } from "@/context/command"
 import { useLanguage } from "@/context/language"
 import { useLocal } from "@/context/local"
@@ -37,12 +38,14 @@ export function OtherModel() {
   const hosted = (model: PickerModel) => local.model.hosted(keyOf(model))
   const sources = useModelSource(hosted)
   const freeUsed = useFreeLimit(() => sdk().directory, now)
+  // The full picker says why it has none of these.
+  const zdr = useNotZdr(() => sdk().directory, { wait: false, started: local.model.started })
   // By key, so a list that is read again leaves the rows of an open menu where they are.
   const rows = createMemo(
     () =>
       new Map(
         outsidePlan({
-          models: local.model.list().filter((model) => local.model.visible(keyOf(model))),
+          models: local.model.list().filter((model) => local.model.visible(keyOf(model)) && !zdr.refuses(model)),
           recent: local.model.recent(),
           popular: popularProviders,
           hosted: (model) => !!hosted(model),

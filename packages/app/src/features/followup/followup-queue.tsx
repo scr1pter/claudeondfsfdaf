@@ -35,7 +35,7 @@ import { sessionPermissionRequest, sessionQuestionRequest } from "@/pages/sessio
 import { Identifier } from "@/utils/id"
 import { formatServerError, isLocalSessionNotFoundError, isSessionNotFoundError } from "@/utils/server-errors"
 import { sessionHref } from "@/utils/session-route"
-import { stopSignal } from "@/utils/stop-signal"
+import { onStop, stopSignal } from "@/utils/stop-signal"
 import { showToast } from "@/utils/toast"
 import {
   adopt,
@@ -85,14 +85,16 @@ export type DrainEnv = {
   /** Loads the session (`serverSync.session.sync`); rejects with a not-found error when the session is gone. */
   sync(sessionID: string): Promise<void>
   gate(item: FollowupItem): Omit<FollowupGate, "sending">
+  /** Whether a run of the session works right now. */
+  working(sessionID: string): boolean
   /** Whether this server's engine has said what zero data retention allows. Nothing that asks a model goes before. */
   known(item: FollowupItem): boolean
   /** Waits for that when the user sends the item; false, and the user told, when the engine could not say it. */
   check(item: FollowupItem): Promise<boolean>
   /**
    * sendFollowupDraft with this message ID. What it asks first can take seconds: `running` says, right before the words
-   * leave, whether the queue still goes on, as another window may have paused it. False, too, once `stop` says that the
-   * conversation was stopped.
+   * leave, whether the queue still goes on with this item, as another window may have paused it or taken the item out.
+   * False, too, once `stop` says that the conversation was stopped.
    */
   send(item: FollowupItem, messageID: string, stop: AbortSignal, running: () => Promise<boolean>): Promise<boolean>
   /** Whether the engine already has the message a claim named. */
@@ -153,6 +155,13 @@ export function createFollowupDrain(input: {
 
   const update = store.update.bind(store, server)
 
+  // Stop, an undo and a Discard hold the queue until the person resumes it, wherever they are pressed: what waited in it
+  // is given up, and must not go by itself a moment later.
+  const unlisten = onStop((session) => {
+    const idle = !env.working(session)
+    void update(session, (current) => pause(current, "aborted", env.now(), idle) ?? KEEP).catch(() => undefined)
+  })
+
   const exclusive = async <T,>(session: string, run: () => Promise<T>): Promise<T | undefined> => {
     if (!input.locks) return run()
     let result: T | undefined
@@ -199,7 +208,10 @@ export function createFollowupDrain(input: {
 
     input.onSending?.(session, head.id)
     try {
-      const sent = await env.send(head, messageID, stop, async () => !(await store.read(server, session))?.paused)
+      const sent = await env.send(head, messageID, stop, async () => {
+        const now = await store.read(server, session)
+        return !!now && !now.paused && now.items.some((item) => item.id === head.id)
+      })
       if (!sent) {
         await update(session, (current) => release(current, head.id) ?? KEEP)
         return "held"
@@ -234,9 +246,10 @@ export function createFollowupDrain(input: {
     const gate = { ...env.gate(head), sending: false }
     if (manual !== undefined) {
       if (gate.child) return "held"
-      // Send now and Retry are the user resuming the queue: the pause, the failure and the last run's ending go.
-      // Unless it was stopped meanwhile: that pause stays.
-      await update(session, (current) => (stop.aborted ? KEEP : (retry(current, gate.lastRun.id) ?? KEEP)))
+      // Send now and Retry are the user resuming the queue: the pause, the failure and the last run's ending go. How a
+      // run that still works will end, nobody has seen yet. Unless it was stopped meanwhile: that pause stays.
+      const seen = gate.busy ? undefined : gate.lastRun.id
+      await update(session, (current) => (stop.aborted ? KEEP : (retry(current, seen) ?? KEEP)))
       return stop.aborted ? "held" : deliver(head, stop)
     }
     const next = nextToSend(queue, gate)
@@ -282,6 +295,7 @@ export function createFollowupDrain(input: {
     },
     dispose() {
       disposed = true
+      unlisten()
       releaseDrain?.()
       releaseDrain = undefined
       if (holding) {
@@ -305,9 +319,9 @@ export function createFollowupDrain(input: {
  * otherwise, so the next item waits for this turn to end. Send now and Retry while the session works steer the running
  * turn instead: that send marks nothing busy, and when it fails it never shows the running session idle (5.I.1).
  * `settle` sees to it that the conversation has a mode in the engine: an item an older version queued can wait in one
- * that has none. Where the engine does not take it, the item fails and stays for Retry. `allowed` is the last question
- * before the words leave: what zero data retention says by then. A no leaves the item where it is. `changing`: a mode
- * the person picked meanwhile, which the item waits for.
+ * that has none. Where the engine does not take it, the item fails and stays for Retry; a stop meanwhile is no failure.
+ * `allowed` is the last question before the words leave: what zero data retention says by then. A no leaves the item
+ * where it is. `changing`: a mode the person picked meanwhile, which the item waits for.
  */
 export async function sendQueued(input: {
   client: Parameters<typeof sendFollowupDraft>[0]["client"]
@@ -323,7 +337,10 @@ export async function sendQueued(input: {
   t: (key: string) => string
   stop?: AbortSignal
 }) {
-  if (!(await input.settle())) throw new Error(input.t("toast.permissions.mode.failed.title"))
+  if (!(await input.settle())) {
+    if (input.stop?.aborted) return false
+    throw new Error(input.t("toast.permissions.mode.failed.title"))
+  }
   if (!(await mayLeave(input.allowed, input.changing))) return false
   const steering = input.serverSync.session.data.session_working(input.item.sessionID)
   return sendFollowupDraft({
@@ -486,8 +503,11 @@ function createFollowups() {
     },
     remove: (server: string, session: string, id: string) =>
       store.update(server, session, (current) => remove(current, id)).catch(() => undefined),
-    pause: (server: string, session: string, reason: PauseReason) =>
-      store.update(server, session, (current) => pause(current, reason, Date.now()) ?? KEEP).catch(() => undefined),
+    /** `working`: a run is going on, which is what stops. */
+    pause: (server: string, session: string, reason: PauseReason, working: boolean) =>
+      store
+        .update(server, session, (current) => pause(current, reason, Date.now(), !working) ?? KEEP)
+        .catch(() => undefined),
     resume: (server: string, session: string, lastRunID?: string) =>
       store.update(server, session, (current) => resume(current, lastRunID) ?? KEEP).catch(() => undefined),
     /** Send now or Retry from the dock. False when nothing went out (no drainer, the item gone, another send). */
@@ -569,13 +589,14 @@ function ServerDrain() {
       return directoryOf(item.sessionDirectory)?.status === "complete"
     },
     sync: (sessionID) => serverSync().session.sync(sessionID),
+    working: (sessionID) => serverSync().session.data.session_working(sessionID),
     gate(item) {
       const sync = serverSync()
       const info = sync.session.get(item.sessionID)
       const plan = Option.getOrUndefined(SessionPlan.decodeSummary(info?.metadata?.plan))
       const sessions = directoryOf(info?.directory ?? item.sessionDirectory)?.data.session ?? []
       return {
-        busy: sync.session.data.session_working(item.sessionID),
+        busy: env.working(item.sessionID),
         blocked:
           !!sessionPermissionRequest(sessions, sync.session.data.permission, item.sessionID) ||
           !!sessionQuestionRequest(sessions, sync.session.data.question, item.sessionID),

@@ -1563,6 +1563,25 @@ export const dict = {
     "Read, wait on, resize, rename or close a terminal the agent did not open, yours or another session's, or stop the program in it. Allow always covers all of these for that terminal",
   "settings.permissions.tool.terminal_input.description":
     "Type text or press keys in a terminal. A line this submits is also checked as the shell command it is",
+  "session.permission.answered": "That was already answered",
+  "session.permission.always.any": "Allows every request of this kind in {{repository}} until Vector quits.",
+  "session.permission.always.commands": "Allows {{commands}} in {{repository}} until Vector quits.",
+  "session.permission.always.prefix": "{{command}} with any arguments",
+  "session.permission.always.exact": "exactly {{command}}",
+  "session.permission.always.names": "Allows only {{names}} in {{repository}} until Vector quits.",
+  "session.permission.always.unsandboxed":
+    "Runs every later command that cannot be sandboxed in {{repository}} outside the shell sandbox, without asking, until Vector quits.",
+  "session.permission.always.terminal":
+    "Allows reading, waiting on, resizing, renaming and closing this terminal, and stopping the program in it, until Vector quits.",
+  "session.permission.always.typing":
+    "Allows typing any text and pressing any keys in this terminal until Vector quits.",
+  "session.permission.always.workflow":
+    "Allows every workflow within your limits in {{repository}} until Vector quits.",
+  "session.permission.always.repeat": "Allows any repeated call of {{names}} in {{repository}} until Vector quits.",
+  "session.permission.always.more": "and {{count}} more",
+  "session.permission.always.outside":
+    "Still asks if a command runs in another folder, comes after cd or alias in a terminal, has special characters such as $, * or >, or may read outside the repository or a .env, key or password file.",
+  "session.permission.always.rest": "Still asks for {{rest}}.",
   "session.permission.terminal.name": "Terminal",
   "session.permission.terminal.action.read": "Read its output",
   "session.permission.terminal.action.wait": "Wait for its output",

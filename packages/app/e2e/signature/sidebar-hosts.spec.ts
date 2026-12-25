@@ -13,6 +13,7 @@ const directory = "/srv/packaging"
 const WORKTREE = "/srv/worktrees/quiet-river"
 const MINUTE = 60_000
 const DAY = 1440 * MINUTE
+const TREE = "vector.global.dat:shell.tree"
 
 const session = (id: string, title: string, ago = 9 * MINUTE, folder = directory) => ({
   id,
@@ -105,6 +106,11 @@ async function fakeServer() {
       return json({ name: "UnknownError" }, 500)
     }
     if (found) return json(found)
+    if (url.pathname === "/path") return json({ home: "/srv", directory: "/srv" })
+    if (url.pathname === "/file" && url.searchParams.get("directory") === "/srv")
+      return json([
+        { name: "installer", path: "installer", absolute: "/srv/installer", type: "directory", ignored: false },
+      ])
     if (url.pathname === "/provider") return json({ all: [], connected: [], default: {} })
     if (["/global/config", "/config", "/provider/auth", "/mcp"].includes(url.pathname)) return json({})
     return json([])
@@ -618,6 +624,21 @@ test("Mark all read in a server's View menu reads that server's sessions and no 
   await expect(here).toHaveCount(1)
 })
 
+test("Mark all read on one server keeps what was marked as unread on another", async ({ page, box }) => {
+  await open(page, [box], { [TREE]: JSON.stringify({ unread: ["ses_installer", "ses_box"] }) })
+  const here = page.getByRole("button", { name: /^Shorten Windows installer progress copy.*unread$/ })
+  await expect(here).toHaveCount(1)
+  const head = page.locator('[data-vxs-part="tree-host-head"]').first()
+  await head.hover()
+  await head.locator('[data-component="vxs-tree-view"]').click()
+  await page.getByRole("menuitem", { name: "Mark all read" }).click()
+  await expect(page.locator('[role="menu"]')).toHaveCount(0)
+  await expect(here).toHaveCount(0)
+  await expect
+    .poll(() => page.evaluate((key) => JSON.parse(localStorage.getItem(key) ?? "{}").unread, TREE))
+    .toEqual(["ses_box"])
+})
+
 test("a host picked by keyboard leaves the focus on the Hosts button that is then drawn", async ({
   page,
   box,
@@ -636,4 +657,68 @@ test("a host picked by keyboard leaves the focus on the Hosts button that is the
   await expect(page.locator('[role="menu"]')).toHaveCount(0)
   await expect(page.locator('[data-vxs-part="tree-host"]')).toHaveCount(3)
   await expect(page.locator('[data-component="vxs-tree-host"]:focus')).toHaveCount(1)
+})
+
+/** The drafts there are, as "server folder". */
+const drafts = (page: Page) =>
+  page.evaluate(() =>
+    Object.entries(localStorage)
+      .filter(([key]) => key.endsWith("tabs"))
+      .flatMap(([, value]) => JSON.parse(value) as { type: string; server: string; directory?: string }[])
+      .flatMap((tab) => (tab.type === "draft" ? [`${tab.server} ${tab.directory}`] : [])),
+  )
+/** The "+" menu of a host, opened. The first host is this computer. */
+async function add(page: Page, name: string | RegExp) {
+  const head = page.locator('[data-vxs-part="tree-host-head"]').filter({ hasText: name })
+  await head.hover()
+  await head.getByRole("button", { name: /^New session on / }).click()
+  const menu = page.locator('[data-vxs-sidebar-menu="host-add"]')
+  await expect(menu).toBeVisible()
+  return menu
+}
+const HERE = /This (Mac|computer)/
+const own = "http://127.0.0.1:4096 /Users/you/vector"
+
+test("New session in a host's + is made on that host, whichever one is on screen", async ({ page, box }) => {
+  await open(page, [box])
+  const theirs = `${box.url} ${directory}`
+  const session = (menu: Awaited<ReturnType<typeof add>>) => menu.getByRole("menuitem", { name: /^New session on / })
+  // This computer's session is open. The key stays where that one is, so only this host's row names it.
+  const there = await add(page, box.name)
+  await expect(session(there)).toHaveText(`New session on ${box.name}`)
+  await session(there).click()
+  await expect(page).toHaveURL(/\/new-session\?draftId=/)
+  await expect.poll(() => drafts(page)).toEqual([theirs])
+
+  // The other way round, with a session of that server on screen.
+  await row(page, box.name, "Sign the nightly build, Done").click()
+  await expect(page).toHaveURL(/ses_box$/)
+  await session(await add(page, HERE)).click()
+  await expect(page).toHaveURL(/\/new-session\?draftId=/)
+  await expect.poll(() => drafts(page)).toEqual([theirs, own])
+})
+
+test("Open a folder in a host's + looks on that host, and opens it there", async ({ page, box }) => {
+  await open(page, [box])
+  await (await add(page, box.name)).getByRole("menuitem", { name: "Open a folder…" }).click()
+  const dialog = page.getByRole("dialog", { name: "Open a folder" })
+  await dialog.getByRole("radio", { name: "installer" }).click()
+  await dialog.getByRole("button", { name: "Open", exact: true }).click()
+  await expect.poll(() => drafts(page)).toEqual([`${box.url} /srv/installer`])
+  await expect(host(page, box.name).getByRole("button", { name: "installer" })).toBeVisible()
+})
+
+test("New workspace is only in the + of the computer the agents run on, and starts from a repository there", async ({
+  page,
+  box,
+}) => {
+  await open(page, [box])
+  const workspace = (menu: Awaited<ReturnType<typeof add>>) => menu.getByRole("menuitem", { name: "New workspace…" })
+  await expect(workspace(await add(page, box.name))).toHaveCount(0)
+  await page.keyboard.press("Escape")
+  await row(page, box.name, "Sign the nightly build, Done").click()
+  await expect(page).toHaveURL(/ses_box$/)
+  await workspace(await add(page, HERE)).click()
+  await expect.poll(() => drafts(page)).toEqual([own])
+  await expect(page.getByRole("dialog", { name: "New isolated agent" })).toBeVisible()
 })

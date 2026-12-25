@@ -58,6 +58,8 @@ function Walkthrough(props: WalkthroughProps) {
   let settled: ReturnType<typeof setTimeout> | undefined
   /** A question ended the tour. */
   let asked = false
+  /** A letter ended it, which goes on to the message box. */
+  let typed = false
 
   const stop = () => STOPS.find((item) => item.id === step())
 
@@ -142,6 +144,7 @@ function Walkthrough(props: WalkthroughProps) {
         typed:
           props.source === "auto" && step() === "welcome"
             ? () => {
+                typed = true
                 props.close()
                 document.querySelector<HTMLElement>(PROMPT)?.focus({ preventScroll: true })
               }
@@ -155,8 +158,10 @@ function Walkthrough(props: WalkthroughProps) {
       clearTimeout(settled)
       window.removeEventListener("keydown", onKeyDown, true)
       dropHeldKey()
-      // Once the key that ended it has passed: it is no shortcut, also when the person has made one of that letter.
-      setTimeout(() => command.keybinds(true))
+      // At once, for whoever goes on with a shortcut right after Escape. Only a letter goes on to the app: its shortcuts
+      // wait until it has passed, since the person may have made one of it.
+      if (typed) setTimeout(() => command.keybinds(true))
+      if (!typed) command.keybinds(true)
       returnSidebar(sidebar)
       // A dialog that took over has the focus now.
       if (!card?.contains(document.activeElement) && document.activeElement !== document.body) return

@@ -553,6 +553,10 @@ import type {
   SessionRevertChangedResponses,
   SessionRevertErrors,
   SessionRevertResponses,
+  SessionShareAutomaticErrors,
+  SessionShareAutomaticResponses,
+  SessionShareAutomaticStopErrors,
+  SessionShareAutomaticStopResponses,
   SessionShareErrors,
   SessionShareFlushErrors,
   SessionShareFlushResponses,
@@ -10422,6 +10426,76 @@ export class Session2 extends HeyApiClient {
     )
     return (options?.client ?? this.client).post<SessionShareFlushResponses, SessionShareFlushErrors, ThrowOnError>({
       url: "/session/{sessionID}/share/flush",
+      ...options,
+      ...params,
+    })
+  }
+
+  /**
+   * Take back the consent to share future sessions automatically
+   *
+   * Copies that are public already stay until they are removed.
+   */
+  public shareAutomaticStop<ThrowOnError extends boolean = false>(
+    parameters: {
+      sessionID: string
+      directory?: string
+      workspace?: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "sessionID" },
+            { in: "query", key: "directory" },
+            { in: "query", key: "workspace" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? this.client).delete<
+      SessionShareAutomaticStopResponses,
+      SessionShareAutomaticStopErrors,
+      ThrowOnError
+    >({
+      url: "/session/{sessionID}/share/automatic",
+      ...options,
+      ...params,
+    })
+  }
+
+  /**
+   * Whether this account agreed to share future sessions automatically
+   */
+  public shareAutomatic<ThrowOnError extends boolean = false>(
+    parameters: {
+      sessionID: string
+      directory?: string
+      workspace?: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "sessionID" },
+            { in: "query", key: "directory" },
+            { in: "query", key: "workspace" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? this.client).get<
+      SessionShareAutomaticResponses,
+      SessionShareAutomaticErrors,
+      ThrowOnError
+    >({
+      url: "/session/{sessionID}/share/automatic",
       ...options,
       ...params,
     })

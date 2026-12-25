@@ -26,6 +26,8 @@ export function DialogShareSession(props: { sessionID: string; unshareOnly?: boo
     loading: boolean
     updates: boolean
     remember: boolean
+    // The account agreed before to share its future sessions automatically. Off when the engine cannot say.
+    automatic: boolean
     acknowledged: boolean
     days: number
     active: number
@@ -37,6 +39,7 @@ export function DialogShareSession(props: { sessionID: string; unshareOnly?: boo
     loading: true,
     updates: false,
     remember: false,
+    automatic: false,
     acknowledged: false,
     days: 7,
     active: 0,
@@ -77,10 +80,38 @@ export function DialogShareSession(props: { sessionID: string; unshareOnly?: boo
         if (alive) setState({ loading: false, status: errorMessage(error) })
       })
   }
+  const readAutomatic = () =>
+    client.session.shareAutomatic({ sessionID: props.sessionID }).then(
+      (result) => {
+        if (alive) setState("automatic", Schema.is(PublicSession.Automatic)(result.data) && result.data.agreed)
+      },
+      () => undefined,
+    )
   onMount(() => {
     dialog.setSize("large")
     refresh()
+    void readAutomatic()
   })
+  const stopAutomatic = async () => {
+    setState({ busy: true, status: "" })
+    await client.session
+      .shareAutomaticStop({ sessionID: props.sessionID }, { throwOnError: true })
+      .then(() => {
+        if (!alive) return
+        // An automatic copy no longer follows its conversation.
+        if (state.info?.updates) refresh()
+        setState({
+          automatic: false,
+          remember: false,
+          status: "Automatic sharing of future sessions is off. Existing public copies are unchanged.",
+          active: 0,
+        })
+      })
+      .catch((error) => {
+        if (alive) setState("status", errorMessage(error))
+      })
+    if (alive) setState("busy", false)
+  }
   const publish = async () => {
     if (props.unshareOnly || state.busy || state.loading || !state.previewHash || !state.preview || !state.acknowledged)
       return
@@ -99,13 +130,14 @@ export function DialogShareSession(props: { sessionID: string; unshareOnly?: boo
         { throwOnError: true },
       )
       .then((result) => {
-        if (alive)
-          setState({
-            info: Schema.decodeUnknownSync(PublicSession.Info)(result.data),
-            status: "Public copy created.",
-            active: 0,
-            acknowledged: false,
-          })
+        if (!alive) return
+        setState({
+          info: Schema.decodeUnknownSync(PublicSession.Info)(result.data),
+          status: "Public copy created.",
+          active: 0,
+          acknowledged: false,
+        })
+        void readAutomatic()
       })
       .catch((error) => {
         if (alive) setState("status", errorMessage(error))
@@ -190,11 +222,15 @@ export function DialogShareSession(props: { sessionID: string; unshareOnly?: boo
               run: () => setState({ updates: !state.updates, remember: false }),
               disabled: false,
             },
-            {
-              label: `[${state.remember ? "x" : " "}] Also consent to automatic sharing of future sessions on this account${state.updates ? "" : " (requires future updates)"}`,
-              run: () => setState("remember", !state.remember),
-              disabled: !state.updates,
-            },
+            ...(state.automatic
+              ? []
+              : [
+                  {
+                    label: `[${state.remember ? "x" : " "}] Also consent to automatic sharing of future sessions on this account${state.updates ? "" : " (requires future updates)"}`,
+                    run: () => setState("remember", !state.remember),
+                    disabled: !state.updates,
+                  },
+                ]),
             {
               label: `[${state.acknowledged ? "x" : " "}] I reviewed the content and want to make it public`,
               run: () => setState("acknowledged", !state.acknowledged),
@@ -206,22 +242,20 @@ export function DialogShareSession(props: { sessionID: string; unshareOnly?: boo
               disabled: !state.previewHash || state.loading || !state.acknowledged,
             },
           ]),
+    ...(state.automatic
+      ? [{ label: "Stop automatic sharing of future sessions", run: () => void stopAutomatic(), disabled: false }]
+      : []),
     { label: state.info ? "Done" : "Cancel", run: () => dialog.clear(), disabled: false },
   ])
   const activate = (index: number) => {
     if (state.busy || options()[index]?.disabled) return
     options()[index]?.run()
   }
-  const revealActive = () => queueMicrotask(() => {
-    if (alive) scroll?.scrollChildIntoView(`share-option-${state.active}`)
-  })
-  createEffect(
-    on(
-      () => state.active,
-      revealActive,
-      { defer: true },
-    ),
-  )
+  const revealActive = () =>
+    queueMicrotask(() => {
+      if (alive) scroll?.scrollChildIntoView(`share-option-${state.active}`)
+    })
+  createEffect(on(() => state.active, revealActive, { defer: true }))
   useBindings(() => ({
     bindings: [
       {
@@ -263,7 +297,12 @@ export function DialogShareSession(props: { sessionID: string; unshareOnly?: boo
             Requires your Vector account: run vector login on the connected server. Unsharing cannot erase copies saved
             by other people.
           </text>
-          <Show when={state.remember && !state.info}>
+          <Show when={state.automatic}>
+            <text fg={theme.textMuted}>
+              Automatic public sharing of future sessions is allowed on this Vector account.
+            </text>
+          </Show>
+          <Show when={state.remember && !state.info && !state.automatic}>
             <text fg={theme.warning}>
               Account-wide consent applies to future sessions when automatic sharing is enabled, including sensitive
               content. Existing sessions are not published.

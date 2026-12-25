@@ -707,6 +707,8 @@ export type BrowserAgentInput = {
   tabId?: string
   /** setShared, from the panel only: false keeps the page from Vector, true shares it again. */
   shared?: boolean
+  /** closeBrowser: the session is gone, and no panel shows its tabs any more, so the user's own close with the agent's. */
+  sessionEnded?: boolean
   /** setHeld, from the panel only: whether the user has the page now, taken over or handed to them. */
   held?: boolean
   /** selectOption: the option values or visible labels to select. */

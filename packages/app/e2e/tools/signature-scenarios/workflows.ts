@@ -24,6 +24,8 @@ type Options = NonNullable<Parameters<typeof sidebarScenario>[0]> & {
   locked?: boolean
   /** Zero data retention is on and keeps two models out of the list; one of them only needs an agreement. */
   zdr?: boolean
+  /** With `zdr`: the open chat began under zero data retention, which is off by now. */
+  zdrStarted?: boolean
 }
 
 export type WorkflowRequest = Pick<WorkflowRouteRequest, "action" | "sessionID" | "body">
@@ -252,6 +254,11 @@ function validate(options: Options, body: { name?: string; spec?: string; inputs
 
 export default function scenario(options: Options = {}): Scenario & { workflowRequests: WorkflowRequest[] } {
   const inner = sidebarScenario({ ...options, header: true })
+  // The scenario's routes serve these same rows, so the mark goes on the row itself.
+  if (options.zdrStarted)
+    Object.assign(inner.mock.sessions.find((row) => row.id === inner.sessionID)!, {
+      metadata: { "vector.zdr": { since: 1 } },
+    })
   const workflowRequests: WorkflowRequest[] = []
   const provider = inner.mock.provider as { all: { models: Record<string, Record<string, unknown>> }[] }
   const [codium] = provider.all
@@ -269,7 +276,7 @@ export default function scenario(options: Options = {}): Scenario & { workflowRe
           status: 200,
           contentType: "application/json",
           headers: { "access-control-allow-origin": "*" },
-          body: JSON.stringify(KEPT_OUT),
+          body: JSON.stringify({ ...KEPT_OUT, enabled: !options.zdrStarted }),
         })
       })
     },

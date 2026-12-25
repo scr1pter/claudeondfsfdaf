@@ -8,13 +8,14 @@ import {
   harness,
   newProject,
   openHome,
+  pickMode,
   restartEngine,
   sendPrompt,
   test,
   waitForReply,
 } from "../helpers"
 import { signature } from "../../utils/app"
-import { ask, asked, bash, pickMode } from "./support-c"
+import { ask, asked, bash } from "./support-c"
 
 // Feature 61, when Full access ends: turned off in one window, it is off in every window. In Manual, a permission that
 // allows everything counts only in the user's own settings and for as long as it is there, never in a repository's.

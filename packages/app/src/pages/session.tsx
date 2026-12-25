@@ -86,6 +86,7 @@ import {
   queueEnabled,
   restorePastes,
   showComputerRefusal,
+  stillWaits,
   terminalBox,
 } from "@/components/prompt-input/submit"
 import { cameInFront, inFront, promptWords, same } from "@/components/prompt-input/submission-state"
@@ -634,11 +635,14 @@ export default function Page() {
   )
 
   const isDesktop = createMediaQuery("(min-width: 768px)")
+  // Today's design has tabs for the changes below that width. Signature draws the side panel there too, over the
+  // conversation (panel-host.css): what a button lights is on screen.
+  const hasSidePanel = createMemo(() => isDesktop() || signature())
   const size = createSizing()
-  const desktopReviewOpen = createMemo(() => isDesktop() && view().reviewPanel.opened())
+  const desktopReviewOpen = createMemo(() => hasSidePanel() && view().reviewPanel.opened())
   const desktopFileTreeOpen = createMemo(
     () =>
-      isDesktop() &&
+      hasSidePanel() &&
       shouldShowFileTree({
         visible: settings.visibility.fileTree(),
         opened: layout.fileTree.opened(),
@@ -646,6 +650,14 @@ export default function Page() {
   )
   const desktopSidePanelOpen = createMemo(() => desktopReviewOpen() || desktopFileTreeOpen())
   const desktopCodespaceOpen = createMemo(() => desktopReviewOpen() && tabs().active() === "codespace")
+  // The editor has the stage in any window, and its own place for the conversation.
+  const panelCovers = createMemo(() => !isDesktop() && desktopSidePanelOpen() && !desktopCodespaceOpen())
+  // The message box it covers lets go of the keyboard, which goes along to the panel.
+  createEffect(
+    on(panelCovers, (covers) => covers && handFocus(() => {}, ['#review-panel [role="tab"][aria-selected="true"]']), {
+      defer: true,
+    }),
+  )
   // The docked Background tasks pane is the split row's last column, mounted
   // here rather than as a side-panel tab, so it never touches the side panel's
   // own tabs. The conversation gives up its width; the review panel is flex-1
@@ -671,6 +683,7 @@ export default function Page() {
   const sessionPanelWidth = createMemo(() => {
     const reserve = tasksPaneReserve()
     const less = reserve ? ` - ${reserve}` : ""
+    if (panelCovers()) return "100%"
     // Codespace (the editor) takes the whole surface: collapse the session chat pane.
     if (desktopCodespaceOpen()) return "0px"
     if (!desktopSidePanelOpen()) return reserve ? `calc(100%${less})` : "100%"
@@ -694,8 +707,11 @@ export default function Page() {
   // Signature (B19): the terminal sits at the bottom of the conversation column, so the side panel keeps the
   // stage's full height beside it (SessionTools view=terminal). The editor takes the whole stage and collapses that
   // column, so there the terminal stays under the split row, as today.
-  // In the Browser's full view that column floats over the page, so the terminal goes under the page too.
-  const terminalInColumn = createMemo(() => signature() && !desktopCodespaceOpen() && !browserRuns(sessionKey()))
+  // In the Browser's full view that column floats over the page, so the terminal goes under the page too. So it does
+  // under a panel that covers the column.
+  const terminalInColumn = createMemo(
+    () => signature() && !desktopCodespaceOpen() && !panelCovers() && !browserRuns(sessionKey()),
+  )
   // Signature: the handle between the chat column and the panel is the boards' separator, a 6 px hit area over the
   // panel's edge with a 1 px line on hover (drawn by panel-host.css from the hook below).
   // The widest a resize makes the conversation column.
@@ -778,7 +794,7 @@ export default function Page() {
       const open = !isChildSession() && (signature() || !composer.blocked())
       if (!composerTakes({ dirty: prompt.dirty(), context: prompt.context.items(), open })) return false
       // The box is empty, but may wait for a terminal command: these are words for the agent.
-      if (signature()) prompt.capture().setShell(false)
+      prompt.capture().setShell(false)
       prompt.set(handoffPrompt(request), request.text.length)
       if (request.send) setHandoff({ session: params.id, text: request.text })
       return true
@@ -787,7 +803,7 @@ export default function Page() {
 
   const diffs = createMemo(() => (params.id ? list(sync().data.session_diff[params.id]) : []))
   const canReview = createMemo(() => !!sync().project)
-  const reviewTab = createMemo(() => isDesktop())
+  const reviewTab = hasSidePanel
   const tabState = createSessionTabs({
     tabs,
     pathFromTab: file.pathFromTab,
@@ -943,7 +959,7 @@ export default function Page() {
   })
   const mobileChanges = createMemo(() => !isDesktop() && store.mobileTab === "changes")
   const wantsReview = createMemo(() =>
-    isDesktop()
+    hasSidePanel()
       ? desktopFileTreeOpen() || (desktopReviewOpen() && activeTab() === "review")
       : store.mobileTab === "changes",
   )
@@ -1811,7 +1827,6 @@ export default function Page() {
   const reviewFromChat = (path?: string) => {
     if (!signature()) return openReviewPanel()
     if (surface() === "chat") return askCopies(sessionKey(), { do: "pane", pane: "review", file: path })
-    if (!isDesktop()) return path ? focusReviewDiff(path) : openReviewPanel()
     const shown = desktopReviewOpen()
     openReviewPanel()
     tabs().setActive("review")
@@ -1965,7 +1980,7 @@ export default function Page() {
   let treeDir: string | undefined
   createEffect(() => {
     const dir = sdk().directory
-    if (!isDesktop()) return
+    if (!hasSidePanel()) return
     if (!layout.fileTree.opened()) return
     if (sync().status === "loading") return
 
@@ -2314,7 +2329,8 @@ export default function Page() {
 
   const resumeFollowups = async (sessionID: string) => {
     const server = followupServer()
-    const run = lastRun()?.id
+    // How a run that still works will end, nobody has seen yet.
+    const run = busy(sessionID) ? undefined : lastRun()?.id
     if (await settle(sessionID)) await followups.resume(server, sessionID, run)
   }
 
@@ -2333,7 +2349,7 @@ export default function Page() {
     const value = message === undefined ? undefined : back(message)
     const parts = message === undefined ? undefined : target.data.part[message]
     // The messages an undo before this one can have put into the box.
-    const held = again ? userMessages().map((item) => back(item.id)) : []
+    const held = again ? userMessages().flatMap((item) => (stillWaits(item.id) ? [] : [back(item.id)])) : []
     return {
       client: sdk().client,
       target,
@@ -2348,8 +2364,9 @@ export default function Page() {
 
   const halt = (sessionID: string, from: Origin) => {
     // As Stop does, also between two runs: a queued message sent now would make the undo final.
-    void followups.pause(from.server, sessionID, "aborted")
-    if (!from.target.data.session_working(sessionID)) return Promise.resolve()
+    const working = from.target.data.session_working(sessionID)
+    void followups.pause(from.server, sessionID, "aborted", working)
+    if (!working) return Promise.resolve()
     stopComputer(platform, sessionID)
     return from.client.session.abort({ sessionID }).catch(() => {})
   }
@@ -2413,6 +2430,8 @@ export default function Page() {
 
   const revert = async (input: { sessionID: string; messageID: string }) => {
     if (reverting()) return
+    // It has not left yet: stopped, it goes back into its box by itself.
+    if (stillWaits(input.messageID)) return stopWaits(input.sessionID)
     const focused = document.activeElement !== document.body
     const pending = !!sync().session.get(input.sessionID)?.revert
     const from = origin(input.messageID, pending)
@@ -2553,7 +2572,7 @@ export default function Page() {
         return {
           items: followupDock(),
           sending: followups.sending(followupServer(), sessionID),
-          paused: paused ? pausedText(paused.reason, language.t) : undefined,
+          paused: paused && (paused.idle ? "" : pausedText(paused.reason, language.t)),
           onSend: (id) => void sendFollowup(id),
           onDelete: removeFollowup,
           onResume: () => void resumeFollowups(sessionID),
@@ -2615,7 +2634,7 @@ export default function Page() {
               const id = params.id
               if (!id) return
               // Stop pauses the session's queue until Resume or a message sent from it (I7).
-              void followups.pause(followupServer(), id, "aborted")
+              void followups.pause(followupServer(), id, "aborted", sync().data.session_working(id))
             }}
           />
         }
@@ -2774,6 +2793,8 @@ export default function Page() {
           <div
             ref={conversationColumn}
             data-vector-session-conversation
+            // Under the panel. The Browser's full view keeps it on top, as a card.
+            inert={panelCovers() && !browserRuns(sessionKey())}
             classList={{
               "@container relative shrink-0 flex flex-col min-h-0 h-full flex-1 md:flex-none transition-[width]": true,
               "duration-[240ms] ease-[cubic-bezier(0.22,1,0.36,1)] will-change-[width] motion-reduce:transition-none":
@@ -2801,7 +2822,7 @@ export default function Page() {
               <TerminalPanel />
             </Show>
 
-            <Show when={desktopReviewOpen() && !desktopCodespaceOpen()}>
+            <Show when={isDesktop() && desktopReviewOpen() && !desktopCodespaceOpen()}>
               <div onPointerDown={() => size.start()}>
                 <ResizeHandle
                   {...(signature() ? chatResize() : {})}

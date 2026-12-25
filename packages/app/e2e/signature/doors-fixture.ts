@@ -102,6 +102,9 @@ export async function installDoorFixtures(page: Page, fixtures: DoorFixtures) {
   // The dev server only: the test build's modules are bundled, and already rewritten.
   await page.route(/\/signature\/registry\/load\.glob\.ts(\?.*)?$/, async (route) => {
     const response = await route.fetch()
+    const code = await response.text()
+    // A dev server with e2e/vite.config.ts has rewritten it as well.
+    if (code.includes("function withFixtures(")) return route.fulfill({ response, body: code })
     // The dev server has already resolved the imports, and adds a time to the address of an edited module: the
     // addresses are taken from modules of the app that have them, or a second copy of the module would load.
     const address = async (module: string, name: string) => {
@@ -115,6 +118,6 @@ export async function installDoorFixtures(page: Page, fixtures: DoorFixtures) {
       facts: await address("/src/signature/more/coordinated-runs.more.ts", "data/sidebar-facts"),
       solid: await address("/src/signature/frame/frame-root.tsx", "solid-js"),
     }
-    await route.fulfill({ response, body: withDoorFixtures(await response.text(), from) })
+    await route.fulfill({ response, body: withDoorFixtures(code, from) })
   })
 }

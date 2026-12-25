@@ -25,6 +25,7 @@ import {
 } from "solid-js"
 import type { VxsKey } from "../../i18n"
 import { holdsText } from "../../places/escape"
+import { SettingsRow } from "../../settings/parts"
 import { useBrain, type ReadState } from "./brain"
 import { codeParts } from "./format"
 import { createOnce, holdFocus } from "./read"
@@ -344,10 +345,7 @@ export function escape(event: KeyboardEvent & { currentTarget: Element }, close:
 export function Gate(props: ParentProps<{ state: ReadState; has: boolean; retry: () => void; gone?: string }>) {
   const brain = useBrain()
   const failed = () => props.state !== "loading" && props.state !== "ready"
-  const words = () =>
-    props.state === "gone" && props.gone
-      ? props.gone
-      : brain.t(props.state === "offline" ? "vxs.brain.offline" : "vxs.brain.failed")
+  const words = () => (props.state === "gone" && props.gone ? props.gone : brain.t(UNREAD[props.state]))
   const problem = () => (
     <div data-brain="failed" role="alert">
       <p>{words()}</p>
@@ -375,6 +373,40 @@ export function Gate(props: ParentProps<{ state: ReadState; has: boolean; retry:
       </Match>
       <Match when={!props.has || (props.state === "gone" && props.gone)}>{problem()}</Match>
     </Switch>
+  )
+}
+
+/** What stands in the place of something that could not be read. */
+const UNREAD = {
+  loading: "vxs.brain.loading",
+  ready: "vxs.brain.loading",
+  refused: "vxs.brain.refused",
+  offline: "vxs.brain.offline",
+  gone: "vxs.brain.failed",
+  failed: "vxs.brain.failed",
+} as const satisfies Record<ReadState, VxsKey>
+
+/**
+ * A row of what the owner set for memory. Until that was read, the row has no control and says why: a default in its
+ * place could tell someone who turned learning off that it is on. `known` is for a value the tab has from elsewhere.
+ */
+export function OwnerRow(props: Parameters<typeof SettingsRow>[0] & { known?: boolean }) {
+  const brain = useBrain()
+  const [known, row] = splitProps(props, ["known"])
+  const again = () => brain.settingsState() !== "loading" && brain.settingsState() !== "refused"
+  return (
+    <Show
+      when={brain.settings() || known.known}
+      fallback={
+        <SettingsRow title={row.title} description={brain.t(UNREAD[brain.settingsState()])}>
+          <Show when={again()}>
+            <Action onClick={brain.readSettings}>{brain.t("vxs.brain.retry")}</Action>
+          </Show>
+        </SettingsRow>
+      }
+    >
+      <SettingsRow {...row} />
+    </Show>
   )
 }
 

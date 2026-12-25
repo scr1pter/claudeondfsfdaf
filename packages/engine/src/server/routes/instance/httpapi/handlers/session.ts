@@ -485,6 +485,20 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       return yield* publicSharing.flush(ctx.params.sessionID)
     })
 
+    const shareAutomatic = Effect.fn("SessionHttpApi.shareAutomatic")(function* (ctx: {
+      params: { sessionID: SessionID }
+    }) {
+      yield* requireSession(ctx.params.sessionID)
+      return yield* publicSharing.automatic()
+    })
+
+    const shareAutomaticStop = Effect.fn("SessionHttpApi.shareAutomaticStop")(function* (ctx: {
+      params: { sessionID: SessionID }
+    }) {
+      yield* requireSession(ctx.params.sessionID)
+      return yield* publicSharing.stopAutomatic()
+    })
+
     const unshare = Effect.fn("SessionHttpApi.unshare")(function* (ctx: { params: { sessionID: SessionID } }) {
       yield* requireSession(ctx.params.sessionID)
       yield* shareSvc
@@ -909,6 +923,8 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
         }),
       )
       .handle("shareFlush", shareFlush)
+      .handle("shareAutomatic", shareAutomatic)
+      .handle("shareAutomaticStop", shareAutomaticStop)
       .handle("unshare", unshare)
       .handle("summarize", summarize)
       .handle("prompt", prompt)

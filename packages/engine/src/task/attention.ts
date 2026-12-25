@@ -9,6 +9,7 @@ import { Config } from "@/config/config"
 import { InstanceState } from "@/effect/instance-state"
 import { EventV2Bridge } from "@/event-v2-bridge"
 import { Permission } from "@/permission"
+import { PermissionPolicy } from "@vectordevai/schema/permission-policy"
 import { InstanceHooks } from "@/project/instance-hooks"
 import { Question } from "@/question"
 import { SessionPrompt } from "@/session/prompt"
@@ -292,7 +293,7 @@ const layer = Layer.effect(
             requestID: data.id,
             sessionID: data.sessionID,
             kind: "permission",
-            summary: excerpt(`${data.permission} ${data.patterns.join(" ")}`),
+            summary: excerpt(`${data.permission} ${PermissionPolicy.asked(data).join(" ")}`),
           }),
         ),
       )

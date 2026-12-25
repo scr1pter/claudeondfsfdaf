@@ -27,7 +27,8 @@ function ShareSession(props: { sessionID: string }) {
   const language = useLanguage()
   const t = (key: Parameters<typeof language.t>[0]) => language.t(key, { name: Hands.NAME })
   // Destructured so the markup below stays as it was before the logic moved out.
-  const { state, setState, refresh, publish, unshare, previewText, computer, copy, signIn } = createShareSession(props)
+  const { state, setState, refresh, publish, unshare, stopAutomatic, previewText, computer, copy, signIn } =
+    createShareSession(props)
   // The button of the menu it was picked from names that menu. Any other opener is gone or has the message box.
   const menu = document.activeElement?.closest('[role="menu"]')?.getAttribute("aria-labelledby")
   focusBack(
@@ -111,19 +112,21 @@ function ShareSession(props: { sessionID: string }) {
               >
                 Include future updates to this conversation until expiry
               </Checkbox>
-              <Checkbox
-                checked={state.remember}
-                disabled={state.busy || !state.updates}
-                onChange={(value) => setState("remember", state.updates && value)}
-              >
-                Also allow automatic public sharing of future sessions on this Vector account
-              </Checkbox>
-              <Show when={!state.updates}>
-                <p class="text-12-regular text-text-weak">
-                  Automatic sharing of future sessions requires future updates.
-                </p>
+              <Show when={!state.automatic}>
+                <Checkbox
+                  checked={state.remember}
+                  disabled={state.busy || !state.updates}
+                  onChange={(value) => setState("remember", state.updates && value)}
+                >
+                  Also allow automatic public sharing of future sessions on this Vector account
+                </Checkbox>
+                <Show when={!state.updates}>
+                  <p class="text-12-regular text-text-weak">
+                    Automatic sharing of future sessions requires future updates.
+                  </p>
+                </Show>
               </Show>
-              <Show when={state.remember}>
+              <Show when={state.remember && !state.automatic}>
                 <p class="text-12-regular text-text-weak">
                   This is account-wide consent for future sessions when automatic sharing is enabled, including
                   sensitive text they may contain. It does not publish existing sessions.
@@ -187,6 +190,16 @@ function ShareSession(props: { sessionID: string }) {
               </Checkbox>
             </div>
           )}
+        </Show>
+        <Show when={state.automatic}>
+          <div class="flex items-center justify-between gap-3">
+            <p class="text-12-regular text-text-weak">
+              Automatic public sharing of future sessions is allowed on this Vector account.
+            </p>
+            <Button variant="secondary" disabled={state.busy} onClick={() => void stopAutomatic()}>
+              Stop automatic sharing
+            </Button>
+          </div>
         </Show>
         <Show when={state.error}>
           <p role="alert" class="text-14-regular text-text-danger-base">

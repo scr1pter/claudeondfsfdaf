@@ -211,13 +211,16 @@ describe("the message box when a message is taken back", () => {
     expect(box.current()).toEqual(first)
   })
 
-  test("a terminal command shares the box with no message, and stays one when none comes", () => {
+  test("a terminal command shares the box with no message and stays; a terminal box without one takes the message", () => {
     const box = createPromptState()
     box.set(typed("npm publish"))
     box.setShell(true)
     putBack(box, undefined, held)
+    putBack(box, second, held)
     expect(text(box.current())).toBe("npm publish")
     expect(box.shell()).toBe(true)
+    box.reset()
+    box.setShell(true)
     putBack(box, second, held)
     expect(box.current()).toEqual(second)
     expect(box.shell()).toBe(false)

@@ -96,24 +96,26 @@ export function SettingsMemorySkills(props: {
               </div>
             </div>
             <div class="settings-v2-row-control settings-v2-row-control--compact">
-              <select
-                class="settings-memory-kind"
-                aria-label="How Vector learns skills"
-                value={props.settings?.skills ?? "review"}
-                onChange={(event) => {
-                  const skills = event.currentTarget.value as MemorySettings["skills"]
-                  void configure(
-                    { skills },
-                    skills === "off"
-                      ? "Vector will not draft skills."
-                      : skills === "auto"
-                        ? "A draft goes live after a second matching success."
-                        : "Drafts wait for your review.",
-                  )
-                }}
-              >
-                <For each={LEARNING}>{(item) => <option value={item.value}>{item.label}</option>}</For>
-              </select>
+              <Show when={props.settings}>
+                <select
+                  class="settings-memory-kind"
+                  aria-label="How Vector learns skills"
+                  value={props.settings?.skills}
+                  onChange={(event) => {
+                    const skills = event.currentTarget.value as MemorySettings["skills"]
+                    void configure(
+                      { skills },
+                      skills === "off"
+                        ? "Vector will not draft skills."
+                        : skills === "auto"
+                          ? "A draft goes live after a second matching success."
+                          : "Drafts wait for your review.",
+                    )
+                  }}
+                >
+                  <For each={LEARNING}>{(item) => <option value={item.value}>{item.label}</option>}</For>
+                </select>
+              </Show>
             </div>
           </div>
           <div class="settings-v2-row-modern">
@@ -122,24 +124,26 @@ export function SettingsMemorySkills(props: {
               <div class="settings-v2-row-description">{SKILLS.privacy}</div>
             </div>
             <div class="settings-v2-row-control settings-v2-row-control--compact">
-              <select
-                class="settings-memory-kind"
-                aria-label="When a model may word a skill's draft"
-                value={props.settings?.skillDrafter ?? "local-only"}
-                onChange={(event) => {
-                  const skillDrafter = event.currentTarget.value as MemorySettings["skillDrafter"]
-                  void configure(
-                    { skillDrafter },
-                    skillDrafter === "off"
-                      ? "Vector drafts skills with its rules only."
-                      : skillDrafter === "always"
-                        ? "A model may word drafts with any model you use."
-                        : "A model words drafts only with Vector Local on.",
-                  )
-                }}
-              >
-                <For each={DRAFTERS}>{(item) => <option value={item.value}>{item.label}</option>}</For>
-              </select>
+              <Show when={props.settings}>
+                <select
+                  class="settings-memory-kind"
+                  aria-label="When a model may word a skill's draft"
+                  value={props.settings?.skillDrafter}
+                  onChange={(event) => {
+                    const skillDrafter = event.currentTarget.value as MemorySettings["skillDrafter"]
+                    void configure(
+                      { skillDrafter },
+                      skillDrafter === "off"
+                        ? "Vector drafts skills with its rules only."
+                        : skillDrafter === "always"
+                          ? "A model may word drafts with any model you use."
+                          : "A model words drafts only with Vector Local on.",
+                    )
+                  }}
+                >
+                  <For each={DRAFTERS}>{(item) => <option value={item.value}>{item.label}</option>}</For>
+                </select>
+              </Show>
             </div>
           </div>
           <Show when={notice()}>

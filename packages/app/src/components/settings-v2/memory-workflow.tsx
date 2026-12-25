@@ -85,24 +85,26 @@ export function SettingsMemoryWorkflow(props: {
               </div>
             </div>
             <div class="settings-v2-row-control settings-v2-row-control--compact">
-              <select
-                class="settings-memory-kind"
-                aria-label="Learned workflow defaults"
-                value={controls(props.settings, insights.latest).mode}
-                onChange={(event) => {
-                  const workflow = event.currentTarget.value as MemorySettings["workflow"]
-                  void configure(
-                    { workflow },
-                    workflow === "apply"
-                      ? "Vector applies learned defaults."
-                      : workflow === "observe"
-                        ? "Vector records runs and applies nothing."
-                        : "Vector records no workflow insights.",
-                  )
-                }}
-              >
-                <For each={MODES}>{(item) => <option value={item.value}>{item.label}</option>}</For>
-              </select>
+              <Show when={props.settings || insights.latest}>
+                <select
+                  class="settings-memory-kind"
+                  aria-label="Learned workflow defaults"
+                  value={controls(props.settings, insights.latest).mode}
+                  onChange={(event) => {
+                    const workflow = event.currentTarget.value as MemorySettings["workflow"]
+                    void configure(
+                      { workflow },
+                      workflow === "apply"
+                        ? "Vector applies learned defaults."
+                        : workflow === "observe"
+                          ? "Vector records runs and applies nothing."
+                          : "Vector records no workflow insights.",
+                    )
+                  }}
+                >
+                  <For each={MODES}>{(item) => <option value={item.value}>{item.label}</option>}</For>
+                </select>
+              </Show>
             </div>
           </div>
           <div class="settings-v2-row-modern">
@@ -111,18 +113,20 @@ export function SettingsMemoryWorkflow(props: {
               <div class="settings-v2-row-description">{WORKFLOW.explore}</div>
             </div>
             <div class="settings-v2-row-control settings-v2-row-control--compact">
-              <Switch
-                checked={controls(props.settings, insights.latest).explore}
-                hideLabel
-                onChange={(workflowExplore) =>
-                  void configure(
-                    { workflowExplore },
-                    workflowExplore ? "Vector will try cheaper settings now and then." : "Vector will not explore.",
-                  )
-                }
-              >
-                Explore cheaper settings
-              </Switch>
+              <Show when={props.settings || insights.latest}>
+                <Switch
+                  checked={controls(props.settings, insights.latest).explore}
+                  hideLabel
+                  onChange={(workflowExplore) =>
+                    void configure(
+                      { workflowExplore },
+                      workflowExplore ? "Vector will try cheaper settings now and then." : "Vector will not explore.",
+                    )
+                  }
+                >
+                  Explore cheaper settings
+                </Switch>
+              </Show>
             </div>
           </div>
           <Show when={notice()}>

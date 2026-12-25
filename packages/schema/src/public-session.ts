@@ -102,6 +102,10 @@ export const Publish = Schema.Struct({
   untilMessageID: Label.pipe(optional),
 }).annotate({ identifier: "PublicSession.Publish" })
 
+/** Whether this account agreed to automatic sharing of its future sessions (`Publish.remember`). */
+export interface Automatic extends Schema.Schema.Type<typeof Automatic> {}
+export const Automatic = Schema.Struct({ agreed: Schema.Boolean }).annotate({ identifier: "PublicSession.Automatic" })
+
 export interface Info extends Schema.Schema.Type<typeof Info> {}
 export const Info = Schema.Struct({
   id: ID,

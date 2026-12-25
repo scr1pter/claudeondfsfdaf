@@ -1,7 +1,7 @@
 export * as PublicSessionShare from "./public-session-share"
 
 import { createHash, randomBytes } from "node:crypto"
-import { and, eq, sql } from "drizzle-orm"
+import { and, eq, isNull, or, sql } from "drizzle-orm"
 import { Context, DateTime, Effect, Fiber, Layer, Option, Schema, Scope, Semaphore } from "effect"
 import { PublicSession } from "@vectordevai/schema/public-session"
 import { Database } from "./database/database"
@@ -32,6 +32,13 @@ export interface Interface extends SessionArchive.Interface {
   readonly unshare: (sessionID: SessionSchema.ID) => Effect.Effect<void, PublicSession.Error>
   readonly removeTree: (sessionID: SessionSchema.ID) => Effect.Effect<void, PublicSession.Error>
   readonly auto: (input: SessionArchive.Selection) => Effect.Effect<PublicSession.Info | undefined, PublicSession.Error>
+  /** Whether the signed-in account agreed to `auto`. */
+  readonly automatic: () => Effect.Effect<PublicSession.Automatic>
+  /**
+   * Takes that consent back. Copies that are public already stay until they are removed, and the automatic ones no
+   * longer follow their conversations; an automatic copy that never went through is withdrawn.
+   */
+  readonly stopAutomatic: () => Effect.Effect<PublicSession.Automatic, PublicSession.Error>
   readonly read: (url: string) => Effect.Effect<PublicSession.Archive, PublicSession.Error>
 }
 export class Service extends Context.Service<Service, Interface>()("@vector/PublicSessionShare") {}
@@ -178,8 +185,6 @@ export const layerWith = (options?: { fetch?: typeof fetch }) =>
           )
           .pipe(Effect.mapError(unavailable))
       const persist = (row: typeof PublicSessionShareTable.$inferSelect, answer: PublicSession.Info, hash: string) => {
-        // Only the person's own consent makes a share follow the conversation, never the service's answer.
-        const value = { ...answer, updates: row.updates && answer.updates }
         return db
           .transaction(
             () =>
@@ -197,6 +202,9 @@ export const layerWith = (options?: { fetch?: typeof fetch }) =>
                   .get()
                   .pipe(Effect.orDie)
                 if (!current) return yield* conflict()
+                // Only the person's own consent makes a share follow the conversation, never the service's answer, and
+                // they may have taken it back while the request was under way.
+                const value = { ...answer, updates: current.updates && answer.updates }
                 const updated = yield* db
                   .update(PublicSessionShareTable)
                   .set({
@@ -375,7 +383,18 @@ export const layerWith = (options?: { fetch?: typeof fetch }) =>
             yield* write(row, auth)
           }),
         )
-      const publish = (input: SessionArchive.PublicSelection & PublicSession.Publish) =>
+      // Snapshot consent covers only a reviewed transcript, never future sessions.
+      const agreed = (owner: string) =>
+        db
+          .select()
+          .from(PublicSessionConsentTable)
+          .where(eq(PublicSessionConsentTable.owner, owner))
+          .get()
+          .pipe(
+            Effect.orDie,
+            Effect.map((consent) => consent?.version === PublicSession.CONSENT_VERSION && consent.updates),
+          )
+      const share = (input: SessionArchive.PublicSelection & PublicSession.Publish, automatic: boolean) =>
         lock(input.sessionID).withPermit(
           Effect.gen(function* () {
             if (yield* audience.isPrivate(input.sessionID)) return yield* privateShare()
@@ -431,6 +450,13 @@ export const layerWith = (options?: { fetch?: typeof fetch }) =>
               .transaction(
                 () =>
                   Effect.gen(function* () {
+                    // The consent may have been taken back since it was found. Its withdrawal, one transaction too,
+                    // then withdraws the attempts stored before it.
+                    if (automatic && !(yield* agreed(auth.owner)))
+                      return yield* new PublicSession.Error({
+                        code: "CONSENT_REQUIRED",
+                        message: "Automatic sharing of future sessions is off.",
+                      })
                     // Serialize capture and storage against screenshot pruning, including other processes. No
                     // network work runs while this transaction holds the writer reservation.
                     const snapshot = yield* captureArchive(input)
@@ -459,6 +485,7 @@ export const layerWith = (options?: { fetch?: typeof fetch }) =>
                         content_hash: "",
                         initial_archive: snapshot,
                         updates: input.consent.updates,
+                        automatic,
                         state: "creating",
                       })
                       .onConflictDoNothing()
@@ -534,6 +561,10 @@ export const layerWith = (options?: { fetch?: typeof fetch }) =>
           }),
         )
 
+      // A removal the person started waits for them to try it again. One that Vector started, for an automatic copy, has
+      // nobody who knows of it, so it goes on until the service confirms it.
+      const queued = (row: typeof PublicSessionShareTable.$inferSelect | undefined) =>
+        row !== undefined && row.updates && (row.state !== "deleting" || row.automatic === true)
       const queue = (sessionID: SessionSchema.ID) =>
         Effect.gen(function* () {
           dirty.add(sessionID)
@@ -542,10 +573,10 @@ export const layerWith = (options?: { fetch?: typeof fetch }) =>
             while (dirty.delete(sessionID)) {
               yield* Effect.sleep("1 second")
               const row = yield* stored(sessionID)
-              if (!row?.updates || row.state === "deleting") return
+              if (!queued(row)) return
               // Nothing of a conversation zero data retention holds is uploaded. The row stays dirty, so a later event
-              // or start sends what changed once nothing holds it.
-              if (yield* zdrHeld(db, sessionID)) return
+              // or start sends what changed once nothing holds it. A removal uploads nothing.
+              if (row?.state !== "deleting" && (yield* zdrHeld(db, sessionID))) return
               for (const attempt of [0, 1, 2]) {
                 const result = yield* liveUpdate(sessionID).pipe(Effect.result)
                 if (result._tag === "Success") break
@@ -578,7 +609,7 @@ export const layerWith = (options?: { fetch?: typeof fetch }) =>
             .returning()
             .get()
             .pipe(Effect.orDie)
-          if (marked && marked.state !== "deleting") yield* queue(sessionID)
+          if (queued(marked)) yield* queue(sessionID)
         }),
       )
       const retryRows = yield* db
@@ -590,7 +621,7 @@ export const layerWith = (options?: { fetch?: typeof fetch }) =>
         .all()
         .pipe(Effect.orDie)
       yield* Effect.forEach(
-        retryRows.filter((row) => row.updates && row.state !== "deleting" && row.expires_at > Date.now()),
+        retryRows.filter((row) => queued(row) && row.expires_at > Date.now()),
         (row) => queue(SessionSchema.ID.make(row.session_id)),
         { discard: true },
       )
@@ -622,7 +653,7 @@ export const layerWith = (options?: { fetch?: typeof fetch }) =>
                   : Effect.void,
               ),
             ),
-        publish,
+        publish: (input) => share(input, false),
         flush,
         unshare,
         read: (url) =>
@@ -635,20 +666,77 @@ export const layerWith = (options?: { fetch?: typeof fetch }) =>
             if (yield* zdrHeld(db, input.sessionID)) return
             const auth = yield* token.pipe(Effect.option)
             if (Option.isNone(auth)) return
-            const consent = yield* db
-              .select()
-              .from(PublicSessionConsentTable)
-              .where(eq(PublicSessionConsentTable.owner, auth.value.owner))
-              .get()
+            if (!(yield* agreed(auth.value.owner))) return
+            return yield* share(
+              {
+                ...input,
+                includeScreenshots: false,
+                consent: { version: 1, public: true, updates: true },
+                expiresAt: Date.now() + PublicSession.MAX_AGE_MS,
+              },
+              true,
+            ).pipe(
+              Effect.catchIf(
+                (error) => error.code === "CONSENT_REQUIRED",
+                () => Effect.succeed(undefined),
+              ),
+            )
+          }),
+        automatic: () =>
+          token.pipe(
+            Effect.flatMap((auth) => agreed(auth.owner)),
+            // Signed out, nothing is shared automatically.
+            Effect.orElseSucceed(() => false),
+            Effect.map((agreed) => ({ agreed })),
+          ),
+        stopAutomatic: () =>
+          Effect.gen(function* () {
+            const auth = yield* token
+            const withdrawn = yield* db
+              .transaction(
+                () =>
+                  Effect.gen(function* () {
+                    yield* db
+                      .delete(PublicSessionConsentTable)
+                      .where(eq(PublicSessionConsentTable.owner, auth.owner))
+                      .run()
+                      .pipe(Effect.orDie)
+                    // One whose origin is not recorded may be automatic.
+                    const automatic = and(
+                      eq(PublicSessionShareTable.owner, auth.owner),
+                      eq(PublicSessionShareTable.updates, true),
+                      or(eq(PublicSessionShareTable.automatic, true), isNull(PublicSessionShareTable.automatic)),
+                    )
+                    const kept = yield* db
+                      .update(PublicSessionShareTable)
+                      .set({ updates: false, dirty: false })
+                      .where(and(automatic, eq(PublicSessionShareTable.state, "active")))
+                      .returning()
+                      .all()
+                      .pipe(Effect.orDie)
+                    yield* Effect.forEach(kept, (row) => changed(SessionSchema.ID.make(row.session_id), info(row)), {
+                      discard: true,
+                    })
+                    // An attempt the service never confirmed has shown no link: nobody would know what it publishes
+                    // later.
+                    return yield* db
+                      .update(PublicSessionShareTable)
+                      .set({ state: "deleting", automatic: true })
+                      .where(and(automatic, eq(PublicSessionShareTable.state, "creating")))
+                      .returning()
+                      .all()
+                      .pipe(Effect.orDie)
+                  }),
+                { behavior: "immediate" },
+              )
               .pipe(Effect.orDie)
-            // Snapshot consent covers only a reviewed transcript, never future sessions.
-            if (consent?.version !== PublicSession.CONSENT_VERSION || !consent.updates) return
-            return yield* publish({
-              ...input,
-              includeScreenshots: false,
-              consent: { version: 1, public: true, updates: consent.updates },
-              expiresAt: Date.now() + PublicSession.MAX_AGE_MS,
-            })
+            // The removal may wait for the service, or for a request under way. The queue takes up one that fails.
+            yield* Effect.forEach(
+              withdrawn,
+              (row) => liveUpdate(SessionSchema.ID.make(row.session_id)).pipe(Effect.ignore, Effect.forkIn(scope)),
+              { discard: true },
+            )
+            return { agreed: false }
           }),
         removeTree: (sessionID) =>
           Effect.gen(function* () {

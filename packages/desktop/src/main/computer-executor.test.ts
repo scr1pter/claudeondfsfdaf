@@ -1690,6 +1690,49 @@ test("a live field switch after the first text chunk prevents the remaining text
   )
 })
 
+test("a step refused midway says how many of the call's steps ran before it", async () => {
+  const fake = fixture()
+  await fake.acquire()
+  const notes = await fake.grant("notes")
+  const typed = () => fake.helper.log.filter((entry) => entry.kind === "input" && entry.op === "type")
+  const gone: Computer.Step = { kind: "click", at: { ref: "ui_999" }, button: "left", count: 1, modifiers: [] }
+  const act = (steps: Computer.Step[]) =>
+    fake.run("act", { steps, allowedApps: [notes.key], settleMs: 0 }).catch((error) => error)
+  const refused = await act([{ kind: "type", text: "First" }, gone, { kind: "type", text: "Third" }])
+  expect(refused).toMatchObject({ code: "stale_ref", done: 1 })
+  expect(typed()).toHaveLength(1)
+  // One refused at its first step says no more than why.
+  const first = await act([gone])
+  expect(first).toMatchObject({ code: "stale_ref" })
+  expect(first.done).toBeUndefined()
+})
+
+test("taking over midway says how many of the call's steps ran, and leaves out the one on its way", async () => {
+  const fake = fixture()
+  await fake.acquire()
+  const notes = await fake.grant("notes")
+  const inputs = () => fake.sent.filter((request) => request.op === "input.type").length
+  fake.state.onRequest = (request) => {
+    if (request.op !== "input.type" || inputs() < 2) return
+    fake.state.onRequest = undefined
+    void fake.controller.pause("button").catch(() => {})
+  }
+  const taken = await fake
+    .run("act", {
+      steps: [
+        { kind: "type", text: "First" },
+        { kind: "type", text: "Second" },
+        { kind: "type", text: "Third" },
+      ],
+      allowedApps: [notes.key],
+      settleMs: 0,
+    })
+    .catch((error) => error)
+  expect(taken).toMatchObject({ code: "paused", done: 1 })
+  expect(inputs()).toBe(2)
+  expect(fake.controller.state().phase).toBe("paused")
+})
+
 test("a timed key hold releases and an injected Escape suspends only its own shortcut", async () => {
   const fake = fixture({ platform: "windows" })
   await fake.acquire()

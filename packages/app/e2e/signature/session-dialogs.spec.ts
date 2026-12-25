@@ -119,6 +119,47 @@ test("share: nothing is public before the reader has reviewed it, and removing t
   expect(requests.map((request) => request.method)).toEqual(["POST", "DELETE"])
 })
 
+test("share: the consent to share future sessions automatically is taken back where it was given", async ({ page }) => {
+  await open(page)
+  const taken = sent(page, ["DELETE"], /\/share\/automatic$/)
+  await pick(page, "Share publicly…")
+  const share = dialog(page, "share")
+  const stop = share.getByRole("button", { name: "Stop automatic sharing" })
+  await share.getByRole("button", { name: "Create public copy" }).click()
+  const remember = share.getByRole("checkbox", { name: /^Also allow automatic public sharing of future sessions/ })
+  await expect(stop).toHaveCount(0)
+  await share.getByRole("checkbox", { name: "Include future updates to this conversation until expiry" }).check()
+  await remember.check()
+  await share.getByRole("checkbox", { name: "I have reviewed the included content and want to make it public" }).check()
+  await share.getByRole("button", { name: "Create public copy" }).click()
+
+  // Beside the link it was given with. Taking it back leaves that link up.
+  await expect(share.getByRole("textbox")).toHaveValue(SHARE_URL)
+  await stop.focus()
+  await page.keyboard.press("Enter")
+  await expect(share.getByRole("status")).toContainText("Automatic sharing of future sessions is off.")
+  await expect(stop).toHaveCount(0)
+  await expect(share.getByRole("textbox")).toHaveValue(SHARE_URL)
+  expect(taken).toHaveLength(1)
+  // The keyboard stays in the dialog.
+  expect(await share.evaluate((panel) => panel.contains(document.activeElement))).toBe(true)
+})
+
+test("share: a consent given before stands in the dialog, in place of the question", async ({ page }) => {
+  await open(page, { automatic: true })
+  await pick(page, "Share publicly…")
+  const share = dialog(page, "share")
+  const stop = share.getByRole("button", { name: "Stop automatic sharing" })
+  await expect(stop).toBeVisible()
+  await share.getByRole("button", { name: "Create public copy" }).click()
+  const remember = share.getByRole("checkbox", { name: /^Also allow automatic public sharing of future sessions/ })
+  await expect(share.getByRole("checkbox")).toHaveCount(2)
+  await expect(remember).toHaveCount(0)
+  await stop.click()
+  await expect(remember).not.toBeChecked()
+  await expect(stop).toHaveCount(0)
+})
+
 test("share: a copy can end at a message the reader chooses, and then never promises updates", async ({ page }) => {
   await open(page)
   const requests = sent(page, ["POST"], /\/share$/)
@@ -572,16 +613,18 @@ test("share: the expiry menu has its check before the label, and every label in 
     .click()
   const rows = page.getByRole("menu", { name: "Public copy expiry" }).getByRole("menuitemradio")
   await expect(rows).toHaveText(["1 day", "7 days", "30 days"])
-  const places = await rows.evaluateAll((all) =>
-    all.map((row) => {
-      const left = (part: string) =>
-        Math.round(
-          row.querySelector(`[data-part="${part}"]`)!.getBoundingClientRect().left - row.getBoundingClientRect().left,
-        )
-      return [left("check"), left("label")]
-    }),
-  )
-  expect(places).toEqual([
+  const places = () =>
+    rows.evaluateAll((all) =>
+      all.map((row) => {
+        const left = (part: string) =>
+          Math.round(
+            row.querySelector(`[data-part="${part}"]`)!.getBoundingClientRect().left - row.getBoundingClientRect().left,
+          )
+        return [left("check"), left("label")]
+      }),
+    )
+  // The menu is drawn a little smaller while it opens.
+  await expect.poll(places).toEqual([
     [10, 32],
     [10, 32],
     [10, 32],

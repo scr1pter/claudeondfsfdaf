@@ -183,7 +183,8 @@ const TERMINAL_SIGNALS = new Map([
  * A terminal ask as the app's prompt shows it: the terminal by its title, what would be done to it (the signal and the
  * new title included), and the text and keys exactly as they would be sent, so Allow is never given for input the user
  * has not seen. With the shell sandbox on, an ask to run outside it shows the command and the engine's reason, not the
- * bare platform its pattern holds. Every string from the metadata passes sanitizeTerminalText, line by line.
+ * bare platform its pattern holds. Every string from the metadata passes PermissionPolicy.readable, which spells out
+ * the characters a terminal would act on or hide.
  *
  * `always` is what the Always step says an "always" would approve, where the pattern alone does not say it: one for a
  * terminal the agent did not open covers every action on that terminal, and one for a command outside the sandbox
@@ -192,7 +193,7 @@ const TERMINAL_SIGNALS = new Map([
 export function terminalPermissionDetails(request: { permission: string; metadata: Record<string, unknown> }) {
   const text = (key: string) => {
     const value = request.metadata[key]
-    return typeof value === "string" ? value.split(/\r?\n/).map(sanitizeTerminalText).join("\n") : undefined
+    return typeof value === "string" ? PermissionPolicy.readable(value.replaceAll("\r\n", "\n")) : undefined
   }
   if (request.permission === "unsandboxed_shell" || request.permission === PermissionPolicy.TERMINAL_UNSANDBOXED) {
     const command = text("command")
@@ -227,7 +228,7 @@ export function terminalPermissionDetails(request: { permission: string; metadat
   }
   const typed = text("text")
   const keys = Array.isArray(request.metadata.keys)
-    ? request.metadata.keys.filter((key): key is string => typeof key === "string").map(sanitizeTerminalText)
+    ? request.metadata.keys.filter((key): key is string => typeof key === "string").map(PermissionPolicy.readable)
     : []
   return {
     title: terminal ? `Type in terminal ${terminal}` : "Type in a terminal",

@@ -13,6 +13,8 @@ export type RaceProps = {
   sessionID: string
   /** Gives the engine the message box's mode before anything starts; false when it did not take it. */
   settle: () => Promise<boolean>
+  /** Its agents work for a chat that began under zero data retention, which holds them too once that is off. */
+  started?: () => boolean
 }
 export type RaceLane = "first" | "second" | "judge"
 

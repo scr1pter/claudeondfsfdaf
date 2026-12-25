@@ -1,5 +1,6 @@
 import { mkdtempSync, rmSync } from "node:fs"
 import os from "node:os"
+import { pathToFileURL } from "node:url"
 import path from "path"
 import { afterAll, expect } from "bun:test"
 import { Effect, Layer } from "effect"
@@ -36,6 +37,7 @@ import { Todo } from "../../src/session/todo"
 import { Session } from "@/session/session"
 import { LLM } from "../../src/session/llm"
 import { MessageV2 } from "../../src/session/message-v2"
+import { PartID } from "../../src/session/schema"
 import { SessionCompaction } from "../../src/session/compaction"
 import { SessionSummary } from "../../src/session/summary"
 import { Instruction } from "../../src/session/instruction"
@@ -561,6 +563,289 @@ it.instance(
       expect(second).not.toContain("plover check")
       expect(second).not.toContain("on Mondays")
       expect(second).toContain("on Thursdays")
+    }),
+  60_000,
+)
+
+it.instance(
+  "what the memory tool found stays out of the saved session, and out of later requests and the summary once it is forgotten",
+  () =>
+    Effect.gen(function* () {
+      const dir = (yield* TestInstance).directory
+      const llm = yield* TestLLMServer
+      const fs = yield* FSUtil.Service
+      yield* fs.writeWithDirs(path.join(dir, "vector.json"), JSON.stringify(providerConfig(llm.url)))
+      const snapshot = yield* Effect.promise(() => WorkspaceTrust.snapshot(dir, [path.join(dir, "vector.json")]))
+      yield* Effect.promise(() => WorkspaceTrust.approve(Global.Path.state, snapshot))
+      const brain = yield* Brain.Service
+      const place = yield* (yield* Instruction.Service).place()
+      const keep = Effect.fnUntraced(function* (text: string) {
+        const result = yield* brain.propose(place, {
+          kind: "decision",
+          text,
+          scope: "repository",
+          origin: "user",
+          evidence: { type: "message", quote: `They said: ${text}`, verified: true },
+        })
+        if (result.type === "refused") return yield* Effect.die(result.reason)
+        return result.entry.id
+      })
+      const forgotten = yield* keep("Invoices are numbered by the kestrel service.")
+      const archived = yield* keep("Invoices are archived by the plover job.")
+      const edited = yield* keep("Invoices go out on Mondays.")
+      const compaction = yield* SessionCompaction.Service
+      const prompt = yield* SessionPrompt.Service
+      const sessions = yield* Session.Service
+      const chat = yield* sessions.create({ title: "Pinned", permission: [{ permission: "*", pattern: "*", action: "allow" }] })
+      const last = Effect.map(llm.hits, (hits) => JSON.stringify(hits.at(-1)?.body ?? {}))
+      const send = Effect.fnUntraced(function* (text: string) {
+        yield* llm.text("ok")
+        yield* prompt.prompt({ sessionID: chat.id, agent: "build", model: ref, parts: [{ type: "text", text }] })
+        return yield* last
+      })
+
+      yield* llm.tool("memory", { action: "search", text: "invoices" })
+      yield* llm.tool("memory", { action: "get", id: forgotten })
+      // Nothing of the request bears on them, so only the tool brings them in.
+      const first = yield* send("Look around, please")
+      expect(first).not.toContain("vector_memory_recall")
+      expect(first).toContain(`[${archived}] decision: Invoices are archived by the plover job.`)
+      expect(first).toContain("Invoices go out on Mondays.")
+      expect(first).toContain("They said: Invoices are numbered by the kestrel service.")
+      const saved = JSON.stringify(yield* sessions.messages({ sessionID: chat.id }))
+      expect(saved).toContain(forgotten)
+      expect(saved).not.toMatch(/kestrel|plover|Mondays/)
+
+      yield* brain.forget(place, forgotten)
+      yield* brain.update(place, archived, { action: "archive" }, "user")
+      yield* brain.update(place, edited, { text: "Invoices go out on Thursdays." }, "user")
+      const second = yield* send("Thanks, anything else?")
+      expect(second).toContain(`[${forgotten}] is no longer in memory.`)
+      expect(second).not.toMatch(/kestrel|plover|Mondays/)
+      expect(second).toContain("Invoices go out on Thursdays.")
+
+      yield* compaction.create({ sessionID: chat.id, agent: "build", model: ref, auto: false })
+      yield* llm.text("The summary.")
+      yield* prompt.loop({ sessionID: chat.id })
+      const summary = yield* last
+      expect(summary).toContain("Look around, please")
+      expect(summary).not.toMatch(/kestrel|plover|Mondays|Thursdays/)
+    }),
+  60_000,
+)
+
+it.instance(
+  "memory that comes with a file, read by the agent or attached by the user, is saved as ids and gone once forgotten",
+  () =>
+    Effect.gen(function* () {
+      const dir = (yield* TestInstance).directory
+      const llm = yield* TestLLMServer
+      const fs = yield* FSUtil.Service
+      yield* fs.writeWithDirs(path.join(dir, "vector.json"), JSON.stringify(providerConfig(llm.url)))
+      yield* fs.writeWithDirs(path.join(dir, "src/retry.ts"), "export const attempts = 3\n")
+      const snapshot = yield* Effect.promise(() => WorkspaceTrust.snapshot(dir, [path.join(dir, "vector.json")]))
+      yield* Effect.promise(() => WorkspaceTrust.approve(Global.Path.state, snapshot))
+      const brain = yield* Brain.Service
+      const place = yield* (yield* Instruction.Service).place()
+      const kept = yield* brain.propose(place, {
+        kind: "lesson",
+        text: "Back off with kestrel jitter.",
+        scope: "repository",
+        origin: "user",
+        paths: ["src/retry.ts"],
+      })
+      if (kept.type === "refused") return yield* Effect.die(kept.reason)
+      const prompt = yield* SessionPrompt.Service
+      const sessions = yield* Session.Service
+      const filePath = path.join(dir, "src/retry.ts")
+      const last = Effect.map(llm.hits, (hits) => JSON.stringify(hits.at(-1)?.body ?? {}))
+      const begin = Effect.fnUntraced(function* (attached: boolean) {
+        const chat = yield* sessions.create({
+          title: "Pinned",
+          permission: [{ permission: "*", pattern: "*", action: "allow" }],
+        })
+        if (!attached) yield* llm.tool("read", { filePath })
+        yield* llm.text("ok")
+        yield* prompt.prompt({
+          sessionID: chat.id,
+          agent: "build",
+          model: ref,
+          parts: [
+            { type: "text", text: "Look around, please" },
+            ...(attached
+              ? [{ type: "file" as const, mime: "text/plain", filename: "retry.ts", url: pathToFileURL(filePath).href }]
+              : []),
+          ],
+        })
+        const body = yield* last
+        expect(body).toContain("Vector's memory for src/retry.ts (rules bind; the rest is advisory):")
+        expect(body).toContain("Back off with kestrel jitter.")
+        const saved = JSON.stringify(yield* sessions.messages({ sessionID: chat.id }))
+        expect(saved).toContain(kept.entry.id)
+        expect(saved).not.toContain("kestrel")
+        return chat.id
+      })
+      const chats = [yield* begin(false), yield* begin(true)]
+      yield* brain.forget(place, kept.entry.id)
+      yield* Effect.forEach(chats, (sessionID) =>
+        Effect.gen(function* () {
+          yield* llm.text("ok")
+          yield* prompt.prompt({
+            sessionID,
+            agent: "build",
+            model: ref,
+            parts: [{ type: "text", text: "Thanks, anything else?" }],
+          })
+          const body = yield* last
+          expect(body).toContain("export const attempts = 3")
+          expect(body).toContain(`[${kept.entry.id}] is no longer in memory.`)
+          expect(body).not.toContain("kestrel")
+        }),
+      )
+    }),
+  60_000,
+)
+
+it.instance(
+  "an old session's memory results, files and own writes say what memory says by now, and leave it as ids",
+  () =>
+    Effect.gen(function* () {
+      const dir = (yield* TestInstance).directory
+      const llm = yield* TestLLMServer
+      const fs = yield* FSUtil.Service
+      yield* fs.writeWithDirs(path.join(dir, "vector.json"), JSON.stringify(providerConfig(llm.url)))
+      const snapshot = yield* Effect.promise(() => WorkspaceTrust.snapshot(dir, [path.join(dir, "vector.json")]))
+      yield* Effect.promise(() => WorkspaceTrust.approve(Global.Path.state, snapshot))
+      const brain = yield* Brain.Service
+      const place = yield* (yield* Instruction.Service).place()
+      const keep = Effect.fnUntraced(function* (text: string) {
+        const result = yield* brain.propose(place, { kind: "decision", text, scope: "repository", origin: "user" })
+        if (result.type === "refused") return yield* Effect.die(result.reason)
+        return result.entry.id
+      })
+      const forgotten = yield* keep("Invoices are numbered by the kestrel service.")
+      const archived = yield* keep("Invoices are archived by the plover job.")
+      const edited = yield* keep("Invoices go out on Mondays.")
+      const compaction = yield* SessionCompaction.Service
+      const prompt = yield* SessionPrompt.Service
+      const sessions = yield* Session.Service
+      const chat = yield* sessions.create({
+        title: "Pinned",
+        permission: [{ permission: "*", pattern: "*", action: "allow" }],
+      })
+      const last = Effect.map(llm.hits, (hits) => JSON.stringify(hits.at(-1)?.body ?? {}))
+      const send = Effect.fnUntraced(function* (text: string) {
+        yield* llm.text("ok")
+        yield* prompt.prompt({ sessionID: chat.id, agent: "build", model: ref, parts: [{ type: "text", text }] })
+        return yield* last
+      })
+      yield* send("Look around, please")
+
+      // The parts as an earlier version saved them.
+      const messages = yield* sessions.messages({ sessionID: chat.id })
+      const asked = messages.find((message) => message.info.role === "user")!.info
+      const answered = messages.find((message) => message.info.role === "assistant")!.info
+      const file = `<content>\n1: export const attempts = 3\n</content>\n\n<system-reminder>\nVector's memory for src/retry.ts (rules bind; the rest is advisory):\n- [${forgotten}] decision (src/retry.ts): Invoices are numbered by the kestrel service.\n</system-reminder>`
+      const tool = (name: string, input: Record<string, unknown>, output: string, metadata: Record<string, unknown>) =>
+        sessions.updatePart({
+          id: PartID.ascending(),
+          sessionID: chat.id,
+          messageID: answered.id,
+          type: "tool",
+          tool: name,
+          callID: `call_${PartID.ascending()}`,
+          state: { status: "completed", input, output, title: name, metadata, time: { start: 1, end: 2 } },
+        })
+      yield* tool(
+        "memory",
+        { action: "search", text: "invoices" },
+        [
+          `[${forgotten}] decision: Invoices are numbered by the kestrel service.`,
+          `[${archived}] decision [src/retry.ts]: Invoices are archived by the plover job. (from RULES.md)`,
+          `[${edited}] decision: Invoices go out on Mondays.`,
+        ].join("\n"),
+        { action: "search", result: "3" },
+      )
+      yield* tool(
+        "memory",
+        { action: "get", id: forgotten },
+        `[${forgotten}] decision: Invoices are numbered by the kestrel service.\n  evidence: the user said "Ask kestrel."\nRelated: [${edited}] Invoices go out on Mondays.`,
+        { action: "get", id: forgotten },
+      )
+      yield* tool(
+        "memory",
+        { action: "add", kind: "decision", text: "Invoices go out  on Mondays.", quote: "on Mondays" },
+        `Saved as ${edited}, in use from the next request. Related ${archived}: "Invoices are "archived" by the plover job.". If this replaces it, use update(${archived}) instead.`,
+        {
+          action: "add",
+          result: "added",
+          id: edited,
+          learned: { scope: "repository", text: "Invoices go out on Mondays." },
+        },
+      )
+      yield* tool(
+        "memory",
+        {
+          action: "add",
+          kind: "decision",
+          text: "The kestrel service numbers the invoices.",
+          file: "a.ts",
+          quote: "kestrel",
+        },
+        `Already known as ${forgotten}: "Invoices are numbered by the kestrel service."`,
+        { action: "add", result: "merged", id: forgotten },
+      )
+      yield* tool("read", { filePath: "src/retry.ts" }, file, { loaded: [`memory:${forgotten}`] })
+      yield* sessions.updatePart({
+        id: PartID.ascending(),
+        sessionID: chat.id,
+        messageID: asked.id,
+        type: "text",
+        synthetic: true,
+        text: file,
+        metadata: { read: { fingerprint: "abc" } },
+      })
+      yield* sessions.updatePart({
+        id: PartID.ascending(),
+        sessionID: chat.id,
+        messageID: asked.id,
+        type: "text",
+        synthetic: true,
+        text: `<vector_memory_recall>\n- [${forgotten}] decision: Invoices are numbered by the kestrel service.\n</vector_memory_recall>`,
+        metadata: { "vector.memory.recall": { ids: [forgotten], personal: [] } },
+      })
+
+      // Unchanged, everything reads as it did.
+      const before = yield* send("Thanks, anything else?")
+      expect(before).toContain("Invoices are archived by the plover job.")
+      expect(before).toContain("Invoices go out  on Mondays.")
+      expect(before.match(/numbered by the kestrel service/g)?.length).toBeGreaterThanOrEqual(5)
+
+      // A copy leaves with ids, and the timeline still knows what kind of entry was recalled.
+      const copy = yield* sessions.fork({ sessionID: chat.id })
+      const copied = yield* sessions.messages({ sessionID: copy.id })
+      expect(JSON.stringify(copied)).not.toMatch(/kestrel|plover|Mondays/)
+      expect(JSON.stringify(copied)).toContain("export const attempts = 3")
+      expect(JSON.stringify(copied)).toContain(`"kinds":{"${forgotten}":"decision"}`)
+      expect(JSON.stringify(yield* sessions.messages({ sessionID: chat.id }))).not.toMatch(
+        /numbered by the kestrel|plover|by the kestrel service\./,
+      )
+
+      yield* brain.forget(place, forgotten)
+      yield* brain.update(place, archived, { action: "archive" }, "user")
+      yield* brain.update(place, edited, { text: "Invoices go out on Thursdays." }, "user")
+      const after = yield* send("And now?")
+      expect(after).toContain("export const attempts = 3")
+      expect(after).toContain(`[${forgotten}] is no longer in memory.`)
+      expect(after).toContain("Invoices go out on Thursdays.")
+      expect(after).not.toMatch(/kestrel|plover|Mondays/)
+
+      yield* compaction.create({ sessionID: chat.id, agent: "build", model: ref, auto: false })
+      yield* llm.text("The summary.")
+      yield* prompt.loop({ sessionID: chat.id })
+      const summary = yield* last
+      expect(summary).toContain("Look around, please")
+      expect(summary).not.toMatch(/kestrel|plover|Mondays|Thursdays/)
     }),
   60_000,
 )

@@ -96,6 +96,10 @@ const INVENTORY = {
     stance: "launch",
     why: "Untrusted-repository Git: ProcessIsolation.launch, then execFile(isolated.file).",
   },
+  "packages/core/src/git-programs.ts": {
+    stance: "launch",
+    why: "The Git guard's own reads before another git starts (config --list, ls-files, with fixed arguments): ProcessIsolation.launch, then spawnSync(isolated.file) of a git found outside the repository, with the environment of the git it speaks for.",
+  },
   "packages/core/src/brain/document/ocr.ts": {
     stance: "launch",
     why: "Document OCR's run(): ProcessIsolation.launch, then spawn(isolated.file).",
@@ -483,7 +487,7 @@ describe("direct process spawn inventory (spawn review §4, principle 5)", () =>
   test("launch sites decide every process and start only the decided file", async () => {
     const sources = await scanned
     const files = listed("launch")
-    expect(files).toHaveLength(6)
+    expect(files).toHaveLength(7)
     const launches = files.map((file) => {
       const source = sources.find((item) => item.file === file)
       return {

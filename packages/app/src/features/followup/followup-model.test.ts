@@ -244,6 +244,13 @@ describe("follow-up model: stored and legacy queues", () => {
     expect(parseQueue("nope")).toBeUndefined()
   })
 
+  test("a queue held between two runs says so after a reload too", () => {
+    const held = pause(queueOf("a"), "aborted", 1, true)
+    expect(held?.paused).toEqual({ reason: "aborted", at: 1, idle: true })
+    expect(parseQueue(JSON.parse(JSON.stringify(held)))?.paused).toEqual(held?.paused)
+    expect(pause(held, "aborted", 2)?.paused).toEqual({ reason: "aborted", at: 2 })
+  })
+
   test("adopt reads followup.v1, marks every item replied, and carries the pause and the failure", () => {
     const legacy = legacyQueues({
       items: { ses_1: [item("a"), item("b")], ses_2: [item("c", { sessionID: "ses_2" })], ses_3: [] },

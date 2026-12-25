@@ -45,27 +45,11 @@ export function SidebarFooter() {
       ref={setFooter}
     >
       <Switch>
-        <Match when={first() && asks()}>
-          <AccountSignIn pending={signedOut()?.pending === true} />
+        <Match when={signedOut() || (first() && asks())}>
+          <AccountSignIn first={first()} pending={signedOut()?.pending === true} />
         </Match>
         <Match when={account().kind === "workspace"}>
           <span data-vxs-part="account-plain">{ctx.t("vxs.sidebar.account.workspace")}</span>
-        </Match>
-        <Match when={signedOut()}>
-          {(row) => (
-            <button
-              type="button"
-              data-component="vxs-account-chip"
-              data-vector-account-chip
-              onClick={() => ctx.bridge.open.account()}
-            >
-              <span data-slot="text">
-                <span data-slot="name">
-                  {ctx.t(row().pending ? "vxs.sidebar.account.pending" : "vxs.sidebar.account.signIn")}
-                </span>
-              </span>
-            </button>
-          )}
         </Match>
         <Match when={signedIn()}>
           {(row) => (

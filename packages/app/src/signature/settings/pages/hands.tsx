@@ -23,6 +23,7 @@ import {
   SettingsStatus,
   SettingsSwitch,
 } from "../parts"
+import { onePress } from "./one-press"
 import "./hands.css"
 
 const TONE = { ready: "ready", preview: "ready", setup: "needs", failed: "needs", off: "off" } as const
@@ -373,7 +374,7 @@ function Hands(props: { computer: Computer.ComputerPlatform }) {
                           size={24}
                           aria-label={ctx.t("vxs.settings.hands.remove", { app: app.name })}
                           disabled={page.busy()}
-                          onClick={() => void page.controller.removeAlways(app.key)}
+                          onClick={onePress(() => void page.controller.removeAlways(app.key))}
                         >
                           {t("computer.action.remove")}
                         </VxsButton>

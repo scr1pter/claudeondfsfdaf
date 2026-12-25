@@ -3,6 +3,7 @@
 import * as Sentry from "@sentry/solid"
 import { render } from "solid-js/web"
 import { AppBaseProviders, AppInterface } from "@/app"
+import { InvitedRepository } from "@/components/invited-repository"
 import { type Platform, PlatformProvider } from "@/context/platform"
 import { dict as en } from "@/i18n/en"
 import { dict as zh } from "@/i18n/zh"
@@ -239,7 +240,9 @@ async function bootstrap() {
             canonicalLocalServer={ServerConnection.key(server)}
             servers={[server]}
             disableHealthCheck
-          />
+          >
+            {inviteCredentials && <InvitedRepository server={server} />}
+          </AppInterface>
         </AppBaseProviders>
       </PlatformProvider>
     ),

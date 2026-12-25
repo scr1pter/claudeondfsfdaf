@@ -126,7 +126,7 @@ export function HostGroup(props: { tree: Tree; host: TreeHost }) {
             open={view()}
             onOpenChange={setView}
           />
-          <HostAddMenu host={props.host.name} anchor={head} />
+          <HostAddMenu host={props.host} anchor={head} />
         </Show>
       </div>
       <Show when={props.host.open}>

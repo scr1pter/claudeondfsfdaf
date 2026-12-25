@@ -40,6 +40,8 @@ export const sessionDialogs = {
   "vxs.dialogs.share.review.rememberNeeds": "Automatic sharing of future sessions requires future updates.",
   "vxs.dialogs.share.review.rememberNote":
     "This is account-wide consent for future sessions when automatic sharing is enabled, including sensitive text they may contain. It does not publish existing sessions.",
+  "vxs.dialogs.share.automatic": "Automatic public sharing of future sessions is allowed on this Vector account.",
+  "vxs.dialogs.share.automatic.stop": "Stop automatic sharing",
   "vxs.dialogs.share.review.tooLarge":
     "Screenshots make this public copy larger than {{size}} MB. Untick “{{option}}” to publish without them.",
   "vxs.dialogs.share.review.agree": "I have reviewed the included content and want to make it public",

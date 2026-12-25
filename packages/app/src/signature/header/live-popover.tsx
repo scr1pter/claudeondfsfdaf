@@ -63,6 +63,8 @@ function LivePillButton(props: { anchor: () => HTMLElement | undefined }) {
   const [open, setOpen] = createSignal(false)
   // The ask of a session that is on screen takes the focus once the list has closed, or the pill would get it back.
   let picked: string | undefined
+  // A dialog opens once the pill has the focus back, so that it can return it there.
+  let after: (() => void) | undefined
   const counts = () => live.summary()
   const show = () => live.items().length > 0
   const aria = () =>
@@ -124,6 +126,8 @@ function LivePillButton(props: { anchor: () => HTMLElement | undefined }) {
           onCloseAutoFocus={(event: Event) => {
             if (showAsk(picked)) event.preventDefault()
             picked = undefined
+            if (after) setTimeout(after)
+            after = undefined
           }}
         >
           <div data-vxs-part="live-head">
@@ -169,8 +173,9 @@ function LivePillButton(props: { anchor: () => HTMLElement | undefined }) {
                     onClick={() => {
                       const href = item().href
                       picked = item().state === "needs" ? href : undefined
+                      after = item().open
                       setOpen(false)
-                      navigate(href)
+                      if (href) navigate(href)
                     }}
                   >
                     <span data-vxs-part="live-row-glyph">

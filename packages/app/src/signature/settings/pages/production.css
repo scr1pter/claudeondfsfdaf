@@ -255,6 +255,7 @@ html[data-shell="signature"] [data-vxs-production] [data-part="card"] > [data-pa
 
 html[data-shell="signature"] [data-vxs-production] [data-part="card"] > [data-part="actions"][data-end] {
   justify-content: flex-end;
+  align-content: flex-end;
 }
 
 html[data-shell="signature"] [data-vxs-production] [data-part="snooze"] {

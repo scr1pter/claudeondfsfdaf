@@ -4,6 +4,7 @@ import { createMemo, For, Match, Show, Switch } from "solid-js"
 import { Portal, useRenderer, useTerminalDimensions, type JSX } from "@opentui/solid"
 import type { TextareaRenderable } from "@opentui/core"
 import { useTheme, selectedForeground } from "../../context/theme"
+import { PermissionPolicy } from "@vectordevai/schema/permission-policy"
 import type { PermissionRequest } from "@vectordevai/sdk/v2"
 import {
   canAlwaysAllowPermission,
@@ -14,7 +15,6 @@ import {
   workflowPlanLines,
   type WorkflowAsk,
 } from "../../util/permission"
-import { PermissionPolicy } from "@vectordevai/schema/permission-policy"
 import { sanitizeTerminalText } from "../../util/presentation"
 import { useSDK } from "../../context/sdk"
 import { SplitBorder } from "../../ui/border"
@@ -259,11 +259,14 @@ function PermissionRequestPrompt(props: { request: PermissionRequest; directory?
                       {(pattern) => (
                         <text fg={theme.text}>
                           {"- "}
-                          {pattern}
+                          {PermissionPolicy.readable(pattern)}
                         </text>
                       )}
                     </For>
                   </box>
+                  <Show when={PermissionPolicy.allowsByName(props.request.permission, props.request.always)}>
+                    <text fg={theme.textMuted}>{PermissionPolicy.BY_NAME_ASKS}</text>
+                  </Show>
                 </box>
               </Match>
             </Switch>
@@ -302,7 +305,13 @@ function PermissionRequestPrompt(props: { request: PermissionRequest; directory?
         {(() => {
           const info = () => {
             const permission = props.request.permission
-            const data = input()
+            // As someone has to read it before they allow it: nothing hidden, nothing in another order.
+            const data = Object.fromEntries(
+              Object.entries(input()).map(([key, value]) => [
+                key,
+                typeof value === "string" ? PermissionPolicy.readable(value) : value,
+              ]),
+            )
             const details = computer()
             if (details) return { icon: "✋", title: details.title, body: <TextBody title={details.body} /> }
 
@@ -343,7 +352,7 @@ function PermissionRequestPrompt(props: { request: PermissionRequest; directory?
               const filepath = typeof raw === "string" ? raw : ""
               return {
                 icon: "→",
-                title: `Edit ${pathFormatter.format(filepath)}`,
+                title: `Edit ${PermissionPolicy.readable(pathFormatter.format(filepath))}`,
                 body: <EditBody request={props.request} />,
               }
             }
@@ -489,7 +498,7 @@ function PermissionRequestPrompt(props: { request: PermissionRequest; directory?
                 typeof pattern === "string" ? (pattern.includes("*") ? dirname(pattern) : pattern) : undefined
 
               const raw = parent ?? filepath ?? derived
-              const dir = pathFormatter.format(raw)
+              const dir = PermissionPolicy.readable(pathFormatter.format(raw))
               const patterns = (props.request.patterns ?? []).filter((p): p is string => typeof p === "string")
 
               return {
@@ -500,7 +509,9 @@ function PermissionRequestPrompt(props: { request: PermissionRequest; directory?
                     <box paddingLeft={1} gap={1}>
                       <text fg={theme.textMuted}>Patterns</text>
                       <box>
-                        <For each={patterns}>{(p) => <text fg={theme.text}>{"- " + p}</text>}</For>
+                        <For each={patterns}>
+                          {(p) => <text fg={theme.text}>{"- " + PermissionPolicy.readable(p)}</text>}
+                        </For>
                       </box>
                     </box>
                   </Show>

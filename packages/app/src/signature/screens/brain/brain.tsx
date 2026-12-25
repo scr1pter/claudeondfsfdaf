@@ -42,6 +42,7 @@ export function createBrain() {
   const platform = usePlatform()
   const directory = useSettingsRepository()
   const [version, setVersion] = createSignal(0)
+  const [returned, setReturned] = createSignal(0)
   const [status, setStatus] = createSignal<BrainStatus>()
   const [answered, setAnswered] = createSignal<MemorySettings>()
   const client = createMemo((): VectorClient | undefined => {
@@ -62,8 +63,12 @@ export function createBrain() {
     setVersion((value) => value + 1)
     memoryChanged()
   }
-  // What another window, a session or the command line forgot meanwhile does not stay on this screen.
-  onReturn(() => setVersion((value) => value + 1))
+  // Another window, a session or the command line may have changed memory: back here, everything is read again. It is
+  // no new `version`, since this page changed nothing: what a list paged in and what is being written stay.
+  onReturn(() => {
+    setReturned((value) => value + 1)
+    memoryChanged()
+  })
 
   // What every read is about: another server or repository never shows the last one's answer.
   const place = createMemo(() => JSON.stringify([server.key, directory() ?? ""]))
@@ -93,7 +98,7 @@ export function createBrain() {
     options?: { question?: () => string; tick?: () => number },
   ) => {
     const read = createRead<T>(
-      () => [version(), options?.tick?.()],
+      () => [version(), returned(), options?.tick?.()],
       () => {
         const current = client()
         return current ? call(current) : undefined
@@ -149,6 +154,7 @@ export function createBrain() {
     act,
     settings: answered,
     settingsState: settings.state,
+    readSettings: settings.retry,
     /** Shows settings the engine just confirmed, until they are read again. */
     settle: (next: MemorySettings) => setAnswered(next),
     read: readFrom,

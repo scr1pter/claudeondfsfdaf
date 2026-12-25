@@ -584,6 +584,7 @@ describe("Merge approved", () => {
           state.run = state.after
         },
         branch: async () => state.branch,
+        startBranch: async () => undefined,
       },
       workspaces: { error: () => state.error, clearError: () => {} },
     }

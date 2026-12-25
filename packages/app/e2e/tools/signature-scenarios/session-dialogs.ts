@@ -80,6 +80,8 @@ type Options = NonNullable<Parameters<typeof sidebarScenario>[0]> & {
   repeats?: string[] | "fails"
   /** A public copy that already exists. */
   shared?: boolean
+  /** The account agreed before to share its future sessions automatically. */
+  automatic?: boolean
   /** A server from before a share could end at a message: it answers with the whole session. */
   wholeOnly?: boolean
   /** The conversation used the computer, so its screenshots can be shared too. */
@@ -497,6 +499,7 @@ export default function scenario(options: Options = {}): Scenario {
         }),
       )
     }
+  let agreed = !!options.automatic
   let share = options.shared
     ? {
         id: "7f3c9a2e5b1d4f60a8c2e9b7d1f4a6c3",
@@ -582,13 +585,23 @@ export default function scenario(options: Options = {}): Scenario {
           ),
         })
       })
+      await page.route(new RegExp(`/session/${WARN_ID}/share/automatic(?:\\?|$)`), (route) => {
+        if (!data(route)) return route.fallback()
+        if (route.request().method() === "DELETE") agreed = false
+        return json(route, { agreed })
+      })
       const session = inner.mock.sessions.find((row) => row.id === WARN_ID)
       await page.route(new RegExp(`/session/${WARN_ID}/share(?:\\?|$)`), (route) => {
         if (!data(route)) return route.fallback()
         const method = route.request().method()
         if (method === "DELETE") share = undefined
         if (method === "POST") {
-          const sent = route.request().postDataJSON() as { expiresAt: number; consent: { updates: boolean } }
+          const sent = route.request().postDataJSON() as {
+            expiresAt: number
+            consent: { updates: boolean }
+            remember: boolean
+          }
+          if (sent.remember) agreed = true
           share = {
             id: "7f3c9a2e5b1d4f60a8c2e9b7d1f4a6c3",
             url: SHARE_URL,

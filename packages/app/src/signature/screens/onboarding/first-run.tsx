@@ -101,8 +101,11 @@ export function FirstRunRows() {
   )
 }
 
-/** "Sign in to Vector" where the account is. While the browser has the sign-in, the row opens the account's page. */
-export function AccountSignIn(props: { pending: boolean }) {
+/**
+ * "Sign in to Vector" where the account is. On the first run a press starts the sign-in; later, and while the browser
+ * has it, the row opens the account's page.
+ */
+export function AccountSignIn(props: { first: boolean; pending: boolean }) {
   const ctx = useFrameContext()
   const signIn = useSignIn()
   const label = () => ctx.t(props.pending ? "vxs.sidebar.account.pending" : "vxs.sidebar.account.signIn")
@@ -111,9 +114,9 @@ export function AccountSignIn(props: { pending: boolean }) {
       type="button"
       data-component="vxs-account-chip"
       data-vector-account-chip
-      data-first-run
+      data-signed-out
       title={label()}
-      onClick={() => (props.pending ? ctx.bridge.open.account() : signIn.start())}
+      onClick={() => (props.first && !props.pending ? signIn.start() : ctx.bridge.open.account())}
     >
       <span data-slot="ring" aria-hidden="true">
         <Show when={props.pending}>

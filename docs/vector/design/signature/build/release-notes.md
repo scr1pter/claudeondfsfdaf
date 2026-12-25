@@ -7,7 +7,10 @@ A working list, kept by the lead while units are joined. The wording is the owne
 - The new design. Settings opens as its own full screen, without the sidebar; Back and Escape return to where you were. Escape closes every full page.
 - Manual really asks before every edit and every command, and new conversations start in Manual. Full access, Plan and automations work as before. (both)
 - "Allow always" saves exactly what the question shows, except for a short list of commands that only read or print. A command from that list asks again as soon as it leads outside the folder or to a file with secrets. (both)
-- In Manual every write to a terminal asks; "Always allow" there holds for that one terminal until it closes or Vector quits. (both)
+- A saved "Allow always" answers only a line written in plain words: one with a variable, a wildcard or a redirect asks again, and so does every line typed into a terminal after one that changed its shell. (both)
+- A permission question shows the whole command with hidden characters spelled out and the folder it runs in, takes an answer only once it can be read, and says when it was answered elsewhere. A file a rule names, such as `.env`, is allowed only from a question about it alone. (both)
+- A phone allows only what it shows in full, and a read-only agent runs a command only when its options are written plainly. (both)
+- In Manual every write to a terminal asks; "Always allow" there covers only what the question shows, until Vector quits. (both)
 - Conversations started from your phone ask before edits and commands too, until you choose otherwise on this computer. (both)
 - Vector Hands: `/hands` lets Vector use this computer, after you agree once and with a question for each app. Typing `/computer` still works.
 - Plan is a document you can edit, comment on and approve; words without an agent are about the plan until it is approved or discarded. Approving runs it on your own agent. A message from a phone never starts a plan.
@@ -37,6 +40,7 @@ A working list, kept by the lead while units are joined. The wording is the owne
 - A pull request made from an agent's work is one commit with exactly the reviewed files; the repository's commit hooks do not run for it. (both)
 - Merging an agent's work asks again when the target branch moved, and refuses folders that have become links. Merged work cannot be discarded. (both)
 - While one action on an agent's work runs, every other one waits. (both)
+- Where another branch is checked out than the one an agent started from, the first Merge names both branches and waits for a second press. The same goes for approved parts and coordinated runs. (both)
 - An agent whose work was merged while its folder was kept can be removed later.
 - A turn that changed one file can be reviewed and rewound from its row.
 - Vector also asks before a command that names a key, certificate or password file, not only .env. (both)
@@ -50,6 +54,7 @@ A working list, kept by the lead while units are joined. The wording is the owne
 - Files that are not text are read-only in the editor; a byte order mark is kept. (both)
 - Very slow or hostile Markdown stays plain text. (both)
 - A question that Vector had to ask again is listed once when a chat is shared. (both)
+- The consent to share future sessions automatically can be taken back in the Share dialog. Copies that are public already stay until you remove them. (both)
 - The dot of the status button shows the true state. (both)
 - Imported sign-ins: sites always ask before Vector uses them; a site set to Ask or Blocked holds at once, also in running work. Cookies of the built-in browser are encrypted on disk. (both)
 - A paired phone names the kind of question about Vector Hands, and shows no text from the screen. (both)
@@ -97,7 +102,15 @@ A working list, kept by the lead while units are joined. The wording is the owne
 - Stop is no longer reported as an error. (both)
 - The number on Changes counts what is left after an undo or a restore. (both)
 - A terminal command that was typed but not sent stays a terminal command, also after a restart. (both)
+- Words that a button puts into a message box go to the agent, also when the box waited for a terminal command. (both)
+- A repository whose Git settings point to something that never answers no longer stops all of Vector; Vector says why it reads no changes there. (both)
 - Erased memory leaves the disk too. (both)
+- An open edit of a plan and unfinished comments on it survive a reload.
+- Files a helper made leave the Artifacts list with the undo of the message that started it.
+- What is forgotten or erased is left out of earlier sessions, of their summaries and of later requests. (both)
+- The Memory page keeps what you are typing when a list changes, the engine cannot be reached or the page closes. A save of the memory file that was cut short is finished at the next start. (both)
+- After "Stop trusting", an open conversation no longer sends the instruction files a repository's settings name, nor memory the repository ships. (both)
+- An invitation's link lists the repository it was made for. A conversation written by `vector export` can be imported again, also from a file of an earlier version. (both)
 - Code in an answer stands at once; its colours follow. (both)
 - Opening a menu, hiding the sidebar and opening Settings are faster on a full screen.
 - Enter sends a message that ends in an address, a version or a path. (both)
@@ -111,6 +124,16 @@ A working list, kept by the lead while units are joined. The wording is the owne
 - A comment on a plan is no longer lost when another message arrives while the conversation is still opening. (both)
 - An undone message no longer replaces a terminal command in the message box; the up arrow brings it back. (both)
 - The Panels menu and the header say the same number of changed files.
+- Remove in a Settings list takes away the one row it was pressed on, also with a double click.
+- With several hosts in the sidebar, a host's + starts, opens and clones on that host, and Mark all read on one host keeps the marks of the others.
+- The Live list also holds the runs of your cloud computer; each opens its conversation or the list of jobs.
+- A finished terminal of an agent says with which code it ended.
+- A key removed right after the start is gone from the model list at once. (both)
+- A site that asks for a certificate in Vector's browser gets none of yours, and a page that goes full screen fills its own view. (both)
+- After "Stop automatic sharing", the public copies made automatically no longer follow their conversations, and one that never went through is withdrawn. (both)
+- What you type into a dialog that opens together with another page stays in that dialog.
+- Dictation leaves the keyboard in the message box.
+- A chat begun under zero data retention offers only the models it may use. (both)
 
 ## Limits to name
 

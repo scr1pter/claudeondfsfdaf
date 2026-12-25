@@ -18,8 +18,9 @@ import { SESSION_RECENT_LIMIT } from "@/context/global-sync/types"
 import { useGlobal, type ServerCtx } from "@/context/global"
 import { useLanguage } from "@/context/language"
 import { useNotification } from "@/context/notification"
+import { PermissionPolicy } from "@vectordevai/schema/permission-policy"
+import { readable } from "@/context/permission-policy"
 import { isLoopbackServerUrl, ServerConnection, serverName, useServer } from "@/context/server"
-import { shownPatterns } from "@/pages/session/composer/terminal-permission-scope"
 import { isInternalSession } from "@/utils/internal-sessions"
 import { pathKey } from "@/utils/path-key"
 import { isPassingError } from "@/utils/server-errors"
@@ -295,7 +296,7 @@ export function useServerHosts(input: {
       !!data.question[session.id]?.length
     const row = (session: Session, held: Held): TreeSession => {
       const ask = data.permission[session.id]?.[0]
-      const command = ask?.permission === "bash" && ask.patterns ? shownPatterns(ask)[0] : undefined
+      const command = ask?.permission === "bash" && ask.patterns ? PermissionPolicy.asked(ask)[0] : undefined
       const unseen = marks.unseen(session.id)
       const failure = unseen.find((item) => item.type === "error")
       const message = failure?.type === "error" ? failure.error?.data : undefined
@@ -312,7 +313,7 @@ export function useServerHosts(input: {
         files: session.summary?.files,
         working: data.session_working(session.id),
         asks: command
-          ? language.t("vxs.tree.row.wants", { command })
+          ? language.t("vxs.tree.row.wants", { command: readable(command) })
           : ask
             ? askedSite(ask)
               ? language.t("vxs.tree.row.wants.site", { host: askedSite(ask)! })

@@ -338,8 +338,11 @@ export async function bootstrapDirectory(input: {
           input.sdk.config.get().then((x) => input.setStore("config", reconcile(x.data!, { merge: false }))),
         ).finally(() => input.setStore("config_read", true)),
       () =>
-        retry(() =>
-          input.sdk.session.status().then(async (x) => {
+        retry(() => {
+          const before = Object.fromEntries(
+            Object.entries(input.session?.data.session_status ?? {}).map(([id, status]) => [id, status.type]),
+          )
+          return input.sdk.session.status().then(async (x) => {
             if (!input.session) {
               input.setStore("session_status", x.data!)
               return
@@ -350,6 +353,8 @@ export async function bootstrapDirectory(input: {
               produce((draft) => {
                 for (const sessionID of Object.keys(draft)) {
                   if (statuses[sessionID]) continue
+                  // A message sent since the question was asked: the answer does not know of it yet.
+                  if (before[sessionID] !== draft[sessionID]?.type) continue
                   if (input.session?.get(sessionID)?.directory === input.directory) delete draft[sessionID]
                 }
               }),
@@ -363,8 +368,8 @@ export async function bootstrapDirectory(input: {
             await Promise.all(
               Object.keys(statuses).map((sessionID) => input.session!.resolve(sessionID).catch(() => undefined)),
             )
-          }),
-        ).finally(() => input.setStore("status_read", true)),
+          })
+        }).finally(() => input.setStore("status_read", true)),
       !seededProject &&
         (() => retry(() => input.sdk.project.current()).then((x) => input.setStore("project", x.data!.id))),
       !seededPath &&

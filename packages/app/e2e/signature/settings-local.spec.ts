@@ -106,6 +106,37 @@ test("what is off is named without other makers' agents or the word team", async
   await expect(root(page).getByText(/\bteams?\b/i)).toHaveCount(0)
 })
 
+test("a double click on Remove takes that one server away, not the next one too", async ({ page }) => {
+  const asked = await open(page)
+  for (const origin of ["http://lab:9000", "http://den:9000"]) {
+    await button(page, "Add server").click()
+    const address = root(page).getByRole("textbox", { name: "Server address" })
+    await address.fill(origin)
+    await address.press("Enter")
+    await page.getByRole("alertdialog").getByRole("button", { name: "Apply" }).click()
+    await expect(root(page).getByText(origin, { exact: true })).toBeVisible()
+  }
+  const removes = root(page)
+    .getByRole("list", { name: "Model servers" })
+    .getByRole("button", { name: /^Remove / })
+  const before = await removes.count()
+  const first = removes.nth(before - 2)
+  await first.scrollIntoViewIfNeeded()
+  const spot = (await first.boundingBox())!
+  await page.mouse.move(spot.x + spot.width / 2, spot.y + spot.height / 2)
+  await page.mouse.down()
+  await page.mouse.up()
+  await expect(removes).toHaveCount(before - 1)
+  await expect(removes.last()).toBeEnabled()
+  // The other server stands under the pointer now.
+  expect((await removes.last().boundingBox())!.y).toBeCloseTo(spot.y, 0)
+  await page.mouse.down({ clickCount: 2 })
+  await page.mouse.up({ clickCount: 2 })
+  await page.waitForTimeout(300)
+  await expect(removes).toHaveCount(before - 1)
+  expect(asked("local").filter((body) => JSON.stringify(body).includes("remove"))).toHaveLength(1)
+})
+
 test("a server that gives no answer Vector knows says so, and no more", async ({ page }) => {
   await open(page, { down: [GPU] })
   await expect(row(page, GPU)).toContainText("No answer Vector recognises")
@@ -447,6 +478,40 @@ test("the setup walks its six steps and turns Vector Local on at the last", asyn
   await expect(root(page).getByRole("switch", { name: "Vector Local" })).toBeChecked()
   expect(asked("local")).toEqual([{ enabled: true, web: "none", by: "app" }])
   expect(asked("config")[0]).toMatchObject({ model: "gpu-box/coder-medium" })
+})
+
+test("the setup can be walked by keyboard: no step, and no search for servers, loses the focus", async ({ page }) => {
+  await open(page, { off: true, policy: { endpoints: [], pins: {} } })
+  await button(page, "Set up Vector Local…").click()
+  const setup = page.getByRole("dialog", { name: "Set up Vector Local" })
+  const next = setup.getByRole("button", { name: "Next" })
+  const step = (index: number) =>
+    expect(setup.locator('[data-part="steps"] > li').nth(index)).toHaveAttribute("aria-current", "step")
+  const inside = () =>
+    expect.poll(() => setup.evaluate((element) => element.contains(document.activeElement))).toBe(true)
+  await expect(setup.getByText("Your network · 3 models")).toBeVisible()
+  const again = setup.getByRole("button", { name: "Find again" })
+  await again.focus()
+  await page.keyboard.press("Enter")
+  await expect(again).toBeFocused()
+  await next.focus()
+  for (const index of [1, 2, 3, 4]) {
+    await page.keyboard.press("Enter")
+    await step(index)
+    await expect(next).toBeFocused()
+  }
+  // The last step has other buttons: neither of them is under the key that was just pressed.
+  await page.keyboard.press("Enter")
+  await step(5)
+  await inside()
+  await expect(setup.getByRole("button", { name: "Turn on Vector Local" })).not.toBeFocused()
+  await setup.getByRole("button", { name: "Back" }).focus()
+  for (const index of [4, 3, 2, 1, 0]) {
+    await page.keyboard.press("Enter")
+    await step(index)
+  }
+  // Back is off on the first step.
+  await inside()
 })
 
 test("the setup finished without turning it on saves the roles alone", async ({ page }) => {

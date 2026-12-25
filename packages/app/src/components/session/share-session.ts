@@ -28,6 +28,8 @@ export function createShareSession(props: { sessionID: string }) {
     acknowledged: boolean
     updates: boolean
     remember: boolean
+    // The account agreed before to share its future sessions automatically (`remember`). Off when the engine cannot say.
+    automatic: boolean
     days: number
     error: string
     status: string
@@ -42,6 +44,7 @@ export function createShareSession(props: { sessionID: string }) {
     acknowledged: false,
     updates: false,
     remember: false,
+    automatic: false,
     days: 7,
     error: "",
     status: "",
@@ -120,6 +123,34 @@ export function createShareSession(props: { sessionID: string }) {
       })
   }
   onMount(refresh)
+  const readAutomatic = () =>
+    client.session.shareAutomatic({ sessionID: props.sessionID }).then(
+      (result) => {
+        if (alive) setState("automatic", Schema.is(PublicSession.Automatic)(result.data) && result.data.agreed)
+      },
+      () => undefined,
+    )
+  onMount(() => void readAutomatic())
+  const stopAutomatic = async () => {
+    if (state.busy) return
+    setState({ busy: true, error: "", status: "" })
+    await client.session
+      .shareAutomaticStop({ sessionID: props.sessionID }, { throwOnError: true })
+      .then(() => {
+        if (!alive) return
+        setState({
+          automatic: false,
+          remember: false,
+          status: "Automatic sharing of future sessions is off. Existing public copies are unchanged.",
+        })
+        // An automatic copy no longer follows its conversation.
+        if (state.info?.updates) refresh()
+      })
+      .catch((error) => {
+        if (alive) setState("error", shareError(error))
+      })
+    if (alive) setState("busy", false)
+  }
   const publish = async () => {
     if (!state.preview || !state.previewHash || state.loading || !state.acknowledged || state.busy || state.tooLarge)
       return
@@ -141,12 +172,13 @@ export function createShareSession(props: { sessionID: string }) {
         { throwOnError: true },
       )
       .then((result) => {
-        if (alive)
-          setState({
-            info: Schema.decodeUnknownSync(PublicSession.Info)(result.data),
-            acknowledged: false,
-            status: "Public copy created.",
-          })
+        if (!alive) return
+        setState({
+          info: Schema.decodeUnknownSync(PublicSession.Info)(result.data),
+          acknowledged: false,
+          status: "Public copy created.",
+        })
+        void readAutomatic()
       })
       .catch((error) => {
         if (alive) setState("error", shareError(error))
@@ -214,7 +246,7 @@ export function createShareSession(props: { sessionID: string }) {
       }
     : undefined
 
-  return { state, setState, refresh, publish, unshare, previewText, computer, copy, signIn }
+  return { state, setState, refresh, publish, unshare, stopAutomatic, previewText, computer, copy, signIn }
 }
 
 // The SDK throws the engine's error body wrapped in an Error, as its `cause.body`.

@@ -82,11 +82,20 @@ export function createLocalMemoryEditor(api: () => LocalMemoryApi | undefined) {
     setEditing(false)
   }
 
-  /** Lets the text go, and what went wrong with it, and reads the file again. */
+  /**
+   * Lets the text go, and what went wrong with it, and reads the file again. Not while a save has the text: a refused one
+   * asks for it.
+   */
   const cancelEdit = () => {
+    if (busy()) return
     close()
     setError("")
     void refresh()
+  }
+
+  /** For a key pressed without thinking, such as Escape: closes the text only while nothing in it was changed. */
+  const dismiss = () => {
+    if (draft() === opened()) cancelEdit()
   }
 
   /** The panel is closing: text the person changed and did not save waits for the next panel. */
@@ -140,8 +149,12 @@ export function createLocalMemoryEditor(api: () => LocalMemoryApi | undefined) {
     if (!bridge) return
     setBusy(true)
     setError("")
-    const next = await bridge.clear().catch((cause: unknown) => {
-      setError(message("Vector could not erase local memory", cause))
+    const next = await bridge.clear().catch(async (cause: unknown) => {
+      const reason = message("Vector could not erase local memory", cause)
+      const now = await bridge.read().catch(() => undefined)
+      if (now) setState(now)
+      // The desktop takes the file first, so while that still says something, nothing else of it is gone either.
+      setError(now?.content.trim() ? `Nothing was erased, so Vector still uses what this file says. ${reason}` : reason)
       return undefined
     })
     if (next) setState(next)
@@ -163,6 +176,7 @@ export function createLocalMemoryEditor(api: () => LocalMemoryApi | undefined) {
     refresh,
     edit,
     cancelEdit,
+    dismiss,
     leave,
     resume,
     save,

@@ -17,6 +17,7 @@ const saved = (name: string) => ({ name, title: name, inputs: [{ name: "topic" }
 async function form() {
   const checks: { name: string; answer: (value: unknown) => void; fail: (error: Error) => void }[] = []
   const client = {
+    zdr: { get: async () => ({ response: { ok: true }, data: { enabled: false, models: [], held: [] } }) },
     experimental: {
       workflow: {
         saved: async () => ({ data: { workflows: [saved("one"), saved("two")] } }),
@@ -31,7 +32,7 @@ async function form() {
   const state = createRoot((dispose) => {
     cleanups.push(dispose)
     return createSavedWorkflow(
-      { client, sessionID: "ses", busy: () => false, compose: () => {} },
+      { client, sessionID: "ses", busy: () => false, settle: async () => true, compose: () => {} },
       { started: () => {}, composed: () => {} },
     )
   })
@@ -79,4 +80,27 @@ test("a check that failed for one workflow says nothing under another, whose own
   checks[1]!.answer(plan("two"))
   await settled()
   expect(state.state.plan).toMatchObject({ name: "two" })
+})
+
+test("what was typed for a workflow stays its own until it runs, also once the form was closed", async () => {
+  const { state, checks, item } = await form()
+  state.pick(item("one"))
+  state.change("topic", "Whales")
+  state.back()
+  state.pick(item("two"))
+  state.change("topic", "Owls")
+
+  const later = await form()
+  later.state.pick(later.item("one"))
+  expect(later.state.values.topic).toBe("Whales")
+  void state.check()
+  checks[0]!.answer(plan("two"))
+  await settled()
+  await state.run()
+  later.state.back()
+  later.state.pick(later.item("two"))
+  expect(later.state.values.topic).toBeUndefined()
+  later.state.back()
+  later.state.pick(later.item("one"))
+  expect(later.state.values.topic).toBe("Whales")
 })

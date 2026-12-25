@@ -254,6 +254,9 @@ const UNKNOWN: Line = { text: "", exact: false }
 const pending = new Map<PtyID, Line>()
 // Terminals whose shell the agent gave a hook (HOOKS): every line it types there after asks every time.
 const tainted = new Set<PtyID>()
+// Terminals whose shell a line the agent typed may have left in another folder, or with other variables, names or
+// options (Scan.lasting): no saved "always" answers a line typed there after.
+const changed = new Set<PtyID>()
 // Terminals the agent opened that the user let run outside the sandbox: asked as they opened while one was
 // required, or since (askOutside).
 const outside = new Set<PtyID>()
@@ -264,6 +267,7 @@ const locks = new Map<PtyID, Semaphore.Semaphore>()
 const forget = (id: PtyID) => {
   pending.delete(id)
   tainted.delete(id)
+  changed.delete(id)
   outside.delete(id)
   locks.delete(id)
 }
@@ -548,10 +552,11 @@ export const TerminalTool = Tool.define<
               const hooked = tainted.has(info.id) || HOOKS.test(line.text)
               if (HOOKS.test(line.text)) tainted.add(info.id)
               const recalled = line.recalled === true || HISTORY.test(line.text) || hooked
-              return yield* permission.ask(ctx, {
+              const scan = yield* permission.ask(ctx, {
                 command: line.text,
                 cwd: info.cwd,
                 shell,
+                changed: changed.has(info.id),
                 unread: !line.exact || recalled || reader === "foreign" || (manual && line.quoted === true),
                 // A word of an unknown line that tab completion may have finished as a cloud CLI's name (`verc` and
                 // tab).
@@ -562,6 +567,8 @@ export const TerminalTool = Tool.define<
                       .split(/[\s;&|()`{}]+/)
                       .some((word) => word !== "" && CLOUD_CLIS.some((cli) => cli.startsWith(word.toLowerCase())))),
               })
+              if (scan.lasting || !line.exact || recalled) changed.add(info.id)
+              return scan
             }),
           )
           // One admission for every line the strokes submit, before the first keystroke: a line refused above or here

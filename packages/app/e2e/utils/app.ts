@@ -8,6 +8,18 @@ export async function signature(page: Page) {
   return (await page.locator('html[data-shell="signature"]').count()) > 0
 }
 
+/**
+ * Waits until the permission question on screen takes an answer. For its first moment it takes none: a click then may
+ * still be meant for what stood there before. The new design marks when that moment is over.
+ */
+export async function readPermission(page: Page) {
+  await expect(
+    page.locator('[data-component="dock-prompt"][data-kind="permission"], [data-vxs-composer="permission"]'),
+  ).toBeVisible()
+  if (await signature(page)) return expect(page.locator("[data-vxs-ask]:not([data-armed])")).toHaveCount(0)
+  await page.waitForTimeout(600)
+}
+
 /** Opens Settings from its button, at `tab` when given, and returns Settings. */
 export async function openSettings(page: Page, tab?: string) {
   await page.getByRole("button", { name: "Settings", exact: true }).click()

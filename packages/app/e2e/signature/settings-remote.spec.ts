@@ -513,10 +513,21 @@ test.describe("Production", () => {
     expect(await changes(page)).toEqual([])
   })
 
-  for (const width of [1052, 897, 820])
-    test(`the merge button never comes under the pointer that asked (window ${width} px)`, async ({ page }) => {
+  // Wider letters are what another system's fonts are: the buttons then need a second line.
+  for (const { width, spacing } of [
+    { width: 1052, spacing: 0 },
+    { width: 897, spacing: 0 },
+    { width: 897, spacing: 0.8 },
+    { width: 820, spacing: 0 },
+    { width: 820, spacing: 0.8 },
+    { width: 440, spacing: 0 },
+  ])
+    test(`the merge button never comes under the pointer that asked (window ${width} px, letters ${spacing} px apart)`, async ({
+      page,
+    }) => {
       test.slow()
       await open(page, "production", { checks: "every" }, { width })
+      await page.addStyleTag({ content: `[data-part="card"] button { letter-spacing: ${spacing}px !important }` })
       const asks = async (name: string, within: ReturnType<typeof card>) => {
         await within.getByRole("button", { name }).scrollIntoViewIfNeeded()
         const before = (await within.getByRole("button", { name }).boundingBox())!

@@ -135,4 +135,48 @@ export const composer: Record<"slash" | "stop", Action[]> = {
   ],
 }
 
+const tool = (name: string): Action => ({ do: "click", selector: `[data-vxs-tool="${name}"]` })
+const tasks = (press: string): Action[] => [tool("tasks"), { do: "click", selector: `#vector-bg-tasks ${press}` }]
+const mode: Action = { do: "click", selector: ".session-review-v2-mode" }
+const shows = (name: string): Action => ({ do: "click", selector: `[role="option"]:has-text("${name}")` })
+const dictate: Action = { do: "click", selector: '[data-action="prompt-mic"]' }
+
+/**
+ * Screens that a press opens, by their number in build/board-screens.md: what stands behind the header's buttons, the
+ * failed session, dictation and the effort. As with `composer` the board has no tweak for them. Each comes on top of
+ * the default state, with the data of signature-scenarios/chat-panels.ts.
+ */
+export const screens: Record<string, Pick<StatePatch, "scenarioOptions"> & { actions: Action[] }> = {
+  "058": { actions: [{ do: "click", selector: '[data-vxs-sidebar] :text("Give the packaging dry-run")' }] },
+  "060": { actions: tasks('button[title="Pop out"]') },
+  "061": { actions: tasks('button[title="Expand"]') },
+  "062": { actions: tasks('[aria-expanded]:has-text("Finished")') },
+  "063": { actions: [tool("changes"), mode] },
+  "065": {
+    actions: [
+      tool("changes"),
+      { do: "click", selector: '[data-slot="session-review-v2-file-row"]:has-text("evidence-state.ts")' },
+    ],
+  },
+  "069": {
+    actions: [tool("terminal"), { do: "click", selector: '#terminal-panel [role="tab"]:has-text("typecheck")' }],
+  },
+  "074": {
+    scenarioOptions: { speech: true },
+    actions: [
+      dictate,
+      { do: "click", selector: 'button[aria-label="Stop dictation"]' },
+      { do: "wait", selector: '[data-component="prompt-input"]:has-text("rebased")' },
+    ],
+  },
+  "076": {
+    actions: [
+      { do: "click", selector: 'button:has-text("Balanced")' },
+      { do: "click", selector: '[role="radiogroup"][aria-label="Model effort"] [role="radio"]' },
+    ],
+  },
+  "094": { actions: [tool("changes"), mode, shows("Branch changes")] },
+  "095": { actions: [tool("changes"), mode, shows("Last turn changes")] },
+}
+
 export default states

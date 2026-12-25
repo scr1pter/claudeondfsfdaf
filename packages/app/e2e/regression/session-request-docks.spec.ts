@@ -1,4 +1,5 @@
 import { base64Encode } from "@vectordevai/core/util/encode"
+import { readPermission } from "../utils/app"
 import { expect, test, type Locator, type Page } from "../utils/test"
 import { mockVectorServer } from "../utils/mock-server"
 import { expectSessionTitle } from "../utils/waits"
@@ -194,6 +195,7 @@ async function openPermission(page: Page, always: string[]) {
 
 async function allowOnce(page: Page, permission: Locator) {
   const reply = page.waitForRequest((request) => request.method() === "POST")
+  await readPermission(page)
   await permission.getByRole("button", { name: "Allow once" }).click()
   const request = await reply
   expect(new URL(request.url()).pathname).toBe(`/session/${sessionID}/permissions/permission-request`)

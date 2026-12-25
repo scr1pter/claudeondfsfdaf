@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import fs from "node:fs/promises"
 import path from "node:path"
-import { Effect, Layer } from "effect"
+import { Effect, Layer, Schedule } from "effect"
 import { Brain } from "@vectordevai/core/brain/brain"
 import { BrainDatabase } from "@vectordevai/core/brain/database"
 import { BrainErase } from "@vectordevai/core/brain/erase"
@@ -11,6 +11,7 @@ import { BrainSkill } from "@vectordevai/core/brain/skill"
 import { BrainWorker } from "@vectordevai/core/brain/worker/host"
 import { LayerNode } from "@vectordevai/core/effect/layer-node"
 import { EventV2 } from "@vectordevai/core/event"
+import { Global } from "@vectordevai/core/global"
 import { ResearchStore } from "@vectordevai/core/research/store"
 import { added, placeFor, services, text, type Setup } from "./fixture/knowledge"
 import { tmpdir } from "../fixture/tmpdir"
@@ -203,6 +204,53 @@ describe("erased memory on disk", () => {
       }),
     )
     expect(own).not.toEqual([])
+  })
+
+  test("MEMORY.md erased beside Vector, or while it was not running, leaves Vector's copy with nobody asking for it", async () => {
+    await using tmp = await tmpdir()
+    const secret = "My badge number is seven wallabies"
+    const other = "I work in the platypus time zone"
+    const dirs = { data: path.join(tmp.path, "data"), config: path.join(tmp.path, "config") }
+    const memory = path.join(dirs.config, "MEMORY.md")
+    await fs.mkdir(dirs.config, { recursive: true })
+    await fs.writeFile(memory, `- ${secret}\n- ${other}\n`)
+    // Vector runs, and nobody sends a prompt or opens a page, until its copy is as `done` says.
+    const run = (change: () => Promise<unknown>, done: () => Promise<boolean>) =>
+      Effect.runPromise(
+        Effect.gen(function* () {
+          yield* Brain.Service
+          yield* Effect.promise(change)
+          return yield* Effect.promise(done).pipe(
+            Effect.repeat({ until: (gone) => gone, times: 24, schedule: Schedule.spaced(50) }),
+          )
+        }).pipe(
+          Effect.provide(
+            Brain.layerFor({ file: path.join(dirs.data, "brain", "brain.db"), ...dirs }).pipe(
+              Layer.provide(LayerNode.compile(Global.node)),
+            ),
+          ),
+        ),
+      )
+    const has = async (word: string) => (await holds(dirs.data, word)).length > 0
+    expect(
+      await run(
+        async () => {},
+        () => has(secret),
+      ),
+    ).toBe(true)
+    expect(
+      await run(
+        () => fs.writeFile(memory, `- ${other}\n`),
+        async () => !(await has(secret)) && (await has(other)),
+      ),
+    ).toBe(true)
+    await fs.rm(memory)
+    expect(
+      await run(
+        async () => {},
+        async () => !(await has(other)),
+      ),
+    ).toBe(true)
   })
 
   test("removing a document leaves none of its text, nor the original it kept", async () => {

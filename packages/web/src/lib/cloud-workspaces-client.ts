@@ -1,3 +1,5 @@
+import { PermissionPolicy } from "@vectordevai/schema/permission-policy"
+
 export type CloudWorkspace = {
   id: string
   repository: string
@@ -353,7 +355,14 @@ export function readCloudPermissions(value: unknown): CloudPermission[] {
       id: item.id,
       sessionID: item.sessionID,
       permission: item.permission,
-      patterns: item.patterns as string[],
+      // A command line that counts as a whole is shown whole.
+      patterns: [
+        ...PermissionPolicy.asked({
+          permission: item.permission,
+          patterns: item.patterns as string[],
+          metadata: record(item.metadata) ? item.metadata : undefined,
+        }),
+      ],
     }
     if (permission.permission !== "connect_write") return permission
     const connectWrite = readConnectWrite(item.metadata, permission.patterns)

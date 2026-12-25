@@ -1,3 +1,4 @@
+import { readPermission } from "../utils/app"
 import { expect, test, type Page } from "../utils/test"
 import type { Task } from "@vectordevai/schema/task"
 import {
@@ -212,8 +213,7 @@ test("an isolated child's permission shows in the parent's dock and its parts st
       request.method() === "POST" &&
       new URL(request.url()).pathname === `/session/${isolatedID}/permissions/per_iso_edit`,
   )
-  // The new design counts no press in an ask's first moment, so that none is given by accident.
-  await expect(page.locator("[data-vxs-ask]:not([data-armed])")).toHaveCount(0)
+  await readPermission(page)
   await dock.getByRole("button", { name: "Allow once", exact: true }).click()
   expect((await reply).postDataJSON()).toEqual({ response: "once" })
   await app.send("permission.replied", { sessionID: isolatedID, requestID: "per_iso_edit" }, directory)

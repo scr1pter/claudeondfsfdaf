@@ -14,6 +14,7 @@ import { createStore } from "solid-js/store"
 import { useModels } from "@/context/models"
 import { useProviders } from "@/hooks/use-providers"
 import { hostedServer } from "@/features/local/local-model"
+import { startedUnderZdr } from "@/features/zdr/started"
 import { useZdrStatus } from "@/features/zdr/use-zdr"
 import { withheld } from "@/components/settings-v2/zdr-model"
 import { Persist, persisted } from "@/utils/persist"
@@ -185,6 +186,12 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
       setStore("promoting", undefined)
     })
 
+    /** The open conversation's own choices are still to come, with its messages (`restore`). */
+    const coming = () => {
+      const session = id()
+      return !!session && !sync().data.message[session]
+    }
+
     const configuredModel = () => {
       const configured = sync().data.config.model
       if (!configured) return
@@ -236,8 +243,9 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
           return
         }
 
-        const retained = retainFreeModelSelection(currentSelection())
         const prev = scope()
+        // Before the conversation is read, a model that only stands in for its own is not kept in its place.
+        const retained = coming() && !prev?.model ? undefined : retainFreeModelSelection(currentSelection())
         const next = {
           agent: item.name,
           model: retained ?? item.model ?? prev?.model,
@@ -348,9 +356,14 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
       } satisfies State
     }
 
-    // Only what was chosen: the rest is still to come from the conversation when it is not read yet (`restore`).
+    // Only what was chosen while the rest is still to come from the conversation. Else the agent on screen goes with it,
+    // or this one would change along with the agent of another conversation.
     const write = (next: Partial<State>) => {
-      const state = { ...scope(), ...next } satisfies State
+      const state = {
+        ...scope(),
+        ...(coming() || scope()?.agent ? {} : { agent: agent.current()?.name }),
+        ...next,
+      } satisfies State
 
       const session = id()
       if (session) {
@@ -385,6 +398,8 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
         return item ? hostedServer(providers.hosted(), { providerID: item.provider.id, modelID: item.id }) : undefined
       },
       recent,
+      /** Whether this session began under zero data retention, so it may use only what that allows once it is off too. */
+      started: () => startedUnderZdr(id(), sync().session.get),
       list: models.list,
       cycle(direction: 1 | -1) {
         const items = recent()

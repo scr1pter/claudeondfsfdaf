@@ -128,6 +128,7 @@ import { decode64 } from "@/utils/base64"
 import { useTabs, type DraftTab } from "@/context/tabs"
 import { Worktree } from "@/utils/worktree"
 import { sessionHref } from "@/utils/session-route"
+import { stopWaits } from "@/utils/stop-signal"
 import { OnboardingProgress } from "@/features/onboarding/onboarding"
 import { SpotlightTour } from "@/features/onboarding/spotlight-tour"
 import { createSpotlightSteps } from "@/features/onboarding/spotlight-steps"
@@ -3618,6 +3619,12 @@ export default function NewLayout(props: ParentProps) {
     }),
   )
 
+  // A message still on its way from an agent's own chat would set it to work again.
+  const endAgentWaits = (which: (record: ParallelWorkspaceRecord) => boolean) =>
+    parallelRecords()
+      .filter(which)
+      .forEach((record) => record.agentSessionId && stopWaits(record.agentSessionId))
+
   const stopParallelWorkspace = async (id: string, fail: (text: string) => void = setParallelError) => {
     const api = parallelApi()
     if (!api) {
@@ -3625,6 +3632,7 @@ export default function NewLayout(props: ParentProps) {
       return
     }
     startAgentAction()
+    endAgentWaits((record) => record.id === id)
     const record = await api.stop(id).catch((error: unknown) => {
       fail(error instanceof Error ? error.message : String(error))
       return undefined
@@ -3849,6 +3857,7 @@ export default function NewLayout(props: ParentProps) {
     }
     if (stoppingSwarms().has(id)) return
     setStoppingSwarms((ids) => new Set([...ids, id]))
+    endAgentWaits((record) => record.swarmRunId === id)
     const run = await api
       .stop(id)
       .catch((error: unknown) => {
@@ -3974,6 +3983,42 @@ export default function NewLayout(props: ParentProps) {
     setBrowserAgentOpen(false)
     setParallelOpen(false)
     command.trigger("tab.new")
+  }
+
+  // The server of the sidebar's list with this key; with no key the one in use.
+  const listedServer = (key?: string) =>
+    key === undefined ? server.current : server.list.find((item) => ServerConnection.key(item) === key)
+  const openFolder = (key?: string) => {
+    const conn = listedServer(key)
+    if (!conn) return
+    pickDirectory({
+      server: conn,
+      title: language.t("vxs.tree.add.open"),
+      multiple: true,
+      onSelect: (result) => {
+        const directories = [result].flat().filter((item): item is string => typeof item === "string")
+        if (!directories[0]) return
+        const projects = global.ensureServerCtx(conn).projects
+        directories.forEach((directory) => projects.open(directory))
+        projects.touch(directories[0])
+        tabs.newDraft({ server: ServerConnection.key(conn), directory: directories[0] })
+      },
+    })
+  }
+  // A draft on this server and never on another one: in the folder of the task on screen when that is there, else in
+  // the repository used last there. A server with no repository is asked for a folder first.
+  const startTaskOn = (key: string) => {
+    const conn = listedServer(key)
+    if (!conn) return
+    const { sync, projects } = global.ensureServerCtx(conn)
+    const task = activeTaskSessionID() || coveredSessionID()
+    const open =
+      taskServer()?.sync === sync ? (task && sync.session.get(task)?.directory) || activeDraftDirectory() : undefined
+    const listed = projects.list().map((project) => project.worktree)
+    const directory =
+      open && !isInternalProjectPath(open) ? open : (listed.find((path) => path === projects.last()) ?? listed[0])
+    if (!directory) return void openFolder(key)
+    return tabs.newDraft({ server: ServerConnection.key(conn), directory }, "")
   }
 
   const sessionCommandRegistered = (id: string) => command.options.some((option) => option.id === id)
@@ -4234,8 +4279,11 @@ export default function NewLayout(props: ParentProps) {
     })
   })
 
+  // The new design has its side panel in a narrower window too, over the conversation (session.tsx).
   const sidePanelAvailable = () =>
-    typeof globalThis.window === "undefined" || globalThis.window.matchMedia("(min-width: 768px)").matches
+    signature() ||
+    typeof globalThis.window === "undefined" ||
+    globalThis.window.matchMedia("(min-width: 768px)").matches
 
   const requireTaskRoute = (feature: string) => {
     if (taskConversationRoute() && activeProjectPath()) return true
@@ -5368,6 +5416,11 @@ export default function NewLayout(props: ParentProps) {
       mergeSelection: mergeSwarmSelection,
       discard: (id) => unlessWorkerBusy(id, discardSwarm),
       branch: (id) => checkedOutBranch(swarmRuns().find((run) => run.id === id)?.sourcePath),
+      // The folder a run is put together in knows it. The lists above leave that folder out.
+      startBranch: async (id) => {
+        const own = await parallelApi()?.list({ parentSessionId: `swarm:${id}` })
+        return own?.find((record) => record.swarmRole === "coordinator")?.sourceBranch
+      },
     },
     launcher: {
       server: () => agentEngine().connection,
@@ -5454,23 +5507,8 @@ export default function NewLayout(props: ParentProps) {
         }
         startTask()
       },
-      folder: () => {
-        const conn = server.current
-        if (!conn) return
-        pickDirectory({
-          server: conn,
-          title: language.t("vxs.tree.add.open"),
-          multiple: true,
-          onSelect: (result) => {
-            const directories = [result].flat().filter((item): item is string => typeof item === "string")
-            if (!directories[0]) return
-            const projects = global.ensureServerCtx(conn).projects
-            directories.forEach((directory) => projects.open(directory))
-            projects.touch(directories[0])
-            tabs.newDraft({ server: ServerConnection.key(conn), directory: directories[0] })
-          },
-        })
-      },
+      sessionOn: startTaskOn,
+      folder: openFolder,
       find: () => openDoor("palette", {}, command.show),
       launcher: openParallelWorkspaces,
       coordinatedRuns: openOrchestration,

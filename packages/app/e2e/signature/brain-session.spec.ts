@@ -421,6 +421,8 @@ for (const [button, choice] of [
     const engine = await open(page, { consent: true })
     const answer = consent(page).getByRole("button", { name: button })
     await expect(answer).toBeEnabled()
+    // The window behind it is dimmed and not blurred.
+    await expect(page.locator('[data-component="dialog-overlay"]')).toHaveCSS("backdrop-filter", "none")
     await page.waitForTimeout(800)
     // Close, then the two answers, in the order Tab goes.
     await page.keyboard.press("Tab")

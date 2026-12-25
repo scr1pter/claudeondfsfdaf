@@ -170,7 +170,7 @@ function surface(local: SurfaceProps, nav: ReturnType<typeof useNav>) {
 }
 
 export function VxsMenuContent(props: VxsMenuContentProps) {
-  const [local, rest] = splitProps(props, ["width", "label", "portal", "style", "children", "onFocusIn", "onPointerMove", "onPointerDown", "onCloseAutoFocus"])
+  const [local, rest] = splitProps(props, ["width", "label", "portal", "style", "children", "onFocusIn", "onPointerMove", "onPointerDown", "onCloseAutoFocus", "onEscapeKeyDown"])
   // The surface goes when its animation ends, and Kobalte then gives the focus to the trigger whoever has it by now: a
   // dialog, a field to rename in. It is handed back in the same turn.
   const close = (event: Event) => {
@@ -178,6 +178,12 @@ export function VxsMenuContent(props: VxsMenuContentProps) {
     const taken = document.activeElement
     if (!(taken instanceof HTMLElement) || taken === document.body) return
     queueMicrotask(() => taken.isConnected && taken.focus({ preventScroll: true }))
+  }
+  // Kobalte keeps a menu that fades out as the top layer and has it take an Escape that was meant for what is below.
+  // It cannot be told not to, so the event ignores that one claim; whoever hears the key next can claim it again.
+  const passOn = (event: KeyboardEvent) => {
+    event.preventDefault = () => {}
+    queueMicrotask(() => Reflect.deleteProperty(event, "preventDefault"))
   }
   const drawn = () => {
     const open = useContext(OpenContext).open
@@ -205,6 +211,10 @@ export function VxsMenuContent(props: VxsMenuContentProps) {
           // On its way out it takes no focus: the pointer leaving its row would bring it back here.
           inert={!open() || undefined}
           onCloseAutoFocus={close}
+          onEscapeKeyDown={(event) => {
+            if (!open()) return passOn(event)
+            local.onEscapeKeyDown?.(event)
+          }}
           ref={(el: HTMLElement) => {
             panel = el
             nav.listen(el)

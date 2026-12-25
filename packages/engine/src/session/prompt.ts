@@ -125,11 +125,12 @@ import { ZdrLog } from "@/zdr/log"
 import { ZdrState } from "@/zdr/state"
 import { ZdrCopy } from "@vectordevai/core/zdr/copy"
 import { Git } from "@/git"
-import { DOCUMENTS as MEMORY_DOCUMENTS } from "@/tool/memory"
+import { DOCUMENTS as MEMORY_DOCUMENTS, shownText } from "@/tool/memory"
 import { FreeModelGuests } from "@vectordevai/core/free-model-guests"
 import { TaskIsolation } from "@/task/isolation"
 import { PrivateAccess } from "@/tool/private-access"
 import { SessionAudience } from "@vectordevai/core/session/audience"
+import { MemoryWords } from "@vectordevai/core/session/memory-words"
 import { SessionTools } from "./tools"
 import { SessionFork } from "./fork"
 import { TitleUsage } from "./title-usage"
@@ -536,7 +537,8 @@ const layer = Layer.effect(
     // system prompt ahead of the whole conversation, so re-reading them every step meant one edit, often the agent's own
     // memory update, re-wrote the entire cached context at the cache-write price. They are read again only when that
     // context is re-written anyway: after compaction gives the session a new history start, on another model, or once
-    // the provider's cache has expired. Explicit user revocations also refresh it; normal learned writes do not.
+    // the provider's cache has expired. Explicit user revocations and other settings also refresh it; normal learned
+    // writes do not.
     // An edit the agent makes itself is already in its context. Keyed by session, so
     // concurrent sessions keep their own snapshot.
     // `personal` counts the owner's own entries the digest carries, for Vector Local's network log.
@@ -554,6 +556,9 @@ const layer = Layer.effect(
     }
     // Messages that carry a plan marker, one at a time for each conversation.
     const deciding = KeyedMutex.makeUnsafe<SessionID>()
+    // How often each conversation was stopped. A message still being taken in has no run yet that a Stop could end, so it
+    // notes the count as it arrives and compares it once its run would begin.
+    const stops = new Map<SessionID, number>()
     const screenedJobs = new Map<
       SessionID,
       {
@@ -627,8 +632,10 @@ const layer = Layer.effect(
     ) {
       const place = yield* instruction.place()
       const revoked = yield* BrainRevocation.revision(brainDatabase.db, place.repository)
+      // What the settings in use add: a repository's own instruction files and memory go when its trust is withdrawn.
+      const named = JSON.stringify([place.held, (yield* config.get()).instructions ?? []])
       const snapshot = instructionSnapshots.get(sessionID)
-      const full = `${key}|${memory.personal ? "personal" : "shared"}|${memory.index ? "index" : "plain"}|${memory.audience}|${memory.kinds?.join(",") ?? "all"}|${memory.facets?.join(",") ?? "all"}|${memory.files ? "files" : "brief"}|${revoked}`
+      const full = `${key}|${memory.personal ? "personal" : "shared"}|${memory.index ? "index" : "plain"}|${memory.audience}|${memory.kinds?.join(",") ?? "all"}|${memory.facets?.join(",") ?? "all"}|${memory.files ? "files" : "brief"}|${revoked}|${named}`
       // Re-inserting keeps the most recently used sessions at the end; the oldest go once there are too many.
       instructionSnapshots.delete(sessionID)
       if (snapshot && snapshot.key === full && !cold) {
@@ -709,6 +716,7 @@ const layer = Layer.effect(
       )
     const cancelHere = Effect.fn("SessionPrompt.cancel")(function* (sessionID: SessionID) {
       yield* Effect.logInfo("cancel", { "session.id": sessionID })
+      stops.set(sessionID, (stops.get(sessionID) ?? 0) + 1)
       yield* computerSessions.halt(sessionID)
       yield* state.cancel(sessionID)
       // A tool waiting on the user runs outside the stopped loop, so its request is answered here: rejecting it ends
@@ -2383,6 +2391,10 @@ const layer = Layer.effect(
                                 ? { fingerprint: result.metadata.fingerprint, display: result.metadata.display }
                                 : {}),
                               ...(result.metadata.fileState ? { fileState: result.metadata.fileState } : {}),
+                              // The memory that came with the file, which each request fills in.
+                              ...(Instruction.loadedMemory(result.metadata.loaded).length
+                                ? { loaded: result.metadata.loaded }
+                                : {}),
                             },
                           },
                         }
@@ -2639,7 +2651,10 @@ const layer = Layer.effect(
       return { info, parts }
     }, Effect.scoped)
 
-    const prompt: Interface["prompt"] = (input, options) => executing(input.sessionID, promptHere(input, options))
+    const prompt: Interface["prompt"] = (input, options) =>
+      Effect.suspend(() => promptSince(stops.get(input.sessionID), input, options))
+    const promptSince = (stopsBefore: number | undefined, input: PromptInput, options?: PromptOptions) =>
+      executing(input.sessionID, promptHere(stopsBefore, input, options))
     const refusePlan = Effect.fnUntraced(function* (sessionID: SessionID, message: string) {
       const error = new NamedError.Unknown({ message })
       yield* events.publish(Session.Event.Error, { sessionID, error: error.toObject() })
@@ -2824,11 +2839,8 @@ const layer = Layer.effect(
     })
 
     /** The message as it is stored: checked against the plan, with what Vector adds to it, and the plan's summary after it. */
-    const storeMessage = Effect.fnUntraced(function* (
-      session: Session.Info,
-      sent: PromptInput,
-      options: PromptOptions | undefined,
-    ) {
+    const storeMessage = Effect.fnUntraced(function* (sent: PromptInput, options: PromptOptions | undefined) {
+      const session = yield* sessions.get(sent.sessionID).pipe(Effect.orDie)
       const planned = yield* planMessage(session, sent, options)
       const input = planned.input
       // Read before the message exists: a prompt sent while a run is going joins that run.
@@ -2898,17 +2910,20 @@ const layer = Layer.effect(
       if (planned.copy) yield* PlanFile.write(planned.copy)
       if (planned.op || session.metadata?.[PlanSummary.METADATA_KEY] !== undefined)
         yield* PlanSummary.sync(sessions, input.sessionID)
-      return { input, joined, arm, human, message }
+      return { session, input, joined, arm, human, message }
     })
 
-    const promptHere = Effect.fn("SessionPrompt.prompt")(function* (sent: PromptInput, options?: PromptOptions) {
+    const promptHere = Effect.fn("SessionPrompt.prompt")(function* (
+      stopsBefore: number | undefined,
+      sent: PromptInput,
+      options?: PromptOptions,
+    ) {
       yield* awaitMessageClock(sent.messageID)
-      const session = yield* sessions.get(sent.sessionID).pipe(Effect.orDie)
-      const store = storeMessage(session, sent, options)
-      // One that does something to the plan is stored before the next is checked: of two windows that approve one plan,
-      // one is refused.
-      const { input, joined, arm, human, message } = yield* PlanMessage.carries(sent.parts)
-        ? deciding.withLock(session.id)(store)
+      const store = storeMessage(sent, options)
+      // One that does something to the plan is stored before the next reads the conversation: of two windows that
+      // approve one plan, one is refused.
+      const { session, input, joined, arm, human, message } = yield* PlanMessage.carries(sent.parts)
+        ? deciding.withLock(sent.sessionID)(store)
         : store
 
       const permissions: PermissionV1.Rule[] = []
@@ -2937,6 +2952,11 @@ const layer = Layer.effect(
             input.sessionID,
             lastAssistant(input.sessionID),
             Effect.gen(function* () {
+              // Stop while the message was still being taken in: it stays, stopped as any other, and nothing is sent.
+              if (human && stops.get(input.sessionID) !== stopsBefore) {
+                quieted = true
+                return yield* endUnanswered(message.info, new SessionV1.AbortedError({ message: "Aborted" }).toObject())
+              }
               // Stop before admission revokes this specific trusted delivery; after admission it cancels this runner.
               // A later human unfence does not authorize an older note to wake the model.
               if (!human && !(yield* taskNotes.canReply(input.sessionID, message.info.id))) {
@@ -3136,23 +3156,32 @@ const layer = Layer.effect(
         yield* sessions.updateMessage({ ...current, error })
         return
       }
+      yield* endUnanswered(input.user, error)
+    })
+
+    /** Ends the turn of a user message no step answered, with an assistant message that carries only why. */
+    const endUnanswered = Effect.fnUntraced(function* (
+      user: SessionV1.User,
+      error: NonNullable<SessionV1.Assistant["error"]>,
+    ): Effect.fn.Return<SessionV1.WithParts> {
       const ctx = yield* InstanceState.context
-      yield* sessions.updateMessage({
+      const info = yield* sessions.updateMessage({
         id: MessageID.ascending(),
-        parentID: input.user.id,
-        role: "assistant",
-        mode: input.user.agent,
-        agent: input.user.agent,
-        variant: input.user.model.variant,
+        parentID: user.id,
+        role: "assistant" as const,
+        mode: user.agent,
+        agent: user.agent,
+        variant: user.model.variant,
         path: { cwd: ctx.directory, root: ctx.worktree },
         cost: 0,
         tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
-        modelID: input.user.model.modelID,
-        providerID: input.user.model.providerID,
+        modelID: user.model.modelID,
+        providerID: user.model.providerID,
         time: { created: Date.now(), completed: Date.now() },
-        sessionID: input.sessionID,
+        sessionID: user.sessionID,
         error,
       })
+      return { info, parts: [] }
     })
 
     const runSteps = Effect.fn("SessionPrompt.runSteps")(function* (
@@ -4925,7 +4954,7 @@ const layer = Layer.effect(
         .map((entry) => entry.id)
     })
 
-    // Recalled memory is never saved in the transcript, nor is personal memory or document knowledge the memory tool
+    // Recalled memory is never saved in the transcript, nor are the entries or document knowledge the memory tool
     // returned, so a session that is shared, exported or opened by an invited guest later does not carry them, and
     // forgetting an entry or a document takes it out of later requests too, old sessions included. Each request fills
     // them in from the brain where allowed: personal memory and private documents only while personal memory is allowed
@@ -4951,6 +4980,8 @@ const layer = Layer.effect(
       })
       const kept = msgs.flatMap((message) => SessionMemory.remember(message))
       const toolPersonal = found ? parts.flatMap((part) => SessionMemory.personal(part)) : []
+      const written = parts.flatMap((part) => MemoryWords.own(part) ?? [])
+      const toolEntries = [...new Set([...parts.flatMap(SessionMemory.entries), ...written].map((item) => item.id))]
       const codeLinks = parts.flatMap((part) => Instruction.links(part))
       const loads = parts.flatMap((part) => SessionMemory.skill(part) ?? [])
       if (
@@ -4958,6 +4989,7 @@ const layer = Layer.effect(
         known.length === 0 &&
         kept.length === 0 &&
         toolPersonal.length === 0 &&
+        toolEntries.length === 0 &&
         codeLinks.length === 0 &&
         loads.length === 0
       )
@@ -5019,6 +5051,11 @@ const layer = Layer.effect(
           )
       const entries = [...new Set([...recalls.flatMap((recall) => recall.ids), ...toolPersonal])]
       const memory = entries.length ? yield* brain.lines(place, entries, { personal }) : new Map<string, string>()
+      const details = new Map(
+        yield* Effect.forEach(toolEntries, (id) =>
+          brain.get(place, id, { personal: found }).pipe(Effect.map((detail) => [id, detail] as const)),
+        ),
+      )
       const cardIds = [
         ...new Set([...recalls.flatMap((recall) => recall.cards), ...known.flatMap((item) => item.cards)]),
       ]
@@ -5040,11 +5077,23 @@ const layer = Layer.effect(
           (id) => knowledge.outline(place, id, { personal: found }).pipe(Effect.map((text) => [id, text] as const)),
         ),
       )
+      // What the agent itself wrote to memory, as the entry reads by now.
+      const current = (part: SessionV1.Part) => {
+        const wrote = MemoryWords.own(part)
+        if (!wrote) return part
+        if (wrote.personal && !found) return MemoryWords.rewritten(part, SessionMemory.withheld(wrote.id))
+        const entry = details.get(wrote.id)?.entry
+        const shown = SessionMemory.entries(part).find((item) => item.id === wrote.id)?.status
+        if (!entry || ((entry.status === "archived" || entry.status === "superseded") && entry.status !== shown))
+          return MemoryWords.rewritten(part, `[${wrote.id}] is no longer in memory.`)
+        if (entry.text === wrote.text) return part
+        return MemoryWords.rewritten(part, holdback ? holdbackText(entry.text) : entry.text)
+      }
       // A file kept instead of sending it is not sent: its outline and cards stand for it.
       const instead = new Set(kept.flatMap((item) => (item.mode === "instead" ? [item.file.id] : [])))
       return msgs.map((message) => ({
         ...message,
-        parts: message.parts.flatMap((part): SessionV1.Part[] => {
+        parts: message.parts.map(current).flatMap((part): SessionV1.Part[] => {
           if (instead.has(part.id)) return []
           const recall = SessionMemory.recall(part)
           if (part.type === "text" && recall && recall.ids.length > 0) {
@@ -5067,6 +5116,11 @@ const layer = Layer.effect(
           const value = SessionMemory.knowledge(part)
           if (part.type === "text" && value?.document && value.part)
             return [{ ...part, text: outlines.get(value.document) ?? part.text }]
+          const shared = SessionMemory.entries(part).map((item) => {
+            const text = shownText(item, details.get(item.id)) ?? `[${item.id}] is no longer in memory.`
+            return [SessionMemory.entry(item.id), holdback ? holdbackText(text) : text] as const
+          })
+          if (part.type === "text" && shared.length > 0) return [{ ...part, text: fill(part.text, shared) }]
           if (part.type !== "tool" || part.state.status !== "completed") return [part]
           const load = SessionMemory.skill(part)
           if (load)
@@ -5081,7 +5135,7 @@ const layer = Layer.effect(
             ]
           const withheld = found ? SessionMemory.personal(part) : []
           const own = Instruction.links(part)
-          if (withheld.length === 0 && !value && own.length === 0) return [part]
+          if (withheld.length === 0 && shared.length === 0 && !value && own.length === 0) return [part]
           const filled = withheld.reduce(
             (text, id) =>
               text.replaceAll(
@@ -5091,6 +5145,7 @@ const layer = Layer.effect(
             part.state.output,
           )
           const output = fill(filled, [
+            ...shared,
             ...(value?.cards ?? []).map(
               (id) =>
                 [
@@ -5266,8 +5321,12 @@ const layer = Layer.effect(
       return yield* state.startShell(input.sessionID, lastAssistant(input.sessionID), shellImpl(input, ready), ready)
     })
 
-    const command: Interface["command"] = (input) => executing(input.sessionID, commandHere(input))
-    const commandHere = Effect.fn("SessionPrompt.command")(function* (input: CommandInput) {
+    const command: Interface["command"] = (input) =>
+      Effect.suspend(() => executing(input.sessionID, commandHere(stops.get(input.sessionID), input)))
+    const commandHere = Effect.fn("SessionPrompt.command")(function* (
+      stopsBefore: number | undefined,
+      input: CommandInput,
+    ) {
       // Before the template's shell snippets run, which a refused message ID must not.
       yield* awaitMessageClock(input.messageID)
       yield* Effect.logInfo("command", {
@@ -5487,7 +5546,8 @@ const layer = Layer.effect(
       const attached = new Set(
         [...(input.parts ?? []), ...typed].flatMap((part) => (part.type === "file" ? [part.url] : [])),
       )
-      const result = yield* prompt(
+      const result = yield* promptSince(
+        stopsBefore,
         {
           sessionID: input.sessionID,
           messageID,
@@ -6584,9 +6644,12 @@ export function carriedOf(
   ])
   const cards = new Set([...recalls.flatMap((recall) => recall.cards), ...known.flatMap((item) => item.cards)])
   const passages = found ? known.flatMap((item) => item.get).length : 0
-  const repository = new Set(
-    recalls.flatMap((recall) => recall.ids.filter((id) => !recall.personal.includes(id) && !recall.cards.includes(id))),
-  )
+  const repository = new Set([
+    ...recalls.flatMap((recall) =>
+      recall.ids.filter((id) => !recall.personal.includes(id) && !recall.cards.includes(id)),
+    ),
+    ...parts.flatMap((part) => SessionMemory.entries(part).map((item) => item.id)),
+  ])
   const procedures = found ? parts.filter((part) => SessionMemory.skill(part) !== undefined).length : 0
   return { personal: own.size, documents: cards.size + passages, repository: repository.size + listed + procedures }
 }

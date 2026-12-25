@@ -155,13 +155,20 @@ export function ModelPickerBody(props: ModelPickerBodyProps) {
   }
   const sources = useModelSource(server)
 
+  // An installed agent's models are its own, and no engine list has them.
+  const allowed = (item: PickerModel) => props.fixed || !props.zdr.refuses(item)
   const models = createMemo(() =>
     props.model
       .list()
       .filter((item) => props.model.visible({ modelID: item.id, providerID: item.provider.id }))
-      .filter((item) => (props.provider ? item.provider.id === props.provider : true)),
+      .filter((item) => (props.provider ? item.provider.id === props.provider : true))
+      .filter(allowed),
   )
-  const current = createPickerCurrent(() => props.model.current())
+  const chosen = () => {
+    const item = props.model.current()
+    return item && allowed(item) ? item : undefined
+  }
+  const current = createPickerCurrent(chosen)
   const account = usePickerAccount()
   const off = useOffInLocal(directory)
   const searching = () => search().trim() !== ""
@@ -206,7 +213,7 @@ export function ModelPickerBody(props: ModelPickerBodyProps) {
     return pickerEntries({
       groups: groups(),
       searching: searching(),
-      current: props.model.current(),
+      current: chosen(),
       recents: pickerRecents(models(), props.model.recent?.(), current()),
       isOpen: (id, first) => groupOpen(stored(), id, first),
       expanded: expanded(),

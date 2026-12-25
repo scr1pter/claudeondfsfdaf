@@ -14,11 +14,12 @@ import { useLanguage } from "@/context/language"
 import { useLayout, type LocalProject } from "@/context/layout"
 import { useNotification } from "@/context/notification"
 import { usePermission } from "@/context/permission"
+import { PermissionPolicy } from "@vectordevai/schema/permission-policy"
+import { readable } from "@/context/permission-policy"
 import { usePlatform } from "@/context/platform"
 import { isLoopbackServerUrl, ServerConnection, serverName, useServer } from "@/context/server"
 import { useServerSDK } from "@/context/server-sdk"
 import { useServerSync } from "@/context/server-sync"
-import { shownPatterns } from "@/pages/session/composer/terminal-permission-scope"
 import { decode64 } from "@/utils/base64"
 import { isInternalSession } from "@/utils/internal-sessions"
 import { pathKey } from "@/utils/path-key"
@@ -248,7 +249,7 @@ export function useTree(options: { archived?: () => boolean; cloud?: CloudHost; 
       working: sync.session.data.session_working(session.id),
       asks: ask
         ? ask.permission === "bash" && ask.patterns?.[0]
-          ? language.t("vxs.tree.row.wants", { command: shownPatterns(ask)[0] })
+          ? language.t("vxs.tree.row.wants", { command: readable(PermissionPolicy.asked(ask)[0]) })
           : askedSite(ask)
             ? language.t("vxs.tree.row.wants.site", { host: askedSite(ask)! })
             : language.t("vxs.tree.row.permission")
@@ -859,7 +860,9 @@ export function useTree(options: { archived?: () => boolean; cloud?: CloudHost; 
       everySession()
         .filter((item) => marks().unseenCount(item.id) > 0)
         .forEach((item) => marks().markViewed(item.id))
-      setState("unread", [])
+      // The list holds the marks of every server.
+      const own = new Set([...byID().keys(), ...pinnedIDs()])
+      setState("unread", (list) => list.filter((id) => !own.has(id)))
     },
   }
 }
