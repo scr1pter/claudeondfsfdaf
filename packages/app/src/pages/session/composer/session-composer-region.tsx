@@ -288,7 +288,7 @@ export function SessionComposerRegion(props: {
             const request = () => controller.state.permissionRequest()!
             const early = createAnswerGuard()
             const decide = (response: "once" | "always" | "reject") => {
-              // Vector Hands' question keeps a delay of its own.
+              // The question about the screen and the keyboard keeps a delay of its own.
               if (!PermissionPolicy.handsAsk(request().permission) && early()) return
               controller.onResponseSubmit()
               return controller.state.decide(response, requestID)
