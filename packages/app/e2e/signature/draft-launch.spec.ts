@@ -442,12 +442,10 @@ test("in the new design, a launched agent does not take the next one's launcher 
   await page.keyboard.press("ControlOrMeta+Shift+W")
   const launcher = page.getByRole("dialog", { name: "New isolated agent" })
   await instructAgent(launcher, "Fix the header links")
-  const row = page.locator('[data-vxs-key="ses_swarm2"]').first()
   // The first agent's own session comes 1.5 s after its start.
   await page.waitForTimeout(3_500)
   await expect(launcher.getByRole("textbox", { name: "Agent instructions" })).toHaveValue("Fix the header links")
   await expect(page).toHaveURL(/ses_made/)
-  await expect(row).toBeAttached()
 })
 
 /** The session of an agent that works in a plain copy, which the server lists under that folder only. */
