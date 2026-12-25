@@ -633,3 +633,16 @@ test("a message that waits for a missing worktree as the app starts is told of, 
   expect(sync.data.project).toHaveLength(1)
   expect(said()).toEqual([RELOAD_FAILED])
 })
+
+test("a folder the person opened that is away for a moment is asked for again, also when it is no repository", async () => {
+  localStorage.setItem("vector.signature.v1", "1")
+  const from = engine([session("ses_notes", "/drive/notes")])
+  const sync = await mount(from)
+  hold(sync, ["/drive/notes"])
+  from.state.gone.push("/drive/notes")
+  await sync.project.loadSessions("/drive/notes", { refresh: true })
+  expect(toasts.map((toast) => toast.title)).toEqual(["toast.session.listFailed.title"])
+  from.state.gone.length = 0
+  await sync.project.loadSessions("/drive/notes", { refresh: true })
+  expect(count(sync, "/drive/notes")).toBe(1)
+})
