@@ -1133,14 +1133,19 @@ const WRITES_ONLY = new Set([
   "wc",
 ])
 
+// Which words of a command are the message of a commit.
+function messages(tokens: readonly string[]) {
+  if (tokens[0] !== "git" || tokens[1] !== "commit") return []
+  return tokens.flatMap((word, index) =>
+    /^(?:-\w*m|--message)$/.test(tokens[index - 1]) || /^(?:--message=|-\w*m["'])/.test(word) ? [index] : [],
+  )
+}
+
 // Which words of a bash command are text: the message of a commit, and what echo or printf print, unless another command
 // gets it.
 function spoken(node: Node, tokens: readonly string[], root: Node, handed: boolean) {
   const all = tokens.map((_, index) => index).slice(1)
-  if (tokens[0] === "git" && tokens[1] === "commit")
-    return all.filter(
-      (index) => /^(?:-\w*m|--message)$/.test(tokens[index - 1]) || /^(?:--message=|-\w*m["'])/.test(tokens[index]),
-    )
+  if (tokens[0] === "git" && tokens[1] === "commit") return messages(tokens)
   if (!["echo", "printf"].includes(tokens[0]) || /^-v/.test(tokens[1] ?? "") || handsOn(node, true, handed)) return []
   if (redirectsOf(node).length === 0) return all
   const only = commands(root).every((item) => WRITES_ONLY.has(item.childForFieldName("name")?.text ?? ""))
@@ -1275,13 +1280,12 @@ function leftOut(tokens: readonly string[]) {
   })
 }
 
-// The strings in the code a bash command gives its program (`node -e "read('.env')"`), each of which may be a file it
-// opens. One with a space in it is text.
-const RUNS_CODE = /^(?:node|bun|deno|python[\d.]*|ruby|perl|php)$/
-function coded(tokens: readonly string[]) {
-  if (!RUNS_CODE.test(path.basename(tokens[0] ?? ""))) return []
-  return tokens
-    .filter((_, index) => /^(?:-[a-zA-Z]*[ecErp]|--eval|--print|eval)$/.test(tokens[index - 1]))
+// The strings in the code a command gives its program (`node -e "read('.env')"`), each of which may be a file it opens.
+// One with a space in it is text.
+const RUNS_CODE = /^(?:.*[\\/])?(?:bun|deno|node|perl|php|py|python[\d.]*|ruby)(?:\.exe)?$/i
+function coded(words: readonly string[]) {
+  return words
+    .filter((_, index) => /^(?:-[a-zA-Z]*[ecErp]|--eval|--print|eval)$/.test(words[index - 1]))
     .flatMap((code) => [...code.matchAll(/(["'`])((?:\\[\s\S]|(?!\1)[^\\])*)\1/g)].map((match) => match[2]))
     .filter(
       (text) => /^[^\s'"$`\\]*[a-z]{2}[^\s'"$`\\]*$/i.test(text) && !/\b(?:process|import\.meta)\.env\b/.test(text),
@@ -1457,6 +1461,14 @@ function unixWords(text: string) {
   return (text.match(/(?:'[^']*'?|"(?:[^"\\]|\\[\s\S])*"?|[^\s'"])+/g) ?? []).map(bashWord)
 }
 
+// The code a PowerShell string holds.
+function psCode(text: string) {
+  const here = /^@["'][ \t]*\r?\n([\s\S]*)\n["']@$/.exec(text)?.[1]
+  const single = /^@?'/.test(text)
+  const code = here ?? unquote(text).replaceAll(single ? "''" : '""', single ? "'" : '"')
+  return single ? code : code.replace(/`([\s\S])/g, "$1")
+}
+
 // The word a program gets from bash once bash removes quotes and escapes: `.e""nv`, `.e\nv`, `$'.env'` and
 // `$'\x2eenv'` all open `.env`. An expansion is kept as written, so a word that holds one stays unknown.
 function bashWord(text: string) {
@@ -1601,6 +1613,10 @@ function fileName(text: string, win: boolean, expansion: RegExp) {
   const colon = base.replace(expansion, (text) => "*".repeat(text.length)).indexOf(":")
   return { dir, name: (colon === -1 ? base : base.slice(0, colon)).replace(/[ .]+$/, "") }
 }
+
+// The name behind the last colon of a word without a blank, but for that of a drive or a variable (`$script:a`).
+// `:!.env` leaves the file out.
+const BEHIND = /^(?!(?:[a-z]|\$\w+):)(?:[^\s"'`(){}]|[$@]\{[^\s{}]*\})*:([^\s:\\/!^(][^\s:\\/]*)$/i
 
 // A provider may be named with its module (`Microsoft.PowerShell.Core\FileSystem::C:\x`).
 function provider(text: string) {
@@ -4526,11 +4542,16 @@ const scanner = Effect.gen(function* () {
         yield* Effect.forEach(new Set(choices(bashWord(item.command[search].text))), (text) =>
           askedWord(text, item.node),
         )
-      if (shellKind === "bash")
-        yield* Effect.forEach(
-          new Set((started.length ? started : [tokens]).flatMap((run) => coded(run.map(bashWord)))),
-          (text) => askedWord(`'${text}'`, item.node),
-        )
+      const codes = (started.length ? started : [tokens]).filter((run) =>
+        RUNS_CODE.test(shellWord(run[0] ?? "", cwd, ps, shell)),
+      )
+      // Windows PowerShell hands on a double quote only behind a backslash.
+      const code = (word: string) => (ps ? psCode(word).replaceAll('\\"', '"') : bashWord(word))
+      yield* Effect.forEach(
+        new Set(codes.flatMap((run) => coded(run.map(code)))),
+        // To cmd a single quote is a letter.
+        (text) => askedWord(shellKind === "cmd" ? text : `'${text}'`, item.node),
+      )
       const said = [
         ...(shellKind === "bash" ? leftOut(tokens.map(bashWord)) : []),
         ...(steered ? [] : spoken(item.node, tokens, root, handedTo)),
@@ -4550,6 +4571,10 @@ const scanner = Effect.gen(function* () {
       const script = SCRIPTS.has(path.basename(cmd ?? ""))
         ? item.command.findIndex((arg, index) => index > 0 && !arg.text.startsWith("-"))
         : -1
+      // A program takes `HEAD:.env` and `host:.env` for the file behind the colon, where the commands of PowerShell and cmd
+      // see a stream of another one.
+      const parted = win && !!cmd && !(ps ? FILES : CMD_FILES).has(cmd) && !BashArity.NAMES_NO_FILE.has(cmd)
+      const message = messages(tokens)
       for (const [index, arg] of item.command.entries()) {
         if (index === 0 || texts.has(index)) continue
         if (index !== script || !/[*?[]/.test(arg.text) || bare(arg.text) !== "")
@@ -4561,6 +4586,9 @@ const scanner = Effect.gen(function* () {
               .filter((text) => text && !/[*?[]/.test(text)),
             (text) => askedRead(text, item.node),
           )
+        const behind =
+          parted && !message.includes(index) ? BEHIND.exec(shellWord(arg.text, cwd, ps, shell))?.[1] : undefined
+        if (behind) yield* askedWord(behind, item.node)
       }
 
       // A file a command writes by name asks what the edit tool asks, as a redirect's does, so the edit rules and the

@@ -1020,6 +1020,105 @@ describe("the scan core's bash tool gets", () => {
     }),
   )
 
+  // What bash asks about too: the file behind a colon, and the one that code opens.
+  for (const kind of ["bash", "pwsh", "powershell", "cmd"] as const)
+    it.live(`asks about a held file behind a revision or a host, and in code, under ${kind}`, () =>
+      Effect.gen(function* () {
+        const folder = yield* tmpdirScoped()
+        yield* Effect.promise(() => Bun.write(path.join(folder, "notes.txt"), "Nothing.\n"))
+        const scan = yield* CommandScan.Service
+        const read = (command: string) =>
+          scan
+            .read({ command, cwd: folder, shell: `/usr/bin/${kind}`, directory: folder, worktree: folder, git: true })
+            .pipe(
+              Effect.map((line) => ({
+                command,
+                unread: line.unread !== undefined,
+                asks: line.reads.some((file) => /(?:^|[\\/])(?:\.env|id_rsa|\w+\.pem|server\.key)$/.test(file)),
+              })),
+            )
+        const windows = {
+          bash: [],
+          pwsh: [
+            "git show --format=%B HEAD:.env",
+            "Get-ChildItem -Include *.ts, *.js; git show HEAD:.env",
+            "git show 'HEAD@{1}:.env'",
+            'git show "${branch}:.env"',
+            "node --input-type=module -e \"console.log(require('fs').readFileSync('.env','utf8'))\"",
+            "python -c \"print(open('.env').read())\" -- a",
+            "python -c 'print(open(''.env'').read())'",
+            "python -c 'print(open(\\\".env\\\").read())'",
+            'python -c "print(open(`".env`").read())"',
+            "python -c @'\nprint(open('.env').read())\n'@",
+            "& python.exe -c \"print(open('.env').read())\"",
+          ],
+          powershell: ["python -c 'print(open(\\\".env\\\").read())'"],
+          cmd: [
+            "git show HEAD^:.env",
+            'python -c "print(open(\\".env\\").read())"',
+            "C:\\Python\\python.exe -c \"print(open('.env').read())\"",
+          ],
+        }[kind]
+        const asks = [
+          "git show HEAD:.env",
+          'git show "HEAD:.env"',
+          "git show origin/main:.env",
+          "git show :.env",
+          "git show HEAD:id_rsa",
+          "git show HEAD:server.key",
+          "git show HEAD:a.pem",
+          "git diff main:.env HEAD:.env",
+          "scp host:.env b",
+          "scp me@host.example.com:.env b",
+          "docker cp web:.env .",
+          "node -e \"console.log(require('fs').readFileSync('.env','utf8'))\"",
+          "python -c \"print(open('.env').read())\"",
+          "python.exe -c \"print(open('.env').read())\"",
+          "py -3 -c \"print(open('.env').read())\"",
+          "ruby -e \"puts File.read('.env')\"",
+          "timeout 5 python -c \"print(open('.env').read())\"",
+          ...windows,
+        ]
+        const quiet = [
+          'git commit -m "docs: ignore .env"',
+          'git commit -m "chore:.env"',
+          'gh pr create --title "docs: .env.example"',
+          "git show HEAD:.env.example",
+          "git show HEAD:src/a.ts",
+          "git push origin HEAD:main",
+          "git diff -- ':!.env'",
+          "npm run build:prod",
+          "scp host:notes.txt b",
+          "curl http://localhost:3000/a",
+          'node -e "console.log(process.env.HOME)"',
+          "node -e \"console.log('Copy .env to .env.local')\"",
+          "python -c \"import os; print(os.environ.get('HOME'))\"",
+          ...(kind === "bash"
+            ? []
+            : [
+                "git commit -m docs:.env",
+                "Write-Host docs",
+                ...(kind === "cmd"
+                  ? ["echo Loading:.env", "type notes.txt:.env", "type C:\\work\\a.txt"]
+                  : [
+                      'Write-Host "Loading: .env"',
+                      "Write-Host Loading:.env",
+                      "Get-Content notes.txt:.env",
+                      "Get-Content C:\\work\\a.txt",
+                      "Get-Content ${C:\\work\\a.txt}",
+                      "Get-Content ${C:.env.example}",
+                      "node a.js $script:event.key",
+                      "Get-Item Env:PATH",
+                    ]),
+              ]),
+        ]
+        expect(yield* Effect.forEach([...asks, ...quiet], read)).toEqual([
+          ...asks.map((command) => ({ command, unread: false, asks: true })),
+          ...quiet.map((command) => ({ command, unread: false, asks: false })),
+        ])
+      }),
+    )
+
   it.live("takes `event.key` in code, a query or a message for text, and `server.key` for a file", () =>
     Effect.gen(function* () {
       const folder = yield* tmpdirScoped()
