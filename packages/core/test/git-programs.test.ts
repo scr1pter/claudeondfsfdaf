@@ -336,10 +336,10 @@ ${extra}
     await using tmp = await place()
     const root = await repository(path.join(tmp.folder, "repository"))
     await writeFile(path.join(root, ".git", "config"), "\n".repeat(200_000))
-    await rm(path.join(tmp.folder, "home", ".gitconfig"))
+    const PATH = await slow(tmp.folder, "exit 0")
     const started = performance.now()
-    expect((await ask(root, tmp.env, ["log", "--format=%s"])).text).toBe("initial\n")
-    expect(performance.now() - started).toBeLessThan(1_000)
+    expect((await ask(root, { ...tmp.env, PATH }, ["log", "--format=%s"])).text).toBe("initial\n")
+    expect(performance.now() - started).toBeLessThan(500)
   }, 60_000)
 
   test("asks again the next time where git was ended before it answered", async () => {
