@@ -36,6 +36,11 @@ Permission questions
 - A file that a rule names, such as `.env`, is saved by its name and only from a question about it alone.
 - After a line that changes a terminal's shell, "Allow always" answers nothing typed into it.
 - A read-only agent runs a command only when its options are written plainly.
+- A rule about a folder outside the repository counts for whatever a command line names there: in any command, option or
+  variable, by a wildcard, by a list in braces, or through a link. `"~/private": "deny"` counts for all that is in the
+  folder, for every tool that opens files.
+- Where only running the line would show which folder it means, a conversation asks about the line as it is written, and
+  an agent in its own workspace does not run it. This holds only where there is a rule about a folder.
 
 Memory
 
@@ -64,6 +69,8 @@ Conversations
   old text and part of the new.
 - The memory file is not erased where it is a link into a folder that cannot be written.
 - The phone shows a command without the folder it runs in.
+- Rules about folders hold what a command line names. What a program opens by its own code is held only by Vector Local's
+  sandbox.
 
 ## Vector takes no guests
 
