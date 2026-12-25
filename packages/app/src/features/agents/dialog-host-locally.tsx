@@ -112,6 +112,8 @@ function AgentList(props: {
   onOpen: (id: string) => void
 }) {
   const search = () => props.search
+  const uid = createUniqueId()
+  const rowID = (id: string) => `${uid}-${id}`
   const [picked, setPicked] = createSignal(props.last ?? props.context.selected())
   const shown = createMemo(() => filterHostRows(props.rows(), search()))
   const active = () => {
@@ -147,6 +149,8 @@ function AgentList(props: {
               value={search()}
               placeholder="Search coding agents"
               aria-label="Search coding agents"
+              aria-controls={`${uid}-list`}
+              aria-activedescendant={active() ? rowID(active()!) : undefined}
               spellcheck={false}
               autocomplete="off"
               autocapitalize="off"
@@ -216,11 +220,12 @@ function AgentList(props: {
               when={shown().length > 0}
               fallback={<div data-slot="host-empty">No coding agents match "{search().trim()}".</div>}
             >
-              <div role="group" aria-label="Host locally" class="flex flex-col">
+              <div id={`${uid}-list`} role="group" aria-label="Host locally" class="flex flex-col">
                 <For each={shown()}>
                   {(row) => (
                     <button
                       type="button"
+                      id={rowID(row.agent.id)}
                       data-slot="host-row"
                       data-agent-id={row.agent.id}
                       data-state={row.state}
