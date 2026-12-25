@@ -95,7 +95,7 @@ function Fixture() {
   createEffect(() => launchScreen.signal("engine", Boolean(sync().data.path.directory)))
   createEffect(() => launchScreen.signal("data", sync().ready))
   return (
-    <main style={{ height: "100vh", overflow: "auto", background: "#161519" }}>
+    <main style={{ height: "100vh", overflow: "auto", background: "#18141e" }}>
       <output aria-label="Fixture route" style={{ position: "fixed", bottom: "0", right: "0", opacity: "0" }}>
         {route.pathname}
       </output>

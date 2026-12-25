@@ -7,11 +7,11 @@ html[data-shell="signature"] [data-vxs-browser],
 html[data-shell="signature"] [data-vxs-browser-film],
 html[data-shell="signature"] [data-vxs-browser-servers] {
   --vxs-browser-panel: var(--vxs-main);
-  --vxs-browser-line: #2d2b36;
-  --vxs-browser-field: #272530;
-  --vxs-browser-card: #1e1c25;
-  --vxs-browser-card-line: #2f2d38;
-  --vxs-browser-play: #3b3945;
+  --vxs-browser-line: #2d2839;
+  --vxs-browser-field: #262130;
+  --vxs-browser-card: #1e1a27;
+  --vxs-browser-card-line: #2f2a3b;
+  --vxs-browser-play: #3c374a;
   --vxs-browser-off: #8a8a8a;
 }
 
@@ -35,7 +35,7 @@ html[data-shell="signature"]
 /* The panel's own fill and edge, over vector-premium.css's (see panel-host.css). */
 @layer base {
   html[data-shell="signature"] [data-vector-review-panel][data-vxs-panel="panes"][data-vxs-pane="preview"] {
-    border-left-color: var(--vxs-browser-line, #2d2b36) !important;
+    border-left-color: var(--vxs-browser-line, #2d2839) !important;
   }
 }
 
@@ -988,7 +988,7 @@ html[data-shell="signature"] [data-vxs-browser-film] {
   bottom: 0;
   display: flex;
   flex-direction: column;
-  background: rgba(22, 21, 25, 0.96);
+  background: rgba(24, 20, 30, 0.96);
   font-family:
     -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
   color: var(--vxs-text);

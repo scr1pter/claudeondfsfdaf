@@ -307,7 +307,7 @@ describe("opening", () => {
     })
     expect("preload" in view.preferences).toBe(false)
     expect(view.partition.startsWith("persist:")).toBe(false)
-    expect([view.radius, view.color, view.visible]).toEqual([8, "#161519", false])
+    expect([view.radius, view.color, view.visible]).toEqual([8, "#18141e", false])
     expect(it.window.children).toEqual([view])
     expect(it.rules).toEqual([{ view: view.webContents, origin: ORIGIN }])
     expect(view.webContents.loads).toEqual([link(RUN, "view").url])
