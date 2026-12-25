@@ -367,6 +367,29 @@ test("the review of an agent whose task is gone is refused in one notice, on the
   await expect(review(page)).toHaveCount(0)
 })
 
+test("whoever goes on to another page while a review is being opened stays there", async ({ page }) => {
+  await open(page, {}, { every: true })
+  await page.evaluate(() => {
+    const asked = Promise.withResolvers<void>()
+    const answer = Promise.withResolvers<boolean>()
+    Object.assign((window as unknown as { api: object }).api, {
+      pathExists: () => {
+        asked.resolve()
+        return answer.promise
+      },
+    })
+    Object.assign(window, { asked: asked.promise, answer: () => answer.resolve(true) })
+  })
+  await reviewFromElsewhere(page)
+  await page.evaluate(() => (window as unknown as { asked: Promise<void> }).asked)
+  await page.locator('[data-vxs-part="sidebar-verbs"]').getByText("Automations", { exact: true }).click()
+  await expect(page).toHaveURL(/automations/)
+  await page.evaluate(() => (window as unknown as { answer: () => void }).answer())
+  await page.waitForTimeout(1_000)
+  await expect(page).toHaveURL(/automations/)
+  await expect(review(page)).toHaveCount(0)
+})
+
 test("from another page a worker of a coordinated run is reviewed with its run", async ({ page }) => {
   await open(
     page,

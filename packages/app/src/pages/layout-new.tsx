@@ -3399,7 +3399,12 @@ export default function NewLayout(props: ParentProps) {
     await (parallelLaunchMode() === "swarm" ? createSwarm() : createParallelWorkspace())
   }
 
-  const openParallelWorkspace = async (record: ParallelWorkspaceRecord, view: ParallelWorkspaceView = "chat") => {
+  /** `wanted`: whether the person still waits for it. They can have gone on to another page meanwhile. */
+  const openParallelWorkspace = async (
+    record: ParallelWorkspaceRecord,
+    view: ParallelWorkspaceView = "chat",
+    wanted = () => true,
+  ) => {
     setToolsOpen(false)
     setSidePanelOpen(false)
     setBrowserAgentOpen(false)
@@ -3437,7 +3442,9 @@ export default function NewLayout(props: ParentProps) {
             pathExists?: (path: string) => Promise<boolean>
           })
         | undefined
-      if (api?.pathExists && !(await api.pathExists(record.isolatedPath).catch(() => false))) {
+      const there = !api?.pathExists || (await api.pathExists(record.isolatedPath).catch(() => false))
+      if (!wanted()) return
+      if (!there) {
         setParallelRecords((records) => records.filter((item) => item.id !== record.id))
         reconcileAgentTabOrder(parallelRecords().filter((item) => item.id !== record.id))
         showToast({
@@ -3451,6 +3458,7 @@ export default function NewLayout(props: ParentProps) {
       const resolved = await agentEngine()
         .sync.session.lineage.resolve(record.agentSessionId!)
         .catch(() => undefined)
+      if (!wanted()) return
       if (!resolved) {
         showToast({
           title: "Agent session is reconnecting",
@@ -3604,7 +3612,14 @@ export default function NewLayout(props: ParentProps) {
 
   /** The review, its merge and its discard work on the agents of the task on screen, so another's page opens first. */
   const goToReview = async (record: ParallelWorkspaceRecord) => {
-    setPendingReview({ id: record.id, session: record.agentSessionId })
+    const pending = { id: record.id, session: record.agentSessionId }
+    const from = untrack(() => location.pathname + location.search)
+    // Pages without a session are told apart by their address alone.
+    const wanted = () => untrack(() => pendingReview() === pending && location.pathname + location.search === from)
+    const drop = () => {
+      if (untrack(pendingReview) === pending) setPendingReview(undefined)
+    }
+    setPendingReview(pending)
     // A worker's own record names its run, and only the run knows the task it was started from.
     const run = record.swarmRunId
       ? await swarmApi()
@@ -3624,16 +3639,18 @@ export default function NewLayout(props: ParentProps) {
           () => true,
           () => false,
         ))
-    if (untrack(pendingReview)?.id !== record.id) return
+    if (!wanted()) return drop()
     if (!known) {
-      setPendingReview(undefined)
+      drop()
       showToast({ variant: "error", title: language.t("vxs.agents.review.taskGone") })
       return
     }
     const opened = await openParallelWorkspace(
       run ? { ...record, sourcePath: run.sourcePath, parentSessionId: run.parentSessionId } : record,
+      "chat",
+      wanted,
     )
-    if (!opened && untrack(pendingReview)?.id === record.id) setPendingReview(undefined)
+    if (!opened) drop()
   }
   createEffect(() => {
     const pending = pendingReview()
