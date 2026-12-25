@@ -243,6 +243,14 @@ const layer = Layer.effectDiscard(
                   agent: context.agent,
                   source,
                 })
+              // What the settings say, without what every agent starts with.
+              const rules = [
+                ...documents.flatMap((document) => document.info.permissions ?? []),
+                ...documents.flatMap((document) => document.info.agents?.[context.agent]?.permissions ?? []),
+                ...(config.ceiling?.(context.agent) ?? []),
+                ...(config.company?.(context.agent) ?? []),
+              ]
+              const held = holding("external_directory", rules)
               const worktree = WorkTree.real(checkout)
               const line = yield* scan.read({
                 command: input.command,
@@ -251,14 +259,8 @@ const layer = Layer.effectDiscard(
                 directory,
                 worktree,
                 git: location.vcs?.type === "git",
+                names: held.length > 0,
               })
-              // What the settings say, without what every agent starts with.
-              const rules = [
-                ...documents.flatMap((document) => document.info.permissions ?? []),
-                ...documents.flatMap((document) => document.info.agents?.[context.agent]?.permissions ?? []),
-                ...(config.ceiling?.(context.agent) ?? []),
-                ...(config.company?.(context.agent) ?? []),
-              ]
               // A question about every command is about this line too.
               const asks =
                 rules.findLast(
@@ -278,6 +280,9 @@ const layer = Layer.effectDiscard(
               const outside = line.directories
                 .filter((folder) => ![location.directory, checkout].some((root) => FSUtil.contains(root, folder)))
                 .map((folder) => path.join(folder, "*").replaceAll("\\", "/"))
+              const names = line.names.filter(
+                (item) => ![location.directory, checkout].some((root) => FSUtil.contains(root, item.path)),
+              )
               // A rule about a line of more than one command counts too, though none of its commands fits it alone.
               const whole = rules.some(
                 (rule) =>
@@ -287,7 +292,13 @@ const layer = Layer.effectDiscard(
                   Wildcard.match(input.command, rule.resource),
               )
               const commands = [...new Set([...line.commands, ...(whole ? [input.command] : [])])]
-              const folders = outside.flatMap((folder) => foldersAsked(folder, rules))
+              const opened = [...outside, ...names.map((item) => path.join(item.folder, "*").replaceAll("\\", "/"))]
+              const folders = [
+                ...new Set([
+                  ...outside.flatMap((folder) => foldersAsked(folder, rules)),
+                  ...names.flatMap((item) => CommandScan.namesAsked(item, held)),
+                ]),
+              ]
               yield* Effect.forEach(
                 [
                   // Every agent starts with a question about the folders outside and the files that hold secrets. For a
@@ -296,7 +307,7 @@ const layer = Layer.effectDiscard(
                   {
                     action: "external_directory",
                     resources: folders,
-                    save: folders.filter((folder) => outside.includes(folder) || literal([folder]).length > 0),
+                    save: folders.filter((folder) => opened.includes(folder) || literal([folder]).length > 0),
                   },
                   { action: "edit", resources: line.writes.map((file) => ownName(worktree, file)), save: ["*"] },
                   {

@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test"
-import { delegatedSpendLines, isDefaultTitle } from "../../src/util/session"
+import { Identifier } from "@vectordevai/core/id/id"
+import type { UserMessage } from "@vectordevai/sdk/v2"
+import { delegatedSpendLines, isDefaultTitle, undoneBy } from "../../src/util/session"
 
 describe("util.session", () => {
   test("recognizes generated parent and child titles", () => {
@@ -132,4 +134,26 @@ test("parent Codium does not relabel known own delegated work", () => {
     ],
   )
   expect(lines).toEqual(["$0.12 + unpriced by subagents"])
+})
+
+// The time in an id started over on 14 August 2026, so a message of December can have a lower id than one of July.
+test("an undo takes back the message it starts at and what was written after it", () => {
+  const message = (created: number): UserMessage => ({
+    id: Identifier.create("msg", "ascending", created),
+    sessionID: "ses_fixture",
+    role: "user",
+    agent: "build",
+    model: { providerID: "vector", modelID: "fixture" },
+    time: { created },
+  })
+  const july = message(Date.UTC(2026, 6, 20))
+  const december = message(Date.UTC(2026, 11, 20))
+  const last = message(Date.UTC(2026, 11, 21))
+  const messages = [july, december, last]
+  const taken = (id?: string) => messages.filter(undoneBy(messages, id))
+  expect(december.id < july.id).toBe(true)
+  expect(taken()).toEqual([])
+  expect(taken(last.id)).toEqual([last])
+  expect(taken(december.id)).toEqual([december, last])
+  expect(taken(july.id)).toEqual(messages)
 })

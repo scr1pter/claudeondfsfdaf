@@ -35,10 +35,14 @@ export const node = makeGlobalNode({
               project: { vcs: input.git ? "git" : undefined },
             },
           }).pipe(
-            Effect.map((scan) =>
-              scan.unread
-                ? { ...CommandScan.whole(input.command, UNREAD), ...found(scan) }
-                : { commands: [...scan.patterns], ...found(scan) },
+            Effect.flatMap((scan) =>
+              (input.names ? scan.names : Effect.succeed([])).pipe(
+                Effect.map((names) => ({
+                  ...(scan.unread ? CommandScan.whole(input.command, UNREAD) : { commands: [...scan.patterns] }),
+                  ...found(scan),
+                  names,
+                })),
+              ),
             ),
             // No grammar answers in this process any more (TreeSitter.poison).
             Effect.catchDefect(() =>
@@ -58,9 +62,12 @@ export const node = makeGlobalNode({
 })
 
 const found = (
-  scan: Pick<Effect.Success<ReturnType<Effect.Success<typeof ShellScan>>>, "dirs" | "writes" | "reads" | "cloud">,
+  scan: Pick<
+    Effect.Success<ReturnType<Effect.Success<typeof ShellScan>>>,
+    "dirs" | "spread" | "writes" | "reads" | "cloud"
+  >,
 ) => ({
-  directories: [...scan.dirs],
+  directories: [...new Set([...scan.dirs, ...scan.spread])],
   writes: [...scan.writes],
   reads: [...scan.reads],
   asks: [...scan.cloud].map(([resource, item]) => ({ action: item.permission, resource })),

@@ -657,6 +657,17 @@ describe("BashTool", () => {
             directories: ["/private", "/shared"],
             writes: ["out.lock"],
             reads: [".env", "$PWD/api/key.env"],
+            names: [
+              { path: "/keys/id", folder: "/keys", through: false, all: true },
+              { path: "/text/a", folder: "/text", through: false, all: false },
+              { path: "/whole", folder: "/whole", through: true, all: true },
+              {
+                path: path.join(realpathSync(tmp.path), "src"),
+                folder: realpathSync(tmp.path),
+                through: true,
+                all: true,
+              },
+            ],
             asks: [{ action: "vector_cloud_publish", resource: "vercel/app/production/shell deploy" }],
           }
           const cloud = ["vector_cloud_publish", "vercel/app/production/shell deploy"]
@@ -708,8 +719,17 @@ describe("BashTool", () => {
           ])
           expect(
             yield* named(["external_directory", "*", "ask"], ["external_directory", "/shared/*", "allow"]),
-          ).toEqual([["external_directory", "/private/*", "/shared/*"]])
+          ).toEqual([["external_directory", "/private/*", "/shared/*", "/keys/*", "/whole/*"]])
           expect(yield* named(["external_directory", "/private/keys/*", "allow"])).toEqual([])
+          // What any other word of the line names counts the same, but text only for a rule that names its folder.
+          expect(yield* named(["external_directory", "/keys/*", "deny"])).toEqual([["external_directory", "/keys/*"]])
+          expect(yield* named(["external_directory", "/keys", "deny"])).toEqual([["external_directory", "/keys"]])
+          expect(yield* named(["external_directory", "/text/*", "deny"])).toEqual([["external_directory", "/text/*"]])
+          expect(
+            yield* named(["external_directory", "*", "allow"], ["external_directory", "/whole/deep/*", "deny"]),
+          ).toEqual([["external_directory", "/private/*", "/shared/*", "/whole/deep/*"]])
+          expect(yield* named(["external_directory", "/keys/deep/*", "ask"])).toEqual([])
+          expect(yield* named(["external_directory", "/keys/*", "allow"])).toEqual([])
           expect(yield* named(["read", "*", "allow"], ["read", "api/key.env", "deny"])).toEqual([
             ["read", ".env", "api/key.env", "$PWD/api/key.env"],
           ])
@@ -763,7 +783,7 @@ describe("BashTool", () => {
           const run = (command: string, files: Partial<CommandScan.Line>, rules: PermissionV2.Ruleset) => {
             reset()
             configEntries = [new Config.Document({ type: "document", info: new Config.Info({ permissions: rules }) })]
-            const line = { commands: [command], directories: [], writes: [], reads: [], asks: [], ...files }
+            const line = { commands: [command], directories: [], writes: [], reads: [], names: [], asks: [], ...files }
             return withTool(link, (registry) => executeTool(registry, call({ command })), appProcess, undefined, {
               read: () => Effect.succeed(line),
             }).pipe(Effect.map(() => assertions.map((input) => [input.action, input.resources, input.save])))
@@ -775,6 +795,15 @@ describe("BashTool", () => {
           ).toEqual([
             ["edit", [path.join("sub", "a.txt"), from(path.join(loop, "b"))], ["*"]],
             ["bash", ["./x"], ["./x"]],
+          ])
+          // An "always" for a folder outside is for that folder, whichever word named it.
+          expect(
+            yield* run("head /keys/id", { names: [{ path: "/keys/id", folder: "/keys", through: false, all: true }] }, [
+              { action: "external_directory", resource: "/keys/*", effect: "ask" },
+            ]),
+          ).toEqual([
+            ["external_directory", ["/keys/*"], ["/keys/*"]],
+            ["bash", ["head /keys/id"], ["head /keys/id"]],
           ])
           expect(
             yield* run("./x", { reads: [from(path.join(link, "api", ".env"))] }, deny("read", "api/.env")),

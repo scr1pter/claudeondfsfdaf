@@ -355,6 +355,8 @@ export async function sendQueued(input: {
     draft: input.item,
     messageID: input.messageID,
     optimisticBusy: !steering,
+    // Asked once more where it waited for the message before it.
+    leave: () => mayLeave(input.allowed, input.changing),
     stop: input.stop,
   })
 }

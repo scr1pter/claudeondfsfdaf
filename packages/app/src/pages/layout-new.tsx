@@ -285,6 +285,8 @@ export type ParallelWorkspaceRecord = {
   id: string
   revision?: number
   name: string
+  /** How the last run ended when it did not finish and left changes, which make the status "needs review". */
+  cutShort?: "failed" | "stopped"
   taskPrompt: string
   runtime: ParallelAgentRuntime
   provider: string
@@ -5427,6 +5429,7 @@ export default function NewLayout(props: ParentProps) {
     parallelRecords: bridgeRecords,
     swarmRuns,
     coordinatedRuns: () => ({ total: swarmRuns().length, running: swarmRuns().filter(isSwarmRunning).length }),
+    recordsRead: workspacesRead,
     workspaceItems: workspaceNavigationItems,
     workspaceMode,
     projectName: projectDisplayName,

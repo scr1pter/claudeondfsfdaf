@@ -2,6 +2,7 @@ import { createMemo, Show, type JSX } from "solid-js"
 import { Dynamic } from "solid-js/web"
 import type { QuestionRequest } from "@vectordevai/sdk/v2"
 import { useLanguage } from "@/context/language"
+import { isManagedAgentWorkspacePath } from "@/context/server"
 import { modelWait } from "@/pages/session/model-wait"
 import { useSync } from "@/context/sync"
 import { ResearchPlanCard } from "@/features/research/plan-card"
@@ -46,6 +47,7 @@ import {
 import { SignatureAgentNotice, useChatAgent } from "@/signature/composer/agent-notice"
 import { askedSite } from "@/signature/composer/asked-site"
 import { useSignature } from "@/signature/flag"
+import { useShellBridge } from "@/signature/frame/shell-bridge"
 import { SignaturePromptSourceAsk } from "@/signature/screens/brain/in-session"
 import { browserControl } from "@/signature/screens/browser/control-store"
 import { isBrowserTool, plain, rowCall } from "@/signature/screens/browser/steps"
@@ -67,6 +69,10 @@ export function SessionComposerRegion(props: {
   const session = useSessionKey()
   const controller = props.controller
   const agent = useChatAgent(controller.sessionID)
+  const bridge = useShellBridge()
+  // A chat in one of Vector's own workspaces is an agent's, and its line comes with the desktop's records. The box must
+  // not stand there first: what is typed in it would go with it.
+  const unread = () => signature() && !bridge.recordsRead() && isManagedAgentWorkspacePath(sdk().directory)
   // A research_plan question is the plan card: the plan as Vector would run it is on its running part.
   const plan = (request: QuestionRequest) => {
     const part = planPart(sync().data.part?.[request.tool?.messageID ?? ""], request.tool)
@@ -497,7 +503,9 @@ export function SessionComposerRegion(props: {
                 fallback={
                   <Show
                     when={signature() && agent()}
-                    fallback={<Show when={controller.state.promptAllowed() || boxed()}>{props.promptInput}</Show>}
+                    fallback={
+                      <Show when={(controller.state.promptAllowed() || boxed()) && !unread()}>{props.promptInput}</Show>
+                    }
                   >
                     {(agent) => <SignatureAgentNotice ref={controller.setPromptRef} agent={agent()} />}
                   </Show>

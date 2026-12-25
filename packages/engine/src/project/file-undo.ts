@@ -10,6 +10,7 @@ import { LayerNode } from "@vectordevai/core/effect/layer-node"
 import { Watcher } from "@vectordevai/core/filesystem/watcher"
 import { FSUtil } from "@vectordevai/core/fs-util"
 import { PositiveInt } from "@vectordevai/core/schema"
+import { MessageOrder } from "@vectordevai/core/session/message-order"
 import { FileBlock } from "@vectordevai/core/util/file-block"
 import { LockFs } from "@vectordevai/core/util/lock-fs"
 import { InstanceState } from "@/effect/instance-state"
@@ -401,10 +402,11 @@ const layer = Layer.effect(
       if (!sessionID) return
       const revert = (yield* sessions.get(sessionID).pipe(Effect.orElseSucceed(() => undefined)))?.revert
       const messages = yield* sessions.messages({ sessionID }).pipe(Effect.orElseSucceed(() => []))
+      const order = revert && MessageOrder.to(messages, revert.messageID)
       const last = messages.findLast(
         (item) =>
           item.info.role === "user" &&
-          (!revert || item.info.id < revert.messageID) &&
+          (!order || order(item) < 0) &&
           item.info.summary?.diffs?.some((diff) => diff.file === input.file),
       )
       if (!last) return
