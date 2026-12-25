@@ -59,6 +59,7 @@ import { deepLinkSessions, takeDeepLinks } from "./layout/deep-links"
 import { setV2Toast, showToast, ToastRegion } from "@/utils/toast"
 import { connectedProviders, useProviders } from "@/hooks/use-providers"
 import { agentProviders, withheldProviders } from "@/features/agents/agent-models"
+import { unusedByAgents } from "@/features/agents/agent-settings"
 import { hostedServer, lacksSize, modelReady } from "@/features/local/local-model"
 import { listedModels, useModels } from "@/context/models"
 import { ModelSelectorPopoverV2, type ModelSelectorModelState } from "@/components/dialog-select-model"
@@ -5398,6 +5399,11 @@ export default function NewLayout(props: ParentProps) {
       checkHosts: async () => void (await detectExternalRuntimes({ refresh: true })),
       openHosts: openHostLocally,
       providerReady: () => parallelModelOptions().length > 0,
+      unused: () => {
+        const folder = activeWorkspaceScope().sourcePath
+        const sync = agentEngine().sync
+        return unusedByAgents(sync.data.config, folder ? sync.child(folder, { bootstrap: false })[0].config : undefined)
+      },
       model: parallelModelState,
       hostModel: launchModelState,
       compare: { get: parallelCompareRuntimes, set: setParallelCompareRuntimes },

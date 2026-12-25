@@ -551,6 +551,32 @@ test("with only such models connected, the launcher says so and starts nothing",
   await expect(launcher.getByRole("button", { name: "Launch agent" })).toBeDisabled()
 })
 
+test("the launcher names what an agent in a new workspace goes without", async ({ page }) => {
+  await open(page)
+  await page.route(
+    (url) => url.pathname === "/global/config",
+    (route) =>
+      route.request().method() === "GET"
+        ? route.fulfill({
+            json: {
+              mcp: {
+                house: { type: "local", command: ["house"] },
+                off: { type: "local", command: ["off"], enabled: false },
+              },
+              plugin: ["guard"],
+            },
+            headers: { "access-control-allow-origin": "*", "access-control-allow-headers": "*" },
+          })
+        : route.fallback(),
+  )
+  await page.reload()
+  await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+  await page.keyboard.press("ControlOrMeta+Shift+W")
+  await expect(page.getByRole("dialog", { name: "New isolated agent" })).toContainText(
+    "Agents in a new workspace can’t use your MCP servers yet: house. Plugins made for normal sessions don’t run in a new workspace, so what they check or refuse does not apply there.",
+  )
+})
+
 test("one agent alone launches with its name and instructions", async ({ page }) => {
   const launcher = await openLauncher(page)
   await launcher.getByRole("textbox", { name: "Workspace name" }).fill("Fix focus order")
