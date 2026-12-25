@@ -331,6 +331,34 @@ const LINES: Record<"bash" | "sh" | "zsh" | "pwsh" | "cmd", Record<string, Expec
     "touch x && git push origin main": { commands: ["touch x", "git push origin main"] },
     "echo x >! bun.lock": { commands: ["echo x >! bun.lock"], writes: ["bun.lock"] },
     "echo ${(e)A}": { unread: true },
+    // A bracket behind a backslash and one in a here-document are text to zsh too.
+    "find src -type f \\( -name '*.ts' -o -name '*.tsx' \\)": {
+      commands: ["find src -type f \\( -name '*.ts' -o -name '*.tsx' \\)"],
+    },
+    "grep -n useState\\( src/a.ts": { commands: ["grep -n useState\\( src/a.ts"] },
+    "cat > src/a.ts <<EOF\nadd(a: number)\nEOF": {
+      commands: ["cat > src/a.ts <<EOF\nadd(a: number)\nEOF"],
+      writes: ["src/a.ts"],
+    },
+    // One that zsh may run something by is not, nor one in a text that the line may have read as a line once more.
+    ...Object.fromEntries(
+      [
+        "ls *(e:'rm a':)",
+        "ls a\\\\(e:'rm a':)",
+        "grep a \\*(+run)",
+        "ls \\*\\(+run\\)",
+        "ls `find a\\\\\\(+run\\)`",
+        "cat <<EOF && ls *(+run)\nadd(a)\nEOF",
+        "cat <<EOF\n${(e)A}\nEOF",
+        "cat <<EOF\nadd(a) $(ls *(+run))\nEOF",
+        "cat <<EOF\n${A:-$(ls *(+run))}\nEOF",
+        "cat <<EOF | zsh\nls *(+run)\nEOF",
+        "git apply <<EOF && ./a\nls *(+run)\nEOF",
+        "find . -name \\*\\(+run\\) | . /dev/stdin",
+        "eval find \\*\\(+run\\)",
+        "npm test # runs all(1)",
+      ].map((line) => [line, { unread: true } satisfies Expected]),
+    ),
   },
   pwsh: {
     "ls; git push origin main": { commands: ["ls", "git push origin main"] },

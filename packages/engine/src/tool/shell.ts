@@ -524,6 +524,50 @@ function inputs(root: Node, ps: boolean) {
   }
 }
 
+// Programs that are given a pattern or brackets of their own.
+const PATTERNED = new Set(["find", "grep", "egrep", "fgrep", "rg"])
+const WORKED = ["command_substitution", "process_substitution", "arithmetic_expansion", "expansion"]
+// Programs and words of the shell that may read the text of a line, or of what it prints, as a line once more.
+const READERS = new Set([
+  "alias",
+  "ash",
+  "autoload",
+  "bash",
+  "bindkey",
+  "dash",
+  "emulate",
+  "eval",
+  "fish",
+  "functions",
+  "ksh",
+  "mksh",
+  "parallel",
+  "print",
+  "read",
+  "sched",
+  "set",
+  "setopt",
+  "sh",
+  "source",
+  "trap",
+  "vared",
+  "xargs",
+  "zle",
+  "zmodload",
+  "zmv",
+  "zsh",
+])
+const readsAgain = (root: Node) =>
+  commands(root).some((node) => {
+    const words = parts(node).map((word) => path.basename(bashWord(word.text)))
+    return (
+      words.some((word) => READERS.has(word)) ||
+      /^(?:(?:command|builtin) )*\. /.test(`${words.join(" ")} `) ||
+      // It may be a script that the line has just written.
+      bashWord(parts(node)[0]?.text ?? "").includes("/")
+    )
+  })
+
 // Whether bash or zsh would run a command substitution the grammar keeps as plain text: a backtick or `$(` in an
 // unquoted heredoc body, in a `${VAR#...}` operand or on the right of `[[ x =~ ... ]]`. Single quotes, `$'...'` and a
 // heredoc whose delimiter is quoted keep them literal, and so does a backslash, except that inside backticks an escaped
@@ -567,30 +611,49 @@ function hiddenSubstitution(root: Node, zsh: boolean) {
   }
   const within = (ranges: [number, number][], index: number) =>
     ranges.some(([start, end]) => index >= start && index < end)
+  const escaped = (index: number) => {
+    let slashes = 0
+    while (text[index - 1 - slashes] === "\\") slashes++
+    return slashes % 2 === 1
+  }
   // zsh runs code through syntax the bash grammar does not model: parameter flags (`${(e)X}`) and glob qualifiers
   // (`*(e:...:)`, `*(+fn)`). Outside quotes, a parenthesised group stuck to a word is read as one; inside double
   // quotes only the flags are live.
   if (zsh) {
-    const quoted: [number, number][] = []
-    for (const node of root.descendantsOfType("string")) {
-      if (!node) continue
-      const start = at(node)
-      if (start === undefined) return true
-      quoted.push([start, start + node.text.length])
-    }
+    const ranges = (nodes: (Node | null)[]) =>
+      nodes.flatMap((node): [number, number][] => {
+        const start = node ? at(node) : undefined
+        return node && start !== undefined ? [[start, start + node.text.length]] : []
+      })
+    const strings = root.descendantsOfType("string")
+    const quoted = ranges(strings)
+    if (quoted.length < strings.length) return true
+    // A here-document is text too, but for what the shell works out in it, and so is a bracket behind a backslash in the
+    // words of a search. Where the line may have such text read again, both count as any other.
+    const again = readsAgain(root)
+    const documents = again ? [] : root.descendantsOfType("heredoc_body")
+    const worked = documents.flatMap((node) => ranges(node?.descendantsOfType(WORKED) ?? []))
+    const written = ranges(documents)
+    const searched = again
+      ? []
+      : root
+          .descendantsOfType("command")
+          .filter((node) => PATTERNED.has(node?.childForFieldName("name")?.text ?? ""))
+          .flatMap((node) => ranges(node?.namedChildren.filter((child) => child?.type === "word") ?? []))
+    const plain = (index: number) =>
+      (within(written, index) && !within(worked, index)) ||
+      (within(searched, index) && !within(backticks, index) && escaped(index))
     for (let index = 0; index < text.length; index++) {
       if (text[index] !== "(" || within(literal, index)) continue
       if (text.slice(index - 2, index) === "${") return true
-      if (within(quoted, index) || text[index + 1] === ")") continue
+      if (within(quoted, index) || text[index + 1] === ")" || plain(index)) continue
       if (index > 0 && !/[\s$<>=(|&;]/.test(text[index - 1])) return true
     }
   }
   for (let index = 0; index < text.length; index++) {
     if (text[index] !== "`" && !(text[index] === "$" && text[index + 1] === "(")) continue
     if (opened.has(index) || within(literal, index)) continue
-    let slashes = 0
-    while (text[index - 1 - slashes] === "\\") slashes++
-    if (slashes % 2 === 1 && !(text[index] === "`" && within(backticks, index))) continue
+    if (escaped(index) && !(text[index] === "`" && within(backticks, index))) continue
     return true
   }
   return false
@@ -2252,9 +2315,15 @@ function tail(text: string, maxLines: number, maxBytes: number) {
   }
 }
 
-const parse = Effect.fn("ShellTool.parse")(function* (command: string, ps: boolean, cmd = false) {
+const parse = Effect.fn("ShellTool.parse")(function* (
+  command: string,
+  ps: boolean,
+  cmd = false,
+  // What the grammar reads in its place, one letter for each.
+  text = cmd ? cmdLine(command) : command,
+) {
   // The tree reads its text again for each node's `text`, which is the command as written.
-  const read = { text: cmd ? cmdLine(command) : command }
+  const read = { text }
   // A poisoned runtime (TreeSitter.poison) may misread the command without failing, so it is not parsed at all.
   const tree = TreeSitter.poisoned()
     ? null
@@ -2274,6 +2343,16 @@ function cmdLine(command: string) {
     .replace(/"[^"\r\n]*"|\^?"/g, (text) => (/^".*"$/.test(text) ? text : "_".repeat(text.length)))
     .replace(/[#'`$\\[]|<(?=<)/g, "_")
 }
+
+// The line as a shell reads it to which a `#` is a letter like any other. None where the line has no comment.
+const uncommented = Effect.fnUntraced(function* (command: string, root: Node) {
+  if (root.descendantsOfType("comment").length === 0) return []
+  const text = command.replace(/(?<=^|[\s;&|()<>`])#/g, "_")
+  const tree = yield* Effect.acquireRelease(parse(command, false, false, text), (tree) =>
+    Effect.sync(() => tree.delete()),
+  )
+  return [tree.rootNode]
+})
 
 // The Vercel and Supabase CLI calls a command makes, including those in a
 // command line it runs from a string (`sh -c "vercel --prod"`, `eval ...`),
@@ -2331,6 +2410,29 @@ const described = (scan: Scan, cwd: string, directory: string) => {
     ...(relative ? { workdir: outside ? cwd : relative } : {}),
     ...(scan.fed ? { fed: true } : {}),
     ...(scan.exact === undefined ? {} : { exact: scan.exact }),
+  }
+}
+
+// What a line does as well: a part of it, or another way to read it.
+function does(scan: Scan, inner: Scan) {
+  for (const key of ["writes", "reads", "dirs", "spread", "patterns", "written", "mutates", "recursive"] as const)
+    for (const item of inner[key]) scan[key].add(item)
+  scan.git.push(...inner.git)
+  scan.gitReads.push(...inner.gitReads)
+  scan.fed ||= inner.fed
+}
+
+// Where it may leave its shell as well.
+function leads(scan: Scan, inner: Scan, from: string) {
+  if (!scan.leaves || !inner.leaves) return
+  const reads = [...(scan.leaves.reads ?? []), ...(inner.leaves.reads ?? [])]
+  scan.leaves = {
+    ...scan.leaves,
+    folders: [...new Set([...scan.leaves.folders, ...inner.leaves.folders])],
+    last: inner.leaves.last === from ? scan.leaves.last : inner.leaves.last,
+    lost: scan.leaves.lost || inner.leaves.lost,
+    made: new Set([...(scan.leaves.made ?? []), ...(inner.leaves.made ?? [])]),
+    ...(reads.length > 0 ? { reads: [...new Set(reads)] } : {}),
   }
 }
 
@@ -4220,19 +4322,8 @@ const scanner = Effect.gen(function* () {
         for (const key of ["writes", "reads"] as const) for (const item of inner[key]) scan[key].add(item)
         if (inner.leaves?.reads) reads(inner.leaves.reads, inner.leaves.lost)
         if (index >= starts.length) continue
-        for (const key of ["dirs", "spread", "patterns", "written", "mutates", "recursive"] as const)
-          for (const item of inner[key]) scan[key].add(item)
-        scan.git.push(...inner.git)
-        scan.gitReads.push(...inner.gitReads)
-        scan.fed ||= inner.fed
-        if (line.stays && scan.leaves && inner.leaves)
-          scan.leaves = {
-            ...scan.leaves,
-            folders: [...new Set([...scan.leaves.folders, ...inner.leaves.folders])],
-            last: inner.leaves.last === folder ? scan.leaves.last : inner.leaves.last,
-            lost: scan.leaves.lost || inner.leaves.lost,
-            made: new Set([...(scan.leaves.made ?? []), ...(inner.leaves.made ?? [])]),
-          }
+        does(scan, inner)
+        if (line.stays) leads(scan, inner, folder)
       }
     }
     return scan
@@ -4316,6 +4407,9 @@ export const ShellPermission = Effect.gen(function* () {
         // An earlier line may have changed the shell that reads this one (Scan.lasting): every "always" was for the
         // shell as it started.
         readonly changed?: boolean
+        // To the shell that reads the line a `#` starts no comment, unless it is set to know them: an interactive zsh.
+        // The line counts by both readings.
+        readonly uncommented?: boolean
         // Where the shell that reads the line may be by now, if not in `cwd`: what the line names there counts for the
         // rules that hold a folder.
         readonly standing?: Standing
@@ -4341,9 +4435,13 @@ export const ShellPermission = Effect.gen(function* () {
                 ? ctx.history()
                 : Effect.succeed(ctx.messages)
               : sessions.messages({ sessionID: rootID }).pipe(Effect.orDie)
+          const readings = [
+            tree.rootNode,
+            ...(input.uncommented ? yield* uncommented(input.command, tree.rootNode) : []),
+          ]
+          const said = readings.flatMap((root) => commands(root).map((node) => parts(node).map((item) => item.text)))
           const controlsDesktop =
-            ComputerCommand.controls(input.command) ||
-            commands(tree.rootNode).some((node) => ComputerCommand.controlsTokens(parts(node).map((item) => item.text)))
+            ComputerCommand.controls(input.command) || said.some((words) => ComputerCommand.controlsTokens(words))
           const checkComputer = Effect.gen(function* () {
             if (controlsDesktop && (yield* computer.held(rootID)))
               return yield* Effect.die(
@@ -4355,7 +4453,20 @@ export const ShellPermission = Effect.gen(function* () {
           yield* checkComputer
           const held = ctx.heldRules ? yield* ctx.heldRules("read") : []
           const place = { ...instance, files: held.flatMap((rule) => (rule.pattern === "*" ? [] : [rule.pattern])) }
-          const scan = yield* lines.read(tree.rootNode, input.cwd, ps, input.shell, place, input.changed)
+          const readIn = Effect.fnUntraced(function* (folder: string, place: ScanPlace) {
+            const [scan, ...others] = yield* Effect.forEach(readings, (root) =>
+              lines.read(root, folder, ps, input.shell, place, input.changed),
+            )
+            for (const other of others) {
+              does(scan, other)
+              leads(scan, other, folder)
+              scan.names = both(scan.names, other.names)
+              scan.enters ||= other.enters
+              for (const [pattern, request] of other.cloud) scan.cloud.set(pattern, request)
+            }
+            return scan
+          })
+          const scan = yield* readIn(input.cwd, place)
           if (!containsPath(input.cwd, instance)) {
             const inside = containsPath(belongings(instance, landing().lands).own(input.cwd), instance)
             if (inside) scan.names = both(scan.names, onlyNamed(new Set([input.cwd])))
@@ -4364,9 +4475,7 @@ export const ShellPermission = Effect.gen(function* () {
           if (input.standing) {
             const { standing } = input
             const reads = yield* Effect.forEach(standing.folders, (folder) =>
-              folder === input.cwd
-                ? Effect.succeed(scan)
-                : lines.read(tree.rootNode, folder, ps, input.shell, instance, input.changed),
+              folder === input.cwd ? Effect.succeed(scan) : readIn(folder, instance),
             )
             const opened = reads.flatMap((read) =>
               read === scan
@@ -4446,15 +4555,18 @@ export const ShellPermission = Effect.gen(function* () {
           // may run one the scan does not see only by a rule written for it. This is about what asks. Whether a saved
           // "always" counts is decided below, the same in every mode.
           const guessed =
-            !words && !ps && kind !== "cmd" && uncertain(tree.rootNode) && ctx.manual ? yield* ctx.manual() : false
+            !words && !ps && kind !== "cmd" && readings.some(uncertain) && ctx.manual ? yield* ctx.manual() : false
           // The rules of the read-only agents read the text of a command, so its options have to be written as they run.
           const hidden =
             Agent.readOnly(ctx.agent) &&
-            !plainOptions(
-              tree.rootNode,
-              commands(tree.rootNode).map((node) => parts(node).map((item) => item.text)),
+            !readings.every((root) =>
+              plainOptions(
+                root,
+                commands(root).map((node) => parts(node).map((item) => item.text)),
+              ),
             )
-          if (input.unread || guessed || hidden) unread(scan, input.command)
+          const commented = readings.slice(1).some((root) => root.descendantsOfType("comment").length > 0)
+          if (input.unread || guessed || hidden || commented) unread(scan, input.command)
           if (scan.reaches || input.unread || !words) scan.exact = `${input.unread ? UNREAD : ""}${line}`
           // An "always" for the whole line is saved with the text its question shows, so with the folder it runs in.
           const [shown] = PermissionPolicy.asked({
@@ -4472,7 +4584,7 @@ export const ShellPermission = Effect.gen(function* () {
             scan.fed = true
             scan.always.clear()
           }
-          scan.lasting = scan.enters === true || lasting(tree.rootNode, line, kind, input.unread)
+          scan.lasting = scan.enters === true || readings.some((root) => lasting(root, line, kind, input.unread))
           // A guest family may not start a command in, or name, a private task folder, nor run git against a
           // repository whose history a private task shares. The outside folders the scan resolved count too: a
           // private folder reached through `~`, a wildcard or `..` appears only there, and must be refused before the
