@@ -15567,6 +15567,7 @@ export type VcsStatusData = {
   query?: {
     directory?: string
     workspace?: string
+    stats?: boolean | "true" | "false"
   }
   url: "/vcs/status"
 }

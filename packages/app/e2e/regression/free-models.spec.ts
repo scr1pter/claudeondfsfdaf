@@ -525,7 +525,9 @@ test("a message is not on its way for ever when the release notes come over its 
   await page.keyboard.type("Sort these files")
   await page.keyboard.press("Enter")
   await expect(question).toBeVisible()
+  // It waits for the person's own answer, so there is nothing to stop.
   await expect(send).toHaveAttribute("aria-busy", "true")
+  await expect(send).toHaveAttribute("aria-label", "Send")
   const read = page.waitForResponse("https://vectordev.ai/changelog.json")
   notes.resolve()
   if (await signature(page)) {
