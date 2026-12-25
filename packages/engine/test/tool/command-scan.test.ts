@@ -1339,6 +1339,61 @@ console.log(JSON.stringify(await Effect.runPromise(read.pipe(Effect.provide(Laye
     cmd: ["rmdir /s /q src", "del /s src", "move src lib", "dir /s", "dir /s /b src"],
   }
 
+  it.live("names the command that another one starts, whatever options that has and however they are written", () =>
+    Effect.gen(function* () {
+      const folder = yield* tmpdirScoped()
+      const scan = yield* CommandScan.Service
+      const commandsOf = (command: string) =>
+        scan
+          .read({ command, cwd: folder, shell: "/bin/bash", directory: folder, worktree: folder, git: false })
+          .pipe(Effect.map((line) => line.commands))
+      for (const command of [
+        "sudo -T 5 rm a",
+        "sudo --command-timeout 5 rm a",
+        "sudo --command-timeout=5 rm a",
+        "sudo -r staff_r rm a",
+        "sudo --role staff_r rm a",
+        "sudo -t staff_t rm a",
+        "sudo --type staff_t rm a",
+        "sudo -U bob rm a",
+        "sudo --other-user bob rm a",
+        "sudo -R /srv rm a",
+        "sudo --chroot /srv rm a",
+        "sudo -D /srv rm a",
+        "sudo --chdir /srv rm a",
+        "sudo -nu bob rm a",
+        "env -a name rm a",
+        "env --argv0 name rm a",
+        "env --argv0=name rm a",
+        "env --split-string='rm a'",
+        "env --split-string 'rm a'",
+        "env -S 'rm a'",
+        "env -S'rm a'",
+        "env -iS 'rm a'",
+        "env -iS'rm' a",
+        "sudo env -S 'rm a'",
+        '"sudo" rm a',
+        "su''do rm a",
+        'sudo "-u" bob rm a',
+        "sudo '--user' bob rm a",
+        'time "sudo" "-u" bob rm a',
+        'find . "-exec" rm a \\;',
+        "find . '-execdir' rm a ';'",
+      ]) {
+        const commands = yield* commandsOf(command)
+        expect({ command, named: commands.includes("rm a") }).toEqual({ command, named: true })
+      }
+      // The words behind its name stay as they are written.
+      for (const [command, inner] of [
+        ["sudo ls", "ls"],
+        ["find . -exec ls ';'", "ls"],
+        ['sudo "-u" bob rm "a b" $X', 'rm "a b" $X'],
+        ['find . "-exec" rm "a b" {} +', 'rm "a b" {}'],
+      ])
+        expect((yield* commandsOf(command)).filter((item) => item !== command)).toEqual([inner])
+    }),
+  )
+
   it.live("a command that takes a folder with all in it is held to the rules for what lies there", () =>
     Effect.gen(function* () {
       const folder = yield* tmpdirScoped()
