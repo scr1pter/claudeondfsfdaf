@@ -1149,8 +1149,8 @@ export default function NewLayout(props: ParentProps) {
       ? [
           {
             id: "vector.signature.toggle",
-            title: language.t("vxs.frame.command.signatureToggle"),
-            category: language.t("vxs.frame.group.developer"),
+            title: language.t("vxs.frame.command.newDesign"),
+            category: "Vector",
             onSelect: () => settings.shell.setSignature(true),
           },
         ]
