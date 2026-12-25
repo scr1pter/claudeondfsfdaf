@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, expect, mock, test } from "bun:test"
+import { afterAll, afterEach, expect, mock, test } from "bun:test"
 import { createRequire } from "node:module"
 import type { JSX } from "solid-js"
 import type { DialogProvider, useDialog } from "@vectordevai/ui/context/dialog"
@@ -21,7 +21,8 @@ let Provider: typeof DialogProvider
 let use: typeof useDialog
 const cleanups: (() => void)[] = []
 
-beforeAll(async () => {
+// At the top of the file, not in a hook: a busy machine may need longer to load the app than a hook has.
+{
   Bun.plugin({
     name: "dialog stack Solid DOM fixture",
     setup(build) {
@@ -45,7 +46,7 @@ beforeAll(async () => {
   const mod = await import("@vectordevai/ui/context/dialog")
   Provider = mod.DialogProvider
   use = mod.useDialog
-})
+}
 afterEach(() => {
   for (const cleanup of cleanups.splice(0)) cleanup()
   document.body.replaceChildren()

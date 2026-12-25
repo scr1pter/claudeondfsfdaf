@@ -1,4 +1,4 @@
-import { afterEach, beforeAll, expect, mock, test } from "bun:test"
+import { afterEach, expect, mock, test } from "bun:test"
 
 // The real feed and the real queue of links, with Solid's browser build, whose effects run.
 const browserSolid = "solid-js/dist/solid.js"
@@ -22,10 +22,11 @@ mock.module("@vectordevai/ui/signature/recipes/toast", () => ({
 const commands: unknown[] = []
 const opened: string[] = []
 const loaded = { feed: undefined as unknown as (typeof import("./sign-in.feed"))["default"] }
-beforeAll(async () => {
+// At the top of the file, not in a hook: a busy machine may need longer to load the app than a hook has.
+{
   window.api = { runBrowserAgent: async (input: unknown) => void commands.push(input) } as unknown as typeof window.api
   loaded.feed = (await import("./sign-in.feed")).default
-})
+}
 
 const run = () =>
   solid.createRoot((dispose) => {

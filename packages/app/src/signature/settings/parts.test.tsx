@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, expect, mock, test } from "bun:test"
+import { afterAll, afterEach, expect, mock, test } from "bun:test"
 import { createRequire } from "node:module"
 import type { SettingsOption, SettingsSelect } from "./parts"
 
@@ -21,7 +21,8 @@ mock.module("solid-js/store", () => store)
 let Select: typeof SettingsSelect
 const cleanups: (() => void)[] = []
 
-beforeAll(async () => {
+// At the top of the file, not in a hook: a busy machine may need longer to load the app than a hook has.
+{
   Bun.plugin({
     name: "signature settings select Solid DOM fixture",
     setup(build) {
@@ -43,7 +44,7 @@ beforeAll(async () => {
   // The page's note about its server loads every place of the app through Vite; the list has no part in it.
   mock.module("./server-scope", () => ({ SettingsServerNote: () => null }))
   Select = (await import("./parts")).SettingsSelect
-})
+}
 
 afterEach(() => {
   for (const cleanup of cleanups.splice(0)) cleanup()

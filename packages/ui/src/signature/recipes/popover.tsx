@@ -11,6 +11,7 @@ import {
   type ParentProps,
 } from "solid-js"
 import { dismissWhile, leaveOnClose } from "./closing"
+import { firstFocus, stops } from "./first-focus"
 import { overDialog } from "./over-dialog"
 
 /**
@@ -49,12 +50,6 @@ export type VxsPopoverContentProps = ParentProps<
 
 /** The browser's own option, which TypeScript does not know yet. */
 const NO_RING: FocusOptions & { focusVisible: boolean } = { preventScroll: true, focusVisible: false }
-
-/** The stops Tab makes inside a surface, in page order. */
-const stops = (surface: HTMLElement) =>
-  [...surface.querySelectorAll<HTMLElement>("a[href], button, input, select, textarea, [tabindex], [contenteditable]")].filter(
-    (el) => el.tabIndex >= 0 && !el.hasAttribute("disabled") && el.getClientRects().length > 0,
-  )
 
 export function VxsPopoverContent(props: VxsPopoverContentProps) {
   const [local, rest] = splitProps(props, ["width", "flush", "portal", "style", "children", "onOpenAutoFocus", "onCloseAutoFocus", "onEscapeKeyDown", "onKeyDown", "ref"])
@@ -107,9 +102,10 @@ export function VxsPopoverContent(props: VxsPopoverContentProps) {
       // focus back to the trigger.
       onOpenAutoFocus={(event: Event) => {
         untrack(() => local.onOpenAutoFocus?.(event))
-        if (event.defaultPrevented || !pointer || !(event.currentTarget instanceof HTMLElement)) return
+        if (event.defaultPrevented || !(event.currentTarget instanceof HTMLElement)) return
         // A text field takes the focus either way: it shows a caret, not a ring.
-        if (stops(event.currentTarget)[0]?.matches("input, textarea, [contenteditable]")) return
+        if (!pointer || stops(event.currentTarget)[0]?.matches("input, textarea, [contenteditable]"))
+          return firstFocus(event, context.isOpen, (surface) => stops(surface)[0])
         event.preventDefault()
         const surface = event.currentTarget
         untrack(() => surface.focus({ preventScroll: true }))

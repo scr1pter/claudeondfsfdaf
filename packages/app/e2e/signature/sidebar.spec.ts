@@ -1312,6 +1312,7 @@ test("the focus stays on a rail tile and on a row of the Live list while another
   await rail.locator('[data-rail="live"]').press("Enter")
   const rows = page.locator('[data-vxs-part="live-row"]')
   const row = rows.first()
+  await expect(row).toBeVisible()
   const listed = await rows.count()
   await row.focus()
   feed.status("ses_sim", "idle")

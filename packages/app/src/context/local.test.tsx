@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, expect, mock, test } from "bun:test"
+import { afterAll, afterEach, expect, mock, test } from "bun:test"
 import { createRequire } from "node:module"
 import type { ZdrStatus } from "@vectordevai/sdk/v2/client"
 import type { LocalProvider, useLocal } from "./local"
@@ -43,7 +43,8 @@ const read: Record<string, object[]> = {}
 const recent: { providerID: string; modelID: string }[] = []
 let Local: { LocalProvider: typeof LocalProvider; useLocal: typeof useLocal }
 
-beforeAll(async () => {
+// At the top of the file, not in a hook: a busy machine may need longer to load the app than a hook has.
+{
   Bun.plugin({
     name: "local provider Solid DOM fixture",
     setup(build) {
@@ -104,7 +105,7 @@ beforeAll(async () => {
   mock.module("./sync", () => ({ useSync: () => () => sync }))
   mock.module("./server-sdk", () => ({ useServerSDK: () => () => ({ scope: "local" }) }))
   Local = await import("./local")
-})
+}
 afterEach(() => {
   for (const cleanup of cleanups.splice(0)) cleanup()
   localStorage.clear()

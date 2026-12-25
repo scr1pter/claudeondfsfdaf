@@ -1,11 +1,12 @@
-import { describe, test, expect, beforeAll, afterEach } from "bun:test"
+import { describe, test, expect, afterEach } from "bun:test"
 import { Terminal, Ghostty } from "ghostty-web"
 import { SerializeAddon } from "./serialize"
 
 let ghostty: Ghostty
-beforeAll(async () => {
+// At the top of the file, not in a hook: a busy machine may need longer to load the app than a hook has.
+{
   ghostty = await Ghostty.load()
-})
+}
 
 const terminals: Terminal[] = []
 

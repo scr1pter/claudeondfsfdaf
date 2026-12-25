@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, expect, mock, test } from "bun:test"
+import { afterAll, afterEach, expect, mock, test } from "bun:test"
 import { createRequire } from "node:module"
 import type { BranchChip, ProjectChip } from "./where-chips"
 
@@ -24,7 +24,8 @@ let Project: typeof ProjectChip
 const place = { directory: "", project: undefined as { id: string; name?: string; worktree: string } | undefined }
 const cleanups: (() => void)[] = []
 
-beforeAll(async () => {
+// At the top of the file, not in a hook: a busy machine may need longer to load the app than a hook has.
+{
   Bun.plugin({
     name: "signature branch chip Solid DOM fixture",
     setup(build) {
@@ -67,7 +68,7 @@ beforeAll(async () => {
   const chips = await import("./where-chips")
   Chip = chips.BranchChip
   Project = chips.ProjectChip
-})
+}
 
 afterEach(() => {
   for (const cleanup of cleanups.splice(0)) cleanup()

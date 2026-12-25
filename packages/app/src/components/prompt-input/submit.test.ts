@@ -242,7 +242,8 @@ const clientFor = (directory: string) => {
   }
 }
 
-beforeAll(async () => {
+// At the top of the file, not in a hook: a busy machine may need longer to load the app than a hook has.
+{
   const rootClient = clientFor("/repo/main")
 
   mock.module("@solidjs/router", () => ({
@@ -458,7 +459,7 @@ beforeAll(async () => {
   resolveSubmissionAgent = mod.resolveSubmissionAgent
   queueEnabled = mod.queueEnabled
   createPromptAttachmentsCore = (await import("./attachments")).createPromptAttachmentsCore
-})
+}
 
 beforeEach(() => {
   createdClients.length = 0

@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, describe, expect, mock, test } from "bun:test"
+import { afterAll, afterEach, describe, expect, mock, test } from "bun:test"
 import { createRequire } from "node:module"
 import type { JSX } from "solid-js"
 import { setTelemetryEnabled, telemetryEnabled } from "@/features/privacy/telemetry"
@@ -26,7 +26,8 @@ const [showStatus, setShowStatus] = solid.createSignal(false)
 let General: typeof SettingsGeneralV2
 const cleanups: (() => void)[] = []
 
-beforeAll(async () => {
+// At the top of the file, not in a hook: a busy machine may need longer to load the app than a hook has.
+{
   Bun.plugin({
     name: "general page Solid DOM fixture",
     setup(build) {
@@ -128,7 +129,7 @@ beforeAll(async () => {
     },
   }))
   General = (await import("./general")).SettingsGeneralV2
-})
+}
 afterEach(() => {
   for (const cleanup of cleanups.splice(0)) cleanup()
   document.body.replaceChildren()

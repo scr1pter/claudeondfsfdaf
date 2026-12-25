@@ -143,6 +143,9 @@ function useNav(open: Accessor<boolean>, parent?: { set(next: Nav): void }) {
     },
     focus: (event: FocusEvent) => {
       if (touched || event.target === event.currentTarget) return
+      // A row reached by key stays that: Kobalte's own first focus can come after the key, and the focus given back to
+      // the row then does not count as a key's.
+      if (nav() === "key") return
       // A menu can put the focus on its checked row itself. Opened with the pointer it draws no fill there (the boards
       // show the check alone) until a key is pressed.
       set((event.target as Element).matches(":focus-visible") ? "key" : "rest")

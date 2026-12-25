@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, expect, mock, test } from "bun:test"
+import { afterAll, afterEach, expect, mock, test } from "bun:test"
 import { createRequire } from "node:module"
 
 // The real frame, compiled with the installed Solid preset (as route-stage.test.tsx does). Each of its parts is
@@ -17,7 +17,8 @@ mock.module("solid-js/web", () => web)
 const loaded: { Frame?: typeof import("./frame-root").SignatureFrame } = {}
 const part = (name: string) => () => document.createTextNode(`${name} `)
 
-beforeAll(async () => {
+// At the top of the file, not in a hook: a busy machine may need longer to load the app than a hook has.
+{
   Bun.plugin({
     name: "frame Solid DOM fixture",
     setup(build) {
@@ -60,7 +61,7 @@ beforeAll(async () => {
   const command = await import("@/context/command")
   mock.module("@/context/command", () => ({ ...command, useCommand: () => ({ register: () => {} }) }))
   loaded.Frame = (await import("./frame-root")).SignatureFrame
-})
+}
 
 const cleanups: (() => void)[] = []
 afterEach(() => {

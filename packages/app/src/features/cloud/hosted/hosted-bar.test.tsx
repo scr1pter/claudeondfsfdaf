@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, expect, mock, test } from "bun:test"
+import { afterAll, afterEach, expect, mock, test } from "bun:test"
 import { createRequire } from "node:module"
 import type { HostedBar as Bar, HostedComputer } from "./hosted-composer"
 import type { CloudCards as Cards } from "../../../signature/screens/tasks/cloud-cards"
@@ -59,7 +59,8 @@ let HostedBar: typeof Bar
 let CloudCards: typeof Cards
 const cleanups: (() => void)[] = []
 
-beforeAll(async () => {
+// At the top of the file, not in a hook: a busy machine may need longer to load the app than a hook has.
+{
   Bun.plugin({
     name: "hosted bar Solid DOM fixture",
     setup(build) {
@@ -78,7 +79,7 @@ beforeAll(async () => {
   })
   HostedBar = (await import("./hosted-composer")).HostedBar
   CloudCards = (await import("../../../signature/screens/tasks/cloud-cards")).CloudCards
-})
+}
 afterEach(() => {
   for (const cleanup of cleanups.splice(0)) cleanup()
   document.body.replaceChildren()

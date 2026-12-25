@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, mock, test } from "bun:test"
+import { afterAll, describe, expect, mock, test } from "bun:test"
 import {
   createVectorClient,
   type Event,
@@ -82,7 +82,8 @@ let useAdd: typeof useMcpAdd
 let useToggle: typeof useMcpToggle
 let query: typeof import("@tanstack/solid-query")
 
-beforeAll(async () => {
+// At the top of the file, not in a hook: a busy machine may need longer to load the app than a hook has.
+{
   mock.module("@/context/sync", () => ({
     useSync: () => () => ({
       data: { mcp: contexts.statuses },
@@ -142,7 +143,7 @@ beforeAll(async () => {
   query = await import("@tanstack/solid-query")
   useAdd = (await import("./mcp")).useMcpAdd
   useToggle = (await import("./mcp")).useMcpToggle
-})
+}
 
 afterAll(() => {
   mock.restore()

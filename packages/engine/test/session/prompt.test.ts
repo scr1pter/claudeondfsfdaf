@@ -1088,6 +1088,31 @@ it.instance("title generation sends only what the user typed", () =>
   }),
 )
 
+for (const title of ["Fix the footer links", "Footer, by hand"]) {
+  const renamed = title === "Footer, by hand"
+  it.instance(
+    `a session named after the agent it was made for ${renamed ? "keeps the name a person gave it" : "takes its name from the first message"}`,
+    () =>
+      Effect.gen(function* () {
+        const { llm } = yield* useServerConfig(providerCfg)
+        const { prompt, sessions, chat } = yield* boot({ title })
+        yield* sessions.setMetadata({
+          sessionID: chat.id,
+          metadata: { vector: { kind: "agent-launch", name: "Fix the footer links" } },
+        })
+        yield* llm.text("done")
+        yield* prompt.prompt({
+          sessionID: chat.id,
+          agent: "build",
+          parts: [{ type: "text", text: "Fix the login redirect" }],
+        })
+        const found = (yield* sessions.get(chat.id)).title
+        if (renamed) expect(found).toBe(title)
+        if (!renamed) expect(["Fix the login redirect", "E2E Title"]).toContain(found)
+      }),
+  )
+}
+
 it.instance("a client-named session answers without a separate title request", () =>
   Effect.gen(function* () {
     const { llm } = yield* useServerConfig(providerCfg)
