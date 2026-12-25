@@ -428,6 +428,13 @@ test("a repository without a workflow previews it, then opens the pull request",
     "vector",
   )
   expect(await calls(page, "setup")).toHaveLength(0)
+  // Codium is chosen while it is offered, and what is picked stays after "Check again".
+  const mode = root(page).getByRole("button", { name: /^Run with/ })
+  await expect(mode).toContainText("Codium")
+  await mode.click()
+  await page.getByRole("menuitemradio", { name: "Your own key" }).click()
+  await button(page, "Check again").click()
+  await expect(mode).toContainText("Your own key")
   await root(page).getByRole("textbox", { name: "Provider/model" }).fill("company/coder-large")
   await root(page).getByRole("textbox", { name: "Provider secret names, separated by commas" }).fill("COMPANY_API_KEY")
   await button(page, "Preview workflow").click()

@@ -249,6 +249,7 @@ html[data-shell="signature"] [data-vxs-session-dialog="race"] [data-part="picker
 html[data-shell="signature"] [data-vxs="toast"][data-stacked]:has([data-vxs-workflow-started]) {
   flex-wrap: nowrap;
   align-items: center;
+  position: relative;
   width: 440px;
   /* 26 px over the message box, where the others stand 8. */
   margin-bottom: 18px;
@@ -261,11 +262,21 @@ html[data-shell="signature"] [data-vxs="toast"][data-stacked]:has([data-vxs-work
   margin-top: 0;
   color: var(--vxs-running);
 }
-/* It goes by itself and by Escape, so the board draws no ×. */
+/* The board draws no ×: it stands in the corner, off the words, while one points at the notice or is in it. */
 html[data-shell="signature"]
   [data-vxs="toast"][data-stacked]:has([data-vxs-workflow-started])
   [data-vxs="toast-close"] {
-  display: none;
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+}
+html[data-shell="signature"]
+  [data-vxs="toast"][data-stacked]:has([data-vxs-workflow-started]):not(:hover, :focus-within)
+  [data-vxs="toast-close"] {
+  opacity: 0;
 }
 html[data-shell="signature"] [data-vxs="toast"][data-stacked]:has([data-vxs-workflow-started]) [data-part="title"] {
   font: 500 13px/18px var(--vxs-font-ui);
