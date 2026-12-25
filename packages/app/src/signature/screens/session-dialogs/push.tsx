@@ -6,7 +6,7 @@ import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { VxsDialogBody, VxsDialogFooter } from "@vectordevai/ui/signature/recipes/dialog"
 import { VxsSwitch } from "@vectordevai/ui/signature/recipes/switch"
-import { createMemo, createSignal, createUniqueId, For, onCleanup, Show, type JSX } from "solid-js"
+import { createEffect, createMemo, createSignal, createUniqueId, For, onCleanup, Show, type JSX } from "solid-js"
 import { useLanguage } from "@/context/language"
 import { usePlatform } from "@/context/platform"
 import { useServerSDK } from "@/context/server-sdk"
@@ -55,6 +55,35 @@ type NewRepository = {
   setPrivate: (value: boolean) => void
 }
 type CommitMessage = { commitMessage: () => string; setCommitMessage: (value: string) => void }
+
+const drafts = new Map<string, { name: string; description: string; message: string }>()
+
+/**
+ * What was written for a push that has not gone out is there again when the dialog is: one Escape or a press beside it
+ * closes it. By host and folder, as long as the window lives.
+ */
+export function keepPushWords(
+  host: PushHost,
+  projectPath: string,
+  push: Omit<NewRepository, "isPrivate" | "setPrivate"> &
+    CommitMessage & { busy: () => boolean; result: () => PushResult | undefined },
+) {
+  const key = `${host}\n${projectPath}`
+  const words = () => ({ name: push.name(), description: push.description(), message: push.commitMessage() })
+  const opened = JSON.stringify(words())
+  const left = drafts.get(key)
+  if (left) {
+    push.setName(left.name)
+    push.setDescription(left.description)
+    push.setCommitMessage(left.message)
+  }
+  createEffect(() => {
+    const now = words()
+    // On its way it is no draft: the dialog can be closed before the answer.
+    if (push.busy() || push.result()?.ok || JSON.stringify(now) === opened) return void drafts.delete(key)
+    drafts.set(key, now)
+  })
+}
 
 /**
  * Asks before a commit message that repeats what Vector knows about the owner goes out, as the Editor's own commit
