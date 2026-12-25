@@ -2,7 +2,9 @@ import type { ModelMessage, ProviderMetadata, ToolResultPart } from "ai"
 import { mergeDeep, unique } from "remeda"
 import type { JSONSchema7 } from "@ai-sdk/provider"
 import type * as Provider from "./provider"
+import { ClaudeVersion } from "@vectordevai/core/claude-version"
 import type { ModelCatalog } from "@vectordevai/core/model-catalog"
+import { ModelSampling } from "@vectordevai/core/model-sampling"
 import type { TaskSize } from "@vectordevai/core/task-size"
 import { JsonSchemaCheck } from "@vectordevai/core/json-schema-check"
 import { Option, Schema } from "effect"
@@ -200,6 +202,65 @@ const SIGNED_THOUGHTS: Readonly<Record<string, string>> = {
   "@ai-sdk/anthropic": "anthropic",
   "@ai-sdk/google-vertex/anthropic": "anthropic",
   "@ai-sdk/amazon-bedrock": "bedrock",
+}
+
+/**
+ * Whether the model takes a signed thought back only behind exactly what it was written behind: Opus, Sonnet and Haiku
+ * from 5.5 on, Fable and Mythos from 5.1 on. Any other model that refuses one is handled when it does
+ * (`ProviderError.refusesThoughts`).
+ */
+export function bindsThoughts(model: { api: { id: string } }) {
+  const name = /(opus|sonnet|haiku|fable|mythos)-(\d{1,2})(?:[.-](\d{1,2}))?(?!\d)/i.exec(model.api.id)
+  const inverted = /claude-(\d{1,2})(?:[.-](\d{1,2}))?-(opus|sonnet|haiku|fable|mythos)/i.exec(model.api.id)
+  const family = name?.[1] ?? inverted?.[3]
+  if (!family) return false
+  const version = Number(name?.[2] ?? inverted?.[1]) * 100 + Number(name?.[3] ?? inverted?.[2] ?? 0)
+  return version >= (/fable|mythos/i.test(family) ? 501 : 505)
+}
+
+// OpenRouter keeps the signed thoughts of a step on its calls too.
+export function withoutThoughtDetails<T extends Record<string, unknown>>(metadata: T): T {
+  const openrouter = without(metadata.openrouter, "reasoning_details")
+  const copilot = without(metadata.copilot, "reasoningOpaque")
+  if (openrouter === metadata.openrouter && copilot === metadata.copilot) return metadata
+  return { ...metadata, ...(openrouter ? { openrouter } : {}), ...(copilot ? { copilot } : {}) }
+}
+
+function without(value: unknown, key: string) {
+  if (!isRecord(value) || value[key] === undefined) return value
+  return Object.fromEntries(Object.entries(value).filter(([name]) => name !== key))
+}
+
+/**
+ * The messages with no signature on any thought. The SDKs of Anthropic, Bedrock and OpenRouter leave a thought without
+ * one out, and the model reads the turn without it. `MessageV2.unsigned` does the same to the stored parts, and both
+ * must come out alike: the next request has to begin with what this one sent.
+ */
+export function unsigned(msgs: ModelMessage[]): ModelMessage[] {
+  return msgs.map((msg) => {
+    // Copilot reads a call's result with the call's own metadata on it.
+    if (msg.role === "tool")
+      return {
+        ...msg,
+        content: msg.content.map((part) =>
+          part.type === "tool-result" && part.providerOptions
+            ? { ...part, providerOptions: withoutThoughtDetails(part.providerOptions) }
+            : part,
+        ),
+      }
+    if (msg.role !== "assistant" || typeof msg.content === "string") return msg
+    const signed = msg.content.some((part) => part.type === "reasoning" && part.providerOptions?.anthropic?.signature)
+    return {
+      ...msg,
+      content: msg.content.flatMap((part) => {
+        // The blank text that keeps signed thoughts apart goes with them.
+        if (signed && part.type === "text" && part.text === " ") return []
+        if (!("providerOptions" in part) || !part.providerOptions) return [part]
+        if (part.type === "reasoning") return [{ type: part.type, text: part.text }]
+        return [{ ...part, providerOptions: withoutThoughtDetails(part.providerOptions) }]
+      }),
+    }
+  })
 }
 
 // TODO: fix this stupid inefficient dogshit function
@@ -576,27 +637,46 @@ function anthropicThinking(model: Provider.Model, options: Record<string, any>) 
   if (model.api.npm === "@ai-sdk/anthropic" || model.api.npm === "@ai-sdk/google-vertex/anthropic")
     return on(options.thinking)
   if (model.api.npm === "@ai-sdk/amazon-bedrock")
-    return (model.api.id.includes("anthropic") || model.api.id.includes("claude")) && on(options.reasoningConfig)
+    return (
+      (model.api.id.includes("anthropic") || model.api.id.includes("claude")) &&
+      (on(options.reasoningConfig) ||
+        (forcedNeedsThinkingOff(model) && options.additionalModelRequestFields?.thinking?.type !== "disabled"))
+    )
   return false
 }
 
 /**
- * The tool choice a request can send: "required" becomes "auto" for an Anthropic model with thinking on, which refuses
- * forced tool use. The caller follows such a step with a closing one that turns thinking off (`withoutThinking`).
+ * The tool choice a request can send: "required" becomes "auto" for an Anthropic model that refuses forced tool use,
+ * with thinking on or always. The caller follows such a step with a closing one that turns thinking off
+ * (`withoutThinking`).
  */
 export function toolChoice(
   model: Provider.Model,
   options: Record<string, any>,
   requested?: "auto" | "required" | "none",
 ): "auto" | "required" | "none" | undefined {
-  if (requested === "required" && anthropicThinking(model, options)) return "auto"
+  if (requested === "required" && (refusesForcedTools(model) || anthropicThinking(model, options))) return "auto"
   return requested
 }
 
+// These refuse a forced tool call whether they think or not.
+function refusesForcedTools(model: Pick<Traits, "id" | "api">) {
+  const claude = claudeVersion(model)
+  if (!claude || claude.family === "haiku") return false
+  return claude.version >= (["fable", "mythos"].includes(claude.family) ? 501 : 505)
+}
+
+// On Bedrock, Sonnet 5 takes a forced tool call only with thinking switched off by name.
+function forcedNeedsThinkingOff(model: Pick<Traits, "id" | "api">) {
+  const claude = claudeVersion(model)
+  return model.api.npm === "@ai-sdk/amazon-bedrock" && claude?.family === "sonnet" && claude.version === 500
+}
+
 /** Provider options with Anthropic thinking turned off, for a step that must force a tool call. */
-export function withoutThinking(options: Record<string, any>): Record<string, any> {
+export function withoutThinking(options: Record<string, any>, model?: Provider.Model): Record<string, any> {
   const { thinking: _thinking, reasoningConfig: _reasoning, ...rest } = options
-  return rest
+  if (!model || !forcedNeedsThinkingOff(model)) return rest
+  return mergeDeep(rest, { additionalModelRequestFields: { thinking: { type: "disabled" } } })
 }
 
 // Marks the boundary message through the transforms below, which may copy, drop or insert messages. Object spread
@@ -700,6 +780,24 @@ export function topK(model: Pick<Traits, "id">) {
   return undefined
 }
 
+/** Whether a request to `model` may set a temperature, top_p or top_k. */
+export function takesSampling(model: Pick<Traits, "id" | "api">) {
+  return ModelSampling.taken(model.id) && ModelSampling.taken(model.api.id)
+}
+
+// The options that hold fields of the request itself, on Bedrock and SAP.
+const FIELDS = ["additionalModelRequestFields", "modelParams"]
+const SAMPLING = ["temperature", "topP", "top_p", "topK", "top_k"]
+
+/** Options without the sampling fields, which some packages copy into the request as they are. */
+export function withoutSampling(options: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.entries(options)
+      .filter(([key]) => !SAMPLING.includes(key))
+      .map(([key, value]) => [key, FIELDS.includes(key) && isPlainObject(value) ? withoutSampling(value) : value]),
+  )
+}
+
 const WIDELY_SUPPORTED_EFFORTS = ["low", "medium", "high"]
 const OPENAI_EFFORTS = ["none", "minimal", ...WIDELY_SUPPORTED_EFFORTS, "xhigh"]
 const OPENAI_GPT5_1_EFFORTS = ["none", ...WIDELY_SUPPORTED_EFFORTS]
@@ -752,10 +850,11 @@ function gpt5ChatReasoningEfforts(apiId: string) {
 }
 
 function requiresGpt6Reasoning(apiId: string) {
-  // These exact models require at least `low`; release dates cannot imply support for `none`.
+  // These exact models require at least `low`; release dates cannot imply support for `none`. Bedrock puts "openai." in
+  // front of the name and Vercel "-fast" behind it.
   // https://developers.openai.com/api/docs/models/gpt-6.1-sol
   // https://developers.openai.com/api/docs/models/gpt-6-astra
-  return /(?:^|\/)(?:gpt-6\.1-sol|gpt-6-astra)$/i.test(apiId)
+  return /(?:^|[/.])(?:gpt-6\.1-sol|gpt-6-astra)(?:-fast)?$/i.test(apiId)
 }
 
 // Computes the reasoning_effort tiers an OpenAI (or OpenAI-compatible upstream
@@ -790,38 +889,28 @@ function openaiCompatibleReasoningEfforts(id: string) {
   return gpt5CodexReasoningEfforts(apiId) ?? versionedGpt5ReasoningEfforts(apiId) ?? OPENAI_EFFORTS
 }
 
-function anthropicOpus47OrLater(apiId: string) {
-  // Matches "opus-4.7" (Anthropic/Bedrock/Vertex) and "claude-4.7-opus" (SAP AI Core inverted).
-  // Greedy \d+ correctly extends to multi-digit majors (e.g. "claude-10.0-opus") for forward compatibility.
-  const version = /opus-(\d+)[.-](\d+)(?:[.@-]|$)|claude-(\d+)[.-](\d+)-opus(?:[.@-]|$)/i.exec(apiId)
-  if (!version) return false
-  const major = Number(version[1] ?? version[3])
-  const minor = Number(version[2] ?? version[4])
-  return major > 4 || (major === 4 && minor >= 7)
+// The name in the settings tells what an address without one, such as a Bedrock inference profile, stands for.
+function claudeVersion(model: Pick<Traits, "id" | "api">) {
+  return ClaudeVersion.read(model.api.id) ?? ClaudeVersion.read(model.id)
 }
 
-function anthropicSonnet5OrLater(apiId: string) {
-  const version = /sonnet-(\d+)(?:[.@-]|$)|claude-(\d+)-sonnet(?:[.@-]|$)/i.exec(apiId)
-  if (!version) return false
-  return Number(version[1] ?? version[2]) >= 5
+// The effort levels of a Claude that decides itself how long to think. One before 4.6 takes a budget instead.
+function anthropicAdaptiveEfforts(model: Pick<Traits, "id" | "api">) {
+  const claude = claudeVersion(model)
+  if (!claude || claude.version < 406) return undefined
+  if (claude.version < 407 || claude.preview) return ["low", "medium", "high", "max"]
+  return ["low", "medium", "high", "xhigh", "max"]
 }
 
-function anthropicAdaptiveEfforts(apiId: string): string[] | null {
-  if (anthropicOpus47OrLater(apiId) || anthropicSonnet5OrLater(apiId) || apiId.includes("fable-5")) {
-    return ["low", "medium", "high", "xhigh", "max"]
-  }
-  if (
-    ["opus-4-6", "opus-4.6", "4-6-opus", "4.6-opus", "sonnet-4-6", "sonnet-4.6", "4-6-sonnet", "4.6-sonnet"].some((v) =>
-      apiId.includes(v),
-    )
-  ) {
-    return ["low", "medium", "high", "max"]
-  }
-  return null
+function anthropicOmitsThinking(model: Pick<Traits, "id" | "api">) {
+  return (claudeVersion(model)?.version ?? 0) >= 407
 }
 
-function anthropicOmitsThinking(apiId: string) {
-  return anthropicOpus47OrLater(apiId) || anthropicSonnet5OrLater(apiId) || apiId.includes("fable-5")
+// These think on every request and refuse one that turns it off.
+function anthropicAlwaysThinks(model: Pick<Traits, "id" | "api">) {
+  const claude = claudeVersion(model)
+  if (!claude || claude.family === "haiku") return false
+  return ["fable", "mythos"].includes(claude.family) || claude.version >= 505
 }
 
 function googleThinkingLevelEfforts(apiId: string) {
@@ -829,6 +918,8 @@ function googleThinkingLevelEfforts(apiId: string) {
   if (!id.includes("gemini-3")) return ["low", "high"]
   if (id.includes("flash-image")) return ["minimal", "high"]
   if (id.includes("pro-image")) return ["high"]
+  // Gemini Flash takes no `minimal` from 3.7 on.
+  if (/gemini-3\.(?:[7-9]|\d\d)-flash(?!-lite)/.test(id)) return WIDELY_SUPPORTED_EFFORTS
   if (id.includes("flash")) return ["minimal", "low", "medium", "high"]
   return ["low", "medium", "high"]
 }
@@ -889,8 +980,8 @@ export function variants(model: Traits): Record<string, Record<string, any>> {
       thinking: { thinking: { type: "adaptive" } },
     }
   }
-  const adaptiveThinkingOmitted = anthropicOmitsThinking(model.api.id)
-  const adaptiveEfforts = anthropicAdaptiveEfforts(model.api.id)
+  const adaptiveThinkingOmitted = anthropicOmitsThinking(model)
+  const adaptiveEfforts = anthropicAdaptiveEfforts(model)
   if (glm52 && model.api.npm === "@openrouter/ai-sdk-provider") {
     // OpenRouter maps xhigh to GLM-5.2's native max effort.
     return {
@@ -1023,7 +1114,10 @@ export function variants(model: Traits): Record<string, Record<string, any>> {
         )
       }
       return Object.fromEntries(
-        openaiCompatibleReasoningEfforts(model.api.id).map((effort) => [effort, { reasoningEffort: effort }]),
+        (model.api.id.startsWith("openai/")
+          ? openaiReasoningEfforts(model.api.id, model.release_date)
+          : openaiCompatibleReasoningEfforts(model.api.id)
+        ).map((effort) => [effort, { reasoningEffort: effort }]),
       )
 
     case "@ai-sdk/github-copilot":
@@ -1230,7 +1324,8 @@ export function variants(model: Traits): Record<string, Record<string, any>> {
 
     case "@ai-sdk/groq":
       // https://v5.ai-sdk.dev/providers/ai-sdk-providers/groq
-      const groqEffort = ["none", ...WIDELY_SUPPORTED_EFFORTS]
+      // gpt-oss always reasons.
+      const groqEffort = [...(model.api.id.includes("gpt-oss") ? [] : ["none"]), ...WIDELY_SUPPORTED_EFFORTS]
       return Object.fromEntries(
         groqEffort.map((effort) => [
           effort,
@@ -1478,10 +1573,19 @@ export function smallOptions(model: Provider.Model) {
     return mergeDeep(base, small)
   }
   if (model.providerID === "openrouter" || model.providerID === "llmgateway") {
+    // OpenRouter refuses to switch off the reasoning of a model whose catalog entry lists no way to.
+    if (
+      model.providerID === "openrouter" &&
+      model.efforts &&
+      !model.efforts.includes("none") &&
+      [undefined, "none", "low"].includes(small.reasoning?.effort)
+    )
+      return model.variants?.low ?? {}
     if (
       model.providerID === "openrouter" &&
       small.reasoning?.effort === "low" &&
-      !requiresGpt6Reasoning(model.api.id)
+      !requiresGpt6Reasoning(model.api.id) &&
+      !anthropicAlwaysThinks(model)
     ) {
       return { reasoning: { effort: "none" } }
     }
@@ -1545,15 +1649,23 @@ function optionsLevel(options: Record<string, any>): Level | undefined {
 
 /**
  * The reasoning level a model runs at when nothing picks one: no variant, no size and no agent option. For example
- * medium on GPT-5, which Vector sends at medium, and off for an Anthropic model, which thinks only when asked.
+ * medium on GPT-5, which Vector sends at medium, and off for a Claude before version 5, which thinks only when asked.
  */
 export function defaultEffort(model: Provider.Model): Level {
   if (!model.capabilities.reasoning) return "off"
   const found = optionsLevel(mergeDeep(options({ model, sessionID: "" }), model.options ?? {}))
   if (found) return found
   if (model.api.npm.includes("anthropic") || model.api.id.includes("claude") || model.api.id.includes("anthropic"))
-    return "off"
+    return claudeDefault(model)
   return "medium"
+}
+
+// A Claude thinks unasked from version 5 on: Opus and Haiku 5.5 and everything from 5.6 at medium, the rest at high.
+function claudeDefault(model: Pick<Traits, "id" | "api">): Level {
+  const claude = claudeVersion(model)
+  if (!claude || claude.version < 500) return "off"
+  if (["fable", "mythos"].includes(claude.family) || claude.version < 505) return "high"
+  return claude.family === "sonnet" && claude.version === 505 ? "high" : "medium"
 }
 
 // Maps model ID prefix to provider slug used in providerOptions.

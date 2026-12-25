@@ -17,7 +17,6 @@ import { TerminalProvider } from "@/context/terminal"
 import { agentReviewCopy } from "@/features/agents/agent-runtime-copy"
 import { ExternalAgentFiles, ExternalAgentTerminal } from "@/features/agents/external-agent-workspace"
 import type { ExternalAgentWorkspaceView } from "@/features/agents/external-agent-workspace-model"
-import { BackgroundTasksPane } from "@/features/background-tasks/background-tasks-pane"
 import { BACKGROUND_TASKS_COMMAND, backgroundTasksPane } from "@/features/background-tasks/background-tasks-state"
 import { BackgroundTasksProvider } from "@/features/background-tasks/use-background-tasks"
 import { DirectoryDataProvider } from "@/pages/directory-layout"
@@ -30,6 +29,7 @@ import { PANELS_TOGGLE_KEYBIND, PanelsMenuContent, type PanelsMenuRow } from "..
 import { TasksButton } from "../../../header/tasks-button"
 import { panels } from "../../../registry/load.glob"
 import { panelCommand, panelKeyCommand } from "../../../registry/panels"
+import { TasksPane } from "../../tasks"
 import { AgentComposer } from "./composer"
 import type { AgentRecord, InstalledAgentHost } from "./host"
 import { agentStatus, hasContext } from "./model"
@@ -70,7 +70,7 @@ export function AgentSession(props: { record: AgentRecord; host: InstalledAgentH
                   record={props.record}
                   host={props.host}
                   tasksButton={<TasksButton />}
-                  tasksPane={<BackgroundTasksPane />}
+                  tasksPane={<TasksPane />}
                 />
               </BackgroundTasksProvider>
             </PromptProvider>
@@ -238,116 +238,118 @@ function Stage(props: {
         onTerminal={toggleTerminal}
         onSide={toggleSide}
       />
-      <Show
-        when={!state.files}
-        fallback={
-          <div data-slot="files">
-            <ExternalAgentFiles
-              workspaceId={props.record.id}
-              changedFiles={() => props.record.changedFiles}
-              runtimeLabel={copy().label}
-              running={running()}
-              chat={transcript()}
-              composer={composer()}
-              onClose={() => change({ files: false })}
-              onReview={() => show("changes")}
-            />
-          </div>
-        }
-      >
-        <div data-slot="stage" data-beside={state.pane}>
-          <div data-slot="chat">
-            <section data-slot="conversation" aria-label={language.t("vxs.agentSession.conversation")}>
-              <div data-slot="row2">
-                <span data-slot="space" />
-                {/* Its maker reports no context window, so the ring has no arc: it opens what Vector gave the agent. */}
-                <Show when={hasContext(props.record)}>
-                  <VxsIconButton
-                    label={language.t("vxs.agentSession.context.view")}
-                    title={language.t("vxs.agentSession.context.tip", {
-                      tokens: (props.record.contextTokenEstimate ?? 0).toLocaleString(),
-                    })}
-                    onClick={() => show("activity")}
-                  >
-                    <svg data-slot="ring" width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
-                      <circle cx="7" cy="7" r="5.5" fill="none" stroke="currentColor" stroke-width="1.5" />
-                    </svg>
-                  </VxsIconButton>
-                </Show>
-                <VxsMenu placement="bottom-end" gutter={4}>
-                  <VxsMenuTrigger
-                    as={VxsIconButton}
-                    name="outline-dots"
-                    label={language.t("vxs.agentSession.options.more")}
-                    title={language.t("vxs.agentSession.options.more")}
-                    data-vxs-part="session-menu-trigger"
-                  />
-                  <VxsMenuContent width={220} label={language.t("vxs.agentSession.options")} data-vxs-header-surface>
-                    <VxsMenuItem onSelect={() => show("activity")}>
-                      {language.t("vxs.agentSession.options.details")}
-                    </VxsMenuItem>
-                    <VxsMenuItem onSelect={() => void props.host.refresh(props.record.id)}>
-                      {language.t("vxs.agentSession.options.refresh")}
-                    </VxsMenuItem>
-                  </VxsMenuContent>
-                </VxsMenu>
-              </div>
-              <Conversation>{transcript()}</Conversation>
-              {composer()}
-            </section>
-            <Show when={state.terminal}>
-              <div id="vxs-agent-terminal" data-slot="terminal">
-                <ExternalAgentTerminal />
-              </div>
+      <div data-slot="body">
+        <Show
+          when={!state.files}
+          fallback={
+            <div data-slot="files">
+              <ExternalAgentFiles
+                workspaceId={props.record.id}
+                changedFiles={() => props.record.changedFiles}
+                runtimeLabel={copy().label}
+                running={running()}
+                chat={transcript()}
+                composer={composer()}
+                onClose={() => change({ files: false })}
+                onReview={() => show("changes")}
+              />
+            </div>
+          }
+        >
+          <div data-slot="stage" data-beside={state.pane}>
+            <div data-slot="chat">
+              <section data-slot="conversation" aria-label={language.t("vxs.agentSession.conversation")}>
+                <div data-slot="row2">
+                  <span data-slot="space" />
+                  {/* Its maker reports no context window, so the ring has no arc: it opens what Vector gave the agent. */}
+                  <Show when={hasContext(props.record)}>
+                    <VxsIconButton
+                      label={language.t("vxs.agentSession.context.view")}
+                      title={language.t("vxs.agentSession.context.tip", {
+                        tokens: (props.record.contextTokenEstimate ?? 0).toLocaleString(),
+                      })}
+                      onClick={() => show("activity")}
+                    >
+                      <svg data-slot="ring" width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
+                        <circle cx="7" cy="7" r="5.5" fill="none" stroke="currentColor" stroke-width="1.5" />
+                      </svg>
+                    </VxsIconButton>
+                  </Show>
+                  <VxsMenu placement="bottom-end" gutter={4}>
+                    <VxsMenuTrigger
+                      as={VxsIconButton}
+                      name="outline-dots"
+                      label={language.t("vxs.agentSession.options.more")}
+                      title={language.t("vxs.agentSession.options.more")}
+                      data-vxs-part="session-menu-trigger"
+                    />
+                    <VxsMenuContent width={220} label={language.t("vxs.agentSession.options")} data-vxs-header-surface>
+                      <VxsMenuItem onSelect={() => show("activity")}>
+                        {language.t("vxs.agentSession.options.details")}
+                      </VxsMenuItem>
+                      <VxsMenuItem onSelect={() => void props.host.refresh(props.record.id)}>
+                        {language.t("vxs.agentSession.options.refresh")}
+                      </VxsMenuItem>
+                    </VxsMenuContent>
+                  </VxsMenu>
+                </div>
+                <Conversation>{transcript()}</Conversation>
+                {composer()}
+              </section>
+              <Show when={state.terminal}>
+                <div id="vxs-agent-terminal" data-slot="terminal">
+                  <ExternalAgentTerminal />
+                </div>
+              </Show>
+            </div>
+            <Show when={state.pane}>
+              {(pane) => (
+                <aside id="vxs-agent-pane" data-slot="pane" data-pane={pane()}>
+                  <Switch>
+                    <Match when={pane() === "changes"}>
+                      <ChangesPane
+                        record={props.record}
+                        host={props.host}
+                        name={copy().label}
+                        focus={state.focus}
+                        onClose={() => change({ pane: undefined })}
+                      />
+                    </Match>
+                    <Match when={pane() === "activity"}>
+                      <DetailsPane
+                        record={props.record}
+                        name={copy().label}
+                        ownership={copy().ownership}
+                        running={running()}
+                        onClose={() => change({ pane: undefined })}
+                      />
+                    </Match>
+                    <Match when={pane() === "browser"}>
+                      <div data-slot="browser" data-vector-agent-browser>
+                        <Suspense
+                          fallback={
+                            <div data-vxs-agent="loading" role="status">
+                              {language.t("vxs.agentSession.loading")}
+                            </div>
+                          }
+                        >
+                          <PreviewPanel
+                            sessionKey={`external-agent:${props.record.id}`}
+                            contextId={`external-agent:${props.record.id}`}
+                            directory={props.host.directory(props.record)}
+                            onClose={() => change({ pane: undefined })}
+                          />
+                        </Suspense>
+                      </div>
+                    </Match>
+                  </Switch>
+                </aside>
+              )}
             </Show>
           </div>
-          <Show when={state.pane}>
-            {(pane) => (
-              <aside id="vxs-agent-pane" data-slot="pane" data-pane={pane()}>
-                <Switch>
-                  <Match when={pane() === "changes"}>
-                    <ChangesPane
-                      record={props.record}
-                      host={props.host}
-                      name={copy().label}
-                      focus={state.focus}
-                      onClose={() => change({ pane: undefined })}
-                    />
-                  </Match>
-                  <Match when={pane() === "activity"}>
-                    <DetailsPane
-                      record={props.record}
-                      name={copy().label}
-                      ownership={copy().ownership}
-                      running={running()}
-                      onClose={() => change({ pane: undefined })}
-                    />
-                  </Match>
-                  <Match when={pane() === "browser"}>
-                    <div data-slot="browser" data-vector-agent-browser>
-                      <Suspense
-                        fallback={
-                          <div data-vxs-agent="loading" role="status">
-                            {language.t("vxs.agentSession.loading")}
-                          </div>
-                        }
-                      >
-                        <PreviewPanel
-                          sessionKey={`external-agent:${props.record.id}`}
-                          contextId={`external-agent:${props.record.id}`}
-                          directory={props.host.directory(props.record)}
-                          onClose={() => change({ pane: undefined })}
-                        />
-                      </Suspense>
-                    </div>
-                  </Match>
-                </Switch>
-              </aside>
-            )}
-          </Show>
-        </div>
-      </Show>
-      {props.tasksPane}
+        </Show>
+        {props.tasksPane}
+      </div>
     </section>
   )
 }

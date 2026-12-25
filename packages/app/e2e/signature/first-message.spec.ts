@@ -225,6 +225,14 @@ const follow = (page: Page) =>
   }, TEXT)
 const followed = (page: Page) => page.evaluate(() => (window as unknown as { messagePlaces: string[] }).messagePlaces)
 
+// The page's process ends at once, as when the system takes it. One that crashes leaves a dump first, which GitHub's
+// Linux machines do not get done with.
+async function kill(page: Page) {
+  const killed = page.waitForEvent("crash")
+  void page.goto("chrome://kill").catch(() => undefined)
+  await killed
+}
+
 /** Within the window, as the browser's Back and Forward do: a load would forget the session this engine never lists. */
 const go = (page: Page, path: string) =>
   page.evaluate((to) => {
@@ -376,11 +384,7 @@ for (const on of [true, false]) {
       await expect.poll(() => copies(page)).toBe(1)
       await page.waitForTimeout(300)
       const context = page.context()
-      // Its process ends at once, as when the system takes it. One that crashes leaves a dump first, which GitHub's Linux
-      // machines do not get done with.
-      const killed = page.waitForEvent("crash")
-      void page.goto("chrome://kill").catch(() => undefined)
-      await killed
+      await kill(page)
 
       const next = await context.newPage()
       // The engine that is there now lists the session.
@@ -415,9 +419,7 @@ for (const on of [true, false]) {
     await page.keyboard.type("Then test it")
     await page.waitForTimeout(1_000)
     const context = page.context()
-    const kill = await context.newCDPSession(page)
-    void kill.send("Page.crash").catch(() => undefined)
-    await page.waitForEvent("crash")
+    await kill(page)
 
     const next = await context.newPage()
     await open(next, { on, retention: true })
@@ -457,11 +459,7 @@ for (const on of [true, false]) {
       await expect(box(page)).toHaveText(on || mapped ? "" : TEXT)
       await page.keyboard.type("Then test it")
       await page.waitForTimeout(1_000)
-      if (end === "killed") {
-        const kill = await context.newCDPSession(page)
-        void kill.send("Page.crash").catch(() => undefined)
-        await page.waitForEvent("crash")
-      }
+      if (end === "killed") await kill(page)
       if (end === "closed") await page.close()
 
       const next = end === "loaded again" ? page : await context.newPage()

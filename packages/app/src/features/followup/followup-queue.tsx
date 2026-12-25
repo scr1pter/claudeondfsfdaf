@@ -16,6 +16,7 @@ import {
 } from "solid-js"
 import { Option } from "effect"
 import { createStore, produce } from "solid-js/store"
+import { saidAt } from "@/components/prompt-input/chip-state"
 import { draftText, sendFollowupDraft, showComputerRefusal, type FollowupDraft } from "@/components/prompt-input/submit"
 import { useGlobal } from "@/context/global"
 import type { FolderNeed } from "@/context/global-sync/types"
@@ -50,6 +51,7 @@ import {
   nextToSend,
   pause,
   putBack,
+  queuedAt,
   release,
   remove,
   resume,
@@ -65,11 +67,13 @@ import {
 } from "./followup-model"
 import {
   broadcastChannel,
+  claimsOf,
   createFollowupStore,
   drainsSession,
   followupBackend,
   KEEP,
   navigatorLocks,
+  type FollowupChange,
   type FollowupLocks,
   type FollowupStore,
 } from "./followup-store"
@@ -497,14 +501,31 @@ function createFollowups() {
       })
       .catch(() => undefined)
   }
-  onCleanup(store.subscribe((change) => reload(change.server, change.session)))
+  // One window sends every queue, so what was queued here can leave from another, and the other way round. Which one
+  // sends it says nothing about the speed: when it was queued does.
+  const queuedHere = new Set<string>()
+  const queueHere = (draft: FollowupDraft) => {
+    const item = queuedItem(draft)
+    queuedHere.add(item.id)
+    return item
+  }
+  const leaving = (claims: FollowupChange["claims"]) =>
+    claims?.forEach((claim) => saidAt.set(claim.messageID, queuedHere.has(claim.id) ? 0 : queuedAt(claim.id)))
+  onCleanup(
+    store.subscribe((change) => {
+      leaving(change.claims)
+      reload(change.server, change.session)
+    }),
+  )
 
   void store
     .load()
     .then((all) => {
       for (const [server, sessions] of Object.entries(all))
-        for (const [session, queue] of Object.entries(sessions))
+        for (const [session, queue] of Object.entries(sessions)) {
+          leaving(claimsOf(queue))
           if (!touched.has(`${server}\0${session}`)) put(server, session, queue)
+        }
     })
     .catch(() => undefined)
     .finally(() => setState("loaded", true))
@@ -536,7 +557,7 @@ function createFollowups() {
      * storage errors show a toast; the answer is undefined when it was queued.
      */
     async enqueue(server: string, draft: FollowupDraft): Promise<Refusal | "failed" | undefined> {
-      const item = queuedItem(draft)
+      const item = queueHere(draft)
       let refused: Refusal | undefined
       const error = await store
         .update(server, draft.sessionID, (current, context) => {
@@ -568,7 +589,7 @@ function createFollowups() {
     /** Holds what a stopped run had not read in front of the queue, unless it does not fit or cannot be stored. */
     unread: (server: string, session: string): UnreadQueue => ({
       keep(drafts) {
-        const items = drafts.map((draft) => queuedItem(draft))
+        const items = drafts.map(queueHere)
         return store
           .update(server, session, (current, context) => {
             const result = putBack(current, items, context.total, Date.now())
@@ -861,6 +882,7 @@ function ServerDrain() {
       {(path) => {
         // Holding the directory's sync keeps its bootstrap (agents, commands, config, statuses) loaded and current.
         const sync = serverSync().ensureDirSyncContext(path)
+        void serverSync().project.open(path)
         const key = directoryKey(path)
         directories.set(key, sync)
         setHeld((count) => count + 1)

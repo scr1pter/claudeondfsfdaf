@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process"
-import { readlinkSync } from "node:fs"
+import { readFileSync, readlinkSync } from "node:fs"
 import path from "node:path"
 import { Effect } from "effect"
 import { untrustedChildEnvironment } from "../child-environment"
@@ -84,6 +84,30 @@ export function prompting(pid: number, shell: string) {
   const [group, ...command] = (ps(pid, "tpgid", "comm") ?? "").split(/\s+/)
   // A login shell's name starts with a dash, and macOS gives the whole path.
   return Number(group) === pid && path.basename(command.join(" ")).replace(/^-/, "").toLowerCase() === shell
+}
+
+/**
+ * Whether a terminal's shell has come to the end of what was typed there and waits for more: it is at its prompt
+ * (see prompting), asleep, and neither reads what a program prints (`$(...)`, which runs in the shell's own group) nor
+ * waits for one in the background, which only Linux tells. False when that cannot be read, and on Windows.
+ */
+export function waiting(pid: number, shell: string) {
+  if (!prompting(pid, shell)) return false
+  try {
+    const group = execFileSync("/bin/ps", ["-ax", "-o", "pgid=", "-o", "stat="], {
+      encoding: "utf8",
+      timeout: 2000,
+      env: untrustedChildEnvironment(),
+      killSignal: "SIGKILL",
+    })
+      .split("\n")
+      .map((line) => line.trim().split(/\s+/))
+      .filter((row) => Number(row[0]) === pid && !row[1]?.startsWith("Z"))
+    if (group.length !== 1 || !/^[SI]/.test(group[0][1])) return false
+    return process.platform !== "linux" || readFileSync(`/proc/${pid}/wchan`, "utf8") !== "do_wait"
+  } catch {
+    return false
+  }
 }
 
 /**

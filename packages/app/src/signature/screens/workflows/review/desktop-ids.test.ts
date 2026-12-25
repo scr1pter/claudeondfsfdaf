@@ -2,7 +2,7 @@
 // own and compare the review's ids with the desktop's own parser (desktop/src/main/unified-diff.ts, which imports
 // nothing), so the two cannot drift apart. Only the desktop's trimDiff is repeated here:
 // its module needs Electron, and parallel-workspaces.merge.test.ts there tests the real merge.
-import { afterAll, describe, expect, test } from "bun:test"
+import { afterAll, beforeAll, describe, expect, test } from "bun:test"
 import { chmod, mkdtemp, rename, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
@@ -92,9 +92,19 @@ describe("hunk ids are the desktop's", () => {
     ["trailing spaces on the last line", "a\nb\n", "a\nB  \n"],
     ["a removed line that starts with --", "-- one\ntwo\n", "two\n"],
   ]
-  for (const [name, before, after] of cases)
+  // All of them are one change with a file each: Git starts slowly on Windows, and each case would start it seven times.
+  const every: { folder: string; raw: string[] } = { folder: "", raw: [] }
+  beforeAll(async () => {
+    const side = (at: 1 | 2) => Object.fromEntries(cases.map((item, index) => [`${10 + index}.txt`, item[at]]))
+    const made = await change(side(1), write(side(2)))
+    every.folder = made.folder
+    every.raw = made.raw.split(/^(?=diff --git )/m)
+  })
+  for (const [index, [name]] of cases.entries())
     test(name, async () => {
-      const made = await change({ "f.txt": before }, write({ "f.txt": after }))
+      const raw = every.raw[index]!
+      expect(raw).toStartWith(`diff --git a/${10 + index}.txt b/${10 + index}.txt\n`)
+      const made = { folder: every.folder, raw, files: reviewFiles({ diff: trimDiff(raw), changedFiles: [] }) }
       expect(ids(made.files).length).toBeGreaterThan(0)
       expect(ids(made.files)).toEqual(desktopIds(made.raw))
       await mergeable(made)

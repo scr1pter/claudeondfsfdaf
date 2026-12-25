@@ -179,6 +179,7 @@ import {
   type ExternalAgentFollowUpDrafts,
 } from "@/features/agents/external-agent-follow-up"
 import { fileFindShown, findCovered } from "@/utils/find-shortcut"
+import { isCovered } from "@/signature/frame/covers"
 import {
   adoptCollaborationGraph,
   collaborationLinkKey,
@@ -1505,9 +1506,14 @@ export default function NewLayout(props: ParentProps) {
 
   /** The address is about to change because a launch made its draft a session: the launcher stays, to say if it fails. */
   let launchedDraft = false
+  /** The sessions that a launch made from an empty box, until they have the name of an agent without a row of its own. */
+  const launchMade = new Set<string>()
   // The drafts a session was made of: Editor pressed again, or a launch, gets the same one, also until its page is drawn.
   const materializing = new Map<string, Promise<{ sourcePath: string; parentSessionId?: string }>>()
-  const ensureTaskWorkspaceParent = (scope: { sourcePath: string; parentSessionId?: string }, launch = false) => {
+  const ensureTaskWorkspaceParent = (
+    scope: { sourcePath: string; parentSessionId?: string },
+    launch?: { listed: boolean },
+  ) => {
     const target = taskServer()
     const draftID = activeDraftID()
     const draft = tabs.store.find((tab): tab is DraftTab => tab.type === "draft" && tab.draftID === draftID)
@@ -1544,8 +1550,11 @@ export default function NewLayout(props: ParentProps) {
               }
               return target.sdk
                 .createClient({ directory: folder, throwOnError: true })
-                .session.create(signature() && launch && empty ? { metadata: LAUNCH_ONLY } : undefined)
-                .then((result) => result.data ?? undefined)
+                .session.create(signature() && launch?.listed && empty ? { metadata: LAUNCH_ONLY } : undefined)
+                .then((result) => {
+                  if (signature() && launch && empty && result.data) launchMade.add(result.data.id)
+                  return result.data ?? undefined
+                })
             },
           }))
         if (!session) throw new Error("Vector could not create the parent task for this agent workspace.")
@@ -2992,7 +3001,9 @@ export default function NewLayout(props: ParentProps) {
     }
     setParallelBusy(true)
     setParallelError("")
-    const scope = await ensureTaskWorkspaceParent(unresolvedScope, true).catch((error: unknown) => {
+    // Only one of Vector's own agents has a row in the lists. Any other is found through the session it was launched from.
+    const listed = runtimes.every((runtime) => runtime === "vector")
+    const scope = await ensureTaskWorkspaceParent(unresolvedScope, { listed }).catch((error: unknown) => {
       setParallelError(desktopWords(error))
       return undefined
     })
@@ -3112,7 +3123,7 @@ export default function NewLayout(props: ParentProps) {
       })
       const stored = persist
         ? await teamsApi.setGraph(team.id, graph).catch((error: unknown) => {
-            setParallelError(`Pairing was not saved: ${error instanceof Error ? error.message : String(error)}`)
+            setParallelError(`Pairing was not saved: ${desktopWords(error)}`)
             return undefined
           })
         : undefined
@@ -3128,6 +3139,12 @@ export default function NewLayout(props: ParentProps) {
     // The engine learns of a workspace when it is first opened, and the sidebar lists the folders the engine knows. An
     // agent whose chat nobody opened yet would stand nowhere.
     noteAgentFolders(records)
+    // Its row is the way back to the agent, and "New session" would not say which one it is.
+    if (launchMade.delete(scope.parentSessionId) && !listed)
+      void agentEngine()
+        .sdk.createClient({ directory: scope.sourcePath, throwOnError: true })
+        .session.update({ sessionID: scope.parentSessionId, title: first.name })
+        .catch(() => undefined)
     if (signature())
       records
         .filter((record) => record.runtime === "vector")
@@ -3219,7 +3236,8 @@ export default function NewLayout(props: ParentProps) {
     }
     setParallelBusy(true)
     setParallelError("")
-    const scope = await ensureTaskWorkspaceParent(unresolvedScope, true).catch((error: unknown) => {
+    // A run is shown in the session it was started from, which so stays in the lists.
+    const scope = await ensureTaskWorkspaceParent(unresolvedScope).catch((error: unknown) => {
       setParallelError(desktopWords(error))
       return undefined
     })
@@ -3556,7 +3574,7 @@ export default function NewLayout(props: ParentProps) {
       return
     }
     const record = await api.run(id, Number.POSITIVE_INFINITY).catch((error: unknown) => {
-      setParallelError(error instanceof Error ? error.message : String(error))
+      setParallelError(desktopWords(error))
       return undefined
     })
     if (!record) return
@@ -3989,7 +4007,7 @@ export default function NewLayout(props: ParentProps) {
     const run = await api
       .stop(id)
       .catch((error: unknown) => {
-        setParallelError(error instanceof Error ? error.message : String(error))
+        setParallelError(desktopWords(error))
         return undefined
       })
       .finally(() => setStoppingSwarms((ids) => new Set([...ids].filter((item) => item !== id))))
@@ -4005,7 +4023,7 @@ export default function NewLayout(props: ParentProps) {
       return
     }
     const run = await api.resume(id).catch((error: unknown) => {
-      setParallelError(error instanceof Error ? error.message : String(error))
+      setParallelError(desktopWords(error))
       return undefined
     })
     if (!run) return
@@ -4077,7 +4095,7 @@ export default function NewLayout(props: ParentProps) {
       return
     }
     const run = await api.discard(id).catch((error: unknown) => {
-      setParallelError(error instanceof Error ? error.message : String(error))
+      setParallelError(desktopWords(error))
       return undefined
     })
     if (!run) return
@@ -4839,6 +4857,9 @@ export default function NewLayout(props: ParentProps) {
       return
     }
     if (event.key === "Escape" && chatSearchOpen()) {
+      // What is open over the page, or a field that is not the find bar's, has this Escape: the bar takes the next one.
+      const at = event.target instanceof Element ? event.target : undefined
+      if (signature() && !at?.closest("[data-vxs-find]") && (isCovered() || at?.closest("input, textarea"))) return
       event.preventDefault()
       setChatSearchOpen(false)
       setChatSearchValue("")
@@ -5506,9 +5527,7 @@ export default function NewLayout(props: ParentProps) {
         await stopParallelWorkspace(id)
         await Promise.all(
           others.map((sessionID) =>
-            client?.session
-              .abort({ sessionID })
-              .catch((error: unknown) => setParallelError(error instanceof Error ? error.message : String(error))),
+            client?.session.abort({ sessionID }).catch((error: unknown) => setParallelError(desktopWords(error))),
           ),
         )
       },

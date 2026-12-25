@@ -153,7 +153,13 @@ import { diffs as list } from "@/utils/diffs"
 import { Persist, persisted } from "@/utils/persist"
 import { WORKSPACE_FILE_SAVED_EVENT, workspaceFileSavedMatchesDirectory } from "@/utils/workspace-file-saved"
 import { extractPromptFromParts, ranCommand, takenBack } from "@/utils/prompt"
-import { formatServerError, isLocalSessionNotFoundError, isSessionNotFoundError } from "@/utils/server-errors"
+import {
+  formatServerError,
+  isFolderGoneError,
+  isLocalSessionNotFoundError,
+  isPassingError,
+  isSessionNotFoundError,
+} from "@/utils/server-errors"
 import { legacySessionHref, requireServerKey, sessionHref } from "@/utils/session-route"
 import { stopWaits } from "@/utils/stop-signal"
 import { isInternalSession } from "@/utils/internal-sessions"
@@ -234,18 +240,44 @@ function SessionRouteErrorBoundary(
 ) {
   const settings = useSettings()
   const signature = useSignature()
+  const servers = useGlobal().servers
+  const sync = useServerSync()
   return (
     <ErrorBoundary
       fallback={(error, reset) => {
         // One route shows every session of a server: another session starts afresh, not on this one's error.
         createEffect(on(() => props.sessionID, reset, { defer: true }))
+        // One its server could not be asked for comes once the server is back.
+        createEffect(
+          on(
+            () => props.serverKey && servers.health[props.serverKey]?.healthy,
+            (healthy, before) => {
+              if (signature() && healthy && before === false) reset()
+            },
+          ),
+        )
+        // The event stream sees a short outage that the health check misses.
+        createEffect(
+          on(
+            () => sync().reconnects(),
+            () => {
+              if (signature()) reset()
+            },
+            { defer: true },
+          ),
+        )
         return settings.general.newLayoutDesigns() ? (
           <SessionRouteFrame padded={props.padded}>
             <Show when={signature()}>
               <SignatureHeader kind="place" />
             </Show>
             <SessionPanelFrame newLayout raised={!!props.sessionID}>
-              <SessionErrorFallback error={error} sessionID={props.sessionID} serverKey={props.serverKey} />
+              <SessionErrorFallback
+                error={error}
+                sessionID={props.sessionID}
+                serverKey={props.serverKey}
+                onRetry={reset}
+              />
             </SessionPanelFrame>
           </SessionRouteFrame>
         ) : (
@@ -258,7 +290,12 @@ function SessionRouteErrorBoundary(
   )
 }
 
-function SessionErrorFallback(props: { error: unknown; sessionID?: string; serverKey?: ServerConnection.Key }) {
+function SessionErrorFallback(props: {
+  error: unknown
+  sessionID?: string
+  serverKey?: ServerConnection.Key
+  onRetry: () => void
+}) {
   const language = useLanguage()
   const server = useServer()
   const tabs = useTabs()
@@ -279,6 +316,16 @@ function SessionErrorFallback(props: { error: unknown; sessionID?: string; serve
       return navigate("/")
     tabs.removeSessionTab({ server: key, sessionId: props.sessionID })
   }
+  if (signature() && isFolderGoneError(props.error))
+    return (
+      <SessionNotFound
+        gone
+        server={conn() ?? displayServer()}
+        sessionID={props.sessionID}
+        onRetry={props.onRetry}
+        onClose={closeTab}
+      />
+    )
   if (isCurrentSessionNotFoundError(props.error, props.sessionID)) {
     if (signature())
       return <SessionNotFound server={conn() ?? displayServer()} sessionID={props.sessionID} onClose={closeTab} />
@@ -308,7 +355,9 @@ function SessionErrorFallback(props: { error: unknown; sessionID?: string; serve
       </div>
     )
   }
-  return <ErrorPage error={props.error} />
+  return (
+    <ErrorPage error={props.error} onRetry={signature() && isPassingError(props.error) ? props.onRetry : undefined} />
+  )
 }
 
 function ResolvedTargetSessionRoute() {
@@ -2747,13 +2796,24 @@ export default function Page() {
 
   const sessionErrorFallback = (error: unknown, reset: () => void) => {
     createEffect(on(sessionKey, reset, { defer: true }))
-    // The messages are asked for again once the server is back: what was wrong may be over.
-    createEffect(on(timeline.broken, (now, before) => before && !now && reset()))
+    // The messages are asked for again once the server is back: what was wrong may be over. That can be so before this
+    // runs for the first time, as it waits for a page that is still loading: it starts from what was wrong then.
+    createEffect((before: boolean) => {
+      const now = !!timeline.broken()
+      if (before && !now) reset()
+      return now
+    }, !!timeline.broken())
     return (
       <SessionErrorFallback
         error={error}
         sessionID={params.id}
         serverKey={params.serverKey ? requireServerKey(params.serverKey) : undefined}
+        onRetry={() => {
+          // A folder that was away has not started, so its agents are read again too.
+          void serverSync().project.open(sdk().directory, { again: true })
+          timeline.retry()
+          reset()
+        }}
       />
     )
   }

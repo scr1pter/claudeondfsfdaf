@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, beforeEach, expect, mock, test } from "bun:test"
+import { afterAll, afterEach, beforeEach, expect, mock, test } from "bun:test"
 import { createRequire } from "node:module"
 import type { EgressEvent, ZdrStatus } from "@vectordevai/sdk/v2/client"
 import type { Component } from "solid-js"
@@ -50,68 +50,69 @@ const client = {
 const zdr = { status: undefined as unknown as ZdrStatus }
 const cleanups: (() => void)[] = []
 
-beforeAll(() => {
-  Bun.plugin({
-    name: "network log Solid DOM fixture",
-    setup(build) {
-      build.onLoad({ filter: /(?:app|ui)[\\/]src[\\/].*(?<!\.test)\.tsx$/ }, async (args) => ({
-        contents:
-          babel.transformSync(await Bun.file(args.path).text(), {
-            filename: args.path,
-            babelrc: false,
-            configFile: false,
-            parserOpts: { plugins: ["typescript", "jsx"] },
-            presets: [[compiler.resolve("babel-preset-solid"), { generate: "dom", hydratable: false }]],
-          })?.code ?? "",
-        loader: "ts",
-      }))
-    },
-  })
-  const t = (key: string) => key
-  const sync = {
-    data: { provider: { all: new Map() } },
-    capabilities: () => ({ zeroDataRetention: true }),
-    session: { peek: (id: string) => (id === "ses_1" ? { id, title: "Fix the login" } : undefined) },
-    // Opening a repository's store that is not open drops the one that was used least.
-    child: (directory: string) => {
-      engine.opened.push(directory)
-      return [{ session: [{ id: "ses_1", title: "Fix the login" }] }]
-    },
-  }
-  mock.module("@/context/language", () => ({ useLanguage: () => ({ t }) }))
-  mock.module("@/context/layout", () => ({
-    useLayout: () => ({
-      projects: { list: () => Array.from({ length: 40 }, (_, index) => ({ worktree: `/repositories/${index}` })) },
-    }),
-  }))
-  mock.module("@/context/server-sync", () => ({
-    useServerSync: () => () => sync,
-    useOptionalServerSync: () => () => sync,
-  }))
-  mock.module("@/features/zdr/use-zdr", () => ({
-    useZdrStatus: () => ({
-      status: () => zdr.status,
-      client: () => client,
-      guest: () => false,
-      loading: () => false,
-      settled: () => true,
-      failure: () => undefined,
-      refresh() {},
-      set() {},
-    }),
-    zdrChange: async () => ({}),
-  }))
-  mock.module("../../frame/frame-context", () => ({
-    useFrameContext: () => ({ t, overlays: { open() {}, close() {} } }),
-  }))
-  // Both find their files with Vite.
-  mock.module("../../registry/settings-pages", () => ({ defineSettingsPage: (page: object) => page }))
-  mock.module("../../overlays/zdr-confirm.overlay", () => ({
-    askZdr: async () => false,
-    rememberFocus: () => () => {},
-  }))
-  mock.module("../search-index", () => ({ settingsEntry: () => ({}) }))
+// Compiled here and not in the first test, whose time limit is for what it does.
+Bun.plugin({
+  name: "network log Solid DOM fixture",
+  setup(build) {
+    build.onLoad({ filter: /(?:app|ui)[\\/]src[\\/].*(?<!\.test)\.tsx$/ }, async (args) => ({
+      contents:
+        babel.transformSync(await Bun.file(args.path).text(), {
+          filename: args.path,
+          babelrc: false,
+          configFile: false,
+          parserOpts: { plugins: ["typescript", "jsx"] },
+          presets: [[compiler.resolve("babel-preset-solid"), { generate: "dom", hydratable: false }]],
+        })?.code ?? "",
+      loader: "ts",
+    }))
+  },
 })
+const t = (key: string) => key
+const sync = {
+  data: { provider: { all: new Map() } },
+  capabilities: () => ({ zeroDataRetention: true }),
+  session: { peek: (id: string) => (id === "ses_1" ? { id, title: "Fix the login" } : undefined) },
+  // Opening a repository's store that is not open drops the one that was used least.
+  child: (directory: string) => {
+    engine.opened.push(directory)
+    return [{ session: [{ id: "ses_1", title: "Fix the login" }] }]
+  },
+}
+mock.module("@/context/language", () => ({ useLanguage: () => ({ t }) }))
+mock.module("@/context/layout", () => ({
+  useLayout: () => ({
+    projects: { list: () => Array.from({ length: 40 }, (_, index) => ({ worktree: `/repositories/${index}` })) },
+  }),
+}))
+mock.module("@/context/server-sync", () => ({
+  useServerSync: () => () => sync,
+  useOptionalServerSync: () => () => sync,
+}))
+mock.module("@/features/zdr/use-zdr", () => ({
+  useZdrStatus: () => ({
+    status: () => zdr.status,
+    client: () => client,
+    guest: () => false,
+    loading: () => false,
+    settled: () => true,
+    failure: () => undefined,
+    refresh() {},
+    set() {},
+  }),
+  zdrChange: async () => ({}),
+}))
+mock.module("../../frame/frame-context", () => ({
+  useFrameContext: () => ({ t, overlays: { open() {}, close() {} } }),
+}))
+// Both find their files with Vite.
+mock.module("../../registry/settings-pages", () => ({ defineSettingsPage: (page: object) => page }))
+mock.module("../../overlays/zdr-confirm.overlay", () => ({
+  askZdr: async () => false,
+  rememberFocus: () => () => {},
+}))
+mock.module("../search-index", () => ({ settingsEntry: () => ({}) }))
+const { NetworkLogDialog } = await import("./local-dialogs")
+const page = (await import("./zdr.page")).default as unknown as { component: Component }
 beforeEach(() => {
   engine.events = [event(1), event(2), event(3)]
   engine.asked = []
@@ -139,7 +140,6 @@ async function until(done: () => boolean) {
 }
 
 test("a row names its session without opening a repository", async () => {
-  const { NetworkLogDialog } = await import("./local-dialogs")
   show(NetworkLogDialog, { client, sources: [], retainDays: 30, onClose() {} } as never)
   await until(() => !!log())
   const sessions = [...document.querySelectorAll('[role="cell"][data-part="session"]')].map((cell) => cell.textContent)
@@ -148,7 +148,6 @@ test("a row names its session without opening a repository", async () => {
 })
 
 test("a model call says what it was for", async () => {
-  const { NetworkLogDialog } = await import("./local-dialogs")
   engine.events = [
     { ...event(1), agent: "build" },
     { ...event(2), agent: "title" },
@@ -160,7 +159,6 @@ test("a model call says what it was for", async () => {
 })
 
 test("once both settings wrote to the log, it can be narrowed to what one of them decided", async () => {
-  const { NetworkLogDialog } = await import("./local-dialogs")
   const by = () =>
     [...document.querySelectorAll('[role="group"][aria-label="vxs.settings.local.log.setting"] button')].map(
       (button) => button as HTMLButtonElement,
@@ -182,7 +180,6 @@ test("once both settings wrote to the log, it can be narrowed to what one of the
 })
 
 test("Zero data retention opens the log it keeps, with what it kept from before this Vector started", async () => {
-  const page = (await import("./zdr.page")).default as unknown as { component: Component }
   const status = { enabled: true, web: false, models: [], held: [], problems: [], unreadable: [], legacy: [] }
   zdr.status = { ...status, log: { retain_days: 14, problem: "The log could not be written." } } as never
   const root = show(page.component, {})
@@ -195,7 +192,6 @@ test("Zero data retention opens the log it keeps, with what it kept from before 
 })
 
 test("an engine that keeps no log for zero data retention gets no card", async () => {
-  const page = (await import("./zdr.page")).default as unknown as { component: Component }
   zdr.status = { enabled: true, web: false, models: [], held: [], problems: [], unreadable: [], legacy: [] } as never
   const root = show(page.component, {})
   await until(() => !!root.querySelector('[data-vxs-setting="zdr.enabled"]'))

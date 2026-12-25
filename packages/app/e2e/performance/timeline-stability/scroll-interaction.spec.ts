@@ -100,7 +100,7 @@ test("does not pull a keyboard-scrolled user during shell remeasurement", async 
   await reportVisualStability(testInfo, "keyboard-during-resize", trace, anchorPlan(regions))
 })
 
-test("tracks keyboard scrolling from a focused timeline descendant", async ({ page }, testInfo) => {
+test("tracks keyboard scrolling from a focused timeline descendant", async ({ page, design }, testInfo) => {
   const shellID = "prt_descendant_keyboard_01_shell"
   const timeline = await setupTimeline(page, {
     messages: [...history(12), userMessage(), assistantMessage([shell(shellID, "completed", lines(5))])],
@@ -113,18 +113,20 @@ test("tracks keyboard scrolling from a focused timeline descendant", async ({ pa
   const trigger = page.locator(`[data-timeline-part-id="${shellID}"] [data-slot="collapsible-trigger"]`)
   await row.evaluate((element) => element.setAttribute("tabindex", "0"))
   await row.focus()
-  for (let index = 0; index < 3; index++) {
-    await row.press("PageUp")
+  const away = () => scroller.evaluate((element) => element.scrollHeight - element.clientHeight - element.scrollTop)
+  // The new design's rows are lower: a page up can take the command off the page, where it cannot be opened.
+  const press = design === "new" ? { key: "ArrowUp", times: 5, away: 120 } : { key: "PageUp", times: 3, away: 5 }
+  for (let index = 0; index < press.times; index++) {
+    await row.press(press.key)
     await page.waitForTimeout(250)
   }
-  await expect
-    .poll(() => scroller.evaluate((element) => element.scrollHeight - element.clientHeight - element.scrollTop))
-    .toBeGreaterThan(5)
+  await expect.poll(away).toBeGreaterThan(press.away)
   const anchor = await scroller.evaluate((element) => {
     const view = element.getBoundingClientRect()
     return [...element.querySelectorAll<HTMLElement>("[data-timeline-key]")].find((row) => {
       const rect = row.getBoundingClientRect()
-      return rect.top >= view.top + 40 && rect.bottom <= view.bottom - 40
+      // The gap between two turns is a row without a height in the new design.
+      return rect.height > 0 && rect.top >= view.top + 40 && rect.bottom <= view.bottom - 40
     })?.dataset.timelineKey
   })
   expect(anchor).toBeTruthy()
@@ -132,7 +134,12 @@ test("tracks keyboard scrolling from a focused timeline descendant", async ({ pa
     anchor: { selector: `[data-timeline-key="${anchor}"]` },
   })
   await startVisualProbe(page, regions)
-  await trigger.click()
+  if (design === "new") {
+    // A click would first scroll the command back into view and the row being watched with it.
+    await trigger.evaluate((element: HTMLElement) => element.focus({ preventScroll: true }))
+    await page.keyboard.press("Enter")
+    await expect(trigger).toHaveAttribute("aria-expanded", "true")
+  } else await trigger.click()
   await page.waitForTimeout(300)
   const trace = await stopVisualProbe<keyof typeof regions>(page)
   await reportVisualStability(testInfo, "descendant-keyboard-resize", trace, anchorPlan(regions))

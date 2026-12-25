@@ -1,13 +1,20 @@
 import { InstallationVersion } from "../installation/version"
+import { MAX_STEPS_PROMPT } from "../session/runner/max-steps"
+
+type Part = string | { type?: string; text?: string }
+
+// What Vector itself puts behind an agent's last step, which nobody wrote.
+const limit = (part: Part) => (typeof part === "string" ? part : part.text) === MAX_STEPS_PROMPT
 
 /** Attribute actual tool continuations; background session labels do not override the request role. */
 export function copilotHeaders(body: unknown) {
   const value = typeof body === "string" ? (JSON.parse(body) as Record<string, unknown>) : undefined
   const messages = Array.isArray(value?.input) ? value.input : Array.isArray(value?.messages) ? value.messages : []
-  const last = messages.at(-1)
+  const parts = (message: { content?: Part | Part[] }) => [message.content ?? ""].flat()
+  const last = messages.findLast((message) => message?.role !== "user" || !parts(message).every(limit))
   const user =
     last?.role === "user" &&
-    (!Array.isArray(last.content) || last.content.some((part: { type?: string }) => part.type !== "tool_result"))
+    parts(last).some((part) => (typeof part === "string" || part.type !== "tool_result") && !limit(part))
   return {
     "x-initiator": user ? "user" : "agent",
     ...(JSON.stringify(messages).match(/"type":"(?:image_url|input_image|image)"/)

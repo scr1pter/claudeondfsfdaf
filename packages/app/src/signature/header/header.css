@@ -86,6 +86,10 @@ html[data-shell="signature"] [data-vxs-part="branch-chip"][data-vxs-part] [data-
 html[data-shell="signature"] [data-vxs-part="branch-chip"][aria-busy="true"] {
   cursor: progress;
 }
+/* Its icon stands in for the name where that has no room. */
+html[data-shell="signature"] [data-vxs-header] [data-vxs-part="branch-chip"] > [data-slot="glyph"] {
+  display: none;
+}
 
 /* Status chip: not a control, so it has no hover. */
 html[data-shell="signature"] [data-vxs-part="header-status"],
@@ -690,5 +694,14 @@ html[data-shell="signature"] [data-vxs-part="tip-row"] + [data-vxs-part="tip-not
   }
   html[data-shell="signature"] [data-vxs-header] [data-vector-session-tool]:not([data-vxs-tool="panels"]) {
     padding: 0 7px 0 6px;
+  }
+}
+/* Beside the sidebar a narrower window has no room for a title and a branch name both. The chip's menu names it. */
+@media (max-width: 800px) {
+  html[data-shell="signature"] [data-vxs-header] [data-vxs-part="branch-chip"] > [data-slot="glyph"] {
+    display: grid;
+  }
+  html[data-shell="signature"] [data-vxs-header] [data-vxs-part="branch-chip"] > [data-slot="label"] {
+    display: none;
   }
 }

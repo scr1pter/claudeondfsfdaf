@@ -670,52 +670,54 @@ it.live("session.processor effect tests preserve text start time", () =>
   ),
 )
 
-it.live("session.processor effect tests stop after token overflow requests compaction", () =>
-  provideTmpdirServer(
-    ({ dir, llm }) =>
-      Effect.gen(function* () {
-        const database = yield* Database.Service
-        const { processors, session, provider } = yield* boot()
+// Only one that was cut off needs a compaction now. After a finished answer it comes with the next message.
+for (const finish of ["stop", "length"])
+  it.live(`session.processor effect tests token overflow of a reply that ends with ${finish}`, () =>
+    provideTmpdirServer(
+      ({ dir, llm }) =>
+        Effect.gen(function* () {
+          const database = yield* Database.Service
+          const { processors, session, provider } = yield* boot()
 
-        yield* llm.text("after", { usage: { input: 100, output: 0 } })
+          yield* llm.push(reply().text("after").usage({ input: 100, output: 0 }).finish(finish))
 
-        const chat = yield* session.create({})
-        const parent = yield* user(chat.id, "compact")
-        const msg = yield* assistant(chat.id, parent.id, path.resolve(dir))
-        const base = yield* provider.getModel(ref.providerID, ref.modelID)
-        const mdl = { ...base, limit: { context: 20, output: 10 } }
-        const handle = yield* processors.create({
-          assistantMessage: msg,
-          sessionID: chat.id,
-          model: mdl,
-        })
-
-        const value = yield* handle.process({
-          user: {
-            id: parent.id,
+          const chat = yield* session.create({})
+          const parent = yield* user(chat.id, "compact")
+          const msg = yield* assistant(chat.id, parent.id, path.resolve(dir))
+          const base = yield* provider.getModel(ref.providerID, ref.modelID)
+          const mdl = { ...base, limit: { context: 20, output: 10 } }
+          const handle = yield* processors.create({
+            assistantMessage: msg,
             sessionID: chat.id,
-            role: "user",
-            time: parent.time,
-            agent: parent.agent,
-            model: { providerID: ref.providerID, modelID: ref.modelID },
-          } satisfies SessionV1.User,
-          sessionID: chat.id,
-          model: mdl,
-          agent: agent(),
-          system: [],
-          messages: [{ role: "user", content: "compact" }],
-          tools: {},
-        })
+            model: mdl,
+          })
 
-        const parts = yield* MessageV2.parts(msg.id)
+          const value = yield* handle.process({
+            user: {
+              id: parent.id,
+              sessionID: chat.id,
+              role: "user",
+              time: parent.time,
+              agent: parent.agent,
+              model: { providerID: ref.providerID, modelID: ref.modelID },
+            } satisfies SessionV1.User,
+            sessionID: chat.id,
+            model: mdl,
+            agent: agent(),
+            system: [],
+            messages: [{ role: "user", content: "compact" }],
+            tools: {},
+          })
 
-        expect(value).toBe("compact")
-        expect(parts.some((part) => part.type === "text" && part.text === "after")).toBe(true)
-        expect(parts.some((part) => part.type === "step-finish")).toBe(true)
-      }),
-    { trusted: true, config: (url) => providerCfg(url) },
-  ),
-)
+          const parts = yield* MessageV2.parts(msg.id)
+
+          expect(value).toBe(finish === "length" ? "compact" : "continue")
+          expect(parts.some((part) => part.type === "text" && part.text === "after")).toBe(true)
+          expect(parts.some((part) => part.type === "step-finish")).toBe(true)
+        }),
+      { trusted: true, config: (url) => providerCfg(url) },
+    ),
+  )
 
 it.live("session.processor effect tests capture reasoning from http mock", () =>
   provideTmpdirServer(

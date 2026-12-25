@@ -60,6 +60,9 @@ export const Model = Schema.Struct({
       }),
     ]),
   ),
+  // How the model's reasoning is set. Anything may stand here, so that a kind this version does not know never rejects
+  // the catalog; efforts() below reads it.
+  reasoning_options: Schema.optional(Schema.Unknown),
   cost: Schema.optional(Cost),
   limit: Schema.Struct({
     context: Schema.Finite,
@@ -161,6 +164,8 @@ export function modeSupported(
   body: Readonly<Record<string, unknown>> | undefined,
 ) {
   if (!body) return true
+  // Anthropic ended fast mode on Opus 4.8; a request that asks for it is refused.
+  if (body.speed === "fast" && /opus-4[.-]8/.test(modelID)) return false
   const tier = "service_tier" in body ? String(body.service_tier) : undefined
   if (npm === "@ai-sdk/amazon-bedrock") return tier === undefined || BEDROCK_SERVICE_TIERS.has(tier)
   if (!npm || !OPENAI_STYLE_PACKAGES.has(npm)) return true
@@ -321,6 +326,7 @@ const readCatalog = record(
         temperature: (value) => (value === ABSENT ? false : flag(value)),
         tool_call: flag,
         interleaved: optional((value) => (value === true ? value : readField(value))),
+        reasoning_options: optional((value) => value),
         cost: optional(readCost),
         limit: struct<Model["limit"]>({ context: amount, input: optional(amount), output: amount }),
         modalities: optional(struct<NonNullable<Model["modalities"]>>({ input: media, output: media })),
@@ -331,6 +337,21 @@ const readCatalog = record(
     ),
   }),
 )
+
+const EFFORTS = ["none", "minimal", "low", "medium", "high", "xhigh", "max"]
+
+/**
+ * The reasoning efforts a model takes, weakest first, "none" included when its reasoning can be switched off. Empty for
+ * a model that always reasons and takes no effort, and undefined when the catalog does not say.
+ */
+export function efforts(model: Model) {
+  if (!Array.isArray(model.reasoning_options)) return undefined
+  const listed = model.reasoning_options.filter(object).flatMap((item) => {
+    if (item.type === "toggle") return ["none"]
+    return item.type === "effort" && Array.isArray(item.values) ? item.values : []
+  })
+  return EFFORTS.filter((effort) => listed.includes(effort))
+}
 
 function unbundled(entry: string, npm: string | undefined, omit: ((entry: string) => void) | undefined) {
   if (!omit) throw new Error(`${entry} requires an unbundled SDK`)

@@ -1,6 +1,7 @@
 // What a dialog or drawer borrows while it shows and gives back when it leaves: the focus, the app's shortcuts and
 // the room the browser's own pages take.
 import { useDialog } from "@vectordevai/ui/context/dialog"
+import { menuButton } from "@vectordevai/ui/signature/recipes/menu-button"
 import { createEffect, onCleanup } from "solid-js"
 import { useCommand } from "@/context/command"
 import { openSignatureOverlays } from "../../frame/overlays"
@@ -17,11 +18,16 @@ export const drawnOverlays = () => openSignatureOverlays().filter((item) => item
  * a new message) keeps it.
  */
 export function returnFocus(surface: () => HTMLElement | undefined) {
-  const place = { back: undefined as HTMLElement | undefined }
+  // In order, each once: another dialog that lay over this one for a while takes its own places with it.
+  const places = new Set<HTMLElement>()
   const note = (target: EventTarget | null) => {
     if (!(target instanceof HTMLElement) || target === document.body || surface()?.contains(target)) return
-    if (target.closest('[role="menu"], [data-focus-trap]')) return
-    place.back = target
+    if (target.closest("[data-focus-trap]")) return
+    // The menu can leave after the surface has taken the focus, and gives it to nobody then: its button stands for it.
+    const place = menuButton(target)
+    if (!place) return
+    places.delete(place)
+    places.add(place)
   }
   const arrive = (event: FocusEvent) => note(event.target)
   const leave = (event: FocusEvent) => note(event.relatedTarget)
@@ -38,7 +44,8 @@ export function returnFocus(surface: () => HTMLElement | undefined) {
     // After the dialog's own clean-up, which runs in a task of its own.
     setTimeout(() => {
       if (taken()) return
-      if (place.back?.isConnected) return place.back.focus({ preventScroll: true })
+      const back = [...places].findLast((place) => place.isConnected)
+      if (back) return back.focus({ preventScroll: true })
       // Closed before the menu it was opened from had left, it never saw the button that menu gives the focus to.
       afterMenus(() => {
         if (!taken()) document.querySelector<HTMLElement>(PROMPT)?.focus({ preventScroll: true })

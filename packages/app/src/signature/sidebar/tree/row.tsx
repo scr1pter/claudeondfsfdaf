@@ -46,7 +46,7 @@ export function SessionRow(props: { tree: Tree; row: TreeRow; strip?: boolean })
       onFocusIn={() => setArmed(true)}
       // A right click and the menu key: the same menu, at the same place.
       onContextMenu={(event) => {
-        if (!props.row.directory) return
+        if (!props.row.directory || !event.currentTarget.contains(event.target)) return
         event.preventDefault()
         setArmed(true)
         menu(true)

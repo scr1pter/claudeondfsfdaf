@@ -636,6 +636,8 @@ export interface Interface {
   ) => Effect.Effect<Info>
   readonly fork: (input: { sessionID: SessionID; messageID?: MessageID }) => Effect.Effect<Info, NotFound>
   readonly touch: (sessionID: SessionID) => Effect.Effect<void>
+  /** Has everyone read again what belongs to the session. Unlike `touch` it leaves its place in the lists. */
+  readonly tell: (sessionID: SessionID) => Effect.Effect<void>
   readonly get: (id: SessionID) => Effect.Effect<Info, NotFound>
   /** The durable audience of a contributor, including its fork family and deleted session ids. */
   readonly isOwnerOnly: SessionAudience.Interface["isPrivate"]
@@ -1091,7 +1093,9 @@ const layer: Layer.Layer<
       yield* SessionAccounting.invalidate(db, session.id)
       const all = yield* messages({ sessionID: input.sessionID })
       const order = input.messageID ? MessageOrder.to(all, input.messageID) : undefined
-      const msgs = order ? all.filter((msg) => order(msg) < 0) : all
+      const left = order ? all.filter((msg) => order(msg) < 0) : all
+      const reopened = new Set(MessageV2.reopened(all, left))
+      const msgs = left.filter((msg) => !reopened.has(msg))
       const idMap = new Map<string, MessageID>()
 
       for (const msg of msgs) {
@@ -1162,6 +1166,10 @@ const layer: Layer.Layer<
 
     const touch = Effect.fn("Session.touch")(function* (sessionID: SessionID) {
       yield* patch(sessionID, { time: { updated: Date.now() } }).pipe(Effect.orDie)
+    })
+
+    const tell = Effect.fn("Session.tell")(function* (sessionID: SessionID) {
+      yield* patch(sessionID, {}).pipe(Effect.orDie)
     })
 
     const setTitle = Effect.fn("Session.setTitle")(function* (input: { sessionID: SessionID; title: string }) {
@@ -1341,6 +1349,7 @@ const layer: Layer.Layer<
       create,
       fork,
       touch,
+      tell,
       get,
       isOwnerOnly: audience.isPrivate,
       setTitle,

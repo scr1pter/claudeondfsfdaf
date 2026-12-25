@@ -236,6 +236,33 @@ test("a job from /cloud empties the message box once it is queued, not when the 
   expect(await calls(page, "queue")).toHaveLength(1)
 })
 
+test("what was written for a job is there again after Escape and a press outside, until it is queued", async ({
+  page,
+}) => {
+  await open(page)
+  const what = form(page).getByLabel("What should Vector do?")
+  const criteria = form(page).getByLabel(/Success criteria/)
+  await openForm(page)
+  await what.fill("Fix the site")
+  await criteria.fill("The site builds")
+  await page.keyboard.press("Escape")
+  await expect(form(page)).toHaveCount(0)
+  await openForm(page)
+  await expect(what).toHaveValue("Fix the site")
+  await expect(criteria).toHaveValue("The site builds")
+  await what.fill("Fix the whole site")
+  await page.mouse.click(5, 450)
+  await expect(form(page)).toHaveCount(0)
+  await openForm(page)
+  await expect(what).toHaveValue("Fix the whole site")
+  await form(page).getByRole("button", { name: "Queue it" }).click()
+  await expect(form(page)).toHaveCount(0)
+  expect(await calls(page, "queue")).toHaveLength(1)
+  await openForm(page)
+  await expect(what).toHaveValue("")
+  await expect(criteria).toHaveValue("")
+})
+
 test("a job the form or the service refuses says why and keeps every word", async ({ page }) => {
   await open(page, { refuse: { queue: { status: 409, message: "The queue is full tonight. Try again tomorrow." } } })
   await openForm(page)

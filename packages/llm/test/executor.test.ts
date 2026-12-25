@@ -425,6 +425,42 @@ describe("RequestExecutor", () => {
     }).pipe(Effect.provideService(Random.Random, randomMidpoint)),
   )
 
+  for (const refusal of [
+    {
+      name: "a thought that does not fit its conversation",
+      message:
+        'messages.1.content.0: Invalid `signature` in `thinking` block. The block is bound to a different conversation. Remove the block, or set `thinking.block_binding.prefix_mismatch_behavior` to "drop_block".',
+      classification: "thinking-mismatch" as const,
+    },
+    {
+      name: "a signature that cannot be read",
+      message: "messages.1.content.0: Invalid `signature` in `thinking` block",
+      classification: undefined,
+    },
+  ])
+    it.effect(`tells apart ${refusal.name}`, () =>
+      Effect.gen(function* () {
+        const executor = yield* RequestExecutor.Service
+        const error = yield* executor.execute(request).pipe(Effect.flip)
+
+        expectLLMError(error)
+        expect(error.reason).toMatchObject({ _tag: "InvalidRequest" })
+        expect("classification" in error.reason ? error.reason.classification : undefined).toBe(refusal.classification)
+      }).pipe(
+        Effect.provide(
+          responsesLayer([
+            new Response(
+              JSON.stringify({
+                type: "error",
+                error: { type: "invalid_request_error", message: refusal.message },
+              }),
+              { status: 400 },
+            ),
+          ]),
+        ),
+      ),
+    )
+
   it.effect("does not retry after a successful response reaches stream parsing", () =>
     Effect.gen(function* () {
       const attempts = yield* Ref.make(0)
