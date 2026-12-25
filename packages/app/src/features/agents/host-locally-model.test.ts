@@ -128,6 +128,9 @@ describe("who may start an agent", () => {
     expect(hostLocallyZdr({ enabled: true, failed: true })).toBe(HOST_LOCALLY_ZDR.on)
     expect(hostLocallyZdr({ enabled: undefined, failed: true })).toBe(HOST_LOCALLY_ZDR.unread)
     expect(hostLocallyZdr({ enabled: false, failed: false })).toBeUndefined()
+    // Off by now, but the conversation they would work for began under it.
+    expect(hostLocallyZdr({ enabled: false, failed: false, started: true })).toBe(HOST_LOCALLY_ZDR.started)
+    expect(hostLocallyZdr({ enabled: true, failed: false, started: true })).toBe(HOST_LOCALLY_ZDR.on)
     // Not read yet, or an engine without it: nothing is shown as off, and desktop decides at the start or sign-in.
     expect(hostLocallyZdr({ enabled: undefined, failed: false })).toBeUndefined()
   })

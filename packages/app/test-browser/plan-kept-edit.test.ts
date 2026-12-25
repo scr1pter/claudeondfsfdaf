@@ -125,12 +125,15 @@ test("an edit is kept while the version it began from may lie in messages that a
   expect(gone.drafts.editing()).toBeDefined()
   read("ses_gone", [second], true)
   expect(gone.drafts.editing()).toBeUndefined()
+  // What is on disk goes once it is seen to be this window's own.
+  await Bun.sleep(0)
   expect(drafts("ses_gone")).toEqual([])
   gone.dispose()
 
   // The plan runs: nothing is left to edit.
   read("ses_run", [second], false, "plan_2")
   const run = open("ses_run")
+  await Bun.sleep(0)
   expect(drafts("ses_run")).toEqual([])
   run.dispose()
 })

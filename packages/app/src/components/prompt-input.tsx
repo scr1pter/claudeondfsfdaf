@@ -1164,7 +1164,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   }
 
   const focusEditorEnd = () => {
-    requestAnimationFrame(() => {
+    const place = () => {
       editorRef.focus()
       const range = document.createRange()
       const selection = window.getSelection()
@@ -1172,7 +1172,10 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       range.collapse(false)
       selection?.removeAllRanges()
       selection?.addRange(range)
-    })
+    }
+    // At once, or a letter typed before the next frame would stand in front of the text.
+    place()
+    requestAnimationFrame(place)
   }
 
   const currentCursor = () => {
