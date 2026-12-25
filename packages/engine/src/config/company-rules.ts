@@ -18,7 +18,10 @@ export function over(rules: Rules, company: Rules): Rules {
   return held(joined(apart(rules, company), company, true), company, ["ask"])
 }
 
-/** The rules of a company's earlier file with those of a later one over them, which has the say on what both name. */
+/**
+ * Rules with later ones of the same owner over them, which have the say on what both name: a company's later file over
+ * its earlier one, or a mode over the agent of its name.
+ */
 export function later(rules: Rules, company: Rules): Rules {
   return held(joined(apart(rules, company), company, false), company, ["ask", "deny"])
 }
@@ -45,8 +48,8 @@ function apart(rules: Rules, company: Rules): Rules {
       if (!wider.some((name) => says(rules[name]!, ["ask", "deny"]))) return []
     } else if (!says(rules[tool]!, ["deny"]) || !adds) return []
     // Behind a rule for some of these tools it would have the say over that one.
-    const between = at === -1 ? [] : names.slice(at + 1, last)
-    if (between.some((name) => !wider.includes(name) && Wildcard.overlap(name, tool)?.length !== 0)) return []
+    const others = names.slice(at + 1, last).filter((name) => at !== -1 || says(rules[name]!, ["deny"]))
+    if (others.some((name) => !wider.includes(name) && Wildcard.overlap(name, tool)?.length !== 0)) return []
     const all = wider
       .map((name) => patterns(rules[name]!))
       .reduce((own, next) => ({ ...omit(own, Object.keys(next)), ...next }))
