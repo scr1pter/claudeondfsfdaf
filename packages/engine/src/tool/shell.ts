@@ -22,6 +22,7 @@ import { Sandbox } from "./shell/sandbox"
 import { UnattendedSeccomp } from "./shell/unattended-seccomp"
 import { CloudCli } from "./shell/cloud-cli"
 import { GitMutation } from "./shell/git-mutation"
+import { CommandScan } from "@vectordevai/core/tool/command-scan"
 import { TaskClaims } from "@/task/claims"
 import { ShellJobs } from "@/task/shells"
 import type { TaskPromptOps } from "./task"
@@ -103,6 +104,30 @@ const PS_ALIASES = new Map([
   ["sl", "set-location"],
   ["type", "get-content"],
 ])
+// Programs that go through all that lies in a folder they are given, however deep.
+const THROUGH = new Set([
+  "ack",
+  "ag",
+  "cp",
+  "diff",
+  "du",
+  "egrep",
+  "fd",
+  "fgrep",
+  "find",
+  "findstr",
+  "get-childitem",
+  "grep",
+  "rg",
+  "robocopy",
+  "rsync",
+  "scp",
+  "select-string",
+  "tar",
+  "tree",
+  "xcopy",
+  "zip",
+])
 // Variable qualifiers that name plain variables or environment variables rather than an item of another provider.
 const PS_SCOPES = new Set(["env", "variable", "global", "local", "script", "private", "using", "workflow"])
 // The built-in drives whose items are not files. Any other drive of more than one letter (`Temp:`, or one a profile
@@ -130,6 +155,8 @@ type Part = {
   text: string
 }
 
+type OutsideName = CommandScan.Line["names"][number]
+
 type Scan = {
   dirs: Set<string>
   /** The folders outside that a wildcard leads to, beside the one it starts in. */
@@ -144,6 +171,8 @@ type Scan = {
   git: GitMutation.Result[]
   /** Files a command reads that the read tool's rules apply to, relative to the worktree. */
   reads: Set<string>
+  /** What the words of the line name outside, looked up only where a rule holds a folder. */
+  names: Effect.Effect<OutsideName[]>
   /**
    * One of the commands gets input from another part of the line, or an earlier line may have changed the shell that
    * reads this one, so no "always" answers or is saved for the line.
@@ -981,6 +1010,25 @@ function writes(cmd: string, words: readonly string[]): Write[] {
   return [{ target: operands[operands.length - 1], sources: operands.slice(0, -1), folder: false }]
 }
 
+// The words bash makes of one with lists in braces (`~/{a,b}/x`), at most 64 of them. No path is longer than this.
+function braces(text: string) {
+  if (text.length > 4096) return []
+  // A row (`{a..c}`) is read as a wildcard.
+  const words = text.replace(/\{[^{},]*\.\.[^{},]*\}/g, "*")
+  return Array.from({ length: 6 }).reduce<string[]>(
+    (list) =>
+      list
+        .flatMap((item) => {
+          const match = [...item.matchAll(/\{([^{}]*)\}/g)].find((group) => group[1].includes(","))
+          if (!match) return [item]
+          const rest = item.slice(match.index + match[0].length)
+          return match[1].split(",").map((part) => item.slice(0, match.index) + part + rest)
+        })
+        .slice(0, 64),
+    [words],
+  )
+}
+
 // The file `git log`, `diff` or `show` writes what it prints to: `--output=a` or `--output a`, among the options.
 function gitOutput(words: readonly string[]) {
   const end = words.indexOf("--")
@@ -1430,6 +1478,19 @@ const described = (scan: Scan, cwd: string, directory: string) => {
   }
 }
 
+// What the rules that deny a folder hold of all that the line names outside.
+const deniedOutside = Effect.fnUntraced(function* (ctx: Tool.Context, names: Scan["names"]) {
+  if (!ctx.denyRules || !ctx.deniedResources) return []
+  const rules = yield* ctx.denyRules("external_directory")
+  if (rules.length === 0) return []
+  const held = [...new Set(rules.map((rule) => rule.pattern))]
+  const found = yield* names
+  return yield* ctx.deniedResources({
+    permission: "external_directory",
+    patterns: [...new Set(found.flatMap((name) => CommandScan.namesAsked(name, held)))],
+  })
+})
+
 const ask = Effect.fn("ShellTool.ask")(function* (
   ctx: Tool.Context,
   scan: Scan,
@@ -1444,6 +1505,15 @@ const ask = Effect.fn("ShellTool.ask")(function* (
 ) {
   yield* assertOwnership(ctx, [scan])
   if (input.first) yield* ctx.ask(input.first)
+  // Refused before anybody is asked about the rest.
+  const refused = yield* deniedOutside(ctx, scan.names)
+  if (refused.length > 0)
+    yield* ctx.ask({
+      permission: "external_directory",
+      patterns: refused,
+      always: [],
+      metadata: { command: input.command, directories: refused, patterns: refused },
+    })
   if (scan.dirs.size + scan.spread.size > 0) {
     const pattern = (dir: string) => {
       if (process.platform === "win32") return FSUtil.normalizePathPattern(path.join(dir, "*"))
@@ -1787,6 +1857,137 @@ const scanner = Effect.gen(function* () {
     return code === 0 || code === 1
   })
 
+  // What the line names outside the folder, in whatever command, option, assignment or text for another shell: a rule
+  // that holds a folder counts for all of it. Nothing else is asked by these names. A whole word counts for a rule about
+  // every folder too, where what it names is there. One that is only part of a longer text (a here-document, a message),
+  // or that a link leads outside, counts for the rules that name its folder.
+  const outside = Effect.fn("ShellTool.outside")(function* (input: {
+    line: string
+    words: { text: string; through: boolean }[]
+    places: string[]
+    instance: ScanPlace
+    folder: ScanPlace
+    win: boolean
+    read: (text: string) => string
+    path: (text: string, from: string) => Effect.Effect<string>
+    real: (file: string | undefined) => Effect.Effect<string | undefined>
+  }) {
+    const found = new Map<string, OutsideName>()
+    const visited = new Set<string>()
+    const seen = new Map<string, { target?: string; folder: boolean; there: boolean }>()
+    const read = Effect.fnUntraced(function* (file: string) {
+      const before = seen.get(file)
+      if (before) return before
+      const there = yield* fs.existsSafe(file)
+      const state = {
+        // A name that is not there yet can still lie under a link.
+        target: yield* input.real(file),
+        folder: there && (yield* fs.isDir(file)),
+        there,
+      }
+      seen.set(file, state)
+      return state
+    })
+    const listed = { count: 0 }
+    const look: (
+      text: string,
+      from: string,
+      word: { whole: boolean; through: boolean },
+      start?: number,
+    ) => Effect.Effect<void> = Effect.fnUntraced(function* (text, from, word, start = 0) {
+      const special = text.slice(start).search(/[?*[$`]/)
+      const open = special === -1 ? -1 : start + special
+      const known = open === -1 ? text : text.slice(0, open).replace(/[^\\/]*$/, "")
+      if (known.startsWith("~")) return
+      const part = open === -1 ? "" : text.slice(known.length).split(/[\\/]/)[0]
+      // A wildcard names what is there, as the shell completes it. In the folder only a link can lead outside.
+      if (part && !/[$`]/.test(part)) {
+        const place = known ? yield* input.path(known, from) : from
+        const within = containsPath((yield* read(place)).target ?? place, input.folder)
+        const rest = text.slice(known.length + part.length)
+        const match = wildcard(part, input.win)
+        const entries = (yield* fs
+          .readDirectoryEntries(place)
+          .pipe(Effect.catch(() => Effect.succeed([] as FSUtil.DirEntry[])))).filter(
+          (entry) =>
+            match.test(input.win ? entry.name.toLowerCase() : entry.name) &&
+            (!within || entry.type === "symlink" || (rest !== "" && entry.type === "directory")),
+        )
+        if (listed.count + entries.length <= 500 && (within || !part.includes("**"))) {
+          listed.count += entries.length
+          for (const entry of entries)
+            yield* look(known + entry.name + rest, from, word, known.length + entry.name.length)
+          return
+        }
+        if (within) return
+      }
+      // What only the shell completes may be anything from there on.
+      if (!known) return
+      const named = yield* input.path(known, from)
+      // Nothing lies in a folder that is not there, so no link leads out from it.
+      if (containsPath(named, input.instance) && !(yield* read(from)).there) return
+      const target = (yield* read(named)).target
+      // Another spelling of the folder itself (`/tmp` on macOS).
+      if (target && containsPath(target, input.folder)) return
+      for (const file of new Set([named, ...(target ? [target] : [])])) {
+        if (containsPath(file, file === named ? input.instance : input.folder)) continue
+        if (/^\/(?:dev|proc)(?:\/|$)/.test(file)) continue
+        const state = yield* read(file)
+        const isFolder = open !== -1 || state.folder
+        const parent = path.dirname(file)
+        const all =
+          word.whole &&
+          file === named &&
+          (isFolder || state.there || (parent !== path.dirname(parent) && (yield* read(parent)).folder))
+        const before = found.get(file)
+        if (isFolder) visited.add(file)
+        found.set(file, {
+          path: file,
+          folder: isFolder ? file : parent,
+          through: open !== -1 || (word.through && isFolder) || before?.through === true,
+          all: all || before?.all === true,
+        })
+      }
+    })
+    const spelled = (text: string) =>
+      home(
+        text
+          .replace(/\$HOME\b|\$\{HOME\b[^}]*\}|\$env:USERPROFILE\b|%USERPROFILE%/gi, () => os.homedir())
+          .replace(/^(?:~\+|\$PWD\b|\$\{PWD\})/, ".")
+          // The value of an option or an assignment: `--chdir=/x`, `-C/x`, `if=/x`, `@/x`, `file:///x`.
+          .replace(/^(?:-{1,2}[\w-]*|[\w-]+=|--[\w-]+=|@|file:\/\/)(?=[~/.\\]|\w:[\\/])/, ""),
+      )
+    const whole = input.words.flatMap((word) =>
+      braces(word.text).flatMap((text) => {
+        const read = spelled(input.read(text))
+        // Alone, `/` is mostly where a text is split (`cut -d/`).
+        return read && !read.startsWith("-") && (read !== "/" || word.through)
+          ? [{ text: read, through: word.through }]
+          : []
+      }),
+    )
+    // The rest as text, as written and without its quotes.
+    const pieces = [input.line, input.line.replace(/["'\\]/g, "")].flatMap((line) => line.split(/[\s'"`;&|()<>]+/))
+    const partial = [...new Set(pieces)].flatMap((piece) =>
+      braces(piece).flatMap((text) =>
+        [text, ...text.split(/[=,:]/)].map(spelled).filter((item) => /[\\/]/.test(item) && item !== "/"),
+      ),
+    )
+    for (const [index, from] of input.places.entries()) {
+      for (const word of whole)
+        if (index === 0 || !path.isAbsolute(word.text))
+          yield* look(word.text, from, { whole: true, through: word.through })
+      for (const text of new Set(partial))
+        if (index === 0 || !path.isAbsolute(text)) yield* look(text, from, { whole: false, through: false })
+    }
+    // A name can also start from a folder the line names elsewhere: `git -C ~ -C private`, `CDPATH=~ cd private`.
+    for (const from of [...visited].slice(0, 16))
+      for (const word of whole)
+        if (!path.isAbsolute(word.text) && (yield* fs.existsSafe(path.join(from, word.text))))
+          yield* look(word.text, from, { whole: false, through: word.through })
+    return [...found.values()]
+  })
+
   const collect = Effect.fn("ShellTool.collect")(function* (
     root: Node,
     cwd: string,
@@ -1806,6 +2007,7 @@ const scanner = Effect.gen(function* () {
       recursive: new Set<string>(),
       git: [],
       reads: new Set<string>(),
+      names: Effect.succeed([]),
       cloud: new Map(),
       gitReads: [],
     }
@@ -1948,6 +2150,11 @@ const scanner = Effect.gen(function* () {
       }
       if (!item.cmd || !CWD.has(item.cmd)) continue
       if (item.command.length === 1 && item.cmd !== "popd") places.lost = true
+      // On its own it goes to the home folder, but for cmd's, which prints where it is.
+      if (item.command.length === 1 && item.cmd === "cd" && shellKind !== "cmd") {
+        places.all.add(os.homedir())
+        places.last = os.homedir()
+      }
       for (const arg of pathArgs(item.command, ps, shellKind === "cmd")) {
         const next = [yield* argPath(arg, cwd, ps, shell), yield* argPath(arg, places.last, ps, shell)]
         for (const folder of next) if (folder) places.all.add(folder)
@@ -2110,6 +2317,21 @@ const scanner = Effect.gen(function* () {
       return found.every((file) => file !== undefined && containsPath(file, folder))
     })
     scan.reaches = (yield* Effect.forEach(list, inside)).includes(false)
+    scan.names = outside({
+      line: root.text,
+      words: list.flatMap((item) => {
+        const through = !!item.cmd && THROUGH.has(path.basename(item.cmd))
+        const text = renamed ? undefined : searched(item.tokens)
+        return item.tokens.flatMap((word, index) => (index === 0 || index === text ? [] : [{ text: word, through }]))
+      }),
+      places: [...places.all],
+      instance,
+      folder,
+      win,
+      read: (text) => shellWord(text, cwd, ps, shell),
+      path: (text, from) => resolvePath(text, from, shell),
+      real,
+    })
 
     for (const item of list) {
       const tokens = item.tokens

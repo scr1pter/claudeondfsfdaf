@@ -1,5 +1,6 @@
 import { FreeModelsResume } from "../free-model-resume"
 import { Cause, Context, Deferred, Effect, Layer, MutableHashMap, Option } from "effect"
+import { Config } from "../../config"
 import type { Location } from "../../location"
 import { LocationServiceMap } from "../../location-service-map"
 import { makeGlobalNode } from "../../effect/app-node"
@@ -34,13 +35,17 @@ const layer = Layer.effect(
         )
     const locations = yield* LocationServiceMap.Service
     // The run's folder opens anew for the next one, and its terminals stay. Where another run opened it anew already,
-    // that one's services are in use and stay too.
+    // that one's services are in use and stay too, unless an approval was given or withdrawn since: the run that goes on
+    // there does not look again.
     const reopen = Effect.fnUntraced(function* (ref: Location.Ref, runner: SessionRunner.Interface) {
       const state = locations.rcMap.state
       const entry = state._tag === "Open" ? Option.getOrUndefined(MutableHashMap.get(state.map, ref)) : undefined
-      if (!entry || !(yield* Deferred.isDone(entry.deferred))) return
+      if (!entry) return
       const services = yield* Deferred.await(entry.deferred).pipe(Effect.option)
-      if (Option.isSome(services) && Context.get(services.value, SessionRunner.Service) !== runner) return
+      if (Option.isSome(services) && Context.get(services.value, SessionRunner.Service) !== runner) {
+        const config = Context.get(services.value, Config.Service)
+        if (!(yield* config.outdated?.() ?? Effect.succeed(false))) return
+      }
       PtyHold.carry(ref)
       yield* locations.invalidate(ref)
     })

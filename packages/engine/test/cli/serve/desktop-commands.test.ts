@@ -157,6 +157,8 @@ describe.skipIf(process.platform === "win32")("vector serve started by the deskt
               "cd packages && echo x > ../bun.lock",
               "cd packages/api && cat .env",
               'cat "$PWD/packages/api/.env"',
+              "cat ~/priv*/a.txt",
+              "grep -c x $HOME/private/a.txt",
               "cd packages && ls && cd ..",
               "cd packages && git commit -m \"$(cat <<'EOF'\nfix: nothing\nEOF\n)\" || true",
               "cat ~/shared/b.txt",
@@ -171,6 +173,8 @@ describe.skipIf(process.platform === "win32")("vector serve started by the deskt
             lock,
             refused('read "packages/api/.env"'),
             refused('read "packages/api/.env"'),
+            folder,
+            folder,
             "completed",
             "completed",
             "completed",
@@ -206,7 +210,10 @@ describe.skipIf(process.platform === "win32")("vector serve started by the deskt
           yield* work("file", { permission: { external_directory: { "~/private/a.txt": "deny" } } }, [
             "cat ~/private/a.txt",
           ]),
-        ).toEqual({ told: [asks(`external_directory "${path.join(home, "private", "*")}"`)], files: ["notes.txt"] })
+        ).toEqual({
+          told: [refused(`external_directory "${path.join(home, "private", "a.txt")}"`)],
+          files: ["notes.txt"],
+        })
         expect(
           yield* work("allowed", { permission: { external_directory: { "~/shared/*": "allow" } } }, [
             "cat ~/private/a.txt",
