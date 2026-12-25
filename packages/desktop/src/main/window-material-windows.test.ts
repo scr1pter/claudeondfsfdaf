@@ -108,6 +108,8 @@ beforeEach(() => {
 })
 
 const design = { signature: true, translucent: true }
+/** What a page said that is back in the design of earlier versions. Without it a window opens in the new one. */
+const today = { signature: false, translucent: true }
 const open = (id = "main") => main.createMainWindow(id) as unknown as FakeWindow
 const say = (win: FakeWindow, value: unknown) => main.setWindowDesign(win.webContents as never, value)
 const taken = (win: FakeWindow) => win.calls.splice(0)
@@ -137,6 +139,7 @@ describe("without the new design", () => {
     ["linux", "png", {}],
   ])("a window on %s has exactly today's options", (name, icon, options) => {
     system(name)
+    stored.set("windowDesign", today)
     const { webPreferences, icon: path, backgroundColor, ...rest } = open().options
     expect(rest).toEqual({ ...base, ...options })
     expect(String(path)).toEndWith(`icon.${icon}`)
@@ -147,22 +150,33 @@ describe("without the new design", () => {
 
   test("the page's word that it is off changes nothing, and the theme colour goes through", () => {
     system("darwin")
+    stored.set("windowDesign", today)
     const win = open()
-    say(win, { signature: false, translucent: true })
+    say(win, today)
     main.setTitlebar(win as never, { mode: "dark" })
     main.setBackgroundColor("#123456")
     expect(taken(win)).toEqual([
       ["send", "window-material", "solid"],
       ["color", "#123456"],
     ])
-    expect(stored.has("windowDesign")).toBe(false)
+    expect(stored.get("windowDesign")).toEqual(today)
     expect(open("next").options.backgroundColor).toBe("#123456")
   })
 })
 
 describe("with the new design", () => {
+  test("the first window of a computer that has chosen nothing opens in it", () => {
+    system("darwin")
+    expect(open().options).toMatchObject({ vibrancy: "sidebar", backgroundColor: "#00000000" })
+    system("win32")
+    expect(open("next").options).toMatchObject({ backgroundMaterial: "mica", titleBarOverlay: buttons })
+    system("linux")
+    expect(open("third").options.backgroundColor).toBe("#17151e")
+  })
+
   test("a Mac window takes vibrancy at run time, keeps it through a theme colour, and gives it back", () => {
     system("darwin")
+    stored.set("windowDesign", today)
     const win = open()
     say(win, design)
     expect(taken(win)).toEqual([
@@ -172,7 +186,7 @@ describe("with the new design", () => {
     ])
     main.setBackgroundColor("#abcdef")
     expect(taken(win)).toEqual([["color", "#00000000"]])
-    say(win, { signature: false, translucent: true })
+    say(win, today)
     expect(taken(win)).toEqual([
       ["vibrancy", null],
       ["color", "#abcdef"],
@@ -195,6 +209,7 @@ describe("with the new design", () => {
 
   test("Windows 11 has Mica and caption buttons that follow the zoom, and Windows 10 the buttons alone", () => {
     system("win32")
+    stored.set("windowDesign", today)
     const win = open()
     say(win, design)
     expect(taken(win)).toEqual([
@@ -213,7 +228,7 @@ describe("with the new design", () => {
     machine.release = "10.0.22631"
     win.zoom = 1
     taken(win)
-    say(win, { signature: false, translucent: true })
+    say(win, today)
     expect(taken(win)).toContainEqual(["overlay", titlebar])
   })
 
