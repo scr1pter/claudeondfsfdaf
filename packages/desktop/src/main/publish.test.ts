@@ -792,7 +792,7 @@ echo "https://${preview.url}"
     api.state.rejectToken = true
     const rejected = await publishProject({ projectPath: project, target: "vercel" }, undefined, { command: [cli] })
     expect(rejected).toMatchObject({ ok: false, errorCode: "token_rejected" })
-    expect(rejected.error).toContain("Reconnect Vercel")
+    expect(rejected.error).toContain("Vercel rejected Vector's saved token")
     expect(listDeployments(project)).toEqual([])
     api.state.rejectToken = false
     api.addDeployment({

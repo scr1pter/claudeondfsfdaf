@@ -143,15 +143,15 @@ describe("projects", () => {
     expectNoSecrets(report)
   })
 
-  test("says how to connect Supabase when the account is not connected", async () => {
+  test("says so when the account is not connected", async () => {
     expect(await run("supabase_projects")).toMatchObject({
       ok: false,
       needsSetup: true,
-      nextStep: expect.stringContaining("Vector Cloud > Connections"),
+      nextStep: expect.stringContaining("Supabase is not connected"),
     })
   })
 
-  test("says to reconnect when Supabase rejects the token or does not allow the action", async () => {
+  test("says so when Supabase rejects the token or does not allow the action", async () => {
     connect()
     linkDatabase()
     fake.state.fail = (call) =>
@@ -162,10 +162,10 @@ describe("projects", () => {
           : undefined
     const rejected = await run("supabase_projects")
     expect(rejected.ok).toBe(false)
-    expect(rejected.nextStep).toContain("rejected Vector's saved credentials")
+    expect(rejected.nextStep).toContain("Supabase no longer accepts Vector's saved access")
     const forbidden = await run("auth_config")
     expect(forbidden.error).toBe("Forbidden resource")
-    expect(forbidden.nextStep).toContain("grant the access it asks for")
+    expect(forbidden.nextStep).toContain("is not allowed to do this")
   })
 
   test("links a project with the framework's public names, a TypeScript client and an ignored .env", async () => {
@@ -304,7 +304,7 @@ describe("database credentials", () => {
     expect(await run("write_database_url", { consent: true })).toMatchObject({
       ok: false,
       needsSetup: true,
-      nextStep: expect.stringContaining("enter the current database password in Vector Cloud > Database"),
+      nextStep: expect.stringContaining("does not know the current database password"),
     })
     expect(listEnv(project)).toEqual([])
   })
@@ -1195,14 +1195,17 @@ describe("security check", () => {
         ? Response.json({ message: "Forbidden resource" }, { status: 403 })
         : undefined
     const forbidden = (await run("security_check")).security
-    expect(forbidden).toMatchObject({ status: "skipped", nextStep: expect.stringContaining("Reconnect Supabase") })
+    expect(forbidden).toMatchObject({
+      status: "skipped",
+      nextStep: expect.stringContaining("may not read the security advisors"),
+    })
     expect(forbidden.detail).toContain("not allowed to read them")
 
     fake.state.fail = (call) =>
       call.path.endsWith("/advisors/security") ? Response.json({ message: "Unauthorized" }, { status: 401 }) : undefined
     expect((await run("security_check")).security).toMatchObject({
       status: "failed",
-      nextStep: expect.stringContaining("make Secret scan optional under Vector Cloud > Build & runtime"),
+      nextStep: expect.stringContaining("make Secret scan optional (set_release_settings with requiredChecks)"),
     })
 
     // The release check carries the next step, which is what a refused
@@ -1216,7 +1219,7 @@ describe("security check", () => {
     ).toMatchObject({
       status: "failed",
       details:
-        "Supabase's security advisors could not run: upstream timeout Run the check again in a moment. To release without it meanwhile, make Secret scan optional under Vector Cloud > Build & runtime > Required release checks.",
+        "Supabase's security advisors could not run: upstream timeout Run the check again in a moment. To release without it meanwhile, make Secret scan optional (set_release_settings with requiredChecks).",
     })
   })
 })
@@ -1369,7 +1372,7 @@ describe("agent bridge", () => {
     expect(await bridgeCommand({ command: "write_database_url" })).toMatchObject({
       ok: false,
       needsSetup: true,
-      nextStep: expect.stringContaining("enter the current database password"),
+      nextStep: expect.stringContaining("does not know the current database password"),
     })
   })
 

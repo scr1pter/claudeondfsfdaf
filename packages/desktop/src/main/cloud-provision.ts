@@ -399,7 +399,7 @@ async function provision(
       needsSetup: true,
       error: "Supabase is not connected on this machine.",
       nextStep:
-        "Ask the user to connect Supabase in Vector Cloud > Connections, then run create_database again. If they already have a Supabase project they want to use, they can link it in Vector Cloud > Database instead.",
+        "Tell the user that Supabase is not connected, and that a new database needs a connected Supabase account.",
     }
   }
   context.secrets.push(token)
@@ -440,7 +440,7 @@ async function provision(
       needsSetup: true,
       error: "This Supabase account has no organizations, so there is nothing to create a Supabase project in.",
       nextStep:
-        "Ask the user what to name one and create it with create_organization (the user approves it, or creates it in Vector Cloud > Database), then run create_database again.",
+        "Ask the user what to name one and create it with create_organization (the user approves it), then run create_database again.",
     }
   }
   const chosen = input.organizationId
@@ -530,7 +530,7 @@ function notHealthyReport(
         ? `${record.projectName} was created, but Supabase is not listing it on the account yet.`
         : `${record.projectName} was created but is still ${poll.status ?? "starting"} after ${Math.round(waitedMs / 1000)}s.`,
     nextStep: failed
-      ? `Nothing is connected to this repository, and Vector no longer tries to finish ${record.projectName}. Link another existing Supabase project in Vector Cloud > Database (supabase_projects, then link_database), or create a new one, which Supabase bills as another Supabase project.`
+      ? `Nothing is connected to this repository, and Vector no longer tries to finish ${record.projectName}. Link another existing Supabase project (supabase_projects, then link_database), or create a new one, which Supabase bills as another Supabase project.`
       : resume,
   }
 }
@@ -562,7 +562,7 @@ export async function createCloudDatabase(
         ok: false,
         needsSetup: true,
         error: `Supabase rejected Vector's saved credentials: ${message}`,
-        nextStep: `Ask the user to reconnect Supabase in Vector Cloud > Connections, then run create_database again.${resume}`,
+        nextStep: `Tell the user that Supabase no longer accepts Vector's saved access.${resume}`,
       }
     }
     if (created) {
@@ -580,7 +580,7 @@ export async function createCloudDatabase(
       ok: false,
       error: `Supabase would not create the new database: ${message}`,
       nextStep: limited
-        ? "Supabase declined this request because of an account or plan limit. Link an existing Supabase project in Vector Cloud > Database, or wait until the provider confirms capacity is available. Do not upgrade a plan or retry in another organization automatically."
+        ? "Supabase declined this request because of an account or plan limit. Link an existing Supabase project (supabase_projects, then link_database), or wait until the provider confirms capacity is available. Do not upgrade a plan or retry in another organization automatically."
         : "Report this to the user as Supabase reported it, and offer to link an existing Supabase project instead (supabase_projects, then link_database).",
     }
   }

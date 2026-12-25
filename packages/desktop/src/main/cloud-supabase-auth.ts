@@ -99,7 +99,7 @@ export async function updateAuthConfig(context: SupabaseContext, input: AuthUpda
       }
       if (SECRET_REQUIRED[name] && !(secret || current.providers[name].secretSet)) {
         throw new Error(
-          `Enter the ${LABEL[name]} client secret in Vector Cloud > Authentication before turning ${LABEL[name]} sign-in on. Vector never takes it from chat.`,
+          `${LABEL[name]} sign-in needs its client secret, which Supabase does not have yet. Vector never takes it from chat: the user can enter it in Supabase itself.`,
         )
       }
     }
@@ -143,7 +143,7 @@ function requireRedirect(value: string) {
 // team slug comes from.
 export async function vercelRedirectSuggestions(projectPath: string, request: CloudFetch = cloudFetch) {
   const link = getCloudProviderProjectLink(projectPath, undefined, "vercel")
-  if (!link) return { redirectUrls: [], detail: "Link a Vercel project in Vector Cloud > Connections first." }
+  if (!link) return { redirectUrls: [], detail: "No Vercel project is linked to this repository." }
   // Without a working Vercel connection the linked address and Vector's own
   // previews still give an answer.
   const context = await vercelLinkContext(projectPath).catch(() => undefined)

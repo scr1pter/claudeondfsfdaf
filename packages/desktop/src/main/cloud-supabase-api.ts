@@ -55,7 +55,7 @@ export async function managementToken(options: SupabaseOptions = {}) {
   if (!token) {
     throw new SupabaseSetupError(
       "Supabase is not connected on this machine.",
-      "Connect Supabase in Vector Cloud > Connections (browser sign-in or a personal access token), then try again.",
+      "Tell the user that Supabase is not connected.",
     )
   }
   return token
@@ -69,7 +69,7 @@ export async function supabaseContext(
   if (!database?.projectRef) {
     throw new SupabaseSetupError(
       "No Supabase project is linked to this repository.",
-      "Create one or link an existing Supabase project in Vector Cloud > Database (the agent uses create_database or link_database).",
+      "Create one with create_database, or link an existing Supabase project with link_database.",
     )
   }
   const token = await managementToken(options)

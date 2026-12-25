@@ -110,16 +110,16 @@ describe("vector_cloud bridge", () => {
           ok: false,
           needsSetup: true,
           targets: [],
-          error: "Connect and link a Vercel project in Vector Cloud before publishing.",
-          nextStep: "Ask the user to connect Vercel and link a project in Vector Cloud > Connections.",
+          error: "This repository has no linked Vercel project to publish to.",
+          nextStep: "Publishing needs a connected Vercel account: tell the user if there is none.",
         },
       })
       const asks = recordAsks()
       const result = yield* execute({ action: "publish" }, asks.ask)
       expect(asks.permissions).toEqual([])
       expect(requests).toEqual([expect.objectContaining({ command: "describe", action: "publish" })])
-      expect(result.output).toContain("Connect and link a Vercel project")
-      expect(result.output).toContain("Vector Cloud > Connections")
+      expect(result.output).toContain("no linked Vercel project")
+      expect(result.output).toContain("needs a connected Vercel account")
       expect(result.output).not.toContain("publish completed")
     }),
   )
@@ -240,7 +240,7 @@ describe("vector_cloud bridge", () => {
       // A passing check's output and the duplicated log stay out.
       expect(result.output).not.toContain("added 12 packages")
       expect(result.output).not.toContain("install output")
-      expect(result.output).not.toContain("Vector Cloud > Connections")
+      expect(result.output).not.toContain("connected Vercel or Supabase account")
       expect(result.output).not.toContain("publish completed")
     }),
   )
@@ -266,12 +266,13 @@ describe("vector_cloud bridge", () => {
     }),
   )
 
-  it.instance("names the Connections screen only when setup is missing", () =>
+  it.instance("says what is missing, and names no page for it, only when setup is missing", () =>
     Effect.gen(function* () {
       yield* bridge({ ok: false, needsSetup: true, error: "Supabase rejected the saved access token." })
       const setup = yield* execute({ action: "supabase_services" })
       expect(setup.output).toContain("Supabase rejected the saved access token.")
-      expect(setup.output).toContain("connect Vercel or Supabase in Vector Cloud > Connections")
+      expect(setup.output).toContain("needs a connected Vercel or Supabase account")
+      expect(setup.output).not.toContain("Vector Cloud >")
     }),
   )
 
@@ -280,7 +281,7 @@ describe("vector_cloud bridge", () => {
       yield* bridge({ ok: false, error: "Supabase is temporarily unavailable." })
       const result = yield* execute({ action: "supabase_services" })
       expect(result.output).toContain("Supabase is temporarily unavailable.")
-      expect(result.output).not.toContain("Vector Cloud > Connections")
+      expect(result.output).not.toContain("connected Vercel or Supabase account")
     }),
   )
 
@@ -290,12 +291,13 @@ describe("vector_cloud bridge", () => {
       const tool = yield* info.init()
       for (const text of [tool.description, VECTOR_CLOUD_POLICY]) {
         expect(text).toContain("create_database")
-        expect(text).toContain("Vector Cloud > Database")
         expect(text).toContain("production: true")
         expect(text).toMatch(/offer (vector_cloud )?rollback/)
         expect(text).toContain("link_database")
-        expect(text).toContain("Vector Cloud > Environment variables")
-        expect(text).toContain("Vector Cloud > Connections")
+        expect(text).toContain("say so plainly")
+        // The pages it used to name are gone.
+        expect(text).toMatch(/not send the user to a page in Vector/)
+        expect(text).not.toContain("Vector Cloud >")
         expect(text).toMatch(/Never ask (the user )?(to paste|for secret values)/)
         expect(text).not.toMatch(/Netlify|AWS|Cloud Services|Integrations/)
       }
@@ -984,7 +986,7 @@ describe("vector_cloud Vercel actions", () => {
       // The failed check's own output is the evidence; the log it came from is not repeated.
       expect(result.output).not.toContain("npm ERR! build failed")
       expect(result.output).toContain("fix the cause")
-      expect(result.output).not.toContain("Vector Cloud > Connections")
+      expect(result.output).not.toContain("connected Vercel or Supabase account")
     }),
   )
 

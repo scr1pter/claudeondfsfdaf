@@ -440,8 +440,9 @@ function publishSetup() {
     ok: false,
     needsSetup: true,
     targets: [],
-    error: "Connect and link a Vercel project in Vector Cloud before publishing.",
-    nextStep: "Ask the user to connect Vercel and link a Vercel project in Vector Cloud > Connections.",
+    error: "This repository has no linked Vercel project to publish to.",
+    nextStep:
+      "Publishing needs a connected Vercel account: tell the user if there is none. With one, link a project with link_project (see vercel_projects).",
   }
 }
 
@@ -641,10 +642,9 @@ function publishNextStep(result: PublishResult, isolated: boolean) {
   }
   if (result.errorCode === "no_node")
     return "Ask the user to install Node.js 18 or later (nodejs.org), then publish again."
-  if (result.errorCode === "token_rejected")
-    return "Ask the user to reconnect Vercel with a new token in Vector Cloud > Connections."
+  if (result.errorCode === "token_rejected") return "Tell the user that Vercel no longer accepts Vector's saved access."
   if (result.errorCode === "not_linked" || result.errorCode === "not_connected") {
-    return "Link a Vercel project with link_project (see vercel_projects) or create_project, or ask the user to connect Vercel in Vector Cloud > Connections."
+    return "Link a Vercel project with link_project (see vercel_projects) or create_project. Both need a connected Vercel account: tell the user if there is none."
   }
   if (result.errorCode === "build_failed") return "Read the build output above, fix the cause, and publish again."
   if (result.errorCode === "checks_blocked") {
