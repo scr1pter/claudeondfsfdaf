@@ -92,7 +92,9 @@ import {
 import { ExternalAgent } from "@vectordevai/schema/external-agent"
 import { OffInLocal } from "@/features/local/off-in-local"
 import { useLocalStatus } from "@/features/local/use-local"
+import { launchOffInZdr } from "@/features/zdr/launch-off"
 import { OffInZdr } from "@/features/zdr/off-in-zdr"
+import { startedUnderZdr } from "@/features/zdr/started"
 import { followServer, useEngines } from "@/features/zdr/on-screen"
 import { useZdrStatus } from "@/features/zdr/use-zdr"
 import { holdAll } from "@/features/zdr/zdr-hold"
@@ -797,8 +799,18 @@ export default function NewLayout(props: ParentProps) {
   // They also send the prompt and files to providers Vector has no agreement for, so they do not start while zero data
   // retention is on or cannot be read (desktop main asks the engine again before every start).
   const zdrReader = useZdrStatus({ server: () => agentEngine().connection })
+  // What works for a conversation that began under it is held as that one is, also once the setting is off.
+  const startedInZdr = (id = activeWorkspaceScope().parentSessionId) =>
+    startedUnderZdr(id, (key) => (localTask() ? agentEngine() : taskServer())?.sync.session.get(key))
   const externalOffInZdr = () =>
-    hostLocallyZdr({ enabled: zdrReader.status()?.enabled, failed: zdrReader.failure() !== undefined })
+    hostLocallyZdr({
+      enabled: zdrReader.status()?.enabled,
+      failed: zdrReader.failure() !== undefined,
+      started: startedInZdr(),
+    })
+  /** Why the launcher starts nothing at all, Vector's own agents and coordinated runs included. */
+  const launchOff = (parent?: string) =>
+    launchOffInZdr({ enabled: zdrReader.status()?.enabled, started: startedInZdr(parent) })
   const [parallelFilter, setParallelFilter] = createSignal("")
   const [parallelBusy, setParallelBusy] = createSignal(false)
   // What is being done with an agent's finished work, by its id: until that is done nothing else may be, a discard
@@ -2854,6 +2866,11 @@ export default function NewLayout(props: ParentProps) {
       setParallelError("Describe the work this isolated agent should handle.")
       return
     }
+    const off = launchOff(unresolvedScope.parentSessionId)
+    if (off) {
+      setParallelError(off)
+      return
+    }
     const runtimes = parallelCompareRuntimes() ? readyComparisonRuntimes() : [parallelRuntime()]
     if (parallelCompareRuntimes() && runtimes.length < 2) {
       setParallelError("Connect Vector or install at least two coding-agent runtimes before starting a comparison.")
@@ -3093,6 +3110,11 @@ export default function NewLayout(props: ParentProps) {
       )
       return
     }
+    const off = launchOff(unresolvedScope.parentSessionId)
+    if (off) {
+      setParallelError(off)
+      return
+    }
     if (!parallelProvider() || !parallelModel() || parallelModelOptions().length === 0) {
       setParallelError("Connect an AI provider first — the swarm routes work across your connected models.")
       openProviderSettings()
@@ -3161,7 +3183,7 @@ export default function NewLayout(props: ParentProps) {
   }
 
   const launchReady = () => {
-    if (parallelBusy() || !parallelPrompt().trim()) return false
+    if (parallelBusy() || !parallelPrompt().trim() || launchOff()) return false
     if (parallelLaunchMode() === "swarm") return parallelModelOptions().length > 0
     return parallelCompareRuntimes() ? readyComparisonRuntimes().length >= 2 : parallelRuntimeReady()
   }
@@ -5475,6 +5497,7 @@ export default function NewLayout(props: ParentProps) {
       links: { get: collaborationLinks, set: setCollaborationLinks },
       total: launchTotal,
       cores: machineCores,
+      off: launchOff,
       canLaunch: launchReady,
       launch: launchFromSignature,
     },
@@ -6147,7 +6170,7 @@ export default function NewLayout(props: ParentProps) {
                       aria-pressed={parallelRuntime() === "vector"}
                       classList={{
                         "is-on": parallelRuntime() === "vector",
-                        "is-blocked": parallelModelOptions().length === 0,
+                        "is-blocked": parallelModelOptions().length === 0 || Boolean(launchOff()),
                       }}
                       title={
                         parallelModelOptions().length > 0
@@ -6162,9 +6185,15 @@ export default function NewLayout(props: ParentProps) {
                     >
                       <span class="vx-pick__name truncate">Vector</span>
                       <span class="vx-pick__meta">
-                        <span class={`vx-dot ${parallelModelOptions().length > 0 ? "vx-dot--ready" : ""}`} />
+                        <span
+                          class={`vx-dot ${parallelModelOptions().length > 0 && !launchOff() ? "vx-dot--ready" : ""}`}
+                        />
                         <span class="truncate">
-                          {parallelModelOptions().length > 0 ? "Ready on your keys" : "No provider connected"}
+                          {launchOff()
+                            ? "Off here"
+                            : parallelModelOptions().length > 0
+                              ? "Ready on your keys"
+                              : "No provider connected"}
                         </span>
                       </span>
                     </button>
@@ -6451,6 +6480,16 @@ export default function NewLayout(props: ParentProps) {
               </Show>
             </div>
 
+            <Show when={launchOff()}>
+              {(why) => (
+                <p
+                  role="status"
+                  class="mx-6 mb-3 mt-2 rounded-[10px] border border-[color:var(--vx-amber)]/25 bg-[color:var(--vx-amber)]/[0.06] px-3 py-2 text-[11px] leading-5 text-[color:var(--vx-amber)]"
+                >
+                  {why()}
+                </p>
+              )}
+            </Show>
             <footer class="vx-launcher__footer flex items-center justify-between px-6 py-4">
               <span class="text-[11px] text-white/38">
                 {parallelLaunchMode() === "swarm"
