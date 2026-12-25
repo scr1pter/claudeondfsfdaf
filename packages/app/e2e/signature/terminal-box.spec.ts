@@ -122,6 +122,11 @@ for (const on of [true, false]) {
     const dock = page.locator('[data-component="session-revert-dock"]')
     const rows = dock.getByRole("button", { name: /^Restore message/ })
     if (!(await rows.count())) await dock.getByRole("button").first().click()
+    // Each row says what it brings back: a command has no words of its own, so it is the command.
+    await expect(dock).toContainText(ask)
+    await expect(dock).toContainText(command)
+    await expect(dock).not.toContainText(/attachment/i)
+    if (on) await expect(rows.last()).toHaveAccessibleName(`Restore message: ${command}`)
     await rows.first().click()
     await expect(terminal(page)).toHaveText(command)
 

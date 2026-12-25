@@ -2195,6 +2195,9 @@ export default function Page() {
       .replace(/\s+/g, " ")
       .trim()
     if (text) return text
+    // A command that ran in the terminal has no words of its own: the row says the command.
+    const ran = params.id && ranCommand(id, sync().data.message[params.id] ?? [], sync().data.part)
+    if (ran) return ran.replace(/\s+/g, " ").trim()
     return `[${language.t("common.attachment")}]`
   }
 
