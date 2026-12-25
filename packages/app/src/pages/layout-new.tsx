@@ -3399,7 +3399,16 @@ export default function NewLayout(props: ParentProps) {
     await (parallelLaunchMode() === "swarm" ? createSwarm() : createParallelWorkspace())
   }
 
-  /** `wanted`: whether the person still waits for it. They can have gone on to another page meanwhile. */
+  /** Whether the person is still on the page they are on now. Pages without a session differ in their address alone. */
+  const samePage = () => {
+    const address = () => untrack(() => location.pathname + location.search)
+    const from = address()
+    return () => !signature() || address() === from
+  }
+  /**
+   * `wanted`: whether the person who asked for it still waits. They can have gone on to another page meanwhile. A launch
+   * does not say so: it changes the page itself when it makes its draft a session.
+   */
   const openParallelWorkspace = async (
     record: ParallelWorkspaceRecord,
     view: ParallelWorkspaceView = "chat",
@@ -3492,7 +3501,7 @@ export default function NewLayout(props: ParentProps) {
             (record.swarmRunId && detail.taskID === `swarm:${record.swarmRunId}:${record.swarmTaskId}`)),
       )
       if (record) {
-        void openParallelWorkspace(record)
+        void openParallelWorkspace(record, "chat", samePage())
         return
       }
       const run = swarmRuns().find(
@@ -3598,7 +3607,7 @@ export default function NewLayout(props: ParentProps) {
   const openAgentByID = (id: string) => {
     const record = parallelRecords().find((item) => item.id === id)
     if (!record) return
-    void openParallelWorkspace(record)
+    void openParallelWorkspace(record, "chat", samePage())
   }
 
   const reviewAgent = (id: string) => {
@@ -3613,9 +3622,8 @@ export default function NewLayout(props: ParentProps) {
   /** The review, its merge and its discard work on the agents of the task on screen, so another's page opens first. */
   const goToReview = async (record: ParallelWorkspaceRecord) => {
     const pending = { id: record.id, session: record.agentSessionId }
-    const from = untrack(() => location.pathname + location.search)
-    // Pages without a session are told apart by their address alone.
-    const wanted = () => untrack(() => pendingReview() === pending && location.pathname + location.search === from)
+    const same = samePage()
+    const wanted = () => untrack(pendingReview) === pending && same()
     const drop = () => {
       if (untrack(pendingReview) === pending) setPendingReview(undefined)
     }
