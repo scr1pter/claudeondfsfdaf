@@ -1553,6 +1553,8 @@ export const dict = {
   "settings.permissions.tool.websearch.description": "Search the web",
   "settings.permissions.tool.external_directory.title": "External Directory",
   "settings.permissions.tool.external_directory.description": "Access files outside the repository",
+  // For an approval an earlier version saved, which the page still lists.
+  "settings.permissions.tool.vector_cloud_inspect.title": "Inspect database",
   "settings.permissions.tool.doom_loop.title": "Doom Loop",
   "settings.permissions.tool.doom_loop.description": "Detect repeated tool calls with identical input",
   "settings.permissions.tool.computer_app.title": `${Hands.NAME} app access`,

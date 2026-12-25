@@ -2147,7 +2147,8 @@ it.instance(
       expect(body).not.toContain("send_teammate_message")
       // The browser tool is not offered outside the desktop, so its policy is left out too.
       expect(body).not.toContain("<browser_engineering_policy>")
-      expect(body).toContain("<deploy_policy>")
+      // A run on GitHub Actions, where this suite runs too, does not deploy.
+      expect(body.includes("<deploy_policy>")).toBe(process.env.GITHUB_ACTIONS !== "true")
       expect(body).toContain("<completion_policy>")
     }),
   15_000,

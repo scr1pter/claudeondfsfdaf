@@ -26,8 +26,8 @@ test("only the note on the versions that have the deploy screens names them", as
     texts.flatMap((item) =>
       Array.from(item.text.matchAll(/vector cloud\b|cloud services\b(?! of its own \(intent\))/gi), () => item.file),
     ),
-  ).toEqual(["pages/docs/cloud-services.astro"])
-  expect(page).toContain("Up to desktop 1.99.120, Home opens those screens as Vector Cloud.")
+  ).toEqual([])
+  expect(page).toContain("Up to desktop 1.99.120, Home still opens those screens.")
 })
 
 test("the page says how to deploy, and which commands ask every time", () => {

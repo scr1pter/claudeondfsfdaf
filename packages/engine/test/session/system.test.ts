@@ -474,6 +474,15 @@ describe("session.system", () => {
 
   it.instance("sends the deploy rules only to an agent that talks to the user and may edit and use the shell", () =>
     Effect.gen(function* () {
+      const machine = (actions: string | undefined) => {
+        if (actions === undefined) delete process.env.GITHUB_ACTIONS
+        else process.env.GITHUB_ACTIONS = actions
+      }
+      yield* Effect.acquireRelease(
+        Effect.sync(() => process.env.GITHUB_ACTIONS),
+        (before) => Effect.sync(() => machine(before)),
+      )
+      machine(undefined)
       const prompt = yield* SystemPrompt.Service
       const model = { api: { id: "model" }, providerID: "provider" } as unknown as Provider.Model
       const main = (yield* prompt.environment(model, { tools: ["edit", "bash"] })).stable.join("\n")
@@ -490,6 +499,12 @@ describe("session.system", () => {
       expect(DEPLOY_POLICY).toContain("Never ask for secret values in the chat")
       expect(DEPLOY_POLICY.split(/\s+/).length).toBeLessThan(125)
       expect(main).not.toMatch(/vector[ _-]cloud/i)
+
+      // There nobody can answer a question, and a step of its own pushes the work.
+      machine("true")
+      const onActions = (yield* prompt.environment(model, { tools: ["edit", "bash"] })).stable.join("\n")
+      expect(onActions).not.toContain("<deploy_policy>")
+      expect(onActions).toContain(COMPLETION_POLICY)
     }),
   )
 

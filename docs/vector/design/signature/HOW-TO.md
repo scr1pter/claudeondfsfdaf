@@ -50,7 +50,7 @@ gh pr create --draft --base redesign --title "[U18] Changes panel states" --body
 2. Plug in through the registries ([build/contracts.md](build/contracts.md)). A new screen is new files; the frame finds them by name.
 3. **One writer per file.** Edit only the files your unit owns. Shared files and their order are at the end of build/units.md. Need a change in `signature/{frame,sidebar,header,composer,registry}`? See "How we talk" below.
 4. Every visible word goes in `packages/app/src/signature/i18n/<area>.ts`, in plain, short, sentence-case English.
-5. Never edit old CSS: `index.css`, `vector-premium.css`, `product-suite.css`, `packages/ui/src/{components,v2,theme}`. Every selector you write starts with `html[data-shell="signature"]`.
+5. Never edit old CSS: `index.css`, `vector-premium.css`, `packages/ui/src/{components,v2,theme}`. Every selector you write starts with `html[data-shell="signature"]`.
 6. When you rebuild a control, keep today's `data-` attributes and accessible names. That keeps most of the existing browser tests working.
 7. Commit and push at least every two hours. Unpushed work does not exist.
 8. Escape closes a place by one shared rule (`signature/places/escape.ts`): draw the Close button with `VxsRouteHeader` and `onClose`, call `preventDefault` when the place uses the key itself, and put `data-vxs-step` on a form that Escape leaves first.

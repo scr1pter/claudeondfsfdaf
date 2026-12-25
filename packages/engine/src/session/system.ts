@@ -1,4 +1,5 @@
 import { LayerNode } from "@vectordevai/core/effect/layer-node"
+import { GithubAgents } from "@vectordevai/core/github-agents"
 import { Context, Effect, Layer } from "effect"
 
 import { InstanceState } from "@/effect/instance-state"
@@ -391,8 +392,9 @@ const layer = Layer.effect(
               "</computer_policy>",
             ].join("\n"),
           offered("terminal") && TERMINAL_POLICY,
-          // A subagent reports to its parent, which deploys and asks the user.
-          changes && !nested && offered("bash") && DEPLOY_POLICY,
+          // A subagent reports to its parent, which deploys and asks the user. A run on GitHub Actions has nobody to ask,
+          // and a step of its own pushes the work.
+          changes && !nested && offered("bash") && !GithubAgents.onActionsRunner(process.env) && DEPLOY_POLICY,
           changes &&
             [
               "<process_safety_policy>",
