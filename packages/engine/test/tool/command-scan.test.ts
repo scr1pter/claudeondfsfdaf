@@ -51,6 +51,9 @@ const home = os.homedir()
 const slashed = (file: string) => (process.platform === "win32" ? file.replaceAll("\\", "/") : file)
 type Expected = Partial<Omit<CommandScan.Line, "unread" | "names">> & { readonly unread?: true }
 
+// A wildcard's folders come in the order the disk lists them.
+const sorted = (files: readonly string[]): readonly string[] => files.toSorted()
+
 // A shell of that name which runs nothing: what is compared here is only how a line is read.
 const standIn = Effect.fnUntraced(function* (name: string) {
   const shell = path.join(yield* tmpdirScoped(), process.platform === "win32" ? `${name}.exe` : name)
@@ -424,7 +427,7 @@ describe("the scan core's bash tool gets", () => {
               worktree: instance.worktree,
               git: true,
             })
-            expect({ command, ...line }).toEqual({
+            expect({ command, ...line, directories: sorted(line.directories) }).toEqual({
               command,
               directories: [],
               writes: [],
@@ -433,7 +436,7 @@ describe("the scan core's bash tool gets", () => {
               ...expected,
               ...(expected.commands && { commands: expected.commands.map(placed) }),
               ...(expected.directories && {
-                directories: expected.directories.map((item) => path.normalize(here(placed(item)))),
+                directories: sorted(expected.directories.map((item) => path.normalize(here(placed(item))))),
               }),
               ...(expected.reads && { reads: expected.reads.map(named) }),
               ...(expected.writes && { writes: expected.writes.map(named) }),
@@ -886,6 +889,7 @@ console.log(JSON.stringify(await Effect.runPromise(read.pipe(Effect.provide(Laye
     Effect.gen(function* () {
       const folder = yield* tmpdirScoped()
       const outside = yield* tmpdirScoped()
+      const far = yield* tmpdirScoped()
       yield* Effect.promise(async () => {
         await Bun.write(path.join(outside, "a.txt"), "Nothing.\n")
         await Bun.write(path.join(folder, "src/a.ts"), "Nothing.\n")
@@ -903,7 +907,9 @@ console.log(JSON.stringify(await Effect.runPromise(read.pipe(Effect.provide(Laye
           names: true,
         })
       const asked = (command: string, held: string[]) =>
-        line(command).pipe(Effect.map((read) => read.names.flatMap((name) => CommandScan.namesAsked(name, held))))
+        line(command).pipe(
+          Effect.map((read) => read.names.flatMap((name) => CommandScan.namesAsked(name, held)).map(slashed)),
+        )
       const root = yield* Effect.promise(() => fs.realpath(outside))
       for (const line of REACHED) {
         const command = line.replace("{outside}", slashed(outside)).replace("{name}", path.basename(outside))
@@ -934,6 +940,7 @@ console.log(JSON.stringify(await Effect.runPromise(read.pipe(Effect.provide(Laye
       for (const [command, writes] of [
         ["cd link && ls > a", [path.join(root, "a")]],
         ["cd link && ls > ../a", [path.join(path.dirname(root), "a")]],
+        ["cd link && cd .. && ls > a", [path.join(folder, "a")]],
         ["cd $HOME && ls > a", [path.join(home, "a")]],
         ["cd && ls > a", [path.join(home, "a")]],
         ["D=src; cd $D && ls > a", [path.join(folder, "a"), path.join(folder, "src/a")]],
@@ -959,7 +966,7 @@ console.log(JSON.stringify(await Effect.runPromise(read.pipe(Effect.provide(Laye
         expect({ command, directories: (yield* line(command)).directories }).toEqual({ command, directories })
       // Not even a rule about every folder counts for a way back into the folder.
       expect(yield* asked("cd src && bun run build && cd .. && cat src/../src/a.ts", ["*"])).toEqual([])
-      expect(yield* asked("cd link && cd ..", [`${root}/*`])).toEqual([`${root}/*`])
+      expect(yield* asked("cd link && cd ..", [`${root}/*`])).toEqual([slashed(`${root}/*`)])
       // As long as a line may be, it is read in a moment: what is too much to look up is asked about as it is written.
       for (const [command, unread] of [
         [Array.from({ length: 80 }, (_, i) => `cd a${i} && cat ../b${i}/c.txt`).join(" && "), undefined],
@@ -976,9 +983,13 @@ console.log(JSON.stringify(await Effect.runPromise(read.pipe(Effect.provide(Laye
       yield* Effect.promise(() => Bun.write(path.join(outside, "open/b.txt"), "Nothing.\n"))
       const kept = path.join(root, "kept/*")
       for (const wild of ["ke*/b.txt", "*/b.txt", "k??t/*", "$NAME/b.txt"])
-        expect(yield* asked(`cat ${slashed(root)}/${wild}`, [kept])).toEqual([kept])
+        expect(yield* asked(`cat ${slashed(root)}/${wild}`, [kept])).toEqual([slashed(kept)])
       for (const wild of ["op*/b.txt", "kept?/b.txt", "*.txt"])
         expect(yield* asked(`cat ${slashed(root)}/${wild}`, [kept])).toEqual([])
+      // A rule that names a link outside counts for what is reached through it.
+      yield* Effect.promise(async () => fs.symlink(await fs.realpath(far), path.join(outside, "way")))
+      const way = path.join(root, "way/*")
+      expect(yield* asked(`cat ${slashed(root)}/way/a.txt`, [way])).toEqual([slashed(way)])
       // A folder that no rule names is none of theirs.
       expect(yield* asked("head ~/public/a.txt", [path.join(home, "private/*")])).toEqual([])
     }),

@@ -151,6 +151,8 @@ const fill = (mode: "lines" | "bytes", n: number) => {
   if (PS.has(sh())) return `& ${text}`
   return text
 }
+// A path as a line for this shell has to spell it: to bash a backslash is no part of a name.
+const typed = (file: string) => (process.platform === "win32" && sh() === "bash" ? file.replaceAll("\\", "/") : file)
 const glob = (p: string) =>
   process.platform === "win32" ? Filesystem.normalizePathPattern(p) : p.replaceAll("\\", "/")
 
@@ -833,15 +835,15 @@ describe("tool.shell permissions", () => {
     it.live("by a wildcard, through a link and by a plain word that is a file there", () =>
       Effect.gen(function* () {
         const cases = {
-          "cat certs/s*": ["certs/server.key"],
-          "cat certs/server.k?y": ["certs/server.key"],
+          "cat certs/s*": [path.join("certs", "server.key")],
+          "cat certs/server.k?y": [path.join("certs", "server.key")],
           'cat "$DIR"/server.p?m': ["$DIR/server.pem"],
           'cat "$DIR"/id_r?a': ["$DIR/id_rsa"],
           "cat ~/.ssh/*": [path.join(os.homedir(), ".ssh", "*")],
-          "cat notes": ["certs/server.key"],
-          "cat conf/credentials": ["conf/credentials"],
-          "cd conf && cat credentials": ["conf/credentials"],
-          "git show HEAD:conf/credentials": ["conf/credentials"],
+          "cat notes": [path.join("certs", "server.key")],
+          "cat conf/credentials": [path.join("conf", "credentials")],
+          "cd conf && cat credentials": [path.join("conf", "credentials")],
+          "git show HEAD:conf/credentials": [path.join("conf", "credentials")],
           'cat "$DIR/credentials"': ["$DIR/credentials"],
         }
         const found = yield* asked(Object.keys(cases))
@@ -1682,7 +1684,8 @@ describe("tool.shell permissions", () => {
                 [`git diff /dev/null ${file}`, glob(path.join(outside, "*"))],
                 [`git diff ${file} README.md`, glob(path.join(outside, "*"))],
                 [`git diff --no-index -- README.md ${file}`, glob(path.join(outside, "*"))],
-                ["git diff /dev/null .env", "/dev/*"],
+                // Git Bash says where Windows has it.
+                ["git diff /dev/null .env", process.platform === "win32" ? "\\\\.\\NUL\\*" : "/dev/*"],
               ]) {
                 const requests: Array<Omit<PermissionV1.Request, "id" | "sessionID" | "tool">> = []
                 expect(yield* fail({ command }, capture(requests, err))).toMatchObject({ message: err.message })
@@ -2405,7 +2408,7 @@ describe("tool.shell permissions", () => {
         Effect.gen(function* () {
           const err = new Error("stop after permission")
           const requests: Array<Omit<PermissionV1.Request, "id" | "sessionID" | "tool">> = []
-          const filepath = path.join(outerTmp, "outside.txt")
+          const filepath = typed(path.join(outerTmp, "outside.txt"))
           expect(
             yield* fail(
               {
@@ -2995,15 +2998,15 @@ describe("tool.shell read-only allowlist", () => {
                       throw new Error(`unexpected prompt: ${req.patterns}`)
                   }),
               })
-              const env = path.join(tmp, ".env")
-              const readme = path.join(tmp, "README.md")
+              const env = typed(path.join(tmp, ".env"))
+              const readme = typed(path.join(tmp, "README.md"))
               for (const [command, workdir] of [
                 // A tool-output file and a whitelisted directory lie outside the work tree.
-                [`git diff ${output} .env`, undefined],
-                [`git diff ${Truncate.DIR} .`, undefined],
+                [`git diff ${typed(output)} .env`, undefined],
+                [`git diff ${typed(Truncate.DIR)} .`, undefined],
                 // Run from a directory outside any work tree, by workdir or by cd.
                 [`git diff ${env} ${readme}`, Global.Path.tmp],
-                [`cd ${Global.Path.tmp} && git diff ${env} ${readme}`, undefined],
+                [`cd ${typed(Global.Path.tmp)} && git diff ${env} ${readme}`, undefined],
                 ["git diff -- -a -b", Global.Path.tmp],
                 // A nested repository's work tree ends at its own root, and a .git directory has none.
                 ["git diff ../.env n.txt", nested],
@@ -3587,7 +3590,7 @@ describe("tool.shell what always-allow saves", () => {
             return found
           })
           expect(yield* stopped(more)).toEqual(more)
-          expect(yield* stopped([...same, `cd ${directory} && npm test`])).toEqual([])
+          expect(yield* stopped([...same, `cd ${typed(directory)} && npm test`])).toEqual([])
         }),
       ),
     120_000,
