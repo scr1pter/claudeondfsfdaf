@@ -1326,6 +1326,19 @@ describe("vector_cloud Vercel actions over the bridge", () => {
     expect((await command({ command: "vercel_projects", teamId: "team_1" })).text).toContain("shop-two (projectId")
   })
 
+  test("without a Vercel account nobody is asked about a new or a linked project", async () => {
+    const command = await bridge()
+    for (const input of [
+      { action: "create_project", name: "shop" },
+      { action: "link_project", projectId: "prj_shop" },
+    ])
+      expect(await command({ command: "describe", ...input })).toMatchObject({
+        ok: false,
+        needsSetup: true,
+        error: "Vercel is not connected.",
+      })
+  })
+
   test("inspects, cancels, edits settings, removes and pulls variables and verifies a domain from the agent", async () => {
     const seeded = seed()
     const building = api.addDeployment({
