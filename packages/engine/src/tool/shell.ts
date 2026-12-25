@@ -610,15 +610,50 @@ function grouped(text: string, [open, close]: "()" | "{}", group: (inner: string
   return parts.join(open)
 }
 
-// The options of a search that take no value, as letters. Where another one stands before it, the text a search looks
-// for is not told from that one's value.
-const SEARCHES = new Map([
-  ["grep", "abcEFGhHiIlLnoPqRrsTuUvVwxyzZ"],
-  ["egrep", "abchHiIlLnoqRrsTuUvVwxyzZ"],
-  ["fgrep", "abchHiIlLnoqRrsTuUvVwxyzZ"],
-  ["rg", "0acFHiIlLnNopPqsSuUvwxz"],
-  ["git grep", "acEFGhHiIlLnopPqrvwWz"],
-])
+// The options of a search that take no value, as letters and as words, from the help of each program. Where another one
+// stands before it, the text a search looks for is not told from that one's value.
+const GREP = [
+  "basic-regexp binary byte-offset color colour count dereference-recursive extended-regexp files-with-matches",
+  "files-without-match fixed-strings ignore-case no-ignore-case initial-tab invert-match line-buffered line-number",
+  "line-regexp no-filename no-group-separator no-messages null null-data only-matching perl-regexp quiet recursive",
+  "silent text with-filename word-regexp",
+].join(" ")
+const SEARCHES = new Map(
+  [
+    ["grep", "abcEFGhHiIlLnoPqRrsTuUvVwxyzZ", GREP],
+    ["egrep", "abchHiIlLnoqRrsTuUvVwxyzZ", GREP],
+    ["fgrep", "abchHiIlLnoqRrsTuUvVwxyzZ", GREP],
+    [
+      "rg",
+      "0abcFHiIlLnNopPqsSuUvwxz.",
+      [
+        "auto-hybrid-regex binary no-binary block-buffered no-block-buffered byte-offset no-byte-offset case-sensitive",
+        "column no-column no-config no-context-separator count count-matches crlf no-crlf debug no-encoding",
+        "files-with-matches files-without-match fixed-strings no-fixed-strings follow no-follow",
+        "glob-case-insensitive no-glob-case-insensitive heading no-heading hidden no-hidden ignore-case",
+        "ignore-file-case-insensitive no-ignore no-ignore-dot no-ignore-exclude no-ignore-files no-ignore-global",
+        "no-ignore-messages no-ignore-parent no-ignore-vcs include-zero invert-match no-invert-match json no-json",
+        "line-buffered no-line-buffered line-number no-line-number line-regexp max-columns-preview no-messages mmap",
+        "no-mmap multiline no-multiline multiline-dotall no-multiline-dotall no-unicode null null-data",
+        "one-file-system no-one-file-system only-matching passthru pcre2 no-pcre2 no-pcre2-unicode no-pre pretty quiet",
+        "no-require-git search-zip no-search-zip smart-case sort-files no-sort-files stats no-stats stop-on-nonmatch",
+        "text no-text trace trim no-trim unrestricted vimgrep with-filename no-filename word-regexp",
+      ].join(" "),
+    ],
+    [
+      "git grep",
+      "acEFGhHiIlLnopPqrvwWz",
+      [
+        "all-match basic-regexp break no-break cached color no-color column no-column count exclude-standard",
+        "no-exclude-standard extended-regexp files-with-matches files-without-match fixed-strings full-name",
+        "no-full-name function-context heading no-heading ignore-case no-ignore-case index no-index invert-match",
+        "line-number no-line-number name-only null only-matching perl-regexp quiet recurse-submodules",
+        "no-recurse-submodules recursive no-recursive show-function text textconv no-textconv untracked no-untracked",
+        "word-regexp",
+      ].join(" "),
+    ],
+  ].map(([name, letters, long]) => [name, { letters, long: new Set(long.split(" ").map((word) => `--${word}`)) }]),
+)
 
 // Which word of a bash command is the text a search looks for, and so no file (`grep -rn process.env src`): the first
 // one that is no option, and only where no option names the text or a file of texts instead, wherever it stands, and
@@ -626,18 +661,19 @@ const SEARCHES = new Map([
 function searched(words: readonly string[]) {
   const start = words[0] === "git" ? 2 : 1
   const flags = SEARCHES.get(words.slice(0, start).join(" "))
-  if (flags === undefined) return
+  if (!flags) return
   const rest = words.slice(start)
   const options = rest.map(bashWord)
   const first = options.findIndex(
     (word) =>
       !/^--[\w-]+=/.test(word) &&
+      !flags.long.has(word) &&
       !(
-        /^-\w+$/.test(word) &&
+        /^-[\w.]+$/.test(word) &&
         word
           .slice(1)
           .split("")
-          .every((letter) => flags.includes(letter))
+          .every((letter) => flags.letters.includes(letter))
       ),
   )
   const index = options[first] === "--" ? first + 1 : first
