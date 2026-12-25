@@ -65,40 +65,42 @@ jobs:
         shell: powershell
         run: Add-Type -TypeDefinition 'public static class VectorCompilerWarmup { public static int Run() { return 0; } }' -ReferencedAssemblies System.Web.Extensions
 
-      - name: Time each line of the scan test
+      - name: Run the scan and permission tests
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        timeout-minutes: 8
+        timeout-minutes: 15
         working-directory: packages/engine
-        run: |
-          cat > timed.mjs <<'JS'
-          import { readFileSync, writeFileSync } from "node:fs"
-          const read = (file) => readFileSync(file, "utf8").replaceAll("\r\n", "\n")
-          const swap = (text, from, to) => {
-            if (text.split(from).length !== 2) throw new Error("Not there once: " + from)
-            return text.replace(from, () => to)
-          }
-          const test = read("test/tool/command-scan.test.ts")
-          const at = test.indexOf('it.live("names what lies outside for each word of a line')
-          const names = "      const line = (command: string) =>\n        scan.read({"
-          const rest = swap(test.slice(at), names, `      const line = (command: string) =>
-                  Effect.suspend(() => {
-                    const start = performance.now()
-                    console.log("BEGIN", command.length, JSON.stringify(command.slice(0, 100)))
-                    return timed(command).pipe(Effect.tap(() => Effect.sync(() => console.log("END", Math.round(performance.now() - start), "ms", Math.round(process.cpuUsage().user / 1000)))))
-                  })
-                const timed = (command: string) =>
-                  scan.read({`)
-          writeFileSync("test/tool/zz-timed.test.ts", test.slice(0, at) + rest)
-          const shell = "src/tool/shell.ts"
-          writeFileSync(shell, swap(read(shell), "    const file = lines[0]?.trim()\n    if (!file) return\n    if (mounted", `    const file = lines[0]?.trim()
-              console.log("  CYGPATH", JSON.stringify(text), "=>", JSON.stringify(lines), Math.round(performance.now()))
-              if (!file) return
-              if (mounted`))
-          JS
-          node timed.mjs
-          GITHUB_ACTIONS=false bun test --preload=./script/windows-holder-ci.ts --timeout 240000 ./test/tool/zz-timed.test.ts -t "names what lies outside"
-        env:
+        run: GITHUB_ACTIONS=false bun test --preload=./script/windows-holder-ci.ts --timeout 30000 ./test/tool/command-scan.test.ts ./test/tool/network-word.test.ts ./test/permission/next.test.ts
+        env: &holder
           VECTOR_WINDOWS_HOLDER_BUILD_RUN: ${{ steps.build.outputs.build_run_id }}
           VECTOR_WINDOWS_HOLDER_REVISION: ${{ steps.build.outputs.source_revision }}
           VECTOR_WINDOWS_HOLDER_MANIFEST_SHA256: ${{ steps.build.outputs.manifest_digest }}
           VECTOR_EXPERIMENTAL_DISABLE_FILEWATCHER: "true"
+
+      # Git's own bash runs this step, and with its PATH Vector does not find Git Bash, so its place is named.
+      - name: Run the shell tests, in Git Bash as well
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 30
+        working-directory: packages/engine
+        run: VECTOR_GIT_BASH_PATH='C:\Program Files\Git\bin\bash.exe' GITHUB_ACTIONS=false bun test --preload=./script/windows-holder-ci.ts --timeout 30000 ./test/tool/shell.test.ts
+        env: *holder
+
+      - name: List every difference in the scan tests
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 10
+        working-directory: packages/engine
+        run: |
+          cat > soft.mjs <<'JS'
+          import { readFileSync, writeFileSync } from "node:fs"
+          const text = readFileSync("test/tool/command-scan.test.ts", "utf8")
+          const first = 'import { describe, expect, spyOn } from "bun:test"'
+          if (!text.includes(first)) throw new Error("The import changed.")
+          const soft = `import { describe, expect as hard, spyOn } from "bun:test"
+          const expect = (value: any): any => new Proxy({}, { get: (_, name) => (...args: any[]) => {
+            try { (hard(value) as any)[name](...args) } catch { console.log("SOFT " + String(name) + " GOT " + JSON.stringify(value) + " WANT " + JSON.stringify(args)) }
+          } })`
+          writeFileSync("test/tool/zz-soft.test.ts", text.replace(first, () => soft))
+          JS
+          node soft.mjs
+          GITHUB_ACTIONS=false bun test --preload=./script/windows-holder-ci.ts --timeout 30000 ./test/tool/zz-soft.test.ts
+          rm soft.mjs test/tool/zz-soft.test.ts
+        env: *holder
