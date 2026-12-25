@@ -72,6 +72,8 @@ export type StreamInput = {
   system: string[]
   messages: ModelMessage[]
   small?: boolean
+  // The longest reply there is room for, where that is less than the model's own limit.
+  room?: number
   // Reasoning effort from the request's task size (LLMRequestPrep.prepare).
   effort?: TaskSize.Effort
   tools: Record<string, Tool>
