@@ -292,6 +292,8 @@ export type ParallelWorkspaceRecord = {
   sourcePath: string
   /** The folder the person opened, when it is one inside the repository: sourcePath is git's top folder. */
   openedPath?: string
+  /** The main checkout, when sourcePath is a worktree of it: the agent is listed there too. */
+  repositoryPath?: string
   /** The branch checked out when the workspace was made. Its pull request goes into it. */
   sourceBranch?: string
   /** The branch checked out in the repository when the changes were last read: a merge goes into it. */
@@ -2039,7 +2041,9 @@ export default function NewLayout(props: ParentProps) {
     scope: { sourcePath: string; parentSessionId?: string },
   ) => {
     const recordScope = scopeForParallelRecord(record)
-    const folders = [recordScope.projectPath, ...(record.openedPath ? [record.openedPath] : [])]
+    const folders = [recordScope.projectPath, record.openedPath, record.repositoryPath].filter(
+      (folder) => !!folder,
+    ) as string[]
     if (dashboardAlone()) {
       const repository = taskRepository()
       return !repository || folders.some((folder) => sameFolder(folder, repository))
@@ -3020,6 +3024,7 @@ export default function NewLayout(props: ParentProps) {
           name: parallelCompareRuntimes()
             ? `${launch.name.trim() || "Comparison"} · ${parallelRuntimeLabel(runtime)}`
             : launch.name,
+          ...(signature() ? { nameFromTask: true } : {}),
           taskPrompt,
           runtime,
           provider: runtime === "vector" ? parallelProvider() : undefined,
@@ -3085,6 +3090,18 @@ export default function NewLayout(props: ParentProps) {
     setParallelBusy(false)
     if (!records?.length) return
     const first = records[0]!
+    // The engine learns of a workspace when it is first opened, and the sidebar lists the folders the engine knows. An
+    // agent whose chat nobody opened yet would stand nowhere.
+    if (signature())
+      records
+        .filter((record) => record.runtime === "vector")
+        .forEach(
+          (record) =>
+            void agentEngine()
+              .sdk.createClient({ directory: record.isolatedPath, throwOnError: true })
+              .project.current()
+              .catch(() => undefined),
+        )
     const here = launch.here(scope.parentSessionId)
     const follows = launch.finish() && here
     // Another page lists its own session's agents.
