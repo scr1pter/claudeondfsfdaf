@@ -244,8 +244,17 @@ const layer = Layer.effect(
               : [location.directory, location.project.directory],
             global.config,
           )
+    // The desktop app names a folder of its own there, beside the user's: a launched agent reads both, the app's last,
+    // as a chat does (ConfigPaths.directories in the engine). Without the user's, a provider they added was missing.
+    const globalDirectories =
+      fromEnvironment &&
+      Flag.VECTOR_CLIENT === "desktop" &&
+      path.resolve(Global.Path.config) !== path.resolve(global.config)
+        ? [AbsolutePath.make(Global.Path.config), globalDirectory]
+        : [globalDirectory]
     const locationIsGlobal =
-      projectGlobal === undefined && path.resolve(location.directory) === path.resolve(global.config)
+      projectGlobal === undefined &&
+      globalDirectories.some((directory) => path.resolve(location.directory) === path.resolve(directory))
     // Read configuration once when this location opens. Later calls reuse these
     // values until the location is reopened.
     const discovered =
@@ -309,7 +318,9 @@ const layer = Layer.effect(
       Effect.map((configs) => configs.filter((config): config is Document => config !== undefined)),
     )
     const supplementary = [
-      projectGlobal ? [] : yield* loadDirectory(globalDirectory).pipe(Effect.orDie),
+      projectGlobal
+        ? []
+        : (yield* Effect.forEach(globalDirectories, (directory) => loadDirectory(directory)).pipe(Effect.orDie)).flat(),
       ...(yield* Effect.forEach(projectDirectories, (directory) =>
         loadDirectory(
           directory,
