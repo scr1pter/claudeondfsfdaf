@@ -1011,6 +1011,64 @@ test("Tasks opens beside the page of the full view, not over it, and floats agai
     .toMatchObject({ open: true, floating: true })
 })
 
+test("with Tasks open too, the chat gives way so that the browser's controls fit, or the browser lies over it", async ({
+  page,
+}) => {
+  // Opened by Changes, which leaves the chat more than the browser can.
+  await open(page, { browser: "idle", pane: "Changes" })
+  await page.locator('[data-vxs-tool="panels"]').click()
+  await page.locator("[data-vxs-panels-menu]").getByRole("menuitemradio", { name: "Browser" }).click()
+  await page.locator('[data-vxs-tool="tasks"]').click()
+  const tasks = page.locator("#vector-bg-tasks")
+  await expect(tasks).toBeVisible()
+  const chat = page.locator("[data-vector-session-conversation]")
+  // Each control of both rows is whole in the pane and is what a click there meets.
+  const covered = () =>
+    browser(page).evaluate((root) => {
+      const edge = root.getBoundingClientRect()
+      const named = [
+        "Go back",
+        "Go forward",
+        "Reload page",
+        "New tab",
+        "Dev servers",
+        "More",
+        "Expand to full view",
+        "Close browser",
+      ]
+      return named.filter((name) => {
+        const button = [...root.querySelectorAll("button")].find((node) => node.getAttribute("aria-label") === name)
+        const box = button?.getBoundingClientRect()
+        if (!button || !box?.width || box.left < edge.left || box.right > edge.right) return true
+        return !button.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2))
+      })
+    })
+  const selected = browser(page).locator('[data-slot="page"][data-selected]')
+  for (const [width, over] of [
+    [1500, false],
+    [1280, true],
+    [1024, true],
+  ] as const) {
+    await page.setViewportSize({ width, height: 900 })
+    await expect.poll(covered).toEqual([])
+    await expect.poll(async () => (await selected.boundingBox())!.width).toBeGreaterThan(70)
+    await expect(chat).toHaveJSProperty("inert", over)
+    // The page itself stands in its place, beside Tasks.
+    await expect
+      .poll(async () => {
+        const [native, pane] = [await view(page), (await tasks.boundingBox())!]
+        return native.width > 300 && native.x + native.width <= pane.x + 1 && pane.x + pane.width <= width + 1
+      })
+      .toBe(true)
+  }
+  // Without Tasks there is room for both again at 1280.
+  await page.setViewportSize({ width: 1280, height: 900 })
+  await page.locator('[data-vxs-tool="tasks"]').click()
+  await expect(chat).toHaveJSProperty("inert", false)
+  await chat.getByRole("textbox").click()
+  await expect.poll(covered).toEqual([])
+})
+
 test("another panel ends the full view", async ({ page }) => {
   await open(page, { browser: "idle", tabs: false, stage: true })
   await browser(page).getByRole("button", { name: "Expand to full view" }).click()

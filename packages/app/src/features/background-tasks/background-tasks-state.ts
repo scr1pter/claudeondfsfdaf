@@ -112,6 +112,11 @@ export const backgroundTasksPane = {
     if (!store.open || store.floating) return undefined
     return store.expanded ? EXPANDED_RESERVE : DOCKED_RESERVE
   },
+  /** The same in px, in a window this wide. */
+  dockedWidth(windowWidth: number) {
+    if (!store.open || store.floating) return 0
+    return store.expanded ? Math.min(720, Math.max(320, windowWidth * 0.46)) : 320
+  },
 }
 
 /** Finished cards the trash hid for one root session: card key → when it was cleared. */
