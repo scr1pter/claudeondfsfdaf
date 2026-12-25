@@ -1237,10 +1237,14 @@ export default function NewLayout(props: ParentProps) {
   const routeContextProjectPath = () => {
     const path = contextSearch().get("project") ?? routeAgentScope()?.project ?? ""
     const sessionID = routeContextSessionID()
+    const directory = sessionID ? serverSync().session.get(sessionID)?.directory : undefined
+    // An agent's record names Git's top folder, also when its task was opened in a folder inside: the task's own counts.
+    if (signature() && directory && isUsableProjectPath(path) && pathKey(directory).startsWith(`${pathKey(path)}/`))
+      return directory
     return validatedRouteProjectPath(
       path,
       contextSearch().has("parentSession") || routeAgentScope() !== undefined,
-      sessionID ? serverSync().session.get(sessionID)?.directory : undefined,
+      directory,
       layout.projects.list().map((project) => project.worktree),
     )
   }

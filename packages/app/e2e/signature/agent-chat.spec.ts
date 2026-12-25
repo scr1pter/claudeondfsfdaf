@@ -337,7 +337,7 @@ async function reviewFromElsewhere(page: Page) {
   await page.getByRole("menuitem", { name: "Review & merge" }).click()
 }
 
-for (const where of ["in the repository"])
+for (const where of ["in the repository", "in a folder of it"])
   test(`the review opens from another page also when its agent's task, opened ${where}, was not loaded`, async ({
     page,
   }) => {
