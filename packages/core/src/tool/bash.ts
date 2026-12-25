@@ -225,11 +225,10 @@ const layer = Layer.effectDiscard(
               // Refused before anything is asked: this computer has no sandbox to run any command in.
               const refused = local.refusal()
               if (refused !== undefined) return yield* new ToolFailure({ message: refused })
-              const target = yield* mutation.resolve({ path: input.workdir ?? ".", kind: "directory" })
-              yield* ExternalDirectory.assert(
+              const [target] = yield* ExternalDirectory.assert(
                 permission,
                 { sessionID: context.sessionID, agent: context.agent, source },
-                [target],
+                [yield* mutation.resolve({ path: input.workdir ?? ".", kind: "directory" })],
               )
               const documents = (yield* config.entries()).filter(
                 (entry): entry is Config.Document => entry.type === "document" && config.executable?.(entry) !== false,
