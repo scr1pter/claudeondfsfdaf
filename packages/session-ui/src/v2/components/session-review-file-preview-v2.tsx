@@ -105,7 +105,7 @@ function ReviewCommentMenuV2(props: {
   const i18n = useI18n()
   return (
     <div onMouseDown={(event) => event.stopPropagation()} onClick={(event) => event.stopPropagation()}>
-      <MenuV2 gutter={4}>
+      <MenuV2 {...(props.signature ? { placement: "bottom-end" as const, gutter: 2, shift: -5 } : { gutter: 4 })}>
         <MenuV2.Trigger
           as="button"
           type="button"
@@ -119,7 +119,7 @@ function ReviewCommentMenuV2(props: {
           </Show>
         </MenuV2.Trigger>
         <MenuV2.Portal>
-          <MenuV2.Content>
+          <MenuV2.Content data-review-menu={props.signature ? "comment" : undefined}>
             <MenuV2.Item onSelect={props.onEdit}>{props.labels.editLabel}</MenuV2.Item>
             <MenuV2.Item data-tone="danger" onSelect={props.onDelete}>
               {props.labels.deleteLabel}
