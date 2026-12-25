@@ -1233,7 +1233,7 @@ for (const [what, waits] of WAITS)
     await expect.poll(() => sent.length).toBe(1)
     expect(sent[0]).toContain("cr_fixture")
     expect(paths.filter((path) => /\/(message|prompt_async)$/.test(path))).toEqual(["/session/ses_warn/prompt_async"])
-    await expect(queue).toHaveCount(0)
+    await expect(queued).toHaveCount(0)
   })
 
 test("a review that still runs can be stopped, and a refusal is said beside it", async ({ page }) => {
