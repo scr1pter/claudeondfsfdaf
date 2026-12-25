@@ -53,7 +53,7 @@ function Actions(props: Props) {
     serverKey: () => (params.serverKey ? base64Encode(props.tree.serverKey()) : undefined),
   })
   onMount(() => props.tree.know(props.id))
-  const agent = () => agentOfSession(props.id)
+  const agent = () => agentOfSession(props.tree.serverKey(), props.id)
   const archived = createMemo(() => props.tree.isArchived(props.id))
   const busy = () => props.tree.busy(props.id)
   // Another window can archive or unarchive the session while its menu is open here: the menu keeps the action it
