@@ -1581,6 +1581,17 @@ export function reasoningContextBody(
   return JSON.stringify({ ...parsed, reasoning: { ...parsed.reasoning, context } })
 }
 
+// Whether a model's reasoning can be switched off, by its catalog entry or its name. For a model the catalog does not
+// know, a Claude's version tells it, and an OpenAI model's release date, but not on OpenRouter, which refuses a wrong guess.
+function canStopReasoning(model: Provider.Model) {
+  const id = model.api.id.toLowerCase()
+  if ([model.efforts, namedReasoningEfforts(id)].some((efforts) => efforts?.includes("none"))) return true
+  if (model.efforts) return false
+  if (claudeVersion(model)) return !anthropicAlwaysThinks(model)
+  if (model.api.npm === "@openrouter/ai-sdk-provider" || !/(?:^|[/.])gpt-/.test(id)) return false
+  return openaiReasoningEfforts(id, model.release_date).includes("none")
+}
+
 export function smallOptions(model: Provider.Model) {
   // A free model that may reason or not runs a title, a summary or a greeting without reasoning. The free proxy passes
   // OpenRouter's `reasoning` object through and drops `reasoning_effort`, so this is the shape that reaches the model.
@@ -1589,14 +1600,20 @@ export function smallOptions(model: Provider.Model) {
     model.providerID === "openai" || model.api.npm === "@ai-sdk/openai" || model.api.npm === "@ai-sdk/github-copilot"
   // Reasoning is switched off only where the model's name or its catalog entry says it can be. Any other model runs at
   // the weakest effort listed, or the weakest usual one where none is.
-  const named = namedReasoningEfforts(model.api.id.toLowerCase())
-  if (model.efforts && !model.efforts.includes("none") && !named?.includes("none"))
-    return { ...(openai ? { store: false } : {}), ...weakestSetting(model, named ?? model.efforts) }
+  const stops = canStopReasoning(model)
+  if (model.efforts && !stops)
+    return {
+      ...(openai ? { store: false } : {}),
+      ...weakestSetting(model, namedReasoningEfforts(model.api.id.toLowerCase()) ?? model.efforts),
+    }
   // Effort-style variants list their weakest effort first. Budget-style ones start at "high", a 16K thinking
   // budget that a title or summary does not need, so small calls run those models at their default instead.
   const [name, weakest] = Object.entries(model.variants ?? {})[0] ?? []
-  const small = weakest && name !== "high" ? weakest : {}
+  // For a model the catalog does not know, "none" is only one of the usual efforts. Copilot's come from its own list.
+  const guessed = name === "none" && !stops && model.api.npm !== "@ai-sdk/github-copilot"
+  const small = (guessed && model.variants?.low) || (weakest && name !== "high" ? weakest : {})
   if (openai) return { store: false, ...small }
+  if (!stops && model.capabilities.reasoning) return small
   if (model.providerID === "openrouter" || model.providerID === "llmgateway") {
     if (
       model.providerID === "openrouter" &&

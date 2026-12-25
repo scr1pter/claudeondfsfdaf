@@ -4926,7 +4926,7 @@ test("ProviderTransform.smallOptions keeps an OpenRouter model thinking when its
   for (const [id, options] of [
     ["openai/gpt-5.1", effort("none", "low", "medium", "high")],
     ["anthropic/claude-sonnet-5", [{ type: "toggle" }, ...effort("low", "medium", "high")]],
-    ["google/gemini-3.8-flash", undefined],
+    ["google/gemini-3.8-flash", [{ type: "toggle" }, ...effort("low", "medium", "high")]],
   ] as const)
     expect(small(id, options), id).toEqual({ reasoning: { effort: "none" } })
 })
@@ -4995,6 +4995,49 @@ test("a small request switches reasoning off only where the entry or the name sa
   expect(small("venice", "qwen3-5-35b-a3b")).toEqual({ veniceParameters: { disableThinking: true } })
   expect(small("openrouter", "anthropic/claude-opus-4.8")).toEqual({ reasoning: { effort: "none" } })
   expect(small("openrouter", "openai/gpt-5.1-codex-mini")).toEqual({ reasoning: { effort: "none" } })
+})
+
+test("a small request to a model the catalog does not know keeps its reasoning on, unless the name says it can go", () => {
+  const small = (providerID: string, npm: string, id: string, release_date = "2026-10-01") =>
+    ProviderTransform.smallOptions(
+      Provider.fromModelCatalogProvider({
+        id: providerID,
+        name: providerID,
+        env: [],
+        npm,
+        models: {
+          [id]: {
+            id,
+            name: id,
+            reasoning: true,
+            release_date,
+            limit: { context: 200_000, output: 32_000 },
+          },
+        },
+      } as unknown as ModelCatalog.Provider).models[id],
+    )
+
+  expect(small("openrouter", "@openrouter/ai-sdk-provider", "acme/thinker-1")).toEqual({ reasoning: { effort: "low" } })
+  expect(small("openrouter", "@openrouter/ai-sdk-provider", "openai/gpt-7")).toEqual({ reasoning: { effort: "low" } })
+  expect(small("openrouter", "@openrouter/ai-sdk-provider", "google/gemini-9-pro")).toEqual({
+    reasoning: { effort: "low" },
+  })
+  expect(small("vercel", "@ai-sdk/gateway", "acme/thinker-1")).toEqual({ reasoningEffort: "low" })
+  expect(small("mine", "@ai-sdk/openai", "acme/thinker-1")).toMatchObject({ store: false, reasoningEffort: "low" })
+  expect(small("mine", "@ai-sdk/openai", "gpt-7", "")).toMatchObject({ store: false, reasoningEffort: "low" })
+  expect(small("venice", "venice-ai-sdk-provider", "grok-9")).toEqual({})
+  expect(small("openrouter", "@openrouter/ai-sdk-provider", "anthropic/claude-opus-6")).toEqual({
+    reasoning: { effort: "low" },
+  })
+
+  expect(small("openrouter", "@openrouter/ai-sdk-provider", "openai/gpt-5.4")).toEqual({
+    reasoning: { effort: "none" },
+  })
+  expect(small("mine", "@ai-sdk/openai", "gpt-5.4")).toMatchObject({ store: false, reasoningEffort: "none" })
+  expect(small("mine", "@ai-sdk/openai-compatible", "minimax-m3")).toEqual({ thinking: { type: "disabled" } })
+  expect(small("openrouter", "@openrouter/ai-sdk-provider", "anthropic/claude-opus-4.9")).toEqual({
+    reasoning: { effort: "none" },
+  })
 })
 
 test("an OpenAI model on Bedrock is asked for its effort in the field its API reads, whatever region its id names", async () => {
