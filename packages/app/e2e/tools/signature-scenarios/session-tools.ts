@@ -164,7 +164,7 @@ const tool = (messageID: string, id: string, name: string, state: Record<string,
   part(messageID, id, { type: "tool", callID: `call_${id}`, tool: name, state: { title: "", metadata: {}, ...state } })
 
 /** The edit in progress: the editor follows it to line 145. */
-const editing = tool(FOLLOW_REPLY, "c_edit", "edit", {
+export const editing = tool(FOLLOW_REPLY, "c_edit", "edit", {
   status: "running",
   input: {
     filePath: `${directory}/${AI_REVIEW}`,
