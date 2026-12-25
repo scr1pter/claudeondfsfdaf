@@ -2192,6 +2192,8 @@ describe("tool.terminal input safety", () => {
         [[`(cd ${outside} && ${nested})\n${cat}`], "refused"],
         [[`bash -c "cd ${outside}; exec ${nested}"\n${cat}`], "refused"],
         [[`(cd ${outside} && ${nested})`, cat], "refused"],
+        // So does one that another program starts there.
+        ...(linux ? [[[`env -C ${outside} ${nested}\n${cat}`], "refused"] satisfies [string[], string]] : []),
         [[`(cd ${outside} && ls)\n${cat}`], "typed"],
         [[`bash -c "cd ${outside} && ls"\n${cat}`], "typed"],
         [[`(cd ${outside} && ${nested})`, `cd ${directory}`, cat], "typed"],
