@@ -3360,6 +3360,46 @@ it.instance("a message stored while a reply was being prepared is asked behind t
   }),
 )
 
+it.instance("a message a plugin puts in place of old steps stays where the plugin put it", () =>
+  Effect.gen(function* () {
+    const fixture = yield* TestInstance
+    const plugin = path.join(fixture.directory, "pruning-plugin.ts")
+    yield* writeText(
+      plugin,
+      `export default async () => ({
+      "experimental.chat.messages.transform": async (_input, output) => {
+        const steps = output.messages.filter((message) => message.info.role === "assistant").length;
+        if (steps < 2) return;
+        const asked = output.messages[0];
+        const info = { ...asked.info, id: asked.info.id + "z" };
+        const part = { ...asked.parts[0], messageID: info.id, type: "text", text: "WHAT THE FIRST STEP DID" };
+        output.messages.splice(1, 1, { info, parts: [part] });
+      }
+    })`,
+    )
+    const { llm } = yield* useServerConfig((url) => ({ ...providerCfg(url), plugin: [pathToFileURL(plugin).href] }))
+    const prompt = yield* SessionPrompt.Service
+    const sessions = yield* Session.Service
+    const chat = yield* sessions.create({
+      title: "Pinned",
+      permission: [{ permission: "*", pattern: "*", action: "allow" }],
+    })
+    yield* llm.tool("bash", { command: "echo first", description: "first" })
+    yield* llm.tool("bash", { command: "echo second", description: "second" })
+    yield* llm.text("done")
+    yield* prompt.prompt({ sessionID: chat.id, agent: "build", model: ref, parts: [{ type: "text", text: "count" }] })
+
+    const wire = ((yield* llm.inputs).at(-1)!.messages as { role: string; content: unknown }[]).filter(
+      (message) => message.role !== "system",
+    )
+    const roles = wire.map((message) => message.role)
+    expect(roles.slice(-2)).toEqual(["assistant", "tool"])
+    const place = wire.findIndex((message) => JSON.stringify(message.content)?.includes("WHAT THE FIRST STEP DID"))
+    expect(place).toBeGreaterThan(-1)
+    expect(place).toBeLessThan(roles.indexOf("assistant"))
+  }),
+)
+
 it.instance("a message sent as a summary began is asked behind the turns the summary keeps", () =>
   Effect.gen(function* () {
     const { llm } = yield* useServerConfig(providerCfg)

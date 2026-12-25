@@ -583,7 +583,7 @@ const layer = Layer.effect(
         ? [compacting.prompt, ...(input.context ?? [])].join("\n\n")
         : buildPrompt({ previousSummary, context: [...compacting.context, ...(input.context ?? [])] })
       // A summary is saved and sent from then on, so it is written without recalled memory, which may be forgotten later.
-      const msgs = structuredClone(selected.head.map(SessionMemory.withoutRecall))
+      const msgs = structuredClone(MessageV2.asRead(selected.head).map(SessionMemory.withoutRecall))
       yield* plugin.trigger("experimental.chat.messages.transform", {}, { messages: msgs })
       const modelMessages = yield* MessageV2.toModelMessagesEffect(msgs, model, {
         stripMedia: true,
