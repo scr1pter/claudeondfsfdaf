@@ -1,6 +1,7 @@
 import { Popover, usePopoverContext } from "@kobalte/core/popover"
 import {
   createEffect,
+  createMemo,
   mergeProps,
   onCleanup,
   Show,
@@ -89,9 +90,7 @@ export function VxsPopoverContent(props: VxsPopoverContentProps) {
       return () => context.triggerRef()?.focus(ring)
     },
   )
-  // A function, so the surface is created where it is rendered, once the popover is open. Built earlier, Kobalte's
-  // focus scope has no element and focus neither moves in nor comes back.
-  const body = () => (
+  const drawn = () => (
     <Popover.Content
       {...mergeProps(rest, dismissWhile(context.isOpen))}
       ref={(el: HTMLDivElement) => {
@@ -137,6 +136,15 @@ export function VxsPopoverContent(props: VxsPopoverContentProps) {
     >
       {local.children}
     </Popover.Content>
+  )
+  // Opened again before it was gone it is drawn anew: Kobalte gives a surface its first focus only when it is made.
+  const times = createMemo<number>((count) => (context.isOpen() ? count + 1 : count), 0)
+  // A function, so the surface is created where it is rendered, once the popover is open. Built earlier, Kobalte's
+  // focus scope has no element and focus neither moves in nor comes back.
+  const body = () => (
+    <Show when={times()} keyed>
+      {(_) => drawn()}
+    </Show>
   )
   return (
     <Show when={local.portal !== false} fallback={<Show when={context.contentPresent()}>{body()}</Show>}>
