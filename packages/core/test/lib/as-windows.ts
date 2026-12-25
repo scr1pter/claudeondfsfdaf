@@ -12,6 +12,10 @@ import { ChildProcessSpawner } from "effect/unstable/process/ChildProcessSpawner
 
 const win = nodePath.win32
 const native = /^(?:[a-z]:|[\\/]{2})/i
+// Vector's own files, which on a real Windows have names like those of this disk.
+const sources = `${nodePath.resolve(import.meta.dirname, "../../../..")}${nodePath.sep}`.toLowerCase()
+const emulated = (file: string) =>
+  native.test(file) && !file.replaceAll("/", nodePath.sep).toLowerCase().startsWith(sources)
 
 /**
  * `files` are the files there are, each by its whole name, `texts` those that say more than their own name, and `links`
@@ -146,7 +150,7 @@ export function asWindows(disk: Disk) {
     (name: string, own: unknown, call: (typeof calls)[string]) =>
     (...args: unknown[]) => {
       const file = args[0]
-      if (typeof file !== "string" || !native.test(file))
+      if (typeof file !== "string" || !emulated(file))
         return Reflect.apply(own as (...args: unknown[]) => unknown, undefined, args)
       looked.push(`${name} ${file}`)
       return call(file, args[1] as never)
@@ -219,17 +223,16 @@ export const disk = Layer.effect(
     }
     return FileSystem.FileSystem.of({
       ...own,
-      exists: (file) => (native.test(file) ? Effect.sync(() => fs.existsSync(file)) : own.exists(file)),
-      realPath: (file) =>
-        native.test(file) ? look("realPath", file, () => fs.realpathSync(file)) : own.realPath(file),
-      stat: (file) => (native.test(file) ? look("stat", file, () => stat(file)) : own.stat(file)),
+      exists: (file) => (emulated(file) ? Effect.sync(() => fs.existsSync(file)) : own.exists(file)),
+      realPath: (file) => (emulated(file) ? look("realPath", file, () => fs.realpathSync(file)) : own.realPath(file)),
+      stat: (file) => (emulated(file) ? look("stat", file, () => stat(file)) : own.stat(file)),
       // Nothing is written to this disk.
-      makeDirectory: (file, options) => (native.test(file) ? Effect.void : own.makeDirectory(file, options)),
-      writeFile: (file, data, options) => (native.test(file) ? Effect.void : own.writeFile(file, data, options)),
+      makeDirectory: (file, options) => (emulated(file) ? Effect.void : own.makeDirectory(file, options)),
+      writeFile: (file, data, options) => (emulated(file) ? Effect.void : own.writeFile(file, data, options)),
       writeFileString: (file, text, options) =>
-        native.test(file) ? Effect.void : own.writeFileString(file, text, options),
+        emulated(file) ? Effect.void : own.writeFileString(file, text, options),
       readFileString: (file, encoding) =>
-        native.test(file)
+        emulated(file)
           ? look("readFileString", file, () => fs.readFileSync(file, "utf8"))
           : own.readFileString(file, encoding),
     })
