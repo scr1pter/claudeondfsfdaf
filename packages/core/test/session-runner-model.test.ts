@@ -471,6 +471,36 @@ describe("SessionRunnerModel", () => {
     }),
   )
 
+  it.effect("sends an Azure key to the resource of the settings, then of the key, then of the environment", () =>
+    Effect.gen(function* () {
+      const url = "https://${AZURE_RESOURCE_NAME}.services.ai.azure.com/anthropic/v1"
+      const at = (settings?: Record<string, unknown>, metadata?: Record<string, string>) =>
+        SessionRunnerModel.fromCatalogModel(
+          model({ type: "aisdk", package: "@ai-sdk/anthropic", url, settings }),
+          Credential.Key.make({ type: "key", key: "secret", metadata }),
+        ).pipe(Effect.map((resolved) => String(resolved.route.endpoint.baseURL).split(".")[0]))
+      const saved = { resourceName: "with-the-key" }
+      yield* Effect.acquireUseRelease(
+        Effect.sync(() => {
+          const before = process.env.AZURE_RESOURCE_NAME
+          process.env.AZURE_RESOURCE_NAME = "environment"
+          return before
+        }),
+        () =>
+          Effect.gen(function* () {
+            expect(yield* at({ resourceName: "settings" }, saved)).toBe("https://settings")
+            expect(yield* at(undefined, saved)).toBe("https://with-the-key")
+            expect(yield* at()).toBe("https://environment")
+          }),
+        (before) =>
+          Effect.sync(() => {
+            if (before === undefined) delete process.env.AZURE_RESOURCE_NAME
+            else process.env.AZURE_RESOURCE_NAME = before
+          }),
+      )
+    }),
+  )
+
   it.effect("keeps an HTTP endpoint on the user's own network, such as a LAN Ollama host", () =>
     Effect.gen(function* () {
       for (const url of ["http://192.168.1.20:11434/v1", "http://100.101.102.103:1234/v1", "http://gpu-box:8080/v1"]) {

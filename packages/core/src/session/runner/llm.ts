@@ -282,7 +282,8 @@ const layer = Layer.effect(
       }
       const system =
         initialized ?? (yield* SessionContextEpoch.prepare(db, events, loadSystemContext(agent), session.id))
-      const model = yield* models.resolve(session).pipe(
+      const chosen = session.model ?? agent.info?.model
+      const model = yield* models.resolve(session, agent.info).pipe(
         // Nobody awaits a woken drain, so the session itself says why its prompt got no answer. Without this step a
         // caller that reads the session once it is idle takes the turn for a finished one.
         Effect.tapError((error) =>
@@ -292,7 +293,7 @@ const layer = Layer.effect(
             // Empty ids stand for no model, as in the classic reads of a session without one: none was chosen, or the
             // sign-in of the one picked for this turn failed.
             model:
-              session.model ??
+              chosen ??
               ("modelID" in error
                 ? { id: error.modelID, providerID: error.providerID }
                 : { id: ModelV2.ID.make(""), providerID: ProviderV2.ID.make("") }),
@@ -356,7 +357,7 @@ const layer = Layer.effect(
         model: {
           id: ModelV2.ID.make(model.id),
           providerID: ProviderV2.ID.make(model.provider),
-          ...(session.model?.variant === undefined ? {} : { variant: session.model.variant }),
+          ...(chosen?.variant === undefined ? {} : { variant: chosen.variant }),
         },
         snapshot: startSnapshot,
       })

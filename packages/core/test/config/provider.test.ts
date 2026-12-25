@@ -9,6 +9,9 @@ import { ModelV2 } from "@vectordevai/core/model"
 import { PluginV2 } from "@vectordevai/core/plugin"
 import { PluginHost } from "@vectordevai/core/plugin/host"
 import { ProviderV2 } from "@vectordevai/core/provider"
+import { SessionV2 } from "@vectordevai/core/session"
+import { SessionRunnerModel } from "@vectordevai/core/session/runner/model"
+import { ConfigMigrateV1 } from "@vectordevai/core/v1/config/migrate"
 import { testEffect } from "../lib/effect"
 import { PluginTestLayer } from "../plugin/fixture"
 
@@ -444,5 +447,130 @@ describe("ConfigProviderPlugin.Plugin", () => {
         expect(model.variants[1]?.headers).toEqual({ slow: "slow" })
       }),
     ),
+  )
+
+  // Settings of the older shape name no package for a provider the catalog lists.
+  it.effect("sends a provider's requests where the older settings say, as its package takes them", () =>
+    Effect.gen(function* () {
+      const catalog = yield* Catalog.Service
+      const official = "https://official.example.test/v1"
+      const gateway = "https://gateway.example.test/v1"
+      const compatible = { type: "aisdk", package: "@ai-sdk/openai-compatible", url: official } as const
+      yield* catalog.transform((editor) => {
+        for (const [id, api] of [
+          ["house", compatible],
+          ["by-api", compatible],
+          ["claude", { type: "aisdk", package: "@ai-sdk/anthropic", url: official }],
+        ] as const) {
+          const providerID = ProviderV2.ID.make(id)
+          editor.provider.update(providerID, (provider) => {
+            provider.api = { ...api, settings: {} }
+          })
+          for (const name of ["m", "moved", "second"])
+            editor.model.update(providerID, ModelV2.ID.make(name), (model) => {
+              // Some models of the catalog have an address of their own.
+              if (name === "moved") model.api = { ...model.api, ...api, settings: {}, url: `${official}/moved` }
+              model.limit = { context: name === "m" ? 1234 : 1, output: 1 }
+            })
+        }
+      })
+      const older = {
+        house: {
+          options: {
+            baseURL: gateway,
+            apiKey: "secret",
+            headers: { "x-house": "a" },
+            timeout: 600_000,
+            chunkTimeout: 1,
+            setCacheKey: true,
+          },
+          blacklist: ["second"],
+          models: { mine: { id: "m", name: "Mine" } },
+        },
+        "by-api": {
+          api: gateway,
+          whitelist: ["m", "moved", "own"],
+          models: { own: { provider: { api: "https://own.example.test/v1" } } },
+        },
+        claude: { options: { apiKey: "secret" } },
+        unknown: { api: gateway, models: { m: {} } },
+      }
+      const document = new Config.Document({
+        type: "document",
+        info: decode(ConfigMigrateV1.migrate({ provider: older })),
+      })
+      document.older = older
+      yield* addPlugin(Config.Service.of({ entries: () => Effect.succeed([document]) }))
+
+      const model = Effect.fnUntraced(function* (provider: string, id: string) {
+        return required(yield* catalog.model.get(ProviderV2.ID.make(provider), ModelV2.ID.make(id)))
+      })
+      const address = (provider: string, id: string) => model(provider, id).pipe(Effect.map((found) => found.api.url))
+      expect(yield* address("house", "m")).toBe(gateway)
+      expect(yield* address("house", "moved")).toBe(gateway)
+      expect(yield* address("by-api", "m")).toBe(gateway)
+      expect(yield* address("by-api", "moved")).toBe(gateway)
+      // Except where the settings give that model one.
+      expect(yield* address("by-api", "own")).toBe("https://own.example.test/v1")
+      expect(yield* address("claude", "m")).toBe(official)
+      expect(yield* address("claude", "moved")).toBe(`${official}/moved`)
+      expect((yield* model("unknown", "m")).api).toMatchObject({ package: "@ai-sdk/openai-compatible", url: gateway })
+
+      const sent = yield* model("house", "m")
+      expect(sent.api.settings).toMatchObject({ apiKey: "secret" })
+      expect(sent.request.headers).toMatchObject({ "x-house": "a" })
+      expect(Object.keys(sent.request.body)).toEqual([])
+      expect((yield* model("claude", "m")).request.headers).toMatchObject({ "x-api-key": "secret" })
+
+      // A model under a name of the person's own is the catalog's in everything else.
+      expect(yield* model("house", "mine")).toMatchObject({ name: "Mine", api: { id: "m" }, limit: { context: 1234 } })
+      const enabled = Effect.fnUntraced(function* (provider: string) {
+        return (yield* catalog.model.available())
+          .filter((item) => String(item.providerID) === provider)
+          .map((item) => String(item.id))
+          .toSorted()
+      })
+      expect(yield* enabled("house")).toEqual(["m", "mine", "moved"])
+      expect(yield* enabled("by-api")).toEqual(["m", "moved", "own"])
+    }),
+  )
+
+  it.effect("the answering agent's own model comes before the default and after the session's", () =>
+    Effect.gen(function* () {
+      const catalog = yield* Catalog.Service
+      yield* addPlugin(
+        Config.Service.of({
+          entries: () =>
+            Effect.succeed([
+              new Config.Document({
+                type: "document",
+                info: decode({
+                  model: "house/default",
+                  providers: {
+                    house: {
+                      api: { type: "aisdk", package: "@ai-sdk/openai-compatible", url: "https://api.example.test/v1" },
+                      models: { default: {}, own: {}, chosen: {} },
+                    },
+                  },
+                }),
+              }),
+            ]),
+        }),
+      )
+      const ref = (id: string) => ({ providerID: ProviderV2.ID.make("house"), id: ModelV2.ID.make(id) })
+      const pick = (session?: string, agent?: string) =>
+        SessionRunnerModel.select(
+          catalog,
+          { id: SessionV2.ID.make("ses_which_model"), model: session === undefined ? undefined : ref(session) },
+          agent === undefined ? undefined : { model: ref(agent) },
+        ).pipe(Effect.map((model) => String(model.id)))
+      expect(yield* pick()).toBe("default")
+      expect(yield* pick(undefined, "own")).toBe("own")
+      expect(yield* pick("chosen", "own")).toBe("chosen")
+      expect(yield* pick(undefined, "gone").pipe(Effect.flip)).toMatchObject({
+        _tag: "SessionRunnerModel.ModelUnavailableError",
+        modelID: "gone",
+      })
+    }),
   )
 })

@@ -14,6 +14,8 @@ import { BrainWorker } from "@vectordevai/core/brain/worker/host"
 import { BrainWorkerSource } from "@/brain/worker-source"
 import { Credential } from "@vectordevai/core/credential"
 import { SavedKeys } from "@/provider/saved-keys"
+import { ConfigSettled } from "@vectordevai/core/config/settled"
+import { SettledSettings } from "@/config/settled-settings"
 
 const bootstrapReplacement = [InstanceStore.bootstrapNode, InstanceBootstrap.node] as const
 
@@ -46,8 +48,12 @@ const freeModelCredentials = makeGlobalNode({
   deps: [Auth.node],
 })
 
-/** What this engine's own store answers for the second engine: the saved provider keys, the Vector account and its team. */
+/**
+ * What this engine answers for the second engine: the settings of a folder as it settled them, and from its own store
+ * the saved provider keys, the Vector account and its team.
+ */
 export const accountReplacements: LayerNode.Replacements = [
+  [ConfigSettled.node, SettledSettings.node],
   [Credential.node, SavedKeys.node],
   [FreeModels.credentialsNode, freeModelCredentials],
   [Teams.node, VectorTeams.node],

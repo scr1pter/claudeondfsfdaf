@@ -23,11 +23,13 @@ import { ConfigMCP } from "./config/mcp"
 import { ConfigPlugin } from "./config/plugin"
 import { ConfigProvider } from "./config/provider"
 import { ConfigReference } from "./config/reference"
+import { ConfigSettled } from "./config/settled"
 import { ConfigToolOutput } from "./config/tool-output"
 import { ConfigWatcher } from "./config/watcher"
 import { ConfigV1 } from "./v1/config/config"
 import { ConfigResearchV1 } from "./v1/config/research"
 import { ConfigMigrateV1 } from "./v1/config/migrate"
+import type { ConfigProviderV1 } from "./v1/config/provider"
 import { ConfigMigration } from "./config/migration"
 import { Flag } from "./flag/flag"
 import { EffectFlock } from "./util/effect-flock"
@@ -136,7 +138,10 @@ export class Document extends Schema.Class<Document>("Config.Document")({
     enabled: Schema.String.pipe(Schema.Array, Schema.optional),
     disabled: Schema.String.pipe(Schema.Array, Schema.optional),
   }).pipe(Schema.optional),
-}) {}
+}) {
+  /** The older settings' providers as written. ConfigProviderPlugin reads them with what the catalog knows. */
+  older?: Readonly<Record<string, ConfigProviderV1.Info>>
+}
 
 export class Directory extends Schema.Class<Directory>("Config.Directory")({
   type: Schema.Literal("directory"),
@@ -162,9 +167,20 @@ export interface Interface {
   /** Resolves approved project executable content to its private captured copy. */
   readonly executablePath?: (entry: Entry, input: string) => string
   readonly trust?: () => Effect.Effect<WorkspaceTrust.Status>
-  /** Whether this location runs the workspace's settings under an approval that was withdrawn since it loaded them. */
-  readonly revoked?: () => Effect.Effect<boolean>
+  /** Whether the workspace's approval was given or withdrawn since this location read the settings. */
+  readonly outdated?: () => Effect.Effect<boolean>
   readonly approve?: () => Effect.Effect<void>
+  /** The rules that hold again after everything else in an agent's permissions (ConfigSettled.Settings.ceiling). */
+  readonly ceiling?: (agent: string) => Permission.Ruleset
+  /** Whether a file read into prompts may be used (ConfigSettled.Interface.allowed). */
+  readonly allowed?: (file: string) => boolean
+  /**
+   * Whether a saved key may be sent where these settings send it: it was saved when they were read, or they say the
+   * same about that provider now. A person who moves a provider changes the address and then saves the new key.
+   */
+  readonly current?: ConfigSettled.Settings["current"]
+  /** Why no agent may work on these settings: a file of them cannot be read, or says something Vector does not take. */
+  readonly problem?: string
 }
 
 export class Service extends Context.Service<Service, Interface>()("@vector/v2/Config") {}
@@ -177,6 +193,27 @@ const layer = Layer.effect(
     const location = yield* Location.Service
     const policy = yield* Policy.Service
     const teams = yield* Teams.Service
+    const handover = Option.getOrUndefined(yield* Effect.serviceOption(ConfigSettled.Service))
+    const settled = yield* handover?.load(location).pipe(Effect.catch((error) => Effect.succeed(error))) ??
+      Effect.succeed(undefined)
+    if (settled instanceof ConfigSettled.InvalidError) return unusable(settled.message)
+    if (handover && settled) {
+      const documents = settledDocuments(settled)
+      if (!documents) return unusable("The settings in this folder cannot be used by an agent in its own workspace.")
+      yield* policy.load([...settled.policies], documents.merged.providers)
+      return Service.of({
+        entries: () => Effect.succeed([documents.merged, documents.project]),
+        scope: (entry) => (entry === documents.project ? "project" : "global"),
+        executable: () => true,
+        executablePath: (_entry, input) => input,
+        trust: () => Effect.promise(() => WorkspaceTrust.status(global.state, settled.trust)),
+        outdated: () => Effect.promise(() => outdated(global.state, settled.trust, settled.trusted)),
+        approve: () => Effect.promise(() => WorkspaceTrust.approve(global.state, settled.trust)),
+        ceiling: (agent) => ceiling(settled.ceiling, agent),
+        allowed: handover.allowed,
+        current: settled.current,
+      })
+    }
     const scopes = new WeakMap<Entry, Scope>()
     yield* ConfigMigration.discover({
       directory: location.directory,
@@ -186,9 +223,6 @@ const layer = Layer.effect(
       disableProject: Flag.VECTOR_DISABLE_PROJECT_CONFIG,
     }).pipe(Effect.orDie)
     const names = ["vector.json", "vector.jsonc"]
-    const decodeOptions = { errors: "all", onExcessProperty: "ignore", propertyOrder: "original" } as const
-    const decodeInfo = Schema.decodeUnknownOption(Info, decodeOptions)
-    const decodeV1Info = Schema.decodeUnknownOption(ConfigV1.Info, decodeOptions)
 
     const loadFile = Effect.fnUntraced(function* (
       filepath: string,
@@ -209,12 +243,14 @@ const layer = Layer.effect(
           : decodeInfo(input),
       )
       if (!info) return
-      return new Document({
+      const document = new Document({
         type: "document",
         path: filepath,
         info: trusted && workspace ? bindTrustedProjectExecutables(info, trusted, filepath, workspace) : info,
         providers: providerLists(input),
       })
+      document.older = olderProviders(input)
+      return document
     })
 
     const loadDirectory = Effect.fnUntraced(function* (
@@ -370,6 +406,7 @@ const layer = Layer.effect(
     const teamConfig = teamInfo
       ? new Document({ type: "document", info: teamInfo, providers: providerLists(team.active?.config) })
       : undefined
+    if (teamConfig) teamConfig.older = olderProviders(team.active?.config)
     if (teamConfig) scopes.set(teamConfig, "global")
     const configs = [...(teamConfig ? [teamConfig] : []), ...globals.flat(), ...projectConfigs]
     // Rules use the opposite order so a user-global rule can override a
@@ -413,9 +450,8 @@ const layer = Layer.effect(
       trust: Effect.fn("Config.trust")(function* () {
         return yield* Effect.promise(() => WorkspaceTrust.status(global.state, trustSnapshot))
       }),
-      revoked: Effect.fn("Config.revoked")(function* () {
-        if (trustedSnapshot === undefined) return false
-        return !(yield* Effect.promise(() => WorkspaceTrust.hasApproval(global.state, trustSnapshot)))
+      outdated: Effect.fn("Config.outdated")(function* () {
+        return yield* Effect.promise(() => outdated(global.state, trustSnapshot, trustedSnapshot !== undefined))
       }),
       approve: Effect.fn("Config.approve")(function* () {
         yield* Effect.promise(() => WorkspaceTrust.approve(global.state, trustSnapshot))
@@ -429,8 +465,64 @@ export const locationLayer = layer.pipe(Layer.provideMerge(Policy.locationLayer)
 export const node = makeLocationNode({
   service: Service,
   layer,
-  deps: [FSUtil.node, Global.node, Location.node, Policy.node, EffectFlock.node, Teams.node],
+  deps: [FSUtil.node, Global.node, Location.node, Policy.node, EffectFlock.node, Teams.node, ConfigSettled.node],
 })
+
+const decodeOptions = { errors: "all", onExcessProperty: "ignore", propertyOrder: "original" } as const
+const decodeInfo = Schema.decodeUnknownOption(Info, decodeOptions)
+const decodeV1Info = Schema.decodeUnknownOption(ConfigV1.Info, decodeOptions)
+
+// Whether an approval was withdrawn since these settings were read trusted, or given to them since they were not.
+async function outdated(state: string, trust: WorkspaceTrust.Snapshot, trusted: boolean) {
+  if (trusted) return !(await WorkspaceTrust.hasApproval(state, trust))
+  return !Flag.VECTOR_PURE && (await WorkspaceTrust.status(state, trust)).trusted
+}
+
+// A folder whose settings cannot be used still opens, for its files and terminals. An agent that went on there without
+// them would lose the person's denies, and send their key and words to a provider's own address instead of theirs.
+function unusable(problem: string) {
+  const denied = new Document({
+    type: "document",
+    info: new Info({ permissions: [{ action: "*", resource: "*", effect: "deny" }] }),
+  })
+  return Service.of({ entries: () => Effect.succeed([denied]), outdated: () => Effect.succeed(true), problem })
+}
+
+// What the other engine settled, as documents: everything merged, and the plugins a trusted repository names, which
+// have to name an exact version.
+function settledDocuments(settled: ConfigSettled.Settings) {
+  const plugins = (project: boolean) =>
+    settled.plugins
+      .filter((plugin) => plugin.project === project)
+      .map((plugin) => ({ package: plugin.package, options: plugin.options }))
+  const migrated = ConfigMigrateV1.migrate(settled.info)
+  const info = Option.getOrUndefined(
+    decodeInfo({
+      ...migrated,
+      permissions: settled.rules.every,
+      agents:
+        migrated.agents &&
+        Object.fromEntries(
+          Object.entries(migrated.agents).map(([name, agent]) => [
+            name,
+            { ...agent, permissions: settled.rules.agents[name] },
+          ]),
+        ),
+      plugins: plugins(false),
+    }),
+  )
+  const project = Option.getOrUndefined(decodeInfo({ plugins: plugins(true) }))
+  if (!info || !project) return
+  const merged = new Document({ type: "document", info, providers: providerLists(settled.info) })
+  merged.older = settled.info.provider
+  return { merged, project: new Document({ type: "document", info: project }) }
+}
+
+function ceiling(rules: ConfigSettled.Rules | undefined, agent: string) {
+  const all = [...(rules?.every ?? []), ...(rules?.agents[agent] ?? [])]
+  const first = all.findIndex((rule) => rule.effect === "deny")
+  return first === -1 ? [] : all.slice(first)
+}
 
 const decodeProviderLists = Schema.decodeUnknownOption(
   Schema.Struct({
@@ -443,6 +535,10 @@ function providerLists(input: unknown) {
   const lists = Option.getOrUndefined(decodeProviderLists(input))
   if (!lists?.enabled_providers && !lists?.disabled_providers) return
   return { enabled: lists.enabled_providers, disabled: lists.disabled_providers }
+}
+
+function olderProviders(input: unknown) {
+  return ConfigMigrateV1.isV1(input) ? Option.getOrUndefined(decodeV1Info(input))?.provider : undefined
 }
 
 // The project's spelling of a folder that passes through it, or undefined. One that cannot be resolved is held back

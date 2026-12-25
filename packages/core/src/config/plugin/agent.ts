@@ -99,6 +99,11 @@ export const Plugin = define({
           if (denials.length === 0) continue
           draft.update(current.id, (agent) => agent.permissions.push(...denials))
         }
+        if (config.ceiling)
+          for (const current of draft.list()) {
+            const rules = config.ceiling(current.id)
+            draft.update(current.id, (agent) => agent.permissions.push(...rules))
+          }
       }),
     )
 

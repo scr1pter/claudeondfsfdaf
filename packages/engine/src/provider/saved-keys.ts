@@ -1,12 +1,10 @@
 export * as SavedKeys from "./saved-keys"
 
-import { Effect, Layer, Option, Schema } from "effect"
-import { parse, type ParseError } from "jsonc-parser"
-import { ConfigManaged } from "@vectordevai/core/config/managed"
+import { Effect, Layer } from "effect"
+import { pickBy } from "remeda"
+import { AgentApi } from "@vectordevai/core/agent-api"
 import { Credential } from "@vectordevai/core/credential"
 import { makeGlobalNode } from "@vectordevai/core/effect/app-node"
-import { Flag } from "@vectordevai/core/flag/flag"
-import { FSUtil } from "@vectordevai/core/fs-util"
 import { ProviderV2 } from "@vectordevai/core/provider"
 import { Integration } from "@vectordevai/schema/integration"
 import { Auth } from "@/auth"
@@ -18,17 +16,17 @@ import { ZdrState } from "@/zdr/state"
 //
 // Only API keys are handed over. A sign-in is renewed by the engine that made it, and two engines renewing one token
 // would lose the sign-in, so sign-ins and the keys they issue stay with the ordinary engine. So does the Vector
-// account, which has a way of its own (FreeModels.CredentialsService).
+// account, which has a way of its own (FreeModels.CredentialsService). Whether and where a key may be sent is for the
+// settings to say, which that engine is handed too (SettledSettings).
 const layer = Layer.effect(
   Credential.Service,
   Effect.gen(function* () {
     const auth = yield* Auth.Service
     const table = yield* Credential.Table
-    const restricted = yield* restrictedElsewhere()
 
     const saved = Effect.fn("SavedKeys.saved")(function* () {
       // This engine has no zero data retention route, so while that is on it gets no key to send with.
-      if (restricted || ZdrState.current().enabled) return []
+      if (ZdrState.current().enabled) return []
       const all = yield* auth.all().pipe(
         // A store that cannot be opened leaves the models that need no key usable. The message never holds a key.
         Effect.tapError((error) =>
@@ -36,11 +34,11 @@ const layer = Layer.effect(
         ),
         Effect.orElseSucceed((): Record<string, Auth.Info> => ({})),
       )
-      // An organization's sign-in brings settings that only the ordinary engine fetches, such as which providers to use.
-      if (Object.values(all).some((info) => info.type === "wellknown")) return []
       return Object.entries(all).flatMap(([id, info]) => {
         if (info.type !== "api" || id === ProviderV2.ID.vector || issuedBySignIn(info)) return []
         const integrationID = Integration.ID.make(id)
+        // Only what an address asks for. Whatever else was saved beside a key would go to the model's server.
+        const metadata = pickBy(info.metadata ?? {}, (_, name) => ACCOUNT_VALUES.has(name))
         return [
           new Credential.Info({
             id: Credential.appKeyID(integrationID),
@@ -49,7 +47,7 @@ const layer = Layer.effect(
             value: Credential.Key.make({
               type: "key",
               key: info.key,
-              ...(info.metadata ? { metadata: info.metadata } : {}),
+              ...(Object.keys(metadata).length ? { metadata } : {}),
             }),
           }),
         ]
@@ -86,46 +84,10 @@ const layer = Layer.effect(
 export const node = makeGlobalNode({
   service: Credential.Service,
   layer,
-  deps: [Auth.node, Credential.tableNode, FSUtil.node],
+  deps: [Auth.node, Credential.tableNode],
 })
 
 const issuedBySignIn = (info: Auth.Api) =>
   info.metadata?.vector_plugin_oauth !== undefined || info.metadata?.oauth_access !== undefined
 
-const LISTS = ["enabled_providers", "disabled_providers"]
-const COMPANY = [...LISTS, "provider", "providers"]
-
-// Settings this engine does not read may say which providers may be used, or where their requests go: the company's
-// policy on this computer, and the settings named in the environment. Where they do, no key is handed over, rather than
-// one used in a way they rule out.
-const restrictedElsewhere = Effect.fnUntraced(function* () {
-  const fs = yield* FSUtil.Service
-  const read = (file: string) =>
-    fs.readFileStringSafe(file).pipe(
-      Effect.map((text) => text ?? "{}"),
-      Effect.orElseSucceed(() => ""),
-    )
-  const managed = ConfigManaged.read()
-  const company = [...(yield* Effect.forEach(managed.files, read)), ...managed.policies.map((policy) => policy.text)]
-  const named = [
-    ...(Flag.VECTOR_CONFIG_CONTENT ? [Flag.VECTOR_CONFIG_CONTENT] : []),
-    ...(Flag.VECTOR_AGENT_CONFIG ? [yield* read(Flag.VECTOR_AGENT_CONFIG)] : []),
-  ]
-  return company.some((text) => mentions(text, COMPANY)) || named.some((text) => mentions(text, LISTS))
-})
-
-const decodeSettings = Schema.decodeUnknownOption(Schema.Record(Schema.String, Schema.Unknown))
-const decodeLock = Schema.decodeUnknownOption(Schema.Struct({ locked_keys: Schema.Array(Schema.String) }))
-const decodePolicies = Schema.decodeUnknownOption(Schema.Struct({ policies: Schema.Unknown }))
-
-// Text that cannot be read or parsed counts as mentioning them.
-function mentions(text: string, keys: readonly string[]) {
-  const errors: ParseError[] = []
-  const settings = Option.getOrUndefined(decodeSettings(parse(text, errors, { allowTrailingComma: true })))
-  if (!settings || errors.length) return true
-  const locked = Option.getOrUndefined(decodeLock(settings.local))?.locked_keys ?? []
-  return (
-    keys.some((key) => settings[key] !== undefined || locked.includes(key)) ||
-    Option.isSome(decodePolicies(settings.experimental))
-  )
-}
+const ACCOUNT_VALUES = new Set(Object.values(AgentApi.ACCOUNT_VALUES))
