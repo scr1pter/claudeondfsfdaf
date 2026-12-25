@@ -3741,9 +3741,14 @@ const layer = Layer.effect(
         if (task?.type === "compaction") {
           // A summary answers nothing. A message sent after the compaction was asked for gets its turn once the summary
           // names its own message, not that one; for one sent before it, still unread, the run goes on as after an
-          // automatic one.
-          const unread = [...(waiting.get(sessionID)?.keys() ?? [])].some(
-            (messageID) => messageID < task.messageID && (!answered || messageID > answered),
+          // automatic one. So it does for a note, such as a finished subagent's, that came while this run was at work.
+          const unread = msgs.some(
+            (message) =>
+              message.info.role === "user" &&
+              message.info.id < task.messageID &&
+              (!answered || message.info.id > answered) &&
+              !message.parts.some(compacts) &&
+              (waiting.get(sessionID)?.has(message.info.id) || (step > 1 && !SessionTaskSize.quiet(message))),
           )
           // Asked for while this run was at work, whose last step called tools: no step has read their results yet.
           const unfinished =

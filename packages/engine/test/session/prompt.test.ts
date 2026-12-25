@@ -64,6 +64,7 @@ import { SessionV2 } from "@vectordevai/core/session"
 import { SessionExecution } from "@vectordevai/core/session/execution"
 import { Skill } from "../../src/skill"
 import { SystemPrompt } from "../../src/session/system"
+import { SessionTaskSize } from "../../src/session/task-size"
 import { Shell } from "@vectordevai/core/shell"
 import { Snapshot } from "../../src/snapshot"
 import { ToolRegistry } from "@/tool/registry"
@@ -3899,6 +3900,58 @@ it.instance("a command for a subagent runs once when the request it joined turns
     expect(JSON.stringify(inputs[5]!.messages)).toContain("it looks fine")
   }),
 )
+
+for (const quiet of [false, true])
+  it.instance(`a ${quiet ? "quiet note" : "note"} stored during a reply ${quiet ? "starts no work" : "gets its turn"} after a compaction`, () =>
+    Effect.gen(function* () {
+      const { llm } = yield* useServerConfig(providerCfg)
+      const prompt = yield* SessionPrompt.Service
+      const sessions = yield* Session.Service
+      const compaction = yield* SessionCompaction.Service
+      const chat = yield* sessions.create({ title: "Pinned" })
+      for (const text of ["zero", "one"]) {
+        yield* llm.text(`reply ${text}`)
+        yield* prompt.prompt({ sessionID: chat.id, agent: "build", model: ref, parts: [{ type: "text", text }] })
+      }
+      let go = () => {}
+      yield* llm.push(
+        raw({
+          head: [{ choices: [{ delta: { content: "at work" } }] }],
+          wait: new Promise<void>((resolve) => (go = resolve)),
+          tail: [{ choices: [{ delta: {}, finish_reason: "stop" }] }],
+        }),
+      )
+      yield* llm.text("the summary")
+      yield* llm.text("the answer")
+      const running = yield* prompt
+        .prompt({ sessionID: chat.id, agent: "build", model: ref, parts: [{ type: "text", text: "count" }] })
+        .pipe(Effect.forkChild)
+      yield* llm.wait(3)
+      yield* prompt.prompt({
+        sessionID: chat.id,
+        agent: "build",
+        model: ref,
+        noReply: true,
+        parts: [
+          {
+            type: "text",
+            synthetic: true,
+            text: "The subagent found it",
+            ...(quiet ? { metadata: { [SessionTaskSize.QUIET]: true } } : {}),
+          },
+        ],
+      })
+      yield* compaction.create({ sessionID: chat.id, agent: "build", model: ref, auto: false })
+      go()
+      const last = yield* Fiber.join(running)
+      const inputs = yield* llm.inputs
+      expect(inputs).toHaveLength(quiet ? 4 : 5)
+      expect(last.parts).toContainEqual(
+        expect.objectContaining({ type: "text", text: quiet ? "the summary" : "the answer" }),
+      )
+      if (!quiet) expect(JSON.stringify(inputs[4]!.messages)).toContain("The subagent found it")
+    }),
+  )
 
 it.instance("the last step an agent may take ends its request with a message, not with a reply", () =>
   Effect.gen(function* () {
