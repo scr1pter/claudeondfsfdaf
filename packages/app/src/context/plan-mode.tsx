@@ -2,7 +2,7 @@ import { createSimpleContext } from "@vectordevai/ui/context"
 import { useLocation } from "@solidjs/router"
 import { createEffect, createSignal, untrack } from "solid-js"
 import { useSignature } from "@/signature/flag"
-import { planModeRouteScope, sentDrafts, shouldResetPlanMode } from "./plan-mode-scope"
+import { besideDraft, planModeRouteScope, shouldResetPlanMode } from "./plan-mode-scope"
 
 export const PLAN_MODE_INSTRUCTION = [
   "PLAN MODE is ON.",
@@ -36,8 +36,7 @@ export const { use: usePlanMode, provider: PlanModeProvider } = createSimpleCont
       const moved = at !== shown.at
       const place = location.pathname.startsWith("/place/")
       if (moved) plans.set(shown.at, untrack(enabled))
-      // A chat opened beside a draft is not the one its message makes.
-      const beside = untrack(signature) && !!shown.draft && !sentDrafts.has(shown.draft)
+      const beside = untrack(signature) && besideDraft(shown.draft, next.task)
       if (shouldResetPlanMode(activeScope, next) || (moved && beside)) setEnabledSignal(false)
       if (moved && untrack(signature) && (draft() !== undefined || (!place && at === shown.page)))
         setEnabledSignal(plans.get(at) ?? false)
