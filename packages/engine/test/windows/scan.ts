@@ -1,0 +1,165 @@
+// The scan of a command line on an emulated Windows, in a process of its own (see as-windows.test.ts).
+import { expect, test } from "bun:test"
+import { Effect } from "effect"
+import { asWindows, away, files, looked, programs } from "../../../core/test/lib/as-windows"
+
+const project = "C:\\work\\project"
+process.env.LOCALAPPDATA = "C:\\Users\\me\\AppData\\Local"
+process.env.SHARE = "\\\\srv\\share"
+asWindows({
+  cwd: project,
+  files: [
+    `${project}\\src\\a.ts`,
+    "C:\\Program Files\\Git\\bin\\bash.exe",
+    "C:\\Users\\me\\a.txt",
+    "C:\\Users\\me\\AppData\\Local\\x\\token",
+  ],
+})
+
+const { LayerNode } = await import("@vectordevai/core/effect/layer-node")
+const { FSUtil } = await import("@vectordevai/core/fs-util")
+const { CrossSpawnSpawner } = await import("@vectordevai/core/cross-spawn-spawner")
+const { CommandScan } = await import("@vectordevai/core/tool/command-scan")
+const { EngineCommandScan } = await import("../../src/tool/shell/command-scan")
+const layer = LayerNode.compile(EngineCommandScan.node, [
+  [CrossSpawnSpawner.node, programs],
+  [FSUtil.node, files],
+])
+
+const SHELLS = {
+  bash: "C:\\Program Files\\Git\\bin\\bash.exe",
+  pwsh: "C:\\Program Files\\PowerShell\\7\\pwsh.exe",
+  cmd: "C:\\Windows\\System32\\cmd.exe",
+}
+
+// What a rule that denies `held` says to a line, and that nothing was looked for on another computer.
+const read = (kind: keyof typeof SHELLS, command: string, held: string) =>
+  Effect.gen(function* () {
+    looked.length = 0
+    const scan = yield* CommandScan.Service
+    const line = yield* scan.read({
+      command,
+      cwd: project,
+      shell: SHELLS[kind],
+      directory: project,
+      worktree: project,
+      git: true,
+      names: true,
+    })
+    expect({ command, away: away() }).toEqual({ command, away: [] })
+    return {
+      command,
+      asked: line.names.some((name) => CommandScan.namesAsked(name, [held], [held]).length > 0),
+      unread: line.unread !== undefined,
+    }
+  }).pipe(Effect.provide(layer), Effect.runPromise)
+
+const PRIVATE = "//srv/share/private/*"
+
+test("a rule about a folder on another computer holds however Git Bash is given its path", async () => {
+  for (const command of [
+    "cat //srv/share/private/a.txt",
+    "cat //srv/other/../share/private/a.txt",
+    "cat //srv/share/../share/private/a.txt",
+    "cat //srv/./share/private/a.txt",
+    "cat //./srv/share/private/a.txt",
+    "cat '/\\srv/share/private/a.txt'",
+    "rm -rf //srv/other/../share/private",
+    "echo x > //srv/other/../share/private/a.txt",
+    "cat $SHARE/../share/private/a.txt",
+    "cd //srv/other && cat ../share/private/a.txt",
+    "cd //srv && cat share/private/a.txt",
+    "cd //srv && rm -rf share/private",
+    "cd //srv && cd share && cat private/a.txt",
+    "cd //srv && cat */private/a.txt",
+    "ls -R //srv",
+  ])
+    expect(await read("bash", command, PRIVATE)).toEqual({ command, asked: true, unread: false })
+  for (const command of [
+    "cat //srv/share/open/a.txt",
+    "cat //srv/share/private/../open/a.txt",
+    "cd //srv/share/private/.. && cat open/a.txt",
+    "cat /srv/share/private/a.txt",
+    "cat ///srv/share/private/a.txt",
+    "cat ../../Users/me/a.txt",
+  ])
+    expect(await read("bash", command, PRIVATE)).toEqual({ command, asked: false, unread: false })
+})
+
+test("no program is asked where a word lies that starts with two slashes of either kind", async () => {
+  for (const command of [
+    "cat '/\\srv/share/private/a.txt'",
+    "sed -E '/\\d+/d' src/a.ts",
+    "sed -i '/\\bfoo/d' src/a.ts",
+    "grep -E '/\\w+/x' src/a.ts",
+    "rg '/\\w+/\\d+' src",
+    "cat ///srv/x",
+    "cat //?/C:/x",
+    "ls //",
+  ]) {
+    await read("bash", command, PRIVATE)
+    expect(looked.filter((item) => /^cygpath [\\/]{2}/.test(item))).toEqual([])
+  }
+  // One slash is a place of Git's own.
+  await read("bash", "cat /usr/share/x.txt", PRIVATE)
+  expect(looked).toContain("cygpath /usr/share/x.txt")
+})
+
+test("a rule about every folder outside holds a computer, not what can be none", async () => {
+  for (const command of [
+    "git log --format=//%h",
+    "docker run -v //c/work/project:/app img",
+    "docker run -v //var/run/docker.sock:/var/run/docker.sock img",
+    "findstr //S //I foo *.ts",
+    "xcopy src bin //E",
+    "robocopy src bin //E",
+    "tree //F",
+    "msbuild a.sln //p:Configuration=Release",
+    'git commit -m "//x fix"',
+    'node -e "// hello"',
+    'gh pr create --title "// a"',
+    "npm config set registry //registry.npmjs.org/",
+  ])
+    expect(await read("bash", command, "*")).toEqual({ command, asked: false, unread: false })
+  for (const command of [
+    "cat //srv/share/a.txt",
+    "cat //srv@SSL/share/a.txt",
+    "cat //büro/share/a.txt",
+    "cat //10.0.0.1/c\\$/a.txt",
+    "cp src/a.ts //srv/share",
+    "ls //srv",
+    "tar -C //srv",
+    "diff -r //srv src",
+    "findstr foo //srv/share/a.txt",
+    "robocopy src //srv/share/x //E",
+    'cmd //c "dir //srv/share"',
+  ])
+    expect(await read("bash", command, "*")).toEqual({ command, asked: true, unread: false })
+})
+
+test("a word of cmd is read with its variables filled in, and one that only a run tells is not known", async () => {
+  for (const [command, held] of [
+    ["type %SHARE%\\private\\a.txt", PRIVATE],
+    ["type %LOCALAPPDATA%\\x\\token", "C:/Users/me/AppData/Local/x/*"],
+    ["type %localappdata%\\x\\token", "*"],
+    ["echo x > %LOCALAPPDATA%\\x\\token", "C:/Users/me/AppData/Local/x/*"],
+    ["cd /d %LOCALAPPDATA% && type x\\token", "C:/Users/me/AppData/Local/x/*"],
+  ] as const)
+    expect(await read("cmd", command, held)).toEqual({ command, asked: true, unread: false })
+  for (const command of [
+    "type %LOCALAPPDATA:~0,8%\\x",
+    "type %NOT_SET%\\x",
+    "type !NAME!\\x",
+    "set LOCALAPPDATA=src&& type %LOCALAPPDATA%\\a.ts",
+  ])
+    expect(await read("cmd", command, PRIVATE)).toEqual({ command, asked: false, unread: true })
+  for (const command of [
+    "type %CD%\\src\\a.ts",
+    "echo %DATE%",
+    "echo 100% done & type src\\a.ts",
+    "npm run build",
+    "set NODE_ENV=production&& npm run build",
+    'git commit -m "wow! great! fix"',
+  ])
+    expect(await read("cmd", command, "*")).toEqual({ command, asked: false, unread: false })
+})
