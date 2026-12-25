@@ -285,3 +285,6 @@ One section for each version of the joined redesign that all of GitHub's tests r
 - test(app): Resume on the Hands card of Tasks reaches the computer (U19)
 - fix(app,engine): a message the agent had not read when Stop was pressed waits above the box, and is never left without a word (U27)
 - chore(core): the review's sources as they are now
+- fix(app): the offer to watch an edit comes when a file is written and covers no row of the chat
+- fix(desktop): one listener serves every part that follows the account
+- fix(desktop): the merge's note on a missing filter program has a value from the start
