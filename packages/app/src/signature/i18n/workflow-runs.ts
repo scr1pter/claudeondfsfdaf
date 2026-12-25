@@ -124,6 +124,7 @@ export const workflowRuns = {
   "vxs.launcher.runtime": "Choose a runtime",
   "vxs.launcher.runtime.ready": "Ready",
   "vxs.launcher.runtime.noProvider": "No provider connected",
+  "vxs.launcher.runtime.noModel": "No model for agents",
   "vxs.launcher.runtime.noProviderTip": "Connect an AI provider. Vector agents run on your own keys.",
   "vxs.launcher.runtime.host": "Host locally",
   "vxs.launcher.runtime.hostAbout": "Uses the runtime already installed on this computer",
@@ -156,6 +157,8 @@ export const workflowRuns = {
   "vxs.launcher.prompt": "Agent instructions",
   "vxs.launcher.prompt.hint": "What should this agent build, fix, test, or investigate?",
   "vxs.launcher.connect": "Connect a model provider to launch agents",
+  "vxs.launcher.connect.other":
+    "Your connected models can’t run agents in a new workspace yet. Connect another provider.",
   "vxs.launcher.connect.open": "Open settings",
   "vxs.launcher.run": "Run details",
   "vxs.launcher.run.name": "Run name",

@@ -72,6 +72,8 @@ export type ModelSelectorModelState = {
   current: () => PickerModel | undefined
   set: (key: ModelKey | undefined, options?: { recent?: boolean }) => void
   recent?: () => readonly (PickerModel | undefined)[]
+  /** Providers with models that are connected but that this list cannot run, each with why. */
+  withheld?: () => readonly { id: string; name: string; why: string }[]
 }
 type ModelItem = PickerModel
 type ModelSection = PickerSection<ModelItem>

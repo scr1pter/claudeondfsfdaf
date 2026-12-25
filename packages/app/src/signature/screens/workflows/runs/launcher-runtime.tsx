@@ -66,6 +66,11 @@ export function LauncherRuntime(props: { mount: HTMLElement | undefined; onInsta
   const host = () => !runtime.form().compare.get() && Boolean(runtime.chosen())
   const model = useLauncherModel()
   const name = () => model.current()?.name ?? t("vxs.launcher.model.none")
+  const withheld = () => model.withheld?.().length
+  const ready = () => {
+    if (runtime.form().providerReady()) return "vxs.launcher.runtime.ready"
+    return withheld() ? "vxs.launcher.runtime.noModel" : "vxs.launcher.runtime.noProvider"
+  }
   const hostLine = () => {
     const row = runtime.chosen()
     const own = t("vxs.launcher.model", {
@@ -102,13 +107,13 @@ export function LauncherRuntime(props: { mount: HTMLElement | undefined; onInsta
             data-part="runtime-pick"
             aria-checked={vector()}
             tabIndex={host() ? -1 : 0}
-            title={runtime.form().providerReady() ? undefined : t("vxs.launcher.runtime.noProviderTip")}
+            title={runtime.form().providerReady() || withheld() ? undefined : t("vxs.launcher.runtime.noProviderTip")}
             onClick={() => runtime.choose("vector")}
           >
             <RadioMark on={vector()} />
             <span data-part="name">Vector</span>
             <span data-part="ready" data-on={runtime.form().providerReady() ? "" : undefined}>
-              {t(runtime.form().providerReady() ? "vxs.launcher.runtime.ready" : "vxs.launcher.runtime.noProvider")}
+              {t(ready())}
             </span>
           </button>
           <LauncherModel
@@ -358,9 +363,10 @@ export function LauncherInstalled(props: { mount: HTMLElement | undefined; onBac
 
 export function LauncherConnect() {
   const ctx = useFrameContext()
+  const withheld = () => ctx.bridge.launcher.model.withheld?.().length
   return (
     <div data-part="connect">
-      <span>{ctx.t("vxs.launcher.connect")}</span>
+      <span>{ctx.t(withheld() ? "vxs.launcher.connect.other" : "vxs.launcher.connect")}</span>
       <VxsButton size={24} onClick={() => ctx.bridge.open.settings("providers")}>
         {ctx.t("vxs.launcher.connect.open")}
       </VxsButton>

@@ -281,6 +281,24 @@ describe("Vector Local", () => {
   })
 })
 
+describe("models the picker's host cannot start", () => {
+  const withheld = [
+    { id: "google", kind: "other" as const, name: "Google", reasons: [{ name: "Google", why: "One. Two." }] },
+  ]
+  test("are named after the others, each reason one step away", () => {
+    const list = entriesOf({ withheld, isOpen: (_, first) => first })
+    expect(list.at(-1)).toMatchObject({ kind: "head", key: "section:withheld", open: false, count: 1 })
+    expect(entriesOf({ withheld, isOpen: () => true }).at(-1)).toMatchObject({ kind: "off", key: "withheld:google" })
+    expect(entriesOf({ withheld: [], isOpen: () => true }).map((entry) => entry.key)).not.toContain("section:withheld")
+  })
+
+  test("open by themselves when nothing else is listed", () => {
+    expect(
+      entriesOf({ withheld, groups: [], current: undefined, isOpen: (_, first) => first }).map((entry) => entry.key),
+    ).toEqual(["section:withheld", "withheld:google"])
+  })
+})
+
 describe("the free limit", () => {
   const limit = (reason: string, resetAt: number) => ({ name: "FreeModelsLimitError", data: { reason, resetAt } })
   test("counts only today's limits that are not reset yet", () => {

@@ -257,6 +257,7 @@ export function useLauncherModel(): ModelSelectorModelState {
       if (key && options?.recent) models.recent.push(key)
       model().set(key, options)
     },
+    withheld: () => model().withheld?.() ?? [],
   }
 }
 

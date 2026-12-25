@@ -254,6 +254,8 @@ export function pickerEntries(input: {
   /** Today's free limit is used. */
   limited: boolean
   off: readonly OffRow[]
+  /** Connected, but nothing the picker's host starts could run them. */
+  withheld?: readonly OffRow[]
   zdr: readonly { key: string; agreement: boolean }[]
 }): PickerEntry[] {
   const row =
@@ -300,9 +302,23 @@ export function pickerEntries(input: {
         : []),
     ]
   }
+  const reasons = (id: "off" | "withheld", rows: readonly OffRow[], first: boolean): PickerEntry[] => {
+    if (!rows.length) return []
+    const open = input.isOpen(id, first)
+    return [
+      { kind: "head", key: `section:${id}`, id, open, count: rows.length },
+      ...(open
+        ? rows.map((row) => ({
+            kind: "off" as const,
+            key: `${id}:${row.id}`,
+            row,
+            open: input.expanded.has(`${id}:${row.id}`),
+          }))
+        : []),
+    ]
+  }
   const of = (match: (id: GroupID) => boolean) => usable.filter((group) => match(group.id)).flatMap(section)
   const codium = of((id) => id === "codium")
-  const offOpen = input.isOpen("off", true)
   const zdrOpen = input.isOpen("zdr", false)
   const list: PickerEntry[] = [
     ...(input.current
@@ -330,19 +346,8 @@ export function pickerEntries(input: {
     ...(input.signIn ? [{ kind: "plan" as const, key: SIGN_IN_KEY, action: "sign-in" as const }] : []),
     ...of((id) => id.startsWith("provider:")),
     ...of((id) => id === "custom" || id === "local"),
-    ...(input.off.length
-      ? [
-          { kind: "head" as const, key: "section:off", id: "off", open: offOpen, count: input.off.length },
-          ...(offOpen
-            ? input.off.map((item) => ({
-                kind: "off" as const,
-                key: `off:${item.id}`,
-                row: item,
-                open: input.expanded.has(`off:${item.id}`),
-              }))
-            : []),
-        ]
-      : []),
+    ...reasons("off", input.off, true),
+    ...reasons("withheld", input.withheld ?? [], !usable.length),
     ...(input.zdr.length
       ? [
           { kind: "head" as const, key: "section:zdr", id: "zdr", open: zdrOpen, count: input.zdr.length },
