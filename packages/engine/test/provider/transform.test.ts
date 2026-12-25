@@ -4915,13 +4915,13 @@ test("ProviderTransform.smallOptions keeps an OpenRouter model thinking when its
   }
   const effort = (...values: string[]) => [{ type: "effort", values }]
 
-  for (const [id, options] of [
-    ["openai/gpt-5", effort("minimal", "low", "medium", "high")],
-    ["google/gemini-3.8-flash", effort("low", "medium", "high")],
-    ["google/gemini-2.5-pro", [{ type: "budget_tokens", min: 128, max: 32_768 }]],
-    ["anthropic/claude-opus-5.6", effort("low", "medium", "high", "xhigh", "max")],
+  for (const [id, options, weakest] of [
+    ["openai/gpt-5", effort("minimal", "low", "medium", "high"), "minimal"],
+    ["google/gemini-3.8-flash", effort("low", "medium", "high"), "low"],
+    ["google/gemini-2.5-pro", [{ type: "budget_tokens", min: 128, max: 32_768 }], "low"],
+    ["anthropic/claude-opus-5.6", effort("low", "medium", "high", "xhigh", "max"), "low"],
   ] as const)
-    expect(small(id, options), id).toEqual({ reasoning: { effort: "low" } })
+    expect(small(id, options), id).toEqual({ reasoning: { effort: weakest } })
 
   for (const [id, options] of [
     ["openai/gpt-5.1", effort("none", "low", "medium", "high")],
@@ -4929,6 +4929,33 @@ test("ProviderTransform.smallOptions keeps an OpenRouter model thinking when its
     ["google/gemini-3.8-flash", undefined],
   ] as const)
     expect(small(id, options), id).toEqual({ reasoning: { effort: "none" } })
+})
+
+// The models as the catalog Vector ships lists them.
+const shipped: Record<string, ModelCatalog.Provider> = await Bun.file(
+  new URL("../../../web/public/models/api.json", import.meta.url),
+).json()
+
+test("an OpenRouter model offers the efforts its entry lists, and never none where it always reasons", () => {
+  const entries = shipped.openrouter.models
+  const models = Provider.fromModelCatalogProvider(shipped.openrouter).models
+  const levels = (id: string) => Object.keys(models[id].variants ?? {})
+
+  expect(levels("openai/gpt-5")).toEqual(["minimal", "low", "medium", "high"])
+  expect(levels("openai/gpt-oss-120b")).toEqual(["low", "medium", "high"])
+  expect(levels("openai/o3-mini-high")).toEqual(["high"])
+  expect(levels("anthropic/claude-opus-5.5")).toEqual(["low", "medium", "high", "xhigh", "max"])
+  expect(models["anthropic/claude-opus-5.5"].variants?.max).toEqual({ reasoning: { effort: "max" } })
+  // Neither of these lists an effort: the first always reasons, the second can be switched off.
+  expect(levels("openai/gpt-5-image")).toEqual(["minimal", "low", "medium", "high", "xhigh"])
+  expect(levels("openai/o3")).toEqual(["none", "minimal", "low", "medium", "high", "xhigh"])
+  // What the name says comes first.
+  expect(levels("openai/gpt-5.1")).toEqual(["none", "low", "medium", "high"])
+  expect(levels("openai/gpt-6-astra")).toEqual(["low", "medium", "high", "xhigh"])
+
+  const always = Object.values(models).filter((model) => entries[model.id] && model.efforts?.includes("none") === false)
+  expect(always.length).toBeGreaterThan(50)
+  expect(always.filter((model) => model.variants?.none).map((model) => model.id)).toEqual([])
 })
 
 test("an OpenAI model on Bedrock is asked for its effort in the field its API reads, whatever region its id names", async () => {

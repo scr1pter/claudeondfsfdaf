@@ -880,16 +880,22 @@ function openaiReasoningEfforts(apiId: string, releaseDate: string) {
   return efforts
 }
 
-// `listed` is what the catalog says the model takes. "none" alone names no effort, only that reasoning can be switched off.
-function openaiCompatibleReasoningEfforts(id: string, listed?: readonly string[]) {
+// The efforts the catalog lists for a model, or the usual ones where it lists none. "none" alone names no effort, only
+// that reasoning can be switched off, and a list without it says that it cannot.
+function listedEfforts(listed: readonly string[] | undefined, usual: readonly string[]) {
+  if (listed?.some((effort) => effort !== "none")) return listed
+  return listed?.length === 0 ? usual.filter((effort) => effort !== "none") : usual
+}
+
+function openaiCompatibleReasoningEfforts(id: string, listed: readonly string[] | undefined) {
   const apiId = id.toLowerCase()
   if (requiresGpt6Reasoning(apiId)) return [...WIDELY_SUPPORTED_EFFORTS, "xhigh"]
   const chatEfforts = gpt5ChatReasoningEfforts(apiId)
   if (chatEfforts) return chatEfforts
   if (GPT5_PRO_RE.test(apiId)) return OPENAI_GPT5_PRO_EFFORTS
-  const known = gpt5CodexReasoningEfforts(apiId) ?? versionedGpt5ReasoningEfforts(apiId)
-  if (known) return known
-  return listed?.some((effort) => effort !== "none") ? listed : OPENAI_EFFORTS
+  return (
+    gpt5CodexReasoningEfforts(apiId) ?? versionedGpt5ReasoningEfforts(apiId) ?? listedEfforts(listed, OPENAI_EFFORTS)
+  )
 }
 
 // The name in the settings tells what an address without one, such as a Bedrock inference profile, stands for.
@@ -1037,8 +1043,8 @@ export function variants(model: Traits): Record<string, Record<string, any>> {
     case "@openrouter/ai-sdk-provider":
       return Object.fromEntries(
         (model.api.id.startsWith("openai/") || id.includes("gpt")
-          ? openaiCompatibleReasoningEfforts(model.api.id)
-          : WIDELY_SUPPORTED_EFFORTS
+          ? openaiCompatibleReasoningEfforts(model.api.id, model.efforts)
+          : listedEfforts(model.efforts, WIDELY_SUPPORTED_EFFORTS)
         ).map((effort) => [effort, { reasoning: { effort } }]),
       )
 
