@@ -868,6 +868,19 @@ jobs:
       - build
       - computer-helper
       - windows-holder-build
+    # GitHub can be short of Macs for hours, and one unfinished Mac helper ends the whole helper workflow. A trial run
+    # then still makes the Windows installer: it restores the tested Windows helper, or stops there when there is none.
+    # A release needs every part.
+    if: >-
+      ${{ !cancelled() &&
+      needs.catalog.result == 'success' &&
+      needs.credentials.result == 'success' &&
+      needs.prepare.result == 'success' &&
+      needs.typecheck.result == 'success' &&
+      needs.test.result == 'success' &&
+      needs.build.result == 'success' &&
+      needs['windows-holder-build'].result == 'success' &&
+      (needs['computer-helper'].result == 'success' || inputs.dry_run) }}
     runs-on: windows-2025
     timeout-minutes: 60
     outputs:
