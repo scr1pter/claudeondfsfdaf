@@ -102,6 +102,17 @@ for (const sidebar of [228, 460])
     expect(await pane.locator(".vxs-tasks-scroll").evaluate((node) => node.scrollWidth - node.clientWidth)).toBe(0)
   })
 
+test("flag on: without room beside the chat the pane floats, and docks again when there is some", async ({ page }) => {
+  const pane = await open(page, { width: 900, sidebar: 383 })
+  const chat = page.locator("[data-vector-session-conversation]")
+  await expect(pane).toHaveAttribute("data-floating", "")
+  await expect.poll(async () => (await chat.boundingBox())?.width).toBeGreaterThan(280)
+  await expect(pane.getByRole("button", { name: /^(Dock|Pop out) background tasks$/ })).toHaveCount(0)
+  await page.setViewportSize({ width: 1520, height: 900 })
+  await expect(pane).toHaveAttribute("data-docked", "")
+  await expect(pane.getByRole("button", { name: "Pop out background tasks" })).toBeVisible()
+})
+
 test("flag on: Escape closes the pane and gives focus back to its button", async ({ page }) => {
   const pane = await open(page)
   await pane.getByRole("button", { name: "Close background tasks" }).focus()
