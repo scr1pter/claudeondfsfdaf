@@ -1002,6 +1002,16 @@ console.log(JSON.stringify(await Effect.runPromise(read.pipe(Effect.provide(Laye
     "read d < where.txt; sed -n 1p $d/a.txt",
     "read d < where.txt; sed -es/a/b/ $d/a.txt",
     "read d < where.txt; sed --expression=1p $d/a.txt",
+    // In Git Bash what follows the first slash may be a drive.
+    ...(process.platform === "win32"
+      ? [
+          "cat /$NOWHERE/a.txt",
+          "cat /c$NOWHERE/a.txt",
+          "read d < where.txt; tar czf a.tgz /$d/b",
+          "cat /$(ls | head -1)/a.txt",
+          "cd /$NOWHERE && cat a.txt",
+        ]
+      : []),
   ]
   // Lines of ordinary work, for which no folder outside counts.
   const PLAIN = [
