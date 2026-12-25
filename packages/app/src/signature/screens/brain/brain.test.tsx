@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, beforeEach, expect, mock, test } from "bun:test"
+import { afterAll, afterEach, beforeEach, expect, mock, test } from "bun:test"
 import { createRequire } from "node:module"
 import type { MemorySettings } from "@vectordevai/sdk/v2/client"
 import type { Component } from "solid-js"
@@ -48,7 +48,8 @@ const engineOf = (directory: string) => {
   return known
 }
 
-beforeAll(() => {
+// At the top of the file, not in a hook or a test: a busy machine may need longer to load the app than those have.
+{
   Bun.plugin({
     name: "moved on Solid DOM fixture",
     setup(build) {
@@ -94,7 +95,12 @@ beforeAll(() => {
   mock.module("@/signature/settings/page-data", () => ({
     useSettingsFolder: () => ({ folder: directory, state: () => "known" }),
   }))
-})
+}
+const page = await import("./brain")
+const { eraseSession } = await import("./memory")
+const { Transfer } = await import("./memory-tools")
+const { useResearchReport } = await import("@/features/research/use-research-report")
+
 beforeEach(() => {
   calls.length = 0
   cleared.length = 0
@@ -114,15 +120,14 @@ const last = (name: string) => calls.findLast((call) => call.name === name)!
 
 /** The page's state, with `part` drawn in it. */
 async function open(part?: () => Promise<Component>) {
-  const module = await import("./brain")
   const component = await part?.()
   const root = document.createElement("div")
   document.body.append(root)
   let brain: Brain | undefined
   cleanups.push(
     web.render(() => {
-      brain = module.createBrain()
-      return solid.createComponent(module.BrainContext.Provider, {
+      brain = page.createBrain()
+      return solid.createComponent(page.BrainContext.Provider, {
         value: brain,
         get children() {
           return component && solid.createComponent(component, {})
@@ -153,7 +158,6 @@ test("settings saved for one repository are not shown for the next one", async (
 
 test("erasing a session clears the recommendations of its own repository", async () => {
   const { brain } = await open()
-  const { eraseSession } = await import("./memory")
   const erased = eraseSession(brain, "ses_1")
   setDirectory("/repositories/two")
   last("eraseSession").answer(3)
@@ -163,7 +167,6 @@ test("erasing a session clears the recommendations of its own repository", async
 
 test("an import waits for approval only in the repository it was made in", async () => {
   const { root } = await open(async () => {
-    const { Transfer } = await import("./memory-tools")
     return () => solid.createComponent(Transfer, { scope: "repository", onImported() {} })
   })
   const choose = () => {
@@ -199,7 +202,6 @@ test("an import waits for approval only in the repository it was made in", async
 })
 
 test("a report is saved into the repository it was saved from", async () => {
-  const { useResearchReport } = await import("@/features/research/use-research-report")
   const report = solid.createRoot((dispose) => {
     cleanups.push(dispose)
     return useResearchReport({ status: "completed", metadata: { runID: "run_1", version: 1 } } as never)
