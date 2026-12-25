@@ -661,6 +661,11 @@ function fakeDesktop(seed: { report: string; logs?: typeof inspectLogs; picker: 
         pageListeners.forEach((listener) =>
           listener({ contextId: seed.context, tabId: now.active, url: front()?.url ?? "", title: "", canGoBack: false, canGoForward: false, loading: false, crashed: true }),
         ),
+      /** What has just happened to the page in front: it did not load, or something of it was stopped. */
+      tell: (told: { failed?: { code: number; url: string }; refused?: "download" | "device" }) =>
+        pageListeners.forEach((listener) =>
+          listener({ contextId: seed.context, tabId: now.active, url: front()?.url ?? "", title: "", canGoBack: false, canGoForward: false, loading: false, ...told }),
+        ),
       /** What the desktop says of the browser, with a tab count of the test's own. */
       activity: (tabs: number) =>
         activityListeners.forEach((listener) =>
