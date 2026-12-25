@@ -60,6 +60,16 @@ export function projectTrustPrompt(
 }
 
 /**
+ * Whether a new agent works without the repository's own settings: it gets a copy of them as they are now, and the
+ * approval with it only where there is one. Whatever was answered before, the launcher says so.
+ */
+export function projectTrustMissing(
+  status: Pick<ProjectTrustStatus, "trusted" | "ignored" | "settings"> | undefined,
+): boolean {
+  return Boolean(status && !status.trusted && status.ignored && status.settings)
+}
+
+/**
  * Which question to ask about an untrusted repository: about its new settings only when the user trusted the old ones
  * and the settings changed since. Trust withdrawn in another window or a terminal leaves this window's answer as it
  * was, and nothing changed, so that asks as the first time. An older engine does not say which of the two it is.

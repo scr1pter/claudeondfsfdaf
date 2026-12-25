@@ -195,7 +195,6 @@ function sdkKey(npm: string): string | undefined {
   return undefined
 }
 
-// TODO: fix this stupid inefficient dogshit function
 // Where the SDKs of Anthropic's models read a thought's signature.
 const SIGNED_THOUGHTS: Readonly<Record<string, string>> = {
   "@ai-sdk/anthropic": "anthropic",
@@ -203,6 +202,7 @@ const SIGNED_THOUGHTS: Readonly<Record<string, string>> = {
   "@ai-sdk/amazon-bedrock": "bedrock",
 }
 
+// TODO: fix this stupid inefficient dogshit function
 function normalizeMessages(
   msgs: ModelMessage[],
   model: Provider.Model,

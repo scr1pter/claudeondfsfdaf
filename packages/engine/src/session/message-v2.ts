@@ -36,6 +36,7 @@ import { eq } from "drizzle-orm"
 import { inArray } from "drizzle-orm"
 import { lt } from "drizzle-orm"
 import { or } from "drizzle-orm"
+import { Identifier } from "@vectordevai/core/id/id"
 import { MemoryWords } from "@vectordevai/core/session/memory-words"
 import { MessageTable, PartTable, SessionTable } from "@vectordevai/core/session/sql"
 import { ProviderError } from "@/provider/error"
@@ -125,6 +126,9 @@ export const part = (row: typeof PartTable.$inferSelect) =>
     messageID: row.message_id,
   } as Part)
 
+// The time in an ID starts over every 795 days, so what a message got after such a day has the lower ID.
+const inOrder = (parts: Part[]) => parts.toSorted((a, b) => Identifier.compare(a.id, b.id))
+
 const older = (row: Cursor) =>
   or(lt(MessageTable.time_created, row.time), and(eq(MessageTable.time_created, row.time), lt(MessageTable.id, row.id)))
 
@@ -150,7 +154,7 @@ function hydrate(db: Database.Interface["db"], rows: (typeof MessageTable.$infer
 
     return rows.map((row) => ({
       info: info(row),
-      parts: partByMessage.get(row.id) ?? [],
+      parts: inOrder(partByMessage.get(row.id) ?? []),
     }))
   })
 }
@@ -636,7 +640,7 @@ export function parts(messageID: MessageID) {
       .orderBy(PartTable.id)
       .all()
       .pipe(Effect.orDie)
-    return rows.map(part)
+    return inOrder(rows.map(part))
   })
 }
 
