@@ -361,16 +361,21 @@ const layer = Layer.effect(
       // no tools and any other request every tool. V2 has no subagents or judge, so no size brings them in. Vector's
       // own helper sessions keep every tool they were given.
       const size = session.internal ? undefined : requestSize(context)
-      const withheld = size ? TaskSize.withheld(size.tier, size.agents.length) : new Set<string>()
-      const definitions =
-        size?.tier === "chat"
-          ? []
-          : (toolMaterialization?.definitions ?? []).filter((definition) => !withheld.has(definition.name))
-      const promptCacheKey = /^ses_[0-9a-f]{64}$/.test(session.id) ? session.id.slice(4) : session.id
-      const output = model.route.defaults.limits?.output
+      const social = size?.tier === "chat"
+      const withheld = size ? TaskSize.withheld(social ? "standard" : size.tier, size.agents.length) : new Set<string>()
+      const offered = (toolMaterialization?.definitions ?? []).filter((definition) => !withheld.has(definition.name))
       const instructions = [agent.info?.system, system.baseline]
         .filter((part): part is string => part !== undefined && part.length > 0)
         .map(SystemPart.make)
+      // A thanks after work goes with the tools of that work while signed thoughts hold behind them. Without the tools
+      // the model would lose those thoughts, and the provider the whole cached conversation, which costs more than the
+      // tools do. Forbidding their use for this one request would lose the cached messages as well.
+      const bare =
+        social &&
+        !SignedThinking.holds(context, model, SignedThinking.prefix(model, { system: instructions, tools: offered }))
+      const definitions = bare ? [] : offered
+      const promptCacheKey = /^ses_[0-9a-f]{64}$/.test(session.id) ? session.id.slice(4) : session.id
+      const output = model.route.defaults.limits?.output
       const prefix = SignedThinking.prefix(model, { system: instructions, tools: definitions })
       const request = LLM.request({
         model,
