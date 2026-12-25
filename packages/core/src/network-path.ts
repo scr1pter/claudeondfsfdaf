@@ -48,6 +48,24 @@ export function each(folders: readonly string[]) {
   }
 }
 
+/**
+ * The names a search from the folders that a person opened passes over, by themselves or through a link on another
+ * computer. The share those folders are on, also through a link, is none.
+ */
+export function skip(folders: readonly string[]) {
+  if (process.platform !== "win32") return () => false
+  const away = each(folders.flatMap(opened))
+  return (file: string) => away(file) !== undefined
+}
+
+function opened(folder: string) {
+  try {
+    return [folder, FSUtil.resolve(folder)]
+  } catch {
+    return [folder]
+  }
+}
+
 /** The folder a name on another computer is in, by its text. Of a computer alone, that is all it shares. */
 export function parent(file: string) {
   return HOST.test(file) ? file : path.dirname(file)

@@ -13,10 +13,14 @@ import { ChildProcessSpawner } from "effect/unstable/process/ChildProcessSpawner
 const win = nodePath.win32
 const native = /^(?:[a-z]:|[\\/]{2})/i
 
-/** `files` are the files there are, each by its whole name, and `links` what leads elsewhere, a drive (`Z:\`) too. */
+/**
+ * `files` are the files there are, each by its whole name, `texts` those that say more than their own name, and `links`
+ * what leads elsewhere, a drive (`Z:\`) too.
+ */
 export type Disk = {
   readonly cwd: string
   readonly files: readonly string[]
+  readonly texts?: Readonly<Record<string, string>>
   readonly links?: Readonly<Record<string, string>>
 }
 
@@ -33,7 +37,12 @@ const UNSAID = {
   size: FileSystem.Size(1),
 } as Omit<FileSystem.File.Info, "type">
 
-type Entry = { readonly name: string; readonly type: "file" | "directory" | "symlink"; readonly to?: string }
+type Entry = {
+  readonly name: string
+  readonly type: "file" | "directory" | "symlink"
+  readonly to?: string
+  readonly text?: string
+}
 
 /** Every name that something looked for on the disk (`lstatSync C:\a`), and what was started (`cygpath /usr/x`). */
 export const looked: string[] = []
@@ -66,6 +75,7 @@ export function asWindows(disk: Disk) {
     add(link, { type: "symlink", to })
     if (SHARED.test(to)) leaving.add(link.toLowerCase())
   }
+  for (const [file, text] of Object.entries(disk.texts ?? {})) add(file, { type: "file", text })
   for (const file of [...disk.files, win.join(disk.cwd, "package.json")]) add(file, { type: "file" })
 
   // Where a name lands once the links on its way are followed. The last one stays where `last` says so.
@@ -90,6 +100,11 @@ export function asWindows(disk: Disk) {
     isDirectory: () => found.type === "directory",
     isSymbolicLink: () => found.type === "symlink",
   })
+  const read = (file: string) => {
+    const found = entry(file, false)
+    if (found?.type !== "file") throw missing("open", file)
+    return found.text ?? lands(file, false)
+  }
   const stat = (call: string, last: boolean) => (file: string, options?: { throwIfNoEntry?: boolean }) => {
     const found = entry(file, last)
     if (found) return stats(found)
@@ -116,6 +131,8 @@ export function asWindows(disk: Disk) {
     readdir,
     access: (file: string) => void (entry(file, false) ?? missingFile("access", file)),
     exists: (file: string) => entry(file, false) !== undefined,
+    readFile: (file: string, options?: string | { encoding?: string }) =>
+      options ? read(file) : Buffer.from(read(file)),
   }
   function missingLink(file: string): never {
     throw missing("readlink", file)
@@ -150,8 +167,17 @@ export function asWindows(disk: Disk) {
       here(name, Reflect.get(nodeFsPromises, name), async (file, options) => call(file, options)),
     ]),
   )
+  // What is opened to be read, and a folder read one entry at a time.
+  const opened = {
+    open: here("open", nodeFsPromises.open, async (file) => ({
+      stat: async () => calls.stat!(file),
+      readFile: async () => Buffer.from(read(file)),
+      close: async () => {},
+    })),
+    opendir: here("opendir", nodeFsPromises.opendir, async (file) => readdir(file, { withFileTypes: true })),
+  }
   const paths = { ...win, win32: win, posix: nodePath.posix }
-  const awaited = { ...real(nodeFsPromises), ...promises }
+  const awaited = { ...real(nodeFsPromises), ...promises, ...opened }
   const all = { ...real(nodeFs), ...sync, promises: awaited }
   for (const name of ["path", "node:path"]) void mock.module(name, () => ({ ...paths, default: paths }))
   for (const name of ["fs", "node:fs"]) void mock.module(name, () => ({ ...all, default: all }))
@@ -176,7 +202,7 @@ function real(own: object) {
 
 // Effect's file system keeps the functions of `node:fs` that it started with, so the ones a test needs are given anew. A
 // name of the real disk, such as Vector's own settings, goes to it as it is.
-const disk = Layer.effect(
+export const disk = Layer.effect(
   FileSystem.FileSystem,
   Effect.gen(function* () {
     const own = yield* FileSystem.FileSystem
@@ -197,10 +223,14 @@ const disk = Layer.effect(
       realPath: (file) =>
         native.test(file) ? look("realPath", file, () => fs.realpathSync(file)) : own.realPath(file),
       stat: (file) => (native.test(file) ? look("stat", file, () => stat(file)) : own.stat(file)),
-      // A file says its own name.
+      // Nothing is written to this disk.
+      makeDirectory: (file, options) => (native.test(file) ? Effect.void : own.makeDirectory(file, options)),
+      writeFile: (file, data, options) => (native.test(file) ? Effect.void : own.writeFile(file, data, options)),
+      writeFileString: (file, text, options) =>
+        native.test(file) ? Effect.void : own.writeFileString(file, text, options),
       readFileString: (file, encoding) =>
         native.test(file)
-          ? look("readFileString", file, () => fs.realpathSync(file))
+          ? look("readFileString", file, () => fs.readFileSync(file, "utf8"))
           : own.readFileString(file, encoding),
     })
   }),

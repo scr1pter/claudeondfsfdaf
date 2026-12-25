@@ -10,6 +10,7 @@ import { RunBudget } from "@vectordevai/schema/run-budget"
 import { FSUtil } from "./fs-util"
 import { Global } from "./global"
 import { Location } from "./location"
+import { NetworkPath } from "./network-path"
 import { Policy } from "./policy"
 import { AbsolutePath } from "./schema"
 import { ConfigAgent } from "./config/agent"
@@ -314,6 +315,7 @@ const layer = Layer.effect(
     const locationIsGlobal = globalDirectories.some(
       (directory) => path.resolve(location.directory) === path.resolve(directory),
     )
+    const skip = NetworkPath.skip([location.directory, location.project.directory])
     // Read configuration once when this location opens. Later calls reuse these
     // values until the location is reopened.
     const discovered =
@@ -324,6 +326,7 @@ const layer = Layer.effect(
               targets: [".vector", ...names.toReversed()],
               start: location.directory,
               stop: location.project.directory,
+              skip,
             })
             .pipe(Effect.orDie)
     const projectDirectories = Array.from(
@@ -349,6 +352,7 @@ const layer = Layer.effect(
               targets: ["tui.jsonc", "tui.json"],
               start: location.directory,
               stop: location.project.directory,
+              skip,
             })
             .pipe(Effect.orDie)
     const workspace =

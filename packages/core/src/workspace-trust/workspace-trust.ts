@@ -9,6 +9,7 @@ import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { parse } from "jsonc-parser"
 import whichPkg from "which"
+import { NetworkPath } from "../network-path"
 import { Flock } from "../util/flock"
 import { WebFetchRequest } from "../util/webfetch-request"
 import { heldReason } from "../review/holdback"
@@ -90,6 +91,7 @@ export async function snapshot(workspace: string, inputs: readonly string[]): Pr
   const cwdDirectories = new Set<string>()
   const budget = { files: 0, bytes: 0 }
   const names = Array.from(configNames)
+  const skip = NetworkPath.skip([requested])
   const normalize = (input: string) => normalizeInput(input, requested, canonical)
   const normalizedInputs = inputs.map(normalize)
   const expanded = [
@@ -111,7 +113,7 @@ export async function snapshot(workspace: string, inputs: readonly string[]): Pr
   ]
 
   for (const input of new Set(expanded.map((item) => path.resolve(item)))) {
-    await collect(input, files, directories, budget, canonical)
+    await collect(input, files, directories, budget, canonical, skip)
   }
   const configs = Array.from(files).filter(([file]) => configNames.has(path.basename(file)))
   for (const [file, value] of configs) {
@@ -120,10 +122,10 @@ export async function snapshot(workspace: string, inputs: readonly string[]): Pr
       ...executableInputs(config, { source: file, workspace: canonical }),
       ...fileInputs(config, file),
     ]) {
-      await collect(normalize(input), files, directories, budget, canonical)
+      await collect(normalize(input), files, directories, budget, canonical, skip)
     }
-    for (const directory of executableDirectories(config, canonical)) {
-      await collectExecutionDirectory(normalize(directory), cwdDirectories)
+    for (const directory of executableDirectories(config, canonical).map(normalize)) {
+      if (!skip(directory)) await collectExecutionDirectory(directory, cwdDirectories)
     }
   }
 
@@ -638,20 +640,24 @@ async function realpath(target: string): Promise<string> {
   return path.join(await realpath(parent), path.basename(target))
 }
 
+// What lies on another computer is not captured: nobody has allowed a look there yet (`skip`, NetworkPath.skip).
 async function collect(
   input: string,
   files: Map<string, CapturedFile>,
   directories: Set<string>,
   budget: { files: number; bytes: number },
   workspace: string,
+  skip: (file: string) => boolean,
   source = input,
   seen = new Set<string>(),
   ancestors: ReadonlySet<string> = new Set<string>(),
   depth = 0,
 ): Promise<void> {
   if (depth > maxDepth) throw new Error(`Workspace trust traversal exceeded ${maxDepth} levels at ${input}`)
+  if (depth === 0 && skip(source)) return
   const link = await fs.lstat(source).catch(() => undefined)
   if (!link || ignoredFiles.has(path.basename(input))) return
+  if (link.isSymbolicLink() && skip(source)) return
   if (vectorManagedData(input)) return
   const target = link.isSymbolicLink() ? await followedLink(source, input, workspace) : path.resolve(source)
   if (!target) return
@@ -697,6 +703,7 @@ async function collect(
       directories,
       budget,
       workspace,
+      skip,
       path.join(real, entry.name),
       seen,
       chain,

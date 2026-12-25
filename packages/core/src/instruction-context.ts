@@ -69,8 +69,7 @@ const layer = Layer.effectDiscard(
       // prompt, so one is read only where it really lands inside the project, and never where that is a .env or a key:
       // an agent opens those only after asking.
       // Nor does anything look for one that lies on another computer, which signs in there before the first message.
-      const away = NetworkPath.each([location.directory, start, stop])
-      const skip = (file: string) => away(file) !== undefined
+      const skip = NetworkPath.skip([location.directory, stop])
       const lands = (file: string) => FSUtil.contains(stop, file) && heldReason(relative(stop, file)) === undefined
       const discovered = new Set(
         (Flag.VECTOR_DISABLE_PROJECT_CONFIG || !insideProject

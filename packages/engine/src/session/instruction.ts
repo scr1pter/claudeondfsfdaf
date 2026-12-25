@@ -241,10 +241,7 @@ const layer: Layer.Layer<
 
     // Nothing looks for a file on another computer, where a link in the project may lead: Windows signs in there to look,
     // and nobody allowed that yet.
-    const elsewhere = (ctx: InstanceContext) => {
-      const away = NetworkPath.each([ctx.directory, ctx.worktree])
-      return (file: string) => away(file) !== undefined
-    }
+    const elsewhere = (ctx: InstanceContext) => NetworkPath.skip([ctx.directory, ctx.worktree])
 
     const relative = Effect.fnUntraced(function* (instruction: string) {
       const ctx = yield* InstanceState.context
