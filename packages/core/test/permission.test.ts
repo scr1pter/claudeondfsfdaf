@@ -261,6 +261,18 @@ describe("PermissionV2", () => {
     }),
   )
 
+  test("a rule that denies a folder outside by its name alone holds what is in it", () => {
+    const rules = [
+      { action: "external_directory", resource: "*", effect: "allow" as const },
+      { action: "external_directory", resource: "/home/x/private", effect: "deny" as const },
+    ]
+    const effect = (folder: string) => PermissionV2.evaluate("external_directory", `${folder}/*`, rules).effect
+    expect(effect("/home/x/private")).toBe("deny")
+    expect(effect("/home/x/private/deep")).toBe("deny")
+    expect(effect("/home/x/privately")).toBe("allow")
+    expect(effect("/home/x")).toBe("allow")
+  })
+
   test("preserves deny ceilings across trust tiers without changing ordered rules within a tier", () => {
     const deny: PermissionV2.Ruleset = [{ action: "bash", resource: "*", effect: "deny" }]
     const allow: PermissionV2.Ruleset = [{ action: "bash", resource: "pwd", effect: "allow" }]

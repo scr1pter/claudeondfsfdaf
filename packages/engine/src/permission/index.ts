@@ -78,7 +78,9 @@ export function evaluate(permission: string, pattern: string, ...rulesets: Permi
     .findLast(
       (rule) =>
         Wildcard.match(permission, rule.permission) &&
-        (Wildcard.match(command, rule.pattern) || (rule.action !== "allow" && Wildcard.match(folded, rule.pattern))),
+        (Wildcard.match(command, rule.pattern) ||
+          (rule.action !== "allow" && Wildcard.match(folded, rule.pattern)) ||
+          (rule.action === "deny" && PermissionV2.holdsFolder(permission, command, rule.pattern))),
     ) ?? {
     action: "ask" as const,
     permission,
