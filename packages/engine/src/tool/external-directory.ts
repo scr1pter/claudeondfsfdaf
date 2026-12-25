@@ -4,7 +4,7 @@ import { InstanceState } from "@/effect/instance-state"
 import type * as Tool from "./tool"
 import { Permission } from "@/permission"
 import type { PermissionV1 } from "@vectordevai/core/v1/permission"
-import { containsPath, type InstanceContext } from "../project/instance-context"
+import { containsPath, realBoundary, type InstanceContext } from "../project/instance-context"
 import { FSUtil } from "@vectordevai/core/fs-util"
 import { NetworkPath } from "@vectordevai/core/network-path"
 import { Wildcard } from "@vectordevai/core/util/wildcard"
@@ -20,12 +20,7 @@ type Options = {
   asked?: readonly string[]
 }
 
-const contained = (real: string, ins: InstanceContext) =>
-  containsPath(real, {
-    ...ins,
-    directory: FSUtil.realpath(ins.directory),
-    worktree: FSUtil.realpath(ins.worktree),
-  })
+const contained = (real: string, ins: InstanceContext) => containsPath(real, realBoundary(ins))
 
 const asGlob = (folder: string) =>
   process.platform === "win32"

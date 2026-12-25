@@ -18,7 +18,7 @@ import { EgressHttpClient } from "@vectordevai/core/local-mode/http-client"
 import { LocalPolicy } from "@vectordevai/core/local-mode/policy"
 import { MemoryWords } from "@vectordevai/core/session/memory-words"
 import { collectBoundedResponseBody } from "@vectordevai/core/tool/http-body"
-import { containsPath } from "@/project/instance-context"
+import { containsPath, realBoundary } from "@/project/instance-context"
 import { Brain } from "@vectordevai/core/brain/brain"
 import { BrainKnowledge } from "@vectordevai/core/brain/knowledge"
 import { BrainPaths } from "@vectordevai/core/brain/paths"
@@ -271,15 +271,7 @@ const layer: Layer.Layer<
       const guarded =
         heldReason(path.relative(FSUtil.realpath(root), target)) !== undefined &&
         heldReason(path.relative(root, file)) === undefined
-      if (
-        !guarded &&
-        containsPath(target, {
-          ...ctx,
-          directory: FSUtil.realpath(ctx.directory),
-          worktree: FSUtil.realpath(ctx.worktree),
-        })
-      )
-        return true
+      if (!guarded && containsPath(target, realBoundary(ctx))) return true
       yield* Effect.logWarning(
         guarded
           ? "not loading a project instruction file that links to a file that may hold secrets"

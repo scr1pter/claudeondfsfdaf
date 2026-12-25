@@ -2872,7 +2872,8 @@ const scanner = Effect.gen(function* () {
     const folder = {
       ...instance,
       directory: real(instance.directory) ?? instance.directory,
-      worktree: real(instance.worktree) ?? instance.worktree,
+      // The "/" of a project without git is no folder (`containsPath`), and Windows would make it a drive.
+      worktree: (instance.worktree !== "/" && real(instance.worktree)) || instance.worktree,
     }
     // Where a command stands once the line is in `at`: a link that leads outside is the folder it leads to.
     const led = (at: string) => {
