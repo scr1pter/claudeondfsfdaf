@@ -191,4 +191,11 @@ export const settingsLocal = {
   "vxs.settings.local.setup.finish": "Finish without turning it on",
   "vxs.settings.local.setup.enable": "Turn on Vector Local",
   "vxs.settings.local.setup.retry": "Try again",
+  "vxs.settings.local.setup.done": "Vector Local is on",
+  "vxs.settings.local.setup.done.one": "Model calls go only to the {{count}} server on your list. Web access: {{web}}.",
+  "vxs.settings.local.setup.done.many":
+    "Model calls go only to the {{count}} servers on your list. Web access: {{web}}.",
+  "vxs.settings.local.setup.done.held":
+    "Your config would also let through more than this: it {{changes}}. That waits for you in Settings › Vector Local.",
+  "vxs.settings.local.setup.done.close": "Done",
 }
