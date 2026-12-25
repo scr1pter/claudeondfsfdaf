@@ -4,7 +4,7 @@
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import type { Config } from "@vectordevai/sdk/v2/client"
-import { createUniqueId, For, Show, Suspense } from "solid-js"
+import { createSignal, createUniqueId, For, Show, Suspense } from "solid-js"
 import { nothingRunning } from "@/components/settings-v2/subagent-switches"
 import { usePlaybooks } from "@/components/settings-v2/use-playbooks"
 import { useRunningWork } from "@/components/settings-v2/use-running-work"
@@ -82,6 +82,9 @@ function Workflows(props: {
   const id = createUniqueId()
   const form = useWorkflowForm(props)
   keepFocusWhile(form.saving)
+  // The message goes as soon as one writes again; the next Save reads the fields anew.
+  const [written, setWritten] = createSignal(false)
+  const error = () => (written() ? undefined : form.error())
   // They have no default to go back to, so a reset leaves them.
   const keeps = () => form.settings().ceilings.usd !== undefined || form.settings().ceilings.tokens !== undefined
   return (
@@ -127,18 +130,21 @@ function Workflows(props: {
                   placeholder={field.placeholder}
                   disabled={form.saving()}
                   // The message names its field first ("Agents at once: enter ...").
-                  aria-invalid={form.error()?.startsWith(field.label) || undefined}
-                  aria-describedby={form.error()?.startsWith(field.label) ? `${id}-error` : undefined}
+                  aria-invalid={error()?.startsWith(field.label) || undefined}
+                  aria-describedby={error()?.startsWith(field.label) ? `${id}-error` : undefined}
                   value={form.draft[field.key] ?? ""}
-                  onInput={(event) => form.setDraft(field.key, event.currentTarget.value)}
+                  onInput={(event) => {
+                    form.setDraft(field.key, event.currentTarget.value)
+                    setWritten(true)
+                  }}
                 />
               </label>
             )}
           </For>
         </div>
-        <Show when={form.error()}>
+        <Show when={error()}>
           <p id={`${id}-error`} data-part="error" role="alert">
-            {form.error()}
+            {error()}
           </p>
         </Show>
         <Show when={keeps()}>
@@ -156,7 +162,14 @@ function Workflows(props: {
           >
             {language.t("vxs.settings.playbooks.reset")}
           </VxsButton>
-          <VxsButton size={24} disabled={form.saving()} onClick={form.save}>
+          <VxsButton
+            size={24}
+            disabled={form.saving()}
+            onClick={() => {
+              setWritten(false)
+              form.save()
+            }}
+          >
             {language.t("vxs.settings.playbooks.save")}
           </VxsButton>
         </div>

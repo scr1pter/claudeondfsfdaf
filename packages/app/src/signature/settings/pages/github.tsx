@@ -50,13 +50,19 @@ export default function GithubPage() {
       return repository()
     },
   })
-  const [page, setPage] = createStore({ change: false, run: false, signingIn: false })
+  const [page, setPage] = createStore({ change: false, run: false, signingIn: false, ownKey: false })
   const status = () => setup.status.state.status
   const view = () => setup.view()
   // Binding lets others spend the person's plan, so the steps that change a repository name it.
   const name = () => status()?.repo || getFilename(repository())
   // The controller starts over when the repository or the account changes; so does what is open here.
-  createEffect(on(repository, () => setPage({ change: false, run: false, signingIn: false }), { defer: true }))
+  createEffect(
+    on(repository, () => setPage({ change: false, run: false, signingIn: false, ownKey: false }), { defer: true }),
+  )
+  // Codium is chosen while it is offered, also after "Check again", until the person picks their own key.
+  createEffect(() => {
+    if (view().codium && !page.ownKey) setup.setState("mode", "codium")
+  })
   createEffect(() => {
     if (!status()) setPage("run", false)
   })
@@ -224,7 +230,7 @@ export default function GithubPage() {
         </SettingsSection>
 
         <Show when={settingUp()}>
-          <Setup setup={setup} name={name()} reveal={page.change} />
+          <Setup setup={setup} name={name()} reveal={page.change} onOwnKey={(ownKey) => setPage("ownKey", ownKey)} />
         </Show>
 
         {/* As today: whatever the step, a signed-in account keeps Unbind, its runs and the workflow's schedules. */}
@@ -324,7 +330,12 @@ function Outcome(props: { setup: ReturnType<typeof useAgentsSetup> }) {
   )
 }
 
-function Setup(props: { setup: ReturnType<typeof useAgentsSetup>; name: string; reveal: boolean }) {
+function Setup(props: {
+  setup: ReturnType<typeof useAgentsSetup>
+  name: string
+  reveal: boolean
+  onOwnKey: (picked: boolean) => void
+}) {
   const language = useLanguage()
   const id = createUniqueId()
   const status = () => props.setup.status.state.status
@@ -365,7 +376,10 @@ function Setup(props: { setup: ReturnType<typeof useAgentsSetup>; name: string; 
                   ),
                 },
               ]}
-              onChange={(mode) => props.setup.setState("mode", mode)}
+              onChange={(mode) => {
+                props.onOwnKey(mode === "own-key")
+                props.setup.setState("mode", mode)
+              }}
             />
           )}
         </SettingsRow>
@@ -807,7 +821,7 @@ function Binding(props: { binding: AgentBinding; status: AgentsStatus; list: Ret
     <article data-part="binding">
       <div data-part="main">
         <span data-part="glyph" aria-hidden="true">
-          <VxsIcon name="settings-github" size={16} />
+          <VxsIcon name="pull" size={16} />
         </span>
         <div data-part="text">
           <div data-part="name">

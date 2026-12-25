@@ -103,6 +103,12 @@ export type Run = {
   readonly unpricedRule?: boolean
 }
 
+// What a run has used of its limits.
+export type Used = Pick<
+  Run,
+  "spentUsd" | "steps" | "unpricedSteps" | "codiumSteps" | "costKind" | "kinds" | "warned" | "budget"
+>
+
 export type Step = {
   readonly costUsd?: number
   readonly costKind: CostKind
@@ -433,11 +439,12 @@ export interface Interface {
   // Starts a run for a root session with the armed budget, else `fallback`. A no-op while the run is active.
   // `carried` is a stopped run the new one carries on from: a budget the owner armed for it stays, as the owner's. One
   // that ran under a fallback starts under `fallback`, held to every budget tighten() gave it, or under the same budget
-  // when none is given, and replaceFallback() may still move it.
+  // when none is given, and replaceFallback() may still move it. With `used`, the new run is the rest of that one: what
+  // it spent and the steps it took count on.
   readonly begin: (
     rootID: SessionID,
     fallback?: RunBudget.Info,
-    carried?: Pick<Run, "budget" | "fallback">,
+    carried?: Pick<Run, "budget" | "fallback"> & { readonly used?: Used },
   ) => Effect.Effect<void>
   // Moves the active run of `sessionID`'s root from begin()'s fallback to `fallback`, held to every budget tighten()
   // gave it, such as research's default caps moving from Focused's to Deep's. A run the owner armed a budget for keeps
@@ -856,6 +863,18 @@ const layer = Layer.effect(
               lineage: current.next,
               run: {
                 ...start(rootID, budget, !current.quiet.has(rootID)),
+                ...(carried?.used
+                  ? {
+                      spentUsd: carried.used.spentUsd,
+                      steps: carried.used.steps,
+                      unpricedSteps: carried.used.unpricedSteps,
+                      codiumSteps: carried.used.codiumSteps,
+                      costKind: carried.used.costKind,
+                      kinds: carried.used.kinds,
+                      // Another cap gets a warning of its own.
+                      warned: carried.used.warned && carried.used.budget.usd === budget.usd,
+                    }
+                  : {}),
                 ...(moves ? { fallback: moves } : {}),
               },
             }),

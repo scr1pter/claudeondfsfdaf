@@ -375,7 +375,7 @@ function RowMenu(
   const language = useLanguage()
   const label = () => language.t("vxs.settings.servers.options", { name: props.name })
   return (
-    <VxsMenu placement="bottom-end" onOpenChange={props.onUse}>
+    <VxsMenu placement="bottom-end" gutter={2} onOpenChange={props.onUse}>
       <VxsMenuTrigger
         type="button"
         data-part="options"
