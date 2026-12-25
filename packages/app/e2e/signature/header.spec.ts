@@ -553,6 +553,34 @@ test("the Panels menu keeps the row with the focus while a pane's count changes"
   await expect(browser).toBeFocused()
 })
 
+test("the count of the changed files is read without line counts, and a newer read ends the older one", async ({
+  page,
+}) => {
+  const setup = panels()
+  const sent: unknown[] = []
+  await open(page, {
+    setup: { ...setup, mock: { ...setup.mock, events: () => (sent.length ? sent : (setup.mock.events?.() ?? [])) } },
+  })
+  const count = page.locator('[data-vxs-header] [data-vxs-tool="changes"] [data-vector-session-count]')
+  await expect(count).toHaveText("6")
+  // The first of the reads that a changed file asks for never answers.
+  const reads: URL[] = []
+  await page.route(/\/vcs\/status(?:\?|$)/, (route) => {
+    reads.push(new URL(route.request().url()))
+    if (reads.length > 1) return route.fallback()
+  })
+  const ended = page.waitForEvent("requestfailed", (request) => request.url() === reads[0]?.href)
+  const [first] = setup.mock.events!() as { directory: string }[]
+  sent.push({
+    directory: first!.directory,
+    payload: { type: "file.watcher.updated", properties: { file: "packages/app/a.ts", event: "change" } },
+  })
+  await ended
+  await expect.poll(() => reads.length).toBeGreaterThan(1)
+  expect(reads.map((url) => url.searchParams.get("stats"))).toEqual(reads.map(() => "false"))
+  await expect(count).toHaveText("6")
+})
+
 test("the Panels menu counts the changed files as the header does, with the side panel never opened", async ({
   page,
 }) => {
