@@ -23,6 +23,7 @@ import { isInternalSession } from "@/utils/internal-sessions"
 import { pathKey } from "@/utils/path-key"
 import { isPassingError } from "@/utils/server-errors"
 import { sessionHref } from "@/utils/session-route"
+import { filesToReview } from "../../data/agent-records"
 import { serverFolders } from "../../data/live-items"
 import { askLine, failedLine } from "./asks"
 import { hostCounts, orderProjects, rowState, type TreeSession, type ViewOptions } from "./model"
@@ -306,7 +307,7 @@ export function useServerHosts(input: {
         updated: session.time.updated ?? session.time.created,
         additions: session.summary?.additions,
         deletions: session.summary?.deletions,
-        files: session.summary?.files,
+        files: filesToReview(session),
         working: data.session_working(session.id),
         asks: askLine(language, ask, data.question[session.id]?.[0], data.part),
         failed: failedLine(language, unseen),
