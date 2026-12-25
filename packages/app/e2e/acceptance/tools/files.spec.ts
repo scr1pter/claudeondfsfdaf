@@ -102,7 +102,7 @@ test("an edit to a file the conversation never read is refused and leaves it as 
   // The transcript shows the edit as failed; opened, it shows why.
   const card = transcript(page).locator('[data-kind="tool-error-card"]')
   // The new design's row says why between the two words.
-  const failed = card.getByRole("button", { name: /^edit (.* )?Failed$/ })
+  const failed = card.getByRole("button", { name: (await signature(page)) ? /^Edit .+ Failed$/ : "edit Failed" })
   await expect(failed).toBeVisible()
   await expect(card).toHaveAttribute("data-open", "false")
   await failed.click()

@@ -273,8 +273,8 @@ export function ModelPickerBody(props: ModelPickerBodyProps) {
     })
   const connect = () =>
     props.leave(() => {
-      void import("@/components/dialog-select-provider").then((module) =>
-        props.show(() => <module.DialogSelectProvider directory={directory() ? directory : undefined} />),
+      void import("../../screens/onboarding/dialog-connect").then((module) =>
+        props.show(() => <module.DialogConnectModel directory={directory() ? directory : undefined} />),
       )
     })
   const manage = () =>

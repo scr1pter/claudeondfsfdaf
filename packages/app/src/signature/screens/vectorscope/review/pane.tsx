@@ -16,7 +16,7 @@ import {
 import { CheckRing, External, FileIcon, Merge, Pull, Refresh } from "../icons"
 import { ChangesSummary } from "../list"
 import { NewPullRequest } from "../create"
-import { at, authorOf, Diff } from "../parts"
+import { adrift, at, authorOf, Diff } from "../parts"
 import type { VectorscopeState } from "../state"
 import { ReviewCard } from "./review"
 
@@ -324,8 +324,7 @@ export function MergeCard(props: { state: VectorscopeState }) {
     await props.state.merge()
     // The page comes back as merged: it goes on from here, where the person was, and not from its top.
     requestAnimationFrame(() => {
-      const at = document.activeElement
-      if (at !== document.body && !at?.matches('[data-vxs-part="vs-pane"]')) return
+      if (!adrift()) return
       const next = document.querySelector<HTMLElement>(
         '[data-vxs-vectorscope] :is([data-vxs-part="vr-see"], [data-vxs-part="vr-merge"])',
       )

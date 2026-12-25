@@ -2,6 +2,7 @@ export * as PlanMessage from "./plan-message"
 
 import { Option } from "effect"
 import { isDeepEqual } from "remeda"
+import { MessageOrder } from "@vectordevai/core/session/message-order"
 import { Plan } from "@vectordevai/core/session/plan"
 import { SessionPlan } from "@vectordevai/schema/session-plan"
 import type { SessionV1 } from "@vectordevai/core/v1/session"
@@ -118,8 +119,9 @@ export function normalized(op: SessionPlan.Op, instance: InstanceContext): Sessi
 export function straightAfter(view: Plan.View, messages: readonly SessionV1.WithParts[]) {
   const held = view.versions.at(-1)
   if (!view.plan || view.approved || !held) return undefined
+  const order = MessageOrder.to(messages, held.messageID)
   const since = messages.some(
-    (message) => message.info.role === "user" && message.info.id > held.messageID && Plan.spoken(message.parts),
+    (message) => message.info.role === "user" && order(message) > 0 && Plan.spoken(message.parts),
   )
   return since ? undefined : ({ op: "typed", version: view.plan.version } as const)
 }

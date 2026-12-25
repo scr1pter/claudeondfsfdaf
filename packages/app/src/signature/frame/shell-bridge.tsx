@@ -159,6 +159,8 @@ export type LauncherForm = {
 export type ShellBridge = {
   /** Isolated agent workspaces of the open repository, polled by NewLayout. */
   parallelRecords: Accessor<ParallelWorkspaceRecord[]>
+  /** The desktop has said which agents there are, or could not. */
+  recordsRead: Accessor<boolean>
   /** Coordinated runs (swarms). */
   swarmRuns: Accessor<SwarmRunRecord[]>
   coordinatedRuns: Accessor<{ total: number; running: number }>
@@ -245,6 +247,7 @@ const field = <T,>(value: T): Field<T> => ({ get: () => value, set: noop })
 const noModel: ModelSelectorModelState = { list: () => [], visible: () => false, current: () => undefined, set: noop }
 const empty: ShellBridge = {
   parallelRecords: () => [],
+  recordsRead: () => true,
   swarmRuns: () => [],
   coordinatedRuns: () => ({ total: 0, running: 0 }),
   workspaceItems: () => [],
