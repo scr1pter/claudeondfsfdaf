@@ -50,6 +50,7 @@ export default function GithubPage() {
     get cwd() {
       return repository()
     },
+    named: true,
   })
   const [page, setPage] = createStore({ change: false, run: false, signingIn: false, ownKey: false })
   const status = () => setup.status.state.status
