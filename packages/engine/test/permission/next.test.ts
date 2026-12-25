@@ -2474,6 +2474,18 @@ test("hold - what an agent opens again inside its own refusal stays open, howeve
   ).toEqual(["allow", "deny", "allow", "deny", "deny"])
 })
 
+test("hold - a file a company refuses stays refused beside its question for others in capitals", () => {
+  const answer = (company: Record<string, "ask" | "deny">, file: string) => {
+    const list = Permission.fromConfig({ read: company })
+    const rules = Permission.merge(Permission.fromConfig({ "*": "allow" }), list)
+    const own = Permission.fromConfig({ read: { [file]: "allow" } })
+    return Permission.evaluate("read", file, Permission.hold(Permission.merge(rules, own), list)).action
+  }
+  expect(answer({ "secrets/*": "deny", "*.MD": "ask" }, "secrets/README.md")).toBe("deny")
+  expect(answer({ "*.pem": "deny", "Certs/*": "ask" }, "certs/Server.pem")).toBe("deny")
+  expect(answer({ "secrets/*": "deny", "*.md": "ask" }, "secrets/README.md")).toBe("allow")
+})
+
 test("joined - a session's own rules lift what its agent refuses, and nothing the company refuses", () => {
   const company = Permission.fromConfig({
     bash: { "git push*": "deny", "git push --dry-run*": "allow" },

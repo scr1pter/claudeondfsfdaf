@@ -645,11 +645,16 @@ function within(
   const folded = holdbackSpelling(part.pattern)
   const reads = permissions.some((permission) => Wildcard.match("read", permission))
   const files = reads && folded !== part.pattern && rule.action !== "allow"
-  // A part that asks for a file means it in any case too, so also one the agent's rule spells with capitals: that rule is
-  // repeated as it is. Where the part has only some of its files, a refusal is repeated for those.
+  // A part in small letters that asks for a file means it in any case too, so also one the agent's rule spells with
+  // capitals: that rule is repeated as it is. Where the part has only some of its files, a refusal is repeated for those.
   const own = holdbackSpelling(rule.pattern)
   const whole = Wildcard.covers(folded, own)
-  const capitals = reads && part.action === "ask" && own !== rule.pattern && (whole || rule.action === "deny")
+  const capitals =
+    reads &&
+    part.action === "ask" &&
+    folded === part.pattern &&
+    own !== rule.pattern &&
+    (whole || rule.action === "deny")
   return [
     ...(capitals
       ? (whole ? [rule.pattern] : (Wildcard.overlap(own, folded) ?? [folded])).map((pattern) => ({
