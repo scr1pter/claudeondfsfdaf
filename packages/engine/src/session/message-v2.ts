@@ -692,7 +692,7 @@ export const get = Effect.fn("MessageV2.get")(function* (input: { sessionID: Ses
 })
 
 export function filterCompacted(msgs: Iterable<WithParts>) {
-  const all = [...msgs]
+  const all = withoutFailedCompactions([...msgs])
   const result = [] as WithParts[]
   const completed = new Set<string>()
   let retain: MessageID | undefined
@@ -749,6 +749,23 @@ export function filterCompacted(msgs: Iterable<WithParts>) {
     ]
   }
   return result
+}
+
+// A compaction whose summary failed or was stopped has replaced nothing and is not tried again, so the conversation goes
+// on as if it had not been asked for. One that is still needed is asked for anew, on the model in use by then.
+function withoutFailedCompactions(msgs: WithParts[]) {
+  const summaries = msgs.flatMap((msg) => (msg.info.role === "assistant" && msg.info.summary ? [msg.info] : []))
+  const written = new Set(summaries.flatMap((info) => (info.finish && !info.error ? [info.parentID] : [])))
+  const failed = new Set(
+    summaries.flatMap((info) => (info.error && !written.has(info.parentID) ? [info.parentID] : [])),
+  )
+  return msgs.flatMap((msg) => {
+    if (msg.info.role === "assistant")
+      return msg.info.summary && (msg.info.error || failed.has(msg.info.parentID)) ? [] : [msg]
+    if (!failed.has(msg.info.id)) return [msg]
+    const parts = msg.parts.filter((part) => part.type !== "compaction")
+    return parts.length > 0 ? [{ ...msg, parts }] : []
+  })
 }
 
 export const filterCompactedEffect = Effect.fnUntraced(function* (sessionID: SessionID) {

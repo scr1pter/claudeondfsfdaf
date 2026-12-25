@@ -3171,7 +3171,11 @@ const layer = Layer.effect(
         ? result.info.role === "assistant" && result.info.parentID === message.info.id
         : began ||
           (result.info.id > message.info.id &&
-            !(result.info.role === "assistant" && result.info.parentID < message.info.id))
+            !(
+              result.info.role === "assistant" &&
+              // The summary of a compaction asked for after it answers nothing, and one that failed ends the run there.
+              ((result.info.summary && result.info.error) || result.info.parentID < message.info.id)
+            ))
       if (answered) return result
       if (
         result.info.role === "assistant" &&

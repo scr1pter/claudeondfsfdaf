@@ -3418,6 +3418,128 @@ for (const first of ["message", "compaction"] as const)
     }),
   )
 
+// The test model and one more, for a person who changes the model in the middle of a conversation.
+const other = { providerID: ref.providerID, modelID: ModelV2.ID.make("other-model") }
+const twoModels = (url: string) => {
+  const base = providerCfg(url)
+  const lmstudio = base.provider.lmstudio
+  return {
+    ...base,
+    provider: {
+      ...base.provider,
+      lmstudio: {
+        ...lmstudio,
+        models: { ...lmstudio.models, "other-model": { ...lmstudio.models["test-model"], id: "other-model" } },
+      },
+    },
+  }
+}
+const full = { input: 99_000, output: 900 }
+
+for (const auto of [false, true])
+  it.instance(
+    `after ${auto ? "an automatic" : "a"} compaction failed the next message is answered on the model it was sent with`,
+    () =>
+      Effect.gen(function* () {
+        const { llm } = yield* useServerConfig(twoModels)
+        const prompt = yield* SessionPrompt.Service
+        const sessions = yield* Session.Service
+        const compaction = yield* SessionCompaction.Service
+        const chat = yield* sessions.create({ title: "Pinned" })
+        const send = (text: string, model = ref) =>
+          prompt.prompt({ sessionID: chat.id, agent: "build", model, parts: [{ type: "text", text }] })
+        // The summary would cover the first turn and keep the later ones.
+        for (const text of ["zero", "one"]) {
+          yield* llm.text(`reply ${text}`)
+          yield* send(text)
+        }
+        if (auto) yield* llm.push(reply().text("reply two").tool("glob", { pattern: "*" }).usage(full))
+        if (!auto) yield* llm.text("reply two")
+        const refused = { error: { message: "no credit for this model" } }
+        if (auto) yield* llm.error(402, refused)
+        yield* send("two")
+        if (!auto) {
+          yield* llm.error(402, refused)
+          yield* compaction.create({ sessionID: chat.id, agent: "build", model: ref, auto: false })
+          yield* prompt.loop({ sessionID: chat.id })
+        }
+        expect(yield* llm.calls).toBe(4)
+
+        // The conversation is still too long for the automatic one, so a summary is written first, on the new model.
+        if (auto) yield* llm.text("the summary")
+        yield* llm.text("answered")
+        const answer = yield* send("three", other)
+        expect(answer.parts).toContainEqual(expect.objectContaining({ type: "text", text: "answered" }))
+        const inputs = yield* llm.inputs
+        expect(inputs.slice(4).map((input) => input.model)).toEqual(
+          auto ? ["other-model", "other-model"] : ["other-model"],
+        )
+        const wire = (inputs.at(-1)!.messages as { role: string; content: unknown }[]).filter(
+          (message) => message.role !== "system",
+        )
+        // Nothing stands for the failed one, and nothing is lost to it.
+        expect(JSON.stringify(wire).split("What did we do so far?")).toHaveLength(auto ? 2 : 1)
+        expect(JSON.stringify(inputs[4]!.messages)).toContain("reply zero")
+        expect(JSON.stringify(wire)).toContain("three")
+      }),
+  )
+
+it.instance("a message ends with the reason when the conversation is too long and each summary of it fails", () =>
+  Effect.gen(function* () {
+    const { llm } = yield* useServerConfig(providerCfg)
+    const prompt = yield* SessionPrompt.Service
+    const sessions = yield* Session.Service
+    const chat = yield* sessions.create({ title: "Pinned" })
+    const send = (text: string) =>
+      prompt.prompt({ sessionID: chat.id, agent: "build", model: ref, parts: [{ type: "text", text }] })
+    yield* llm.text("reply zero")
+    yield* send("zero")
+    yield* llm.push(reply().text("reply one").tool("glob", { pattern: "*" }).usage(full))
+    for (const _ of [0, 1, 2]) yield* llm.error(402, { error: { message: "no credit for this model" } })
+    yield* llm.text("never requested")
+    expect((yield* send("one")).info).toMatchObject({ summary: true, error: { name: "APIError" } })
+    for (const text of ["two", "three"])
+      expect((yield* send(text)).info).toMatchObject({
+        summary: true,
+        error: { name: "APIError", data: { message: expect.stringContaining("no credit for this model") } },
+      })
+    // One try for each message.
+    expect(yield* llm.calls).toBe(5)
+  }),
+)
+
+it.instance("a message sent just before a compaction that fails is answered all the same", () =>
+  Effect.gen(function* () {
+    const { llm } = yield* useServerConfig(providerCfg)
+    const prompt = yield* SessionPrompt.Service
+    const sessions = yield* Session.Service
+    const compaction = yield* SessionCompaction.Service
+    const chat = yield* sessions.create({ title: "Pinned" })
+    let go = () => {}
+    yield* llm.push(
+      raw({
+        head: [{ choices: [{ delta: { content: "one, two" } }] }],
+        wait: new Promise<void>((resolve) => (go = resolve)),
+        tail: [{ choices: [{ delta: {}, finish_reason: "stop" }] }],
+      }),
+    )
+    yield* llm.error(402, { error: { message: "no credit for this model" } })
+    yield* llm.text("the answer")
+    const running = yield* prompt
+      .prompt({ sessionID: chat.id, agent: "build", model: ref, parts: [{ type: "text", text: "count" }] })
+      .pipe(Effect.forkChild)
+    yield* llm.wait(1)
+    const joined = yield* joinRun(chat.id, "and this")
+    yield* compaction.create({ sessionID: chat.id, agent: "build", model: ref, auto: false })
+    go()
+    yield* Fiber.await(running)
+    expect((yield* Fiber.join(joined)).parts).toContainEqual(
+      expect.objectContaining({ type: "text", text: "the answer" }),
+    )
+    expect(yield* llm.calls).toBe(3)
+  }),
+)
+
 it.instance("the last step an agent may take ends its request with a message, not with a reply", () =>
   Effect.gen(function* () {
     const { llm } = yield* useServerConfig((url) => ({ ...providerCfg(url), agent: { build: { steps: 2 } } }))
