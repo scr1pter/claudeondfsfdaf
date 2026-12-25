@@ -114,6 +114,8 @@ describe("a file on another computer", () => {
       }
       if (process.platform !== "win32") return
       yield* Effect.promise(() => fs.symlink("\\\\made-up-host\\share\\folder", path.join(directory, "link"), "dir"))
+      // A patch moves only a file that was read.
+      expect((yield* run("read", "noted.txt", context([], [allow])))._tag).toBe("Success")
       const folder = "\\\\made-up-host\\share\\folder\\*"
       const itself = "\\\\made-up-host\\share\\folder\\a.txt\\*"
       for (const file of [
@@ -135,7 +137,7 @@ describe("a file on another computer", () => {
             looked: [],
             asked: [tool === "glob" ? [itself] : ["read", "grep"].includes(tool) ? [folder, itself] : [folder]],
           })
-          expect(asked[0].metadata.filepath).toBe("\\\\made-up-host\\share\\folder\\a.txt")
+          expect(asked[0]?.metadata.filepath).toBe("\\\\made-up-host\\share\\folder\\a.txt")
         }
       // A rule on the folder holds under each of its names, and one on the link holds as well.
       for (const pattern of ["//made-up-host/share/folder/*", `${directory}\\link\\*`])
