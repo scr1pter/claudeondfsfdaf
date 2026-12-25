@@ -94,11 +94,6 @@ html[data-shell="signature"] [data-vxs-part="panel-chip"] {
   white-space: nowrap;
 }
 
-/* Without a close button of its own the chip is as wide on both sides. */
-html[data-shell="signature"] [data-vxs-part="panel-chip"]:not(:has(> [data-slot="close"])) {
-  padding-right: 5px;
-}
-
 html[data-shell="signature"] [data-vxs-part="panel-chip"]:not([data-selected]):hover {
   background: rgba(255, 255, 255, 0.04);
   color: #ebe7ee;

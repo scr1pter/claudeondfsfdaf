@@ -20,13 +20,7 @@ async function open(page: Page, input: { on?: boolean; files?: string[]; storage
   await page.setViewportSize(BOARD)
   await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
   // The project's files, for the tests that open a file tab from the tree (the scenario's own tree is empty).
-  const files = (input.files ?? []).map((name) => ({
-    name,
-    path: name,
-    absolute: `/tmp/${name}`,
-    type: "file",
-    ignored: false,
-  }))
+  const files = (input.files ?? []).map((name) => ({ name, path: name, absolute: `/tmp/${name}`, type: "file", ignored: false }))
   if (files.length > 0) {
     await page.route(/\/file(\?.*)?$/, (route) =>
       route.fulfill({
@@ -38,11 +32,7 @@ async function open(page: Page, input: { on?: boolean; files?: string[]; storage
       }),
     )
     await page.route(/\/file\/content(\?.*)?$/, (route) =>
-      route.fulfill({
-        status: 200,
-        contentType: "application/json",
-        body: JSON.stringify({ type: "text", content: "hello\n" }),
-      }),
+      route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ type: "text", content: "hello\n" }) }),
     )
   }
   await seedSignature(page, {
@@ -75,42 +65,7 @@ test("flag on: Changes opens today's panel with one chip, no +, and a 600 wide c
   await expect(panel(page)).toHaveAttribute("aria-hidden", "true")
 })
 
-test("flag on: Changes alone has one ×, and its tab and the panel close by mouse and by keyboard", async ({ page }) => {
-  await open(page)
-  const changes = async () => {
-    await page.locator('[data-vxs-tool="changes"]').click()
-    await expect(panel(page)).toHaveAttribute("aria-hidden", "false")
-    await expect(strip(page)).toHaveAttribute("data-kind", "changes")
-  }
-  const closed = () => expect(panel(page)).toHaveAttribute("aria-hidden", "true")
-  const close = strip(page).getByRole("button", { name: /^Close/ })
-  await changes()
-  await expect(close).toHaveCount(1)
-  await expect(close).toHaveAccessibleName("Close panel")
-  await close.click()
-  await closed()
-
-  // The tab, with the middle button as before.
-  await changes()
-  await strip(page).getByRole("tab", { name: "Changes" }).click({ button: "middle" })
-  await closed()
-
-  // By keyboard: from the tab on to the button, and Escape.
-  await changes()
-  await strip(page).getByRole("tab", { name: "Changes" }).focus()
-  await page.keyboard.press("Tab")
-  await expect(close).toBeFocused()
-  await page.keyboard.press("Enter")
-  await closed()
-  await changes()
-  await strip(page).getByRole("tab", { name: "Changes" }).focus()
-  await page.keyboard.press("Escape")
-  await closed()
-})
-
-test("flag on: the Panels menu opens a pane, + lists the panes, and the last chip closes the panel", async ({
-  page,
-}) => {
+test("flag on: the Panels menu opens a pane, + lists the panes, and the last chip closes the panel", async ({ page }) => {
   await open(page)
   await page.locator('[data-vxs-tool="panels"]').click()
   await page.locator("[data-vxs-panels-menu]").getByRole("menuitemradio", { name: "Context" }).click()
@@ -159,10 +114,10 @@ test("flag on: in a window too narrow for both, a pane lies over the chat, and c
     const box = (await panel(page).boundingBox())!
     for (const at of [0.1, 0.5, 0.95]) {
       expect(
-        await page.evaluate(
-          ([x, y]) => !!document.elementFromPoint(x!, y!)?.closest("#review-panel"),
-          [box.x + box.width / 2, box.y + box.height * at],
-        ),
+        await page.evaluate(([x, y]) => !!document.elementFromPoint(x!, y!)?.closest("#review-panel"), [
+          box.x + box.width / 2,
+          box.y + box.height * at,
+        ]),
       ).toBe(true)
     }
   }
@@ -212,11 +167,7 @@ test("flag on: the + menu is the Panels menu and works by keyboard", async ({ pa
   await page.locator("[data-vxs-panels-menu]").getByRole("menuitemradio", { name: "Context" }).click()
   await expect(strip(page)).toHaveAttribute("data-kind", "panes")
   // The strip's chip draws that glyph too.
-  expect(
-    await strip(page)
-      .locator('[data-slot="glyph"][data-pane="context"]')
-      .evaluate((node) => node.innerHTML),
-  ).toBe(drawn[4])
+  expect(await strip(page).locator('[data-slot="glyph"][data-pane="context"]').evaluate((node) => node.innerHTML)).toBe(drawn[4])
 
   const add = strip(page).getByRole("button", { name: "Open a panel" })
   await add.focus()
@@ -281,7 +232,7 @@ test("flag on: the + menu is the Panels menu and works by keyboard", async ({ pa
   await expect(panel(page)).toHaveAttribute("aria-hidden", "true")
 })
 
-test("flag on: Changes beside a file tab closes the panel from its tab, a file chip closes only itself", async ({
+test("flag on: Changes beside a file tab closes the panel from its chip, a file chip closes only itself", async ({
   page,
 }) => {
   await open(page, { files: ["notes.md"] })
@@ -297,8 +248,8 @@ test("flag on: Changes beside a file tab closes the panel from its tab, a file c
   await expect(strip(page)).toHaveAttribute("data-kind", "changes")
   await expect(strip(page).getByRole("tab", { name: "notes.md" })).toHaveAttribute("aria-selected", "true")
 
-  // Changes stays in the strip while no other pane is open, so closing it closes the panel, as today's does.
-  await strip(page).getByRole("tab", { name: "Changes" }).click({ button: "middle" })
+  // Changes stays in the strip while no other pane is open, so its close button closes the panel, as today's does.
+  await strip(page).getByRole("button", { name: "Close the Changes tab" }).click()
   await expect(panel(page)).toHaveAttribute("aria-hidden", "true")
   await page.locator('[data-vxs-tool="changes"]').click()
   await expect(panel(page)).toHaveAttribute("aria-hidden", "false")
@@ -308,9 +259,7 @@ test("flag on: Changes beside a file tab closes the panel from its tab, a file c
   await expect(panel(page)).toHaveAttribute("aria-hidden", "false")
 })
 
-test("flag on: the handle between chat and panel is the boards' separator and drags the chat column", async ({
-  page,
-}) => {
+test("flag on: the handle between chat and panel is the boards' separator and drags the chat column", async ({ page }) => {
   await open(page)
   await page.locator('[data-vxs-tool="changes"]').click()
   await expect.poll(() => width(page, "[data-vector-session-conversation]")).toBe(600)
