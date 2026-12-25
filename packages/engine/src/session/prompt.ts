@@ -281,11 +281,7 @@ const WENT_ON = "The conversation went on while this message was on its way, so 
  * Whether a message is stored under this ID, and whether a later one is. A run answers the latest and takes that for the
  * answer to all before it, so a message stored after a later one never gets one.
  */
-const standing = Effect.fnUntraced(function* (
-  sessions: Session.Interface,
-  sessionID: SessionID,
-  messageID: MessageID,
-) {
+const standing = Effect.fnUntraced(function* (sessions: Session.Interface, sessionID: SessionID, messageID: MessageID) {
   const newest = yield* sessions.newestMessageID(sessionID)
   if (!newest || messageID > newest) return { stored: false, later: false }
   const messages = yield* sessions.messages({ sessionID }).pipe(Effect.orDie)
@@ -944,16 +940,12 @@ const layer = Layer.effect(
       // The first line of a greeting that opened the session is still Vector's own title, so the session's first real
       // task may replace it. A title someone set stays, as does one a client named after the session's first message.
       const greeted = !!input.sized && !input.sized.users.some((user) => user.info.id === reals[0].info.id)
-      if (
-        !Session.isDefaultTitle(input.session.title) &&
-        !(greeted && opening && input.session.title === provisionalOf(opening))
-      )
-        return
+      const unnamed = Session.isUnnamed(input.session)
+      if (!unnamed && !(greeted && opening && input.session.title === provisionalOf(opening))) return
       // A greeting is titled with what the user typed and makes no model request; the model's title waits for the
       // session's first real task.
       if (input.sized?.chat) {
-        if (opening && Session.isDefaultTitle(input.session.title))
-          yield* sessions.setTitle({ sessionID: input.session.id, title: provisionalOf(opening) })
+        if (opening && unnamed) yield* sessions.setTitle({ sessionID: input.session.id, title: provisionalOf(opening) })
         return
       }
       if (input.sized ? !input.sized.first : reals.length !== 1) return
@@ -2341,10 +2333,7 @@ const layer = Layer.effect(
           // subagent brief or a guest goes through the Read tool's workspace boundary and read permission.
           const attachedByUser = options?.userFile?.(part.url) === true
           const instance = yield* InstanceState.context
-          const askRead = (
-            request: Parameters<Tool.Context["ask"]>[0],
-            link?: ReturnType<typeof heldLink>,
-          ) =>
+          const askRead = (request: Parameters<Tool.Context["ask"]>[0], link?: ReturnType<typeof heldLink>) =>
             permission
               .ask({
                 ...request,
@@ -2900,8 +2889,7 @@ const layer = Layer.effect(
           root &&
           input.agent !== "plan" &&
           !Plan.spoken(input.parts) &&
-          ((yield* plans(session)) ||
-            (PlanHold.waits(session.metadata) && (yield* unnamed(session)) === "plan"))
+          ((yield* plans(session)) || (PlanHold.waits(session.metadata) && (yield* unnamed(session)) === "plan"))
         )
           return { input: { ...input, agent: "plan", parts: PlanMessage.mark(input.parts, undefined) } }
         if (!PlanMessage.carries(input.parts)) return { input }
@@ -3077,7 +3065,8 @@ const layer = Layer.effect(
         return yield* endUnanswered(
           message.info,
           new NamedError.Unknown({
-            message: "The conversation went on while this message's files were read, so it got no answer. Send it again.",
+            message:
+              "The conversation went on while this message's files were read, so it got no answer. Send it again.",
           }).toObject(),
         )
       }
@@ -3945,8 +3934,7 @@ const layer = Layer.effect(
               query: (sized?.users ?? SessionMemory.request(msgs)).map(SessionMemory.typed).join("\n"),
               first: !msgs.some((message) => message.info.role === "assistant" && message.info.agent !== "quick"),
             })
-        if (outwardRoot)
-          msgs = msgs.map(SessionMemory.withoutRecall)
+        if (outwardRoot) msgs = msgs.map(SessionMemory.withoutRecall)
         msgs = yield* withheldRecall(sessionID, msgs, { personal, audience, holdback })
         // The screened notes carry no recall mark (they are never saved), so the network log counts them here.
         const screened: string[] = []

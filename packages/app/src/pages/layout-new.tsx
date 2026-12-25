@@ -3139,11 +3139,16 @@ export default function NewLayout(props: ParentProps) {
     // The engine learns of a workspace when it is first opened, and the sidebar lists the folders the engine knows. An
     // agent whose chat nobody opened yet would stand nowhere.
     noteAgentFolders(records)
-    // Its row is the way back to the agent, and "New session" would not say which one it is.
+    // Its row is the way back to the agent, and "New session" would not say which one it is. The mark lets
+    // the engine name the session by its first message all the same (session.ts, isUnnamed).
     if (launchMade.delete(scope.parentSessionId) && !listed)
       void agentEngine()
         .sdk.createClient({ directory: scope.sourcePath, throwOnError: true })
-        .session.update({ sessionID: scope.parentSessionId, title: first.name })
+        .session.update({
+          sessionID: scope.parentSessionId,
+          title: first.name,
+          metadata: { vector: { ...LAUNCH_ONLY.vector, name: first.name } },
+        })
         .catch(() => undefined)
     if (signature())
       records
