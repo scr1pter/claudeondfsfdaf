@@ -123,17 +123,20 @@ describe("the engine stopping while Vector runs", () => {
   test.each([
     ["new", "1"],
     ["old", "0"],
-  ])("with the built-in engine active, the app gives way to the %s design's stopped page, whose Restart restarts Vector", (_design, mirror) => {
-    localStorage.setItem("vector.signature.v1", mirror)
-    const page = mount(BUILTIN)
-    expect(page.host.textContent).toContain("The app")
-    page.stop()
-    expect(page.host.querySelector('[role="alert"]')?.textContent).toContain("app.engine.stopped")
-    expect(page.host.textContent).not.toContain("The app")
-    expect(yielded).toEqual(["unreachable"])
-    page.button("error.page.action.restart")!.click()
-    expect(page.restarts).toHaveLength(1)
-  })
+  ])(
+    "with the built-in engine active, the app gives way to the %s design's stopped page, whose Restart restarts Vector",
+    (_design, mirror) => {
+      localStorage.setItem("vector.signature.v1", mirror)
+      const page = mount(BUILTIN)
+      expect(page.host.textContent).toContain("The app")
+      page.stop()
+      expect(page.host.querySelector('[role="alert"]')?.textContent).toContain("app.engine.stopped")
+      expect(page.host.textContent).not.toContain("The app")
+      expect(yielded).toEqual(["unreachable"])
+      page.button("error.page.action.restart")!.click()
+      expect(page.restarts).toHaveLength(1)
+    },
+  )
 
   test("with another server active, the app carries on", () => {
     const page = mount(REMOTE)
