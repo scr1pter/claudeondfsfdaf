@@ -276,17 +276,18 @@ function inOrder<T extends Record<string, unknown>>(rules: T, outside: Record<st
   ) as T
 }
 
-// A trusted repository's word for more tools, such as "*", stands before the person's rules for some of them, as it does
-// where they have a word for all of those too: behind them it would lift what they ask about, or refuse what both allow.
-// What the repository refuses holds all the same (ConfigCompanyRules.held). One that asks stays where it is.
+// What a trusted repository says for more tools, such as "*", stands before the person's rules for some of them, as it
+// does where they have a word for all of those too: behind them it would lift what they ask about, or refuse what both
+// allow. What the repository refuses holds all the same (ConfigCompanyRules.held). A rule that asks for something stays
+// where it is.
 function widerFirst(rules: ConfigPermissionV1.Info, outside: ConfigPermissionV1.Info): ConfigPermissionV1.Info {
   const own = (name: string) => Object.hasOwn(outside, name)
   const names = Object.keys(rules).reduce<string[]>((done, name) => {
     const rule = rules[name]!
-    const word = typeof rule === "string" ? rule : Object.keys(rule).length === 1 ? rule["*"] : undefined
+    const asks = typeof rule === "string" ? rule === "ask" : Object.values(rule).includes("ask")
     const at = done.findIndex((other) => own(other) && Wildcard.covers(name, other))
-    if (own(name) || at === -1 || (word !== "allow" && word !== "deny")) return [...done, name]
-    // Its own order stays: what it says of some of these tools before that word goes with it.
+    if (own(name) || at === -1 || asks) return [...done, name]
+    // Its own order stays: what it says of some of these tools before that goes with it.
     const behind = done.slice(at).filter((other) => !own(other))
     if (behind.some((other) => !Wildcard.covers(name, other) && Wildcard.overlap(name, other)?.length !== 0))
       return [...done, name]

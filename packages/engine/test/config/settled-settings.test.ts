@@ -1418,6 +1418,28 @@ describe("the settings both engines answer from", () => {
         ["bash", "ls", "allow"],
       ],
     },
+    {
+      name: "a tool the person asks about beside a repository's list for every tool",
+      own: { permission: { bash: "ask" } },
+      repository: { permission: { "*": { "*": "allow", "secrets/*": "deny" } } },
+      trusted: true,
+      asked: [
+        ["bash", "ls", "ask"],
+        ["edit", "secrets/a", "deny"],
+        ["edit", "README.md", "allow"],
+      ],
+    },
+    {
+      name: "a tool the person and a repository both allow beside a repository's list for every tool",
+      own: { permission: { bash: "allow" } },
+      repository: { permission: { "*": { "*": "deny", "docs/*": "allow" }, bash: "allow" } },
+      trusted: true,
+      asked: [
+        ["bash", "ls", "allow"],
+        ["edit", "docs/a", "allow"],
+        ["edit", "README.md", "deny"],
+      ],
+    },
   ] satisfies {
     name: string
     own: Settings
