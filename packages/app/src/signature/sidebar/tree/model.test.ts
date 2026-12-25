@@ -14,6 +14,7 @@ import {
   rowState,
   rowTip,
   sessionInPath,
+  sessionOfAgent,
   type TreeSession,
 } from "./model"
 
@@ -265,5 +266,12 @@ describe("drawing helpers", () => {
   test("the session a path shows", () => {
     expect(sessionInPath("/L1VzZXJz/session/ses_warn")).toBe("ses_warn")
     expect(sessionInPath("/L1VzZXJz/session")).toBeUndefined()
+    // An isolated agent's page names the session it works for, or its record does.
+    const records = [{ id: "ws_a", parentSessionId: "ses_a" }, { id: "ws_b" }]
+    const at = (pathname: string, search = "") => sessionOfAgent({ pathname, search }, records)
+    expect(at("/parallel-workspaces/ws_a", "?project=%2Fx&parentSession=ses_of_address")).toBe("ses_of_address")
+    expect(at("/place/agent-dashboard/ws_a")).toBe("ses_a")
+    expect(at("/place/agent-dashboard/ws_b")).toBeUndefined()
+    expect(at("/place/agent-dashboard", "?parentSession=ses_a")).toBeUndefined()
   })
 })

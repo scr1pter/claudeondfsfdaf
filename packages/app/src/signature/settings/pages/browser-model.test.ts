@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test"
+import { SiteRules } from "@vectordevai/core/permission/site-rules"
 import { Wildcard } from "@vectordevai/core/util/wildcard"
 import { siteAddresses } from "@/features/browser-agent/import-signins"
 import {
@@ -62,12 +63,52 @@ describe("browser permission rules", () => {
     expect(newSites({ browser_external: "deny", browser_interact: "allow" })).toBeUndefined()
   })
 
+  test("new sites says and changes a rule for all addresses too", () => {
+    const rules = {
+      browser_external: { "*": "ask", "https://*": "deny", "https://a.example": "allow" },
+      browser_interact: { "*": "ask", "https://*": "ask" },
+    }
+    // The engine asks for http addresses and refuses https ones.
+    expect(newSites(rules)).toBeUndefined()
+    expect(newSites({ ...rules, browser_external: { "*": "deny", "https://*": "ask", "http://*": "ask" } })).toBe("ask")
+    const patch = newSitesPatch(rules, "allow")
+    expect(patch).toEqual({
+      browser_external: { "*": "allow", "https://*": "allow" },
+      browser_interact: { "*": "allow", "https://*": "allow" },
+    })
+    expect(newSites(patch)).toBe("allow")
+    const every = { "browser_*": { "*": "ask", "https://*": "deny" } }
+    expect(newSites({ ...every, ...newSitesPatch(every, "allow") })).toBe("allow")
+    // After a site it has the say over that one as well, so the choice would change more than new sites.
+    expect(newSitesWritable(rules)).toBe(true)
+    expect(
+      newSitesWritable({ browser_external: { "*": "ask", "https://a.example": "allow", "https://*": "ask" } }),
+    ).toBe(false)
+  })
+
   test("a wildcard permission counts, and one after the browser's key stops changes", () => {
     expect(browserOn({ "*": "deny" })).toBe(false)
     expect(newSites({ "*": "allow" })).toBe("allow")
     expect(browserWritable({ "*": "deny" })).toBe(true)
     expect(browserWritable({ browser: "allow", "*": "deny" })).toBe(false)
     expect(sitesWritable({ browser_external: { "*": "ask" }, "browser_*": "deny" })).toBe(false)
+  })
+
+  test("the older tools count, before the permission", () => {
+    const off = SiteRules.said({ tools: { browser: false } })
+    expect(browserOn(off)).toBe(false)
+    expect(browserWritable(off)).toBe(true)
+    // A later rule for every tool turns it on again, and a choice made here comes after that one.
+    const on = SiteRules.said({ tools: { browser: false }, permission: { "*": "allow" } })
+    expect(browserOn(on)).toBe(true)
+    expect(browserWritable(on)).toBe(true)
+    // Other sites stay refused when one is chosen.
+    const none = SiteRules.said({ tools: { "*": false } })
+    expect(newSites(none)).toBe("block")
+    expect(sitePatch(none, "https://a.example", "use").browser_external).toEqual({
+      "*": "deny",
+      "https://a.example": "allow",
+    })
   })
 
   test("a star after the sites wins, as in the engine", () => {

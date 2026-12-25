@@ -1,6 +1,7 @@
 // Settings › Browser: the Settings-General board's page=browser. Access is permission rules in the engine's global
 // config (browser-model.ts), Profile is the desktop's browser-data.ts, Links is frame/link-store.ts with
 // feeds/open-links.feed.ts. Profile and Links are about Vector's own browser, so only the desktop app draws them.
+import { SiteRules } from "@vectordevai/core/permission/site-rules"
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { showVxsToast } from "@vectordevai/ui/signature/recipes/toast"
@@ -68,10 +69,7 @@ function Access() {
   // A company lock on `permission` puts the person's own rules out of force and refuses every write.
   const locked = () => !!serverSync().globalConfig()?.locked?.includes("permission")
   const loaded = () => !!serverSync().globalConfig() && !serverSync().globalConfigFailed() && !locked()
-  const rules = (): BrowserRules => {
-    const permission = serverSync().globalConfig()?.permission
-    return typeof permission === "object" && permission ? (permission as BrowserRules) : {}
-  }
+  const rules = createMemo((): BrowserRules => SiteRules.said(serverSync().globalConfig() ?? {}))
   const on = () => browserOn(rules())
   const list = createMemo(() => sites(rules()))
   const mayChange = createMemo(() => sitesWritable(rules()))

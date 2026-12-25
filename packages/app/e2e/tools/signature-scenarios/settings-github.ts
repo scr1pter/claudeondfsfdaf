@@ -5,6 +5,7 @@
 // preview (the same, for a state that previews one).
 
 import type { Route } from "@playwright/test"
+import type { AgentsWorkflowOptions } from "@vectordevai/core/review/workflow"
 import { NOW, type Scenario } from "./base"
 import settingsScenario from "./settings"
 
@@ -15,6 +16,8 @@ export type GithubOptions = Parameters<typeof settingsScenario>[0] & {
   github?: GithubStep
   /** What the repository's workflow runs with. */
   runsOn?: "codium" | "own-key"
+  /** What else its workflow says. */
+  workflow?: Partial<AgentsWorkflowOptions>
   working?: boolean
   /** An engine from before workflow settings. */
   old?: boolean
@@ -55,7 +58,11 @@ const run = (id: number, title: string, startedAt: number, length: number) => ({
 })
 
 /** What `window.api` answers, by step. Plain data, so it can cross into the page. */
-export function githubFake(step: GithubStep, runsOn: GithubOptions["runsOn"] = "codium") {
+export function githubFake(
+  step: GithubStep,
+  runsOn: GithubOptions["runsOn"] = "codium",
+  workflow: GithubOptions["workflow"] = {},
+) {
   const binding = {
     authorityId: "authority-binding",
     repositoryId: "1",
@@ -87,6 +94,9 @@ export function githubFake(step: GithubStep, runsOn: GithubOptions["runsOn"] = "
         ? {
             options: {
               mode: runsOn,
+              ...(runsOn === "codium"
+                ? { provider: "vector", model: "vector-plan", keys: [] }
+                : { provider: "company", model: "coder-large", keys: ["COMPANY_API_KEY"] }),
               autoReview: false,
               share: false,
               schedules: bound
@@ -98,6 +108,7 @@ export function githubFake(step: GithubStep, runsOn: GithubOptions["runsOn"] = "
                     },
                   ]
                 : [],
+              ...workflow,
             },
           }
         : {}),
@@ -191,7 +202,10 @@ const json = (route: Route, body: unknown) =>
 
 export default function scenario(options: GithubOptions = {}): Scenario {
   const inner = settingsScenario(options)
-  const fake = { ...githubFake(options.github ?? "ready", options.runsOn), bind: options.bind ?? { state: "bound" } }
+  const fake = {
+    ...githubFake(options.github ?? "ready", options.runsOn, options.workflow),
+    bind: options.bind ?? { state: "bound" },
+  }
   return {
     ...inner,
     mock: {
@@ -226,6 +240,13 @@ export default function scenario(options: GithubOptions = {}): Scenario {
             github: {
               auth: {
                 status: answer("auth.status", { configured: true, authenticated: true, login: "you" }),
+                start: answer("auth.start", {
+                  userCode: "WDJB-MJHT",
+                  verificationUri: "https://github.com/login/device",
+                  expiresIn: 900,
+                }),
+                // Nobody authorizes the sample's code.
+                complete: () => new Promise(() => {}),
                 cancel: answer("auth.cancel", undefined),
               },
             },

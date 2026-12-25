@@ -28,6 +28,8 @@ type Options = PlanOptions & {
   flag?: boolean
   /** Background tasks stands open beside the chat. */
   tasks?: "docked" | "expanded"
+  /** Settings beside the switch. */
+  settings?: Record<string, unknown>
   /** Changes what the server answers. */
   tune?: (mock: ReturnType<typeof scenario>["mock"]) => void
   /** Requests answered before the server sees them, in place when the app starts. */
@@ -53,7 +55,11 @@ async function open(page: Page, options: Options = {}) {
       expanded: options.tasks === "expanded",
     }),
   }
-  await seedSignature(page, { on: options.flag ?? true, storage: { ...setup.storage, ...tasks } })
+  await seedSignature(page, {
+    on: options.flag ?? true,
+    settings: options.settings,
+    storage: { ...setup.storage, ...tasks },
+  })
   await page.goto(setup.paths.session)
   await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
   return sent
@@ -374,6 +380,57 @@ test("ready: approved in another window, the composer leaves Plan mode", async (
   })
   await expect(page.getByRole("region", { name: "Plan progress", exact: true })).toBeVisible()
   await expect(mode(page)).not.toHaveAccessibleName("Mode: Plan")
+})
+
+test("ready: approved in another window while Settings is open, Plan mode does not come back with the session", async ({
+  page,
+}) => {
+  const events: unknown[] = []
+  const directory = { value: "" }
+  await open(page, {
+    comments: {},
+    tune: (mock) => {
+      directory.value = mock.directory
+      mock.events = () => events.splice(0)
+      mock.eventRetry = 100
+    },
+  })
+  await expect(mode(page)).toHaveAccessibleName("Mode: Plan")
+  await page.getByRole("button", { name: "Settings", exact: true }).click()
+  const back = page.getByRole("button", { name: "Back to Vector", exact: true })
+  await expect(back).toBeVisible()
+  const id = "msg_zzzz_approved"
+  const part = {
+    id: "prt_zzzz_approved",
+    sessionID: WARN_ID,
+    messageID: id,
+    type: "text",
+    text: "Approved the plan. Run it in Manual.",
+    metadata: { [KEY]: { op: "approve", version: "plan_1", mode: "manual" } },
+  }
+  const info = {
+    id,
+    sessionID: WARN_ID,
+    role: "user",
+    agent: "build",
+    model: { providerID: "vector-plan", modelID: "vector/codium-auto" },
+    time: { created: Date.now() },
+  }
+  // In the engine's order: the approval is saved first, and only then is the session busy.
+  events.push(
+    ...[
+      { type: "message.updated", properties: { sessionID: WARN_ID, info } },
+      { type: "message.part.updated", properties: { sessionID: WARN_ID, part, time: Date.now() } },
+    ].map((payload) => ({ directory: directory.value, payload })),
+  )
+  await expect.poll(() => events.length).toBe(0)
+  await page.waitForTimeout(300)
+  await back.click()
+  await expect(mode(page)).toBeVisible()
+  await expect(readyDock(page)).toHaveCount(0)
+  await expect(mode(page)).toHaveAccessibleName("Mode: Manual")
+  await page.waitForTimeout(500)
+  await expect(mode(page)).toHaveAccessibleName("Mode: Manual")
 })
 
 test("stopped: once the approval is undone the plan waits again, and so does Plan mode", async ({ page }) => {
@@ -913,6 +970,72 @@ test("a stopped run is no session error, and any other error is", async ({ page 
   failed("UnknownError", "The model went away")
   await expect(notice).toBeVisible()
 })
+
+for (const flag of [true, false]) {
+  test(`${flag ? "the person's own Deny is no error: no notice, sound or entry" : "switch off: a Deny is a session error"}`, async ({
+    page,
+  }) => {
+    const events: unknown[] = []
+    // What the system would show and play, and a person who can look away from the page.
+    await page.addInitScript(() => {
+      const told: string[] = []
+      const seen = { away: false }
+      class Recorded {
+        static permission = "granted"
+        static requestPermission = async () => "granted"
+        constructor(_title: string, options?: { body?: string }) {
+          told.push(`notification: ${options?.body}`)
+        }
+        close() {}
+      }
+      Object.defineProperty(window, "Notification", { value: Recorded, configurable: true, writable: true })
+      const focused = Document.prototype.hasFocus
+      Document.prototype.hasFocus = function () {
+        return !seen.away && focused.call(this)
+      }
+      HTMLMediaElement.prototype.play = async function () {
+        told.push("sound")
+      }
+      Object.assign(window, { told, seen })
+    })
+    await open(page, {
+      flag,
+      settings: { notifications: { errors: true } },
+      tune: (mock) => {
+        mock.events = () => events.splice(0)
+        mock.eventRetry = 100
+      },
+    })
+    await expect(page.getByText(/Warn in the Vectorscope review panel/).first()).toBeVisible()
+    const told = () => page.evaluate(() => (window as unknown as { told: string[] }).told)
+    const entries = () => page.evaluate(() => localStorage.getItem("vector.global.dat:notification") ?? "")
+    const failed = (message: string) =>
+      events.push({
+        directory: draftEvent({ steps: [] }).directory,
+        payload: {
+          type: "session.error",
+          properties: { sessionID: WARN_ID, error: { name: "UnknownError", data: { message } } },
+        },
+      })
+    const denied = "The user rejected permission to use this specific tool call."
+    const notice = page.getByText("Session error", { exact: true })
+    failed(denied)
+    if (!flag) return expect(notice).toBeVisible()
+    await expect.poll(() => events.length).toBe(0)
+    await page.waitForTimeout(1500)
+    expect(await notice.count()).toBe(0)
+    // Looking elsewhere, where the system would tell it.
+    await page.evaluate(() => ((window as unknown as { seen: { away: boolean } }).seen.away = true))
+    failed(denied)
+    await expect.poll(() => events.length).toBe(0)
+    await page.waitForTimeout(1500)
+    expect(await told()).toEqual([])
+    expect(await entries()).not.toContain("rejected permission")
+    failed("The model went away")
+    await expect.poll(told).toEqual(expect.arrayContaining(["sound", "notification: The model went away"]))
+    await expect.poll(entries).toContain("The model went away")
+  })
+}
 
 test("nothing can move the session page behind its closed terminal", async ({ page }) => {
   await open(page)

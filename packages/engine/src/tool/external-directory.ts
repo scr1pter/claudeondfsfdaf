@@ -63,10 +63,15 @@ export const assertExternalDirectoryEffect = Effect.fn("Tool.assertExternalDirec
   // only changes which name the rule carries, never whether we ask.
   const glob = asGlob(requestedDir)
   const resolvedGlob = asGlob(dir)
+  // A rule that denies the folder a link leads to holds under the link's name as well.
+  const denied =
+    resolvedGlob !== glob && ctx.deniedResources
+      ? yield* ctx.deniedResources({ permission: "external_directory", patterns: [resolvedGlob] })
+      : []
 
   yield* ctx.ask({
     permission: "external_directory",
-    patterns: [glob],
+    patterns: [glob, ...denied],
     always: [glob],
     metadata: {
       // The resolved path, so an approval reads as the directory that is really
@@ -84,6 +89,22 @@ export const assertExternalDirectoryEffect = Effect.fn("Tool.assertExternalDirec
 export async function assertExternalDirectory(ctx: Tool.Context, target?: string, options?: Options) {
   return Effect.runPromise(assertExternalDirectoryEffect(ctx, target, options))
 }
+
+/** What a search in a folder outside found, without what lies in a folder below that a rule denies. */
+export const withoutDenied = Effect.fn("Tool.withoutDenied")(function* <T>(
+  ctx: Tool.Context,
+  search: string,
+  entries: readonly T[],
+  // An entry's path, or every spelling of it.
+  target: (entry: T) => readonly string[],
+) {
+  if (!ctx.deniedResources || contained(FSUtil.realpath(search), yield* InstanceState.context)) return entries
+  const folders = (entry: T) => target(entry).map((file) => asGlob(path.dirname(file)))
+  const denied = new Set(
+    yield* ctx.deniedResources({ permission: "external_directory", patterns: [...new Set(entries.flatMap(folders))] }),
+  )
+  return denied.size === 0 ? entries : entries.filter((entry) => !folders(entry).some((folder) => denied.has(folder)))
+})
 
 /**
  * The read permission patterns for a file: the name the caller used and, when it differs, the file really read.

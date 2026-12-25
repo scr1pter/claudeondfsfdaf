@@ -3062,6 +3062,42 @@ finishingSnapshots.instance(
   30_000,
 )
 
+finishingSnapshots.instance(
+  "a budget sent with a message right after a stop holds for the run that answers it",
+  () =>
+    Effect.gen(function* () {
+      Object.assign(closingSnapshot, { entered: defer<void>(), release: defer<void>(), tracks: 0 })
+      const { llm } = yield* useServerConfig(pricedCfg({ input: 0, output: 100 }))
+      const prompt = yield* SessionPrompt.Service
+      const sessions = yield* Session.Service
+      const guard = yield* SpendGuard.Service
+      const chat = yield* sessions.create({
+        title: "Pinned",
+        permission: [{ permission: "*", pattern: "*", action: "allow" }],
+      })
+      yield* llm.text("done")
+      // Each step costs $0.10.
+      yield* llm.push(reply().tool("glob", { pattern: "*" }).usage({ input: 100, output: 1000 }))
+      yield* llm.text("never requested")
+      const run = yield* prompt
+        .prompt({ sessionID: chat.id, agent: "build", model: ref, parts: [{ type: "text", text: "hello" }] })
+        .pipe(Effect.forkChild)
+      yield* Effect.promise(() => closingSnapshot.entered.promise)
+      const stopping = yield* prompt.cancel(chat.id).pipe(Effect.forkChild)
+      yield* Effect.sleep("20 millis")
+      const next = yield* joinRun(chat.id, "and now this", { usd: 0.05 })
+      expect(stopping.pollUnsafe()).toBeUndefined()
+      closingSnapshot.release.resolve()
+      yield* Fiber.join(stopping)
+      yield* Fiber.await(run)
+      const answer = yield* Fiber.join(next)
+      expect(budgetStop(answer.info)).toMatchObject({ reason: "cap", capUsd: 0.05 })
+      expect(yield* guard.snapshot(chat.id)).toMatchObject({ budget: { usd: 0.05 }, steps: 1 })
+      expect(yield* llm.pending).toBe(1)
+    }).pipe(Effect.ensuring(Effect.sync(() => closingSnapshot.release.resolve()))),
+  60_000,
+)
+
 // Over a slow connection its ID can be older than the reply that ends the stopped run.
 for (const slow of [false, true])
   it.instance(

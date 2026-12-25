@@ -1,5 +1,5 @@
 // The setup card's state and its calls to GitHub, shared by today's card and the Signature GitHub page.
-import { createEffect, createMemo } from "solid-js"
+import { createEffect, createMemo, on } from "solid-js"
 import { createStore } from "solid-js/store"
 import { agentsApi, agentsView, type AgentsStatus, type AgentSetupPreview } from "./agents-model"
 import { useAgentsStatus } from "./use-status"
@@ -9,7 +9,10 @@ export function useAgentsSetup(props: {
   model?: string
   keys?: string[]
   onStatus?: (status: AgentsStatus | undefined) => void
+  /** A provider's secret has to be named before the workflow can be previewed. */
+  named?: boolean
 }) {
+  const empty = { model: props.model ?? "", keys: props.keys?.join(", ") ?? "", autoReview: false, share: false }
   const [state, setState] = createStore<{
     mode: "own-key" | "codium"
     model: string
@@ -29,10 +32,7 @@ export function useAgentsSetup(props: {
     run: boolean
   }>({
     mode: "own-key",
-    model: props.model ?? "",
-    keys: props.keys?.join(", ") ?? "",
-    autoReview: false,
-    share: false,
+    ...empty,
     busy: false,
     operationId: crypto.randomUUID(),
     bindOperationId: crypto.randomUUID(),
@@ -100,6 +100,7 @@ export function useAgentsSetup(props: {
       (state.mode === "own-key" || view().codium) &&
       (state.mode !== "own-key" ||
         (!!state.model.trim() &&
+          (!props.named || !!state.keys.trim()) &&
           state.keys
             .split(",")
             .filter((value) => value.trim())
@@ -123,6 +124,44 @@ export function useAgentsSetup(props: {
     props.onStatus?.(next)
     if (!view().codium && state.mode === "codium") setState("mode", "own-key")
   })
+  // The fields start with what the repository's own workflow says: a setup without it would drop that from the workflow.
+  // What the person changed stays, until they turn to another repository.
+  const filled = { ...empty }
+  const fill = (next: typeof empty) => {
+    setState({
+      model: state.model === filled.model ? next.model : state.model,
+      keys: state.keys === filled.keys ? next.keys : state.keys,
+      autoReview: state.autoReview === filled.autoReview ? next.autoReview : state.autoReview,
+      share: state.share === filled.share ? next.share : state.share,
+    })
+    Object.assign(filled, next)
+  }
+  createEffect(
+    on(
+      () => props.cwd,
+      () => {
+        setState(empty)
+        Object.assign(filled, empty)
+      },
+      { defer: true },
+    ),
+  )
+  createEffect(
+    on(
+      () => status.state.status,
+      (current) => {
+        if (!current) return
+        const options = current.options
+        if (options?.mode !== "own-key") return fill(empty)
+        fill({
+          model: `${options.provider}/${options.model}`,
+          keys: options.keys.join(", "),
+          autoReview: options.autoReview,
+          share: options.share === true,
+        })
+      },
+    ),
+  )
   const preview = async () => {
     const api = agentsApi()
     if (!api || !allowed() || state.busy) return

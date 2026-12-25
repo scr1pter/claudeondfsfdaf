@@ -48,12 +48,16 @@ const NEW_SITES: Record<NewSites, [Action, Action]> = {
   block: ["deny", "deny"],
 }
 
+// A site no rule names has one of these addresses.
+const ANY = ["https://*", "http://*"]
+/** Whether a rule is one for new sites: "*", or one for every https or http address. */
+const wide = (pattern: string) => ANY.some((any) => Wildcard.covers(pattern, any))
+
 /** The choice for sites not in the list; undefined for a mix written by hand. */
 export function newSites(rules: BrowserRules) {
-  const external = action(rules, "browser_external", "*")
-  const interact = action(rules, "browser_interact", "*")
+  const says = (permission: Permission, value: Action) => ANY.every((any) => action(rules, permission, any) === value)
   return (Object.keys(NEW_SITES) as NewSites[]).find(
-    (key) => NEW_SITES[key][0] === external && NEW_SITES[key][1] === interact,
+    (key) => says("browser_external", NEW_SITES[key][0]) && says("browser_interact", NEW_SITES[key][1]),
   )
 }
 
@@ -62,17 +66,34 @@ export const sitesWritable = (rules: BrowserRules) =>
   writable(rules, "browser_external") &&
   writable(rules, "browser_interact")
 
+// A rule for new sites that stands after a single site has the say over that one as well.
 export const newSitesWritable = (rules: BrowserRules) =>
-  writable(rules, "browser_external") && writable(rules, "browser_interact")
+  (["browser_external", "browser_interact"] as const).every((permission) => {
+    const listed = own(rules, permission)
+    const last = listed.findLastIndex(wide)
+    return writable(rules, permission) && listed.slice(0, Math.max(last, 0)).every(wide)
+  })
+
+const own = (rules: BrowserRules, permission: Permission) => {
+  const value = rules[permission]
+  return typeof value === "object" && value ? Object.keys(value) : []
+}
 
 export function newSitesPatch(rules: BrowserRules, choice: NewSites) {
   const patch = (permission: Permission, value: Action): Action | Record<string, Action> => {
     if (typeof rules[permission] === "string") return value
-    // The choice has to win over a looser rule for all sites, such as "https://*", under a wildcard permission.
+    // The choice has to win over a rule for all addresses, such as "https://*", in the list or under a wildcard
+    // permission, and over a looser one for some of any site.
     const kept = SiteRules.begin(rules, permission).start.filter(
-      ([pattern, action]) => SiteRules.namedHost(pattern) || SiteRules.stricter(action, value),
+      ([pattern, action]) => !wide(pattern) && (SiteRules.namedHost(pattern) || SiteRules.stricter(action, value)),
     )
-    return { "*": value, ...Object.fromEntries(kept.filter(([pattern]) => pattern !== "*")) }
+    return Object.fromEntries([
+      ["*", value],
+      ...own(rules, permission)
+        .filter(wide)
+        .map((pattern) => [pattern, value]),
+      ...kept,
+    ])
   }
   return {
     browser_external: patch("browser_external", NEW_SITES[choice][0]),
@@ -132,12 +153,7 @@ const addresses = (keys: ReadonlySet<string>, key: string) =>
   together(keys, key).filter((item) => !item.startsWith("*") || !keys.has(item.slice(1)))
 
 const patterns = (rules: BrowserRules) =>
-  new Set(
-    (["browser_external", "browser_interact"] as const).flatMap((permission) => {
-      const value = rules[permission]
-      return typeof value === "object" && value ? Object.keys(value) : []
-    }),
-  )
+  new Set((["browser_external", "browser_interact"] as const).flatMap((permission) => own(rules, permission)))
 
 /**
  * The sites the config decides on. While new sites are asked about, a site set to "ask" for both is what Remove

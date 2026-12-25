@@ -814,6 +814,8 @@ const layer = Layer.effect(
       yield* Effect.logInfo("cancel", { "session.id": sessionID })
       stops.set(sessionID, (stops.get(sessionID) ?? 0) + 1)
       yield* computerSessions.halt(sessionID)
+      // The run can take a moment to end, and a message sent meanwhile starts the next one, under its own budget.
+      yield* guard.leave(sessionID)
       yield* state.cancel(sessionID)
       yield* endUnread(sessionID)
       // A tool waiting on the user runs outside the stopped loop, so its request is answered here: rejecting it ends
@@ -3246,17 +3248,22 @@ const layer = Layer.effect(
       const own = (yield* config.get()).budget?.run
       const capped = own?.usd !== undefined || own?.steps !== undefined
       const caps = capped || session.parentID || session.internal ? undefined : yield* researchCaps(sessionID)
-      yield* guard.begin(sessionID, caps?.budget ?? own)
-      if (caps) researchDefaults.set(sessionID, caps.depth)
+      const run = yield* guard.begin(sessionID, caps?.budget ?? own)
+      if (caps) researchDefaults.set(sessionID, { run, depth: caps.depth })
       return yield* steps.pipe(
-        Effect.ensuring(guard.end(sessionID)),
-        Effect.ensuring(Effect.sync(() => researchDefaults.delete(sessionID))),
+        // A stopped run can still be ending when the next one has begun, which keeps its own budget and defaults.
+        Effect.ensuring(guard.end(sessionID, run)),
+        Effect.ensuring(
+          Effect.sync(() => {
+            if (researchDefaults.get(sessionID)?.run === run) researchDefaults.delete(sessionID)
+          }),
+        ),
       )
     })
 
     // Root research runs that began on research's default caps, by the depth they are for. The guard knows whether the
     // run still runs on them: a budget the owner arms over them takes their place for good.
-    const researchDefaults = new Map<SessionID, Research.Depth>()
+    const researchDefaults = new Map<SessionID, { readonly run: number; readonly depth: Research.Depth }>()
 
     // Research's caps for a depth: the defaults, with the user's own limits for it laid over them, and the rest of the
     // user's run budget (when to warn, unpriced steps) beside them.
@@ -3787,12 +3794,9 @@ const layer = Layer.effect(
           build ?? (forkSized && forkSized.tier !== "chat" && agent.name === "build" ? forkSized : undefined)
         // The user started the plan deep, which raised the request to Thorough: research's Focused default caps become
         // Deep's. A cap the owner armed since the run began stays as it is, and a guest's limits still hold.
-        if (
-          build?.tier === "thorough" &&
-          agent.name === ResearchRun.LEAD &&
-          researchDefaults.get(sessionID) === "focused"
-        ) {
-          researchDefaults.set(sessionID, "deep")
+        const defaults = researchDefaults.get(sessionID)
+        if (build?.tier === "thorough" && agent.name === ResearchRun.LEAD && defaults?.depth === "focused") {
+          researchDefaults.set(sessionID, { run: defaults.run, depth: "deep" })
           yield* guard.replaceFallback(sessionID, (yield* researchLimits("deep")).budget)
         }
         const maxSteps = agent.steps ?? Infinity

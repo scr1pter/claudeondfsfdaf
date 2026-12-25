@@ -11,6 +11,7 @@ import {
   readWorkflowSettings,
   workflowCeilingsPatch,
   workflowCeilingsResetPatch,
+  workflowFixed,
   workflowModePatch,
   workflowSwitchPatch,
   type CeilingKey,
@@ -23,15 +24,22 @@ export const MODE_OPTIONS: readonly { value: WorkflowMode; label: string }[] = [
   { value: "allow", label: "Run within these limits without asking" },
 ]
 
+/** Why the switch and the choice are not offered (workflowFixed). */
+export const FIXED_TEXT = {
+  company: "Your organization manages these settings.",
+  file: "Rules in your settings file decide this. To change it, edit permission there.",
+}
+
 const KEYS = CEILING_FIELDS.map((field) => field.key)
 
 export function useWorkflowForm(props: {
-  config: Config
+  config: Config & { locked?: readonly string[] }
   /** Asks first when running work would stop, then applies. */
   confirm: (title: string, apply: () => void) => void
   save: (patch: Config) => Promise<void>
 }) {
   const settings = () => readWorkflowSettings(props.config)
+  const fixed = () => workflowFixed(props.config)
   const [draft, setDraft] = createStore<Partial<Record<CeilingKey, string>>>({})
   const [error, setError] = createSignal<string>()
   const show = (ceilings: Ceilings, keys: readonly CeilingKey[]) =>
@@ -62,6 +70,7 @@ export function useWorkflowForm(props: {
   let last = Promise.resolve()
   const queue = (build: () => Config | undefined) => {
     last = last.then(() => {
+      if (fixed()) return
       const patch = build()
       if (patch) return apply(patch)
     })
@@ -94,5 +103,5 @@ export function useWorkflowForm(props: {
       void apply(workflowCeilingsResetPatch())
     })
   }
-  return { settings, draft, setDraft, error, saving, toggle, pickMode, save, reset }
+  return { settings, fixed, draft, setDraft, error, saving, toggle, pickMode, save, reset }
 }
