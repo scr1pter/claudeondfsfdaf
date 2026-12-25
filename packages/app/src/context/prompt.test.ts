@@ -102,4 +102,16 @@ describe("contextItemKey", () => {
     expect(contextItemKey({ ...redo, diff: "-a" })).not.toBe(contextItemKey(redo))
     expect(contextItemKey({ ...redo, diff: undefined })).not.toBe(contextItemKey(redo))
   })
+
+  test("a comment on a step of the plan keeps its key when the step gets another number", () => {
+    const comment = (step: string, number: number) => ({
+      type: "file" as const,
+      path: `Plan · Step ${number}`,
+      comment: "Say it shorter",
+      commentID: `plan-${step}`,
+      plan: { step, number, title: "Show a note" },
+    })
+    expect(contextItemKey(comment("note", 1))).toBe(contextItemKey(comment("note", 3)))
+    expect(contextItemKey(comment("note", 3))).not.toBe(contextItemKey(comment("tests", 3)))
+  })
 })
