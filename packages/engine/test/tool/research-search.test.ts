@@ -10,6 +10,7 @@ import { BrainSchema } from "@vectordevai/core/brain/schema"
 import { FSUtil } from "@vectordevai/core/fs-util"
 import { Global } from "@vectordevai/core/global"
 import { Config } from "@/config/config"
+import { SessionMemory } from "@/session/memory"
 import { Session } from "@/session/session"
 import { Instruction } from "../../src/session/instruction"
 import { SessionPrompt } from "../../src/session/prompt"
@@ -180,6 +181,45 @@ it.instance(
       expect(context.home).toEqual([Global.Path.home, found.place.root])
       expect(context.results).toContain(web.url("article", "/"))
       expect(guard.outside()).toEqual([])
+    }),
+  90_000,
+)
+
+it.instance(
+  "what the memory tool showed of the repository's memory stays private to the run, though the transcript keeps only ids",
+  () =>
+    Effect.gen(function* () {
+      const test = yield* setup()
+      const brain = yield* Brain.Service
+      const place = yield* (yield* Instruction.Service).place()
+      const kept = yield* brain.propose(place, {
+        kind: "lesson",
+        text: "The ledger job stalls while the archive is locked.",
+        scope: "repository",
+        origin: "user",
+        evidence: { type: "message", quote: "Dana saw the ledger stall on Friday night", verified: true },
+      })
+      if (kept.type === "refused") throw new Error(kept.reason)
+      const sessions = yield* Session.Service
+      const session = yield* sessions.create({ title: "Research", permission: allow })
+      yield* test.llm.tool("research_plan", plan())
+      yield* test.llm.tool("memory", { action: "get", id: kept.entry.id })
+      yield* test.llm.text("Done.")
+      yield* send({ sessionID: session.id, agent: "research", text: "Research how much heat pumps save." })
+      expect(output((yield* calls(session.id, "memory"))[0])).toBe(SessionMemory.entry(kept.entry.id))
+      const research = yield* ResearchRun.Service
+      const context = yield* research.context({
+        sessionID: session.id,
+        messageID: MessageID.make("msg_outbound_memory"),
+        agent: "research",
+        abort: AbortSignal.any([]),
+        messages: [],
+        metadata: () => Effect.void,
+        ask: () => Effect.void,
+      })
+      const told = context.private.join("\n")
+      expect(told).toContain("The ledger job stalls while the archive is locked.")
+      expect(told).toContain("Dana saw the ledger stall on Friday night")
     }),
   90_000,
 )

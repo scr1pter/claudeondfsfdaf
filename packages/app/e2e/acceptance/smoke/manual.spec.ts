@@ -101,23 +101,23 @@ for (const on of [false, true])
         tools: [{ name: "write", input: { filePath: path.join(project, file), content: file } }],
       })
       await model.queue(
-        { tools: [command("touch a.txt")] },
-        { tools: [command("touch b.txt")] },
+        { tools: [command("ls")] },
+        { tools: [command("ls -a")] },
         write("c.txt"),
         write("d.txt"),
         { tools: [command("mkdir e")] },
-        { text: "All five are there." },
+        { text: "All three are there." },
       )
       await start(page, project, on)
-      await send(page, "Make five things")
-      await expect(question(page)).toContainText("touch a.txt")
+      await send(page, "Look around and make three things")
+      await expect(question(page)).toContainText("ls")
       await answer(page, "Allow always")
       await expect(question(page)).toContainText("c.txt")
       await answer(page, "Allow always")
       await expect(question(page)).toContainText("mkdir e")
-      for (const file of ["a.txt", "b.txt", "c.txt", "d.txt"]) expect(existsSync(path.join(project, file))).toBe(true)
+      for (const file of ["c.txt", "d.txt"]) expect(existsSync(path.join(project, file))).toBe(true)
       await answer(page, "Allow once")
-      await replied(page, project, "All five are there.")
+      await replied(page, project, "All three are there.")
     })
 
     test("a waiting question outlives a reload, and Full access answers it and asks no more", async ({

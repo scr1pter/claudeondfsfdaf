@@ -530,6 +530,38 @@ describe("the mode of the message box", () => {
         expect(one.isAutoAcceptingDirectory(DIRECTORY)).toBe(two.isAutoAcceptingDirectory(DIRECTORY))
       })
 
+      test.each(["a pick", "a message"])(
+        "Full access of %s that lands late gives way to the other's Manual",
+        async (way) => {
+          seed(marked(CHAT))
+          const there = await anotherWindow()
+          const [one, two] = [mount(), there()]
+          if (way === "a message") expect(await one.enableAutoAccept(CHAT, DIRECTORY)).toBe(true)
+          const slow = later()
+          engine.gate = slow.promise
+          const full = way === "a pick" ? one.enableAutoAccept(CHAT, DIRECTORY) : one.settle(CHAT, DIRECTORY, target)
+          await Bun.sleep(5)
+          engine.gate = undefined
+          expect(await two.disableAutoAccept(CHAT, DIRECTORY)).toBe(true)
+          await Bun.sleep(5)
+          slow.resolve()
+          await full
+          // What waits for its mode goes only after this.
+          await one.changing(CHAT, DIRECTORY)
+          if (engine.capabilities?.permissionMode)
+            expect(PermissionMode.read(engine.sessions[CHAT]!)?.mode).toBe("manual")
+          await Bun.sleep(5)
+          for (const window of [one, two]) expect(window.isAutoAccepting(CHAT, DIRECTORY)).toBe(false)
+          await ask(request("per_late"))
+          expect(engine.answered).toEqual([])
+
+          // One chosen after that is the latest choice again.
+          expect(await one.enableAutoAccept(CHAT, DIRECTORY)).toBe(true)
+          await Bun.sleep(5)
+          for (const window of [one, two]) expect(window.isAutoAccepting(CHAT, DIRECTORY)).toBe(true)
+        },
+      )
+
       test("one that opens later hears of a choice that is not saved yet, and no choice is lost", async () => {
         seed(marked(CHAT), marked("ses_two"), marked("ses_three"))
         const slow = later()

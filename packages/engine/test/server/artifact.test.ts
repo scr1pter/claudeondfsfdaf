@@ -403,6 +403,81 @@ it.instance(
 )
 
 it.instance(
+  "leaves out what helpers made for an undone message, while it is undone and once it is removed",
+  () =>
+    Effect.gen(function* () {
+      const { directory } = yield* TestInstance
+      const sessions = yield* Session.Service
+      const file = (sessionID: SessionID, name: string, at: number) => wrote(sessionID, path.join(directory, name), at)
+      const helper = (parentID: SessionID, launch: { messageID: MessageID; callID: string }) =>
+        sessions.create({
+          parentID,
+          metadata: { subagent: { parentMessageID: launch.messageID, callID: launch.callID } },
+        })
+      const task = (sessionID: SessionID, messageID?: MessageID) => call(sessionID, { tool: "task" }, messageID)
+
+      const root = yield* sessions.create({})
+      const first = yield* task(root.id)
+      const early = yield* helper(root.id, first)
+      const resumed = yield* helper(root.id, first)
+      // A helper from before its launch was recorded.
+      const plain = yield* sessions.create({ parentID: root.id })
+      yield* file(early.id, "early.md", 1)
+      yield* file(resumed.id, "before.md", 2)
+
+      const undone = yield* message(root.id)
+      const answer = yield* message(root.id)
+      const kept = yield* task(root.id, answer.id)
+      const second = yield* task(root.id, answer.id)
+      const step = yield* helper(root.id, kept)
+      yield* file(step.id, "step.md", 3)
+      const late = yield* helper(root.id, second)
+      yield* file(late.id, "report.md", 4)
+      const below = yield* helper(late.id, yield* task(late.id))
+      yield* file(below.id, "below.md", 5)
+      // One of the first helpers went on by itself, the other was started again by the undone message.
+      yield* file(early.id, "later.md", 6)
+      yield* sessions.setMetadata({
+        sessionID: resumed.id,
+        metadata: { subagent: { parentMessageID: second.messageID, callID: second.callID } },
+      })
+      yield* file(resumed.id, "again.md", 7)
+      yield* file(plain.id, "plain.md", 8)
+      const listed = Effect.gen(function* () {
+        return paths((yield* list(directory)).items).toSorted()
+      })
+      const everything = [
+        "again.md",
+        "before.md",
+        "below.md",
+        "early.md",
+        "later.md",
+        "plain.md",
+        "report.md",
+        "step.md",
+      ]
+      const before = ["before.md", "early.md", "later.md", "plain.md"]
+      expect(yield* listed).toEqual(everything)
+
+      const summary = { additions: 0, deletions: 0, files: 0 }
+      yield* sessions.setRevert({ sessionID: root.id, revert: { messageID: undone.id }, summary })
+      expect(yield* listed).toEqual(before)
+      // From the second call on only.
+      yield* sessions.setRevert({ sessionID: root.id, revert: { messageID: answer.id, partID: second.id }, summary })
+      expect(yield* listed).toEqual([...before, "step.md"])
+      yield* sessions.clearRevert(root.id)
+      expect(yield* listed).toEqual(everything)
+
+      // The next prompt removes what is undone (SessionRevert.cleanup).
+      yield* sessions.removePart({ sessionID: root.id, messageID: answer.id, partID: second.id })
+      expect(yield* listed).toEqual([...before, "step.md"])
+      yield* sessions.removeMessage({ sessionID: root.id, messageID: answer.id })
+      expect(yield* listed).toEqual(before)
+    }),
+  options,
+)
+
+it.instance(
   "a relayed guest must name a session, never a private one, and never learns of a private file",
   () =>
     Effect.gen(function* () {

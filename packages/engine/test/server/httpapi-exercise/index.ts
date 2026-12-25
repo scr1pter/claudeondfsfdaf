@@ -3190,6 +3190,26 @@ const scenarios: Scenario[] = [
       }),
     ),
   http.protected
+    .get("/session/{sessionID}/share/automatic", "session.shareAutomatic")
+    .seeded((ctx) => ctx.session({ title: "Automatic sharing" }))
+    .at((ctx) => ({
+      path: route("/session/{sessionID}/share/automatic", { sessionID: ctx.state.id }),
+      headers: ctx.headers(),
+    }))
+    .json(200, (body) => {
+      object(body)
+      check(body.agreed === false, "signed out, nothing is shared automatically")
+    }),
+  http.protected
+    .delete("/session/{sessionID}/share/automatic", "session.shareAutomaticStop.signedOut")
+    .mutating()
+    .seeded((ctx) => ctx.session({ title: "Automatic sharing" }))
+    .at((ctx) => ({
+      path: route("/session/{sessionID}/share/automatic", { sessionID: ctx.state.id }),
+      headers: ctx.headers(),
+    }))
+    .json(400, object, "status"),
+  http.protected
     .delete("/session/{sessionID}/share", "session.unshare")
     .mutating()
     .seeded((ctx) => ctx.session({ title: "Unshare session" }))

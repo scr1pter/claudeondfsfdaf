@@ -68,6 +68,7 @@ import {
   watchFirstRun,
 } from "./local-mode"
 import type { WaitingAuthority } from "./local-certificates"
+import { readLocalMemory } from "./local-memory"
 import { readDesktopLocal, readDesktopZdr } from "./local-policy"
 import { Egress } from "@vectordevai/core/local-mode/egress"
 import { cleanupStoreFiles, removeLegacyAccessFiles } from "./store-cleanup"
@@ -704,6 +705,11 @@ const main = Effect.gen(function* () {
         }),
     )
     if (sidecarsStopping) return yield* Effect.interrupt
+
+    // A save of the memory file that a crash cut short is finished before the engine reads the file.
+    yield* Effect.promise(() =>
+      readLocalMemory().catch((error: unknown) => logger.warn("could not read the memory file at start", error)),
+    )
 
     logger.log("spawning sidecar", { url })
     // Set once the first health check passes: an exit after that is the engine stopping while Vector runs.

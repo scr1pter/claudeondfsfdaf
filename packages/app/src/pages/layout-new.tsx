@@ -3976,6 +3976,42 @@ export default function NewLayout(props: ParentProps) {
     command.trigger("tab.new")
   }
 
+  // The server of the sidebar's list with this key; with no key the one in use.
+  const listedServer = (key?: string) =>
+    key === undefined ? server.current : server.list.find((item) => ServerConnection.key(item) === key)
+  const openFolder = (key?: string) => {
+    const conn = listedServer(key)
+    if (!conn) return
+    pickDirectory({
+      server: conn,
+      title: language.t("vxs.tree.add.open"),
+      multiple: true,
+      onSelect: (result) => {
+        const directories = [result].flat().filter((item): item is string => typeof item === "string")
+        if (!directories[0]) return
+        const projects = global.ensureServerCtx(conn).projects
+        directories.forEach((directory) => projects.open(directory))
+        projects.touch(directories[0])
+        tabs.newDraft({ server: ServerConnection.key(conn), directory: directories[0] })
+      },
+    })
+  }
+  // A draft on this server and never on another one: in the folder of the task on screen when that is there, else in
+  // the repository used last there. A server with no repository is asked for a folder first.
+  const startTaskOn = (key: string) => {
+    const conn = listedServer(key)
+    if (!conn) return
+    const { sync, projects } = global.ensureServerCtx(conn)
+    const task = activeTaskSessionID() || coveredSessionID()
+    const open =
+      taskServer()?.sync === sync ? (task && sync.session.get(task)?.directory) || activeDraftDirectory() : undefined
+    const listed = projects.list().map((project) => project.worktree)
+    const directory =
+      open && !isInternalProjectPath(open) ? open : (listed.find((path) => path === projects.last()) ?? listed[0])
+    if (!directory) return void openFolder(key)
+    return tabs.newDraft({ server: ServerConnection.key(conn), directory }, "")
+  }
+
   const sessionCommandRegistered = (id: string) => command.options.some((option) => option.id === id)
   const closeWorkspacePanel = () => {
     if (sessionCommandRegistered("vector.workspace-panel.close")) command.trigger("vector.workspace-panel.close")
@@ -5454,23 +5490,8 @@ export default function NewLayout(props: ParentProps) {
         }
         startTask()
       },
-      folder: () => {
-        const conn = server.current
-        if (!conn) return
-        pickDirectory({
-          server: conn,
-          title: language.t("vxs.tree.add.open"),
-          multiple: true,
-          onSelect: (result) => {
-            const directories = [result].flat().filter((item): item is string => typeof item === "string")
-            if (!directories[0]) return
-            const projects = global.ensureServerCtx(conn).projects
-            directories.forEach((directory) => projects.open(directory))
-            projects.touch(directories[0])
-            tabs.newDraft({ server: ServerConnection.key(conn), directory: directories[0] })
-          },
-        })
-      },
+      sessionOn: startTaskOn,
+      folder: openFolder,
       find: () => openDoor("palette", {}, command.show),
       launcher: openParallelWorkspaces,
       coordinatedRuns: openOrchestration,

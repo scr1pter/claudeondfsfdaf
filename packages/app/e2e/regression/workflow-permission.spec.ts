@@ -1,3 +1,4 @@
+import { readPermission } from "../utils/app"
 import { expect, test, type Page } from "../utils/test"
 import { signature } from "../utils/app"
 import { composer, posts, rootID, setup, toast, userMessage } from "../utils/multiagent"
@@ -78,8 +79,7 @@ test("the workflow permission dock shows the plan and every ceiling", async ({ p
     (request) =>
       request.method() === "POST" && new URL(request.url()).pathname === `/session/${rootID}/permissions/per_workflow`,
   )
-  // The new design counts no press in an ask's first moment, so that none is given by accident.
-  await expect(page.locator("[data-vxs-ask]:not([data-armed])")).toHaveCount(0)
+  await readPermission(page)
   await prompt.getByRole("button", { name: "Allow once", exact: true }).click()
   expect((await reply).postDataJSON()).toEqual({ response: "once" })
 })

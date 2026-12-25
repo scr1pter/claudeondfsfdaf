@@ -14,6 +14,7 @@ import {
   isPlainSvg,
   titleOf,
   undone,
+  undoneSince,
 } from "./artifacts-model"
 
 const file = (path: string, over: Partial<Artifact.Info> = {}): Artifact.Info => ({
@@ -213,4 +214,43 @@ test("an undo takes its message and everything after it, or part of the message"
   expect(left()).toEqual(["p1", "p2", "p3", "p4"])
   expect(left({ messageID: "m2" })).toEqual(["p1"])
   expect(left({ messageID: "m2", partID: "p3" })).toEqual(["p1", "p2"])
+})
+
+test("a helper's work since its last start goes with the call that started it", () => {
+  const call = (id: string, messageID: string) => ({ id, messageID, type: "tool", callID: `call-${id}` }) as Part
+  const helper = (parentID: string, parentMessageID: string, callID: string) => ({
+    parentID,
+    metadata: { subagent: { parentMessageID, callID } },
+  })
+  const parts: Record<string, Part[]> = { m2: [call("p1", "m2"), call("p2", "m2")], m5: [call("p5", "m5")] }
+  const since = (
+    id: string,
+    revert?: { messageID: string; partID?: string },
+    messages: Record<string, string[]> = { root: ["m1", "m2"], late: ["m4", "m5"] },
+  ) => {
+    const sessions: Record<string, ReturnType<Parameters<typeof undoneSince>[1]["session"]>> = {
+      root: { parentID: "elsewhere", revert },
+      early: helper("root", "m2", "call-p1"),
+      late: helper("root", "m2", "call-p2"),
+      below: helper("late", "m5", "call-p5"),
+      plain: { parentID: "root" },
+    }
+    return undoneSince(id, {
+      root: "root",
+      session: (key) => sessions[key],
+      messages: (key) => (messages[key] ?? []).map((message) => ({ id: message })),
+      parts: (messageID) => parts[messageID] ?? [],
+    })
+  }
+  const each = (...input: [Parameters<typeof since>[1]?, Parameters<typeof since>[2]?]) =>
+    ["root", "early", "late", "below", "plain"].map((id) => since(id, ...input))
+  expect(each()).toEqual([undefined, undefined, undefined, undefined, undefined])
+  expect(each({ messageID: "m3" })).toEqual([undefined, undefined, undefined, undefined, undefined])
+  expect(each({ messageID: "m1" })).toEqual([undefined, "m2", "m2", "m5", undefined])
+  expect(each({ messageID: "m2", partID: "p2" })).toEqual([undefined, undefined, "m2", "m5", undefined])
+  // Removed by the next prompt, or not loaded yet.
+  expect(each(undefined, { root: ["m1", "m9"] })).toEqual([undefined, "m2", "m2", "m5", undefined])
+  expect(each(undefined, { root: ["m3", "m9"] })).toEqual([undefined, undefined, undefined, undefined, undefined])
+  parts.m2 = [call("p1", "m2")]
+  expect(each()).toEqual([undefined, undefined, "m2", "m5", undefined])
 })

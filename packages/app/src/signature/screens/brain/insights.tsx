@@ -15,10 +15,10 @@ import {
 import { modelVariantLabel } from "@/context/model-variant"
 import { clearOutcomes } from "@/features/economics/economics-repository"
 import { useProviders } from "@/hooks/use-providers"
-import { SettingsRow, SettingsSegmented, SettingsSwitch } from "../../settings/parts"
+import { SettingsSegmented, SettingsSwitch } from "../../settings/parts"
 import { useBrain } from "./brain"
 import { typographic } from "./format"
-import { Action, Caption, Confirm, Gate, Tag, Unseen } from "./parts"
+import { Action, Caption, Confirm, Gate, OwnerRow, Tag, Unseen } from "./parts"
 
 type Size = Exclude<WorkflowTier, "chat"> | "all"
 const MODE_NOTE = {
@@ -86,7 +86,8 @@ export default function InsightsTab() {
 
   return (
     <>
-      <SettingsRow
+      <OwnerRow
+        known={!!insights.value}
         title={t("vxs.brain.insights.mode")}
         description={
           <span title={typographic(`${WORKFLOW.intro} ${WORKFLOW.privacy}`)}>
@@ -102,8 +103,9 @@ export default function InsightsTab() {
           disabled={brain.settingsState() !== "ready"}
           onChange={(workflow) => void brain.configure({ workflow }, t(MODE_NOTE[workflow]))}
         />
-      </SettingsRow>
-      <SettingsRow
+      </OwnerRow>
+      <OwnerRow
+        known={!!insights.value}
         title={t("vxs.brain.insights.explore")}
         description={
           <span title={typographic(WORKFLOW.explore)}>
@@ -131,7 +133,7 @@ export default function InsightsTab() {
             }
           />
         )}
-      </SettingsRow>
+      </OwnerRow>
 
       <Show
         when={brain.directory()}
