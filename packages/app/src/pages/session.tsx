@@ -65,6 +65,7 @@ import { ErrorPage } from "@/pages/error"
 import { CommentsProvider, useComments } from "@/context/comments"
 import { DirectoryDataProvider } from "@/pages/directory-layout"
 import { useServerSync } from "@/context/server-sync"
+import { useProjectTrust } from "@/context/project-trust"
 import { useLanguage } from "@/context/language"
 import { DEFAULT_SESSION_WIDTH, useLayout } from "@/context/layout"
 import { ModelsProvider } from "@/context/models"
@@ -560,6 +561,7 @@ export default function Page() {
   const platform = usePlatform()
   const prompt = usePrompt()
   const comments = useComments()
+  const trust = useProjectTrust()
   const terminal = useTerminal()
   const [searchParams, setSearchParams] = useSearchParams<{ prompt?: string }>()
   const location = useLocation()
@@ -2668,6 +2670,7 @@ export default function Page() {
             onSubmit={() => {
               comments.clear()
               resumeScroll()
+              trust.recheck()
             }}
             shouldQueue={shouldQueueFollowup}
             queueWhileBlocked={() => !isChildSession() && composer.computerPending()}
