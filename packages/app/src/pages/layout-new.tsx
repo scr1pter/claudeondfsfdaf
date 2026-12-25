@@ -1223,7 +1223,8 @@ export default function NewLayout(props: ParentProps) {
   }
   // Its task may not be loaded yet, and the scope counts only once it is.
   createEffect(() => {
-    const parent = routeAgentScope()?.parentSession
+    if (!signature() || localTask()) return
+    const parent = sessionIDFromRouteValue(contextSearch().get("parentSession") ?? routeAgentScope()?.parentSession)
     if (!parent || serverSync().session.get(parent)) return
     void serverSync()
       .session.lineage.resolve(parent)
@@ -3610,7 +3611,22 @@ export default function NewLayout(props: ParentProps) {
             () => undefined,
           )
       : undefined
+    const task = run?.parentSessionId ?? record.parentSessionId
+    // The page knows the agent by its task, which may not have been read since the start.
+    const known =
+      !!task &&
+      (await agentEngine()
+        .sync.session.lineage.resolve(task)
+        .then(
+          () => true,
+          () => false,
+        ))
     if (untrack(pendingReview)?.id !== record.id) return
+    if (!known) {
+      setPendingReview(undefined)
+      showToast({ variant: "error", title: language.t("vxs.agents.review.taskGone") })
+      return
+    }
     const opened = await openParallelWorkspace(
       run ? { ...record, sourcePath: run.sourcePath, parentSessionId: run.parentSessionId } : record,
     )
