@@ -34,9 +34,18 @@ function stays(company: Item[], tool: string) {
 }
 
 /**
- * Rules with later ones of the same owner over them, which have the say on what both name: a company's later file over
- * its earlier one, or a mode over the agent of its name.
+ * Rules with the older ones of a mode over them: what the mode asks about or refuses holds, and what it allows is still
+ * asked about or refused where the rules say so.
  */
+export function stricter(rules: Rules, mode: Rules): Rules {
+  return combined(rules, mode, (own, theirs, tool) => [
+    ...own,
+    ...theirs,
+    ...refused(own, theirs, tool, { asks: true }),
+  ])
+}
+
+/** A company's rules with those of a later file of its own over them, which have the say on what both name. */
 export function later(rules: Rules, next: Rules): Rules {
   return combined(rules, next, (own, theirs) => [...own, ...theirs])
 }
@@ -53,7 +62,7 @@ export function ceiling(rules: Rules, company: Rules, before: Rules = {}): Rules
         own,
         theirs.filter((item) => item.action !== "deny"),
         tool,
-        Object.keys(before).length > 0,
+        { all: Object.keys(before).length > 0 },
       ),
     ),
   )
@@ -150,29 +159,39 @@ const WORDS = ["todowrite", "question", "webfetch", "websearch", "doom_loop"]
 // Else the strictest word is taken. What a company refuses holds without it (Permission.hold).
 function words(all: Entry[], company: Rules): Rules {
   const kept = all.map((entry) => {
-    if (!WORDS.includes(entry.tool) || entry.items.length === 1) return { entry, first: false }
     const [word, ...rest] = entry.items
-    const same = (items: Item[]) => items.length === entry.wider.length && begins(items, entry.wider)
-    if (word?.pattern !== "*" || same(entry.items)) return { entry: { ...entry, items: [] }, first: false }
-    if (same(rest)) return { entry: { ...entry, items: [word] }, first: true }
-    const theirs = about(company, entry.tool)
+    if (!WORDS.includes(entry.tool) || rest.length === 0) return { entry, first: false }
+    if (word!.pattern !== "*" || (entry.items.length === entry.wider.length && begins(entry.items, entry.wider)))
+      return { entry: { ...entry, items: [] }, first: false }
+    // The rule for more tools may say more than the rest, as of what is in a folder, but nothing looser than the word.
+    const said = new Map(rest.map((item) => [item.pattern, item.action]))
+    const wider = new Map(entry.wider.map((item) => [item.pattern, item.action]))
+    if (
+      !wider.has("*") &&
+      rest.every((item) => wider.get(item.pattern) === item.action) &&
+      entry.wider.every((item) => said.has(item.pattern) || RANK[item.action] >= RANK[word!.action])
+    )
+      return { entry: { ...entry, items: [word!] }, first: true }
+    const refused = [...unlifted(about(company, entry.tool), entry.tool)]
     const held = entry.items.filter(
       (item) =>
         item.pattern === "*" ||
         item.action !== "deny" ||
-        !theirs.some((rule) => rule.pattern === item.pattern && rule.action === "deny"),
+        !refused.some((rule) => Wildcard.covers(rule.pattern, item.pattern)),
     )
-    return { entry: { ...entry, items: [{ ...word, action: strictest(held) }] }, first: false }
+    return { entry: { ...entry, items: [{ ...word!, action: strictest(held) }] }, first: false }
   })
   return object([...kept.filter((item) => item.first), ...kept.filter((item) => !item.first)].map((item) => item.entry))
 }
+
+const RANK = { allow: 0, ask: 1, deny: 2 }
 
 const strictest = (items: Item[]): Action =>
   (["deny", "ask"] as const).find((action) => items.some((item) => item.action === action)) ?? "allow"
 
 // What the person's rules refuse, in their order, with the later ones that except something from it. In what those
-// name, the company's answer counts again.
-function refused(own: Item[], company: Item[], tool: string, all = false) {
+// name, the company's answer counts again. With `asks`, what they ask about is kept as well, and with `all` every rule.
+function refused(own: Item[], company: Item[], tool: string, keep: { all?: boolean; asks?: boolean } = {}) {
   if (own.length === 0) return []
   const reached = own.flatMap((item, at) => reach(item, tool).map((pattern) => ({ at, pattern: folded(pattern) })))
   const near = Wildcard.sharing(reached.map((item) => item.pattern))
@@ -190,7 +209,10 @@ function refused(own: Item[], company: Item[], tool: string, all = false) {
   const first = theirs.reduce((at, item) => (item.action === "allow" ? Math.min(at, item.named) : at), own.length)
   const kept = own.reduce(
     (done, item, at) =>
-      all || item.action === "deny" || (item.action === "ask" && at > first) || (done.size > 0 && lifts(item, done))
+      keep.all ||
+      item.action === "deny" ||
+      (item.action === "ask" && (keep.asks || at > first)) ||
+      (done.size > 0 && lifts(item, done))
         ? done.add(at)
         : done,
     new Set<number>(),
@@ -200,7 +222,7 @@ function refused(own: Item[], company: Item[], tool: string, all = false) {
     if (item.action === "deny") return [own[at]!]
     const rules = beside(item.small).map((place) => {
       const rule = theirs[place]!
-      return item.action === "ask" && rule.action === "allow" && rule.named < at
+      return item.action === "ask" && rule.action === "allow" && (keep.asks || rule.named < at)
         ? { ...rule, action: item.action }
         : rule
     })

@@ -178,33 +178,36 @@ const withoutRules = (config: Info): Info => ({
   ...(config.mode && { mode: mapValues(config.mode, (agent) => agent && omit(agent, ["permission"])) as Info["mode"] }),
 })
 
-// The older modes are agents, and their rules come after those of the agent of that name. `person` is what the person's
-// own files say: only their patterns replace a word for a whole tool, and a word of a mode replaces the agent's patterns
-// also where a repository's patterns stand beside it.
+// The older modes are agents, and their rules are put into those of the agent of that name, tool by tool. `person` is
+// what the person's own files say: only their patterns replace a word for a whole tool, and a word of a mode replaces the
+// agent's patterns also where a repository's patterns stand beside it.
 function agentsWithModes(config: Info, person: Info, outside: Info) {
   return Object.entries(config.mode ?? {}).reduce<NonNullable<Info["agent"]>>((agents, [name, mode]) => {
     const agent = agents[name]
-    const rules = mode.permission ?? {}
     const own = person.mode?.[name]?.permission ?? {}
     const words = pickBy(outside.mode?.[name]?.permission ?? {}, (rule) => typeof rule === "string")
-    const written = writtenOut(
-      omit(agent?.permission ?? {}, Object.keys(words)),
-      omit(rules, Object.keys(words)),
-      outside.agent?.[name]?.permission ?? {},
-      (tool) => !Object.hasOwn(own, tool),
-    )
-    const permission = ConfigCompanyRules.later(
-      pickBy(written, (rule, tool) => isRecord(rule) || !isRecord(rules[tool])) as ConfigPermissionV1.Info,
-      rules,
-    )
-    return {
-      ...agents,
-      [name]: {
-        ...(mergeDeep(agent ?? {}, { ...mode, mode: "primary" }) as typeof mode),
-        ...((agent?.permission || mode.permission) && { permission }),
-      },
-    }
+    const permission =
+      agent?.permission &&
+      writtenOut(
+        mapValues(agent.permission, (rule, tool) =>
+          Object.hasOwn(words, tool) ? words[tool] : rule,
+        ) as ConfigPermissionV1.Info,
+        omit(mode.permission ?? {}, Object.keys(words)),
+        outside.agent?.[name]?.permission ?? {},
+        (tool) => !Object.hasOwn(own, tool),
+      )
+    return mergeDeep(permission ? { ...agents, [name]: { ...agent, permission } } : agents, {
+      [name]: { ...mode, mode: "primary" as const },
+    }) as NonNullable<Info["agent"]>
   }, config.agent ?? {})
+}
+
+// Put together so, a tool keeps the place it has in the agent's rules, where a later one of theirs can lift it. What the
+// mode asks about or refuses holds all the same: all of it, or what it says from its first refusal on.
+function holdMode(rules: ConfigPermissionV1.Info, config: Info, name: string, refusals = false) {
+  const mode = config.mode?.[name]?.permission
+  if (!mode || !config.agent?.[name]?.permission) return rules
+  return ConfigCompanyRules.stricter(rules, refusals ? fromRefusal(mode) : mode)
 }
 
 // The older tools are rules that come before all others. The word of one is not written out where a rule for every tool,
@@ -3044,8 +3047,8 @@ const layer = Layer.effect(
           (agent) => agent?.permission ?? {},
         )
         result.agent = mapValues(agentsWithModes(result, personRules, userPermissions), (agent, name) =>
-          agent?.permission && outsideAgents[name]
-            ? { ...agent, permission: inOrder(agent.permission, outsideAgents[name]) }
+          agent?.permission
+            ? { ...agent, permission: holdMode(inOrder(agent.permission, outsideAgents[name] ?? {}), result, name) }
             : agent,
         ) as Info["agent"]
 
@@ -3070,7 +3073,9 @@ const layer = Layer.effect(
         const company = {
           permission: permissionWithTools(companyRules, {}, companyRules),
           agent: pickBy(
-            mapValues(agentsWithModes(companyRules, {}, companyRules), (agent) => agent?.permission ?? {}),
+            mapValues(agentsWithModes(companyRules, {}, companyRules), (agent, name) =>
+              holdMode(agent?.permission ?? {}, companyRules, name),
+            ),
             (rules) => Object.keys(rules).length > 0,
           ),
         }
@@ -3202,8 +3207,9 @@ const layer = Layer.effect(
                   agent: pickBy(
                     mapValues({ ...company.agent, ...outsideAgents }, (_, name) => {
                       const own = outsideAgents[name] ?? {}
+                      const first = Object.keys(replayed).length === 0
                       return ConfigCompanyRules.ceiling(
-                        Object.keys(replayed).length > 0 ? own : fromRefusal(own),
+                        holdMode(first ? fromRefusal(own) : own, userPermissions, name, first),
                         company.agent[name] ?? {},
                         replayed,
                       )
