@@ -207,19 +207,69 @@ export async function hasApproval(stateDirectory: string, current: Snapshot) {
   return (await approval(stateDirectory, current)) !== undefined
 }
 
+/** Settings as they were read: the files, whether under their approval, and where those files were looked for. */
+export type Reading = {
+  readonly trust: Snapshot
+  readonly trusted: boolean
+  readonly workspace: string
+  readonly inputs: readonly string[]
+  /** The folder whose own settings files, and those of the folders above it in the workspace, were looked for. */
+  readonly directory?: string
+}
+
 /**
- * For settings read from the snapshot, under its approval (`trusted`) or without: answers later whether an approval was
- * given or withdrawn since. Files may have changed between the reading and the approval, which then counts for the new
- * ones, so this goes by the approval stored and not by what was read.
+ * Answers later whether the settings would be read otherwise by now: their approval was withdrawn, or the files there
+ * now are the ones approved. An approval is stored for the whole workspace, though each folder reads files of its own, so
+ * one that is neither for the files read nor for those there now was given in another folder and changes nothing here.
  */
-export async function approvalWatch(stateDirectory: string, current: Snapshot, trusted: boolean) {
-  const stored = await approval(stateDirectory, current)
-  // Untrusted settings beside an approval of the same files: it came while they were read.
-  const known = trusted ? current.fingerprint : stored === current.fingerprint ? undefined : stored
+export function approvalWatch(stateDirectory: string, read: Reading) {
+  const seen = { withdrawn: false }
   return async () => {
-    const now = await approval(stateDirectory, current)
-    return now !== known && (trusted || now !== undefined)
+    const stored = await approval(stateDirectory, read.trust)
+    if (stored === undefined) {
+      seen.withdrawn = read.trusted
+      return read.trusted
+    }
+    if (read.trusted && stored === read.trust.fingerprint) {
+      seen.withdrawn = false
+      return false
+    }
+    // Another folder's approval gives nothing back that was withdrawn here.
+    if (seen.withdrawn) return true
+    const approved = (inputs: readonly string[]) =>
+      snapshot(read.workspace, inputs).then(
+        (now) => now.fingerprint === stored,
+        () => false,
+      )
+    if (await approved(read.inputs)) return true
+    const added = await newInputs(read)
+    return added.length > 0 && (await approved([...read.inputs, ...added]))
   }
+}
+
+// Settings that are in the workspace's folders by now, and were not when these were read, as after a pull.
+async function newInputs(read: Reading) {
+  if (!read.directory) return []
+  const top = path.resolve(read.workspace)
+  const relative = path.relative(top, path.resolve(read.directory))
+  if (relative.startsWith("..") || path.isAbsolute(relative)) return []
+  const known = new Set(read.inputs.map((input) => path.resolve(input)))
+  const parts = relative.split(path.sep).filter(Boolean)
+  const candidates = [0, ...parts.map((_, index) => index + 1)]
+    .map((depth) => path.join(top, ...parts.slice(0, depth)))
+    .flatMap((folder) =>
+      ["vector.json", "vector.jsonc", "tui.json", "tui.jsonc", ".vector"].map((name) => path.join(folder, name)),
+    )
+    .filter((file) => !known.has(file))
+  const found = await Promise.all(
+    candidates.map((file) =>
+      fs
+        .lstat(file)
+        .then(() => [file])
+        .catch(() => []),
+    ),
+  )
+  return found.flat()
 }
 
 // The fingerprint the owner approved for the snapshot's workspace.

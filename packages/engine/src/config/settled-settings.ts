@@ -93,6 +93,8 @@ const layer = Layer.effect(
             project: origin.scope === "local" && origin.source !== "VECTOR_CONFIG_CONTENT",
           })),
           trust: settled.trust,
+          trustInputs: settled.trustInputs,
+          trustInputWorkspace: settled.trustInputWorkspace,
           trusted: settled.trusted,
           current: Effect.fn("SettledSettings.current")(function* (input) {
             const key = sha256(input.key)

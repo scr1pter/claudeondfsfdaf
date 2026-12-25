@@ -2324,9 +2324,10 @@ describe("image attachments", () => {
       shot: { mime: "image/png", dataUrl: "data:image/png;base64,iVBORw0KGgo=" },
     }
     params = { id: "session-1" }
-    const send = async (input: { image: boolean }) => {
+    const send = async (input: { image: boolean; signature?: boolean }) => {
       const model = {
         id: `maker/${input.image ? "vision" : "text"}`,
+        name: input.image ? "Vision" : "Text",
         provider: { id: "anthropic" },
         capabilities: { input: { image: input.image } },
       }
@@ -2351,6 +2352,7 @@ describe("image attachments", () => {
         resetHistoryNavigation: () => undefined,
         setMode: () => undefined,
         setPopover: () => undefined,
+        signature: () => !!input.signature,
         onSubmit: () => undefined,
       }).handleSubmit({ preventDefault: () => undefined } as unknown as Event)
       await new Promise((resolve) => setTimeout(resolve, 0))
@@ -2376,6 +2378,14 @@ describe("image attachments", () => {
       files: [["a.buy (page element)", "text/plain"]],
     })
     expect(toasts).toEqual([])
+
+    // The new design says so when it goes, and only then.
+    await send({ image: true, signature: true })
+    expect(toasts).toEqual([])
+    expect(await send({ image: false, signature: true })).toMatchObject({
+      files: [["a.buy (page element)", "text/plain"]],
+    })
+    expect(toasts).toMatchObject([{ title: "vxs.inspect.sent.words.title.one" }])
   })
 
   test("a command's own model decides about the picture of an element picked in Preview", async () => {

@@ -222,9 +222,12 @@ const skillGuidance = Layer.mock(SkillGuidance.Service, {
 const referenceGuidance = Layer.mock(ReferenceGuidance.Service, { load: () => Effect.succeed(SystemContext.empty) })
 /** The user's budget.run, as Settings has it now. */
 let budgetRun: RunBudget.Info | undefined
+/** Whether the settings the folder read hold no longer (Config.Interface.outdated). */
+let settingsOutdated: Effect.Effect<boolean> = Effect.succeed(false)
 const config = Layer.succeed(
   Config.Service,
   Config.Service.of({
+    outdated: () => Effect.suspend(() => settingsOutdated),
     entries: () =>
       Effect.sync(() => [
         new Config.Document({
@@ -364,6 +367,7 @@ const setup = Effect.gen(function* () {
   systemUnavailable = false
   systemLoadHook = Effect.void
   modelResolveHook = Effect.void
+  settingsOutdated = Effect.succeed(false)
   currentModel = model
   snapshotVersion = undefined
   skillBaselines.clear()
@@ -5416,6 +5420,89 @@ describe("SessionRunnerLLM", () => {
       expect(yield* ask("Under a cap of its own")).toMatchObject({ budget: { usd: 0.4 }, stopped: { reason: "cap" } })
       budgetRun = { usd: 5 }
       expect((yield* ask("Still under it"))?.budget).toEqual({ usd: 0.4 })
+    }),
+  )
+
+  // Runs the session until its folder has to open anew, and once more as the folder opened anew does.
+  const overReopening = (between: Effect.Effect<unknown, unknown, SessionV2.Service> = Effect.void) =>
+    Effect.gen(function* () {
+      const runner = yield* SessionRunner.Service
+      const outdated = yield* runner.run({ sessionID, force: true }).pipe(Effect.flip)
+      if (outdated._tag !== "SessionRunner.OutdatedError") return yield* Effect.die(outdated)
+      modelResolveHook = Effect.void
+      settingsOutdated = Effect.succeed(false)
+      yield* between
+      yield* runner.run({ sessionID, force: true, reopened: outdated })
+      return outdated.began
+    })
+  const settingsChanged = new SessionRunnerModel.SettingsChangedError({
+    providerID: ProviderV2.ID.make("fake"),
+    name: "Fake",
+  })
+
+  for (const first of ["queue", "steer"] as const) {
+    it.effect(`each waiting message keeps its own turn and agent when the folder opens anew for a ${first}`, () =>
+      Effect.gen(function* () {
+        yield* setup
+        const session = yield* SessionV2.Service
+        const agents = yield* AgentV2.Service
+        yield* agents.transform((editor) =>
+          ["careful", "quick", "third"].forEach((id) =>
+            editor.update(AgentV2.ID.make(id), (agent) => {
+              agent.system = `I am ${id}`
+              agent.mode = "primary"
+            }),
+          ),
+        )
+        const say = (text: string, agent: string, delivery: "steer" | "queue") =>
+          session.prompt({ sessionID, prompt: Prompt.make({ text, agent }), delivery, resume: false })
+        yield* say("One", "careful", first)
+        yield* say("Two", "quick", "queue")
+        response = pricedTurn({ inputTokens: 1, outputTokens: 1 })
+        modelResolveHook = Effect.fail(settingsChanged)
+
+        // One that comes while the folder opens waits for the turn that had begun.
+        expect(yield* overReopening(say("Meanwhile", "third", "steer"))).toBe(true)
+
+        expect(requests.map((request) => [userTexts(request), request.system[0]?.text])).toEqual([
+          [["One"], "I am careful"],
+          [["One", "Meanwhile"], "I am third"],
+          [["One", "Meanwhile", "Two"], "I am quick"],
+        ])
+      }),
+    )
+  }
+
+  it.effect("a run that goes on in the folder opened anew keeps what it has used of its limits", () =>
+    Effect.gen(function* () {
+      yield* setup
+      currentModel = pricedModel()
+      const session = yield* SessionV2.Service
+      const guard = yield* SpendGuard.Service
+      yield* session.prompt({ sessionID, prompt: Prompt.make({ text: "Work on it" }), resume: false })
+      yield* guard.arm(sessionID, { usd: 5, steps: 4 })
+      responses = ["a", "b", "c", "d", "e", "f", "g"].map((call) =>
+        pricedTurn({ call, inputTokens: 1_000, outputTokens: 1_000 }),
+      )
+      // The approval, and a word from the person, come during the third step.
+      settingsOutdated = Effect.sync(() => requests.length === 3)
+      const speak = session.prompt({
+        sessionID,
+        prompt: Prompt.make({ text: "Go on" }),
+        delivery: "steer",
+        resume: false,
+      })
+      const resolved = { count: 0 }
+      modelResolveHook = Effect.suspend(() => (++resolved.count === 3 ? speak.pipe(Effect.orDie) : Effect.void))
+
+      expect(yield* overReopening()).toBe(false)
+
+      expect(requests).toHaveLength(4)
+      const run = yield* guard.snapshot(sessionID)
+      expect(run).toMatchObject({ steps: 4, budget: { usd: 5, steps: 4 }, stopped: { reason: "steps" } })
+      expect(run?.kinds).toEqual({ priced: 4 })
+      expect(run?.spentUsd).toBeCloseTo(4 * 0.012, 6)
+      expect(yield* guard.running(sessionID)).toBe(false)
     }),
   )
 

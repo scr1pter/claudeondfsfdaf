@@ -1,6 +1,8 @@
 export * as QuestionV2 from "./question"
 
 import { makeLocationNode } from "./effect/app-node"
+import { LocationPending } from "./effect/location-pending"
+import { Location } from "./location"
 import { Context, Deferred, Effect, Layer, Schema } from "effect"
 import { Question } from "@vectordevai/schema/question"
 import { EventV2 } from "./event"
@@ -68,27 +70,16 @@ interface Pending {
 }
 
 /**
- * Location-owned pending prompts. The Location layer map must materialize this
- * layer once per embedded Location so replies cannot settle another Location's
- * deferred request.
+ * Location-owned pending prompts (LocationPending). Replies cannot settle another Location's deferred request.
  */
 const layer = Layer.effect(
   Service,
   Effect.gen(function* () {
     const events = yield* EventV2.Service
-    const pending = new Map<ID, Pending>()
-
-    yield* Effect.addFinalizer(() =>
-      Effect.forEach(pending.values(), (item) => Deferred.fail(item.deferred, new RejectedError()), {
-        discard: true,
-      }).pipe(
-        Effect.ensuring(
-          Effect.sync(() => {
-            pending.clear()
-          }),
-        ),
-      ),
+    const waiting = yield* LocationPending.open<ID, Pending>("question", (item) =>
+      Deferred.fail(item.deferred, new RejectedError()),
     )
+    const pending = waiting.items
 
     const ask = Effect.fn("QuestionV2.ask")((input: AskInput) =>
       Effect.uninterruptibleMask((restore) =>
@@ -96,7 +87,9 @@ const layer = Layer.effect(
           const id = ID.ascending()
           const deferred = yield* Deferred.make<ReadonlyArray<Answer>, RejectedError>()
           const request: Request = { id, ...input }
-          pending.set(id, { request, deferred })
+          const item = { request, deferred }
+          pending.set(id, item)
+          waiting.own.add(item)
           return yield* events.publish(Event.Asked, request).pipe(
             Effect.andThen(restore(Deferred.await(deferred))),
             Effect.ensuring(
@@ -150,4 +143,4 @@ const layer = Layer.effect(
 
 export const locationLayer = layer
 
-export const node = makeLocationNode({ service: Service, layer, deps: [EventV2.node] })
+export const node = makeLocationNode({ service: Service, layer, deps: [EventV2.node, Location.node] })
