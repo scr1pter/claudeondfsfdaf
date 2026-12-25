@@ -24,6 +24,7 @@ import { pathKey } from "@/utils/path-key"
 import { formatServerError, isFolderGoneError } from "@/utils/server-errors"
 import { sessionHref } from "@/utils/session-route"
 import { showToast } from "@/utils/toast"
+import { filesToReview } from "../../data/agent-records"
 import type { CloudHost } from "../../data/cloud-host"
 import { projectFolders, useLiveItems } from "../../data/live-items"
 import { liveMark } from "../../data/live-marks"
@@ -246,7 +247,7 @@ export function useTree(options: { archived?: () => boolean; cloud?: CloudHost; 
       updated: session.time.updated ?? session.time.created,
       additions: session.summary?.additions,
       deletions: session.summary?.deletions,
-      files: session.summary?.files,
+      files: filesToReview(session),
       working: sync.session.data.session_working(session.id),
       asks: askLine(language, ask, sync.session.data.question[session.id]?.[0], sync.session.data.part),
       failed: failedLine(language, unseen, ended),

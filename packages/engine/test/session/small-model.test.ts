@@ -1,0 +1,517 @@
+import { afterEach, describe, expect } from "bun:test"
+import path from "node:path"
+import { Effect, Fiber, Layer } from "effect"
+import { AppNodeBuilder } from "@vectordevai/core/effect/app-node-builder"
+import { LayerNode } from "@vectordevai/core/effect/layer-node"
+import { Global } from "@vectordevai/core/global"
+import { ModelV2 } from "@vectordevai/core/model"
+import { ProviderV2 } from "@vectordevai/core/provider"
+import type { SessionV1 } from "@vectordevai/core/v1/session"
+import { WorkspaceTrust } from "@vectordevai/core/workspace-trust/workspace-trust"
+import { LSP } from "@/lsp/lsp"
+import { MCP } from "@/mcp"
+import { Permission } from "@/permission"
+import { SessionCompaction } from "@/session/compaction"
+import { SessionPrompt } from "@/session/prompt"
+import { Session } from "@/session/session"
+import { SessionSummary } from "@/session/summary"
+import { disposeAllInstances, TestInstance } from "../fixture/fixture"
+import { pollWithTimeout, testEffect } from "../lib/effect"
+
+// Vector's own instructions and tools can take most of a small model's window. A summary only shortens the
+// conversation, so it is no help there. The stand-in counts as a provider does: a fixed part with the tools, a small
+// one without them, and the conversation by its length.
+
+afterEach(disposeAllInstances)
+
+const summaryLayer = Layer.succeed(
+  SessionSummary.Service,
+  SessionSummary.Service.of({
+    summarize: () => Effect.void,
+    diff: () => Effect.succeed([]),
+    computeDiff: () => Effect.succeed([]),
+  }),
+)
+
+const lspLayer = Layer.succeed(
+  LSP.Service,
+  LSP.Service.of({
+    init: () => Effect.void,
+    status: () => Effect.succeed([]),
+    hasClients: () => Effect.succeed(false),
+    touchFile: () => Effect.void,
+    diagnostics: () => Effect.succeed({}),
+    hover: () => Effect.succeed([]),
+    definition: () => Effect.succeed([]),
+    references: () => Effect.succeed([]),
+    implementation: () => Effect.succeed([]),
+    documentSymbol: () => Effect.succeed([]),
+    workspaceSymbol: () => Effect.succeed([]),
+    prepareCallHierarchy: () => Effect.succeed([]),
+    incomingCalls: () => Effect.succeed([]),
+    outgoingCalls: () => Effect.succeed([]),
+  }),
+)
+
+const mcpLayer = Layer.succeed(
+  MCP.Service,
+  MCP.Service.of({
+    snapshot: () => Effect.succeed({}),
+    status: () => Effect.succeed({}),
+    clients: () => Effect.succeed({}),
+    instructions: () => Effect.succeed([]),
+    tools: () => Effect.succeed({}),
+    cloudTools: () => Effect.succeed({}),
+    prompts: () => Effect.succeed({}),
+    resources: () => Effect.succeed({}),
+    resourceTemplates: () => Effect.succeed({}),
+    add: () => Effect.succeed({ status: { status: "disabled" as const } }),
+    remove: () => Effect.void,
+    connect: () => Effect.void,
+    disconnect: () => Effect.void,
+    getPrompt: () => Effect.succeed(undefined),
+    readResource: () => Effect.succeed(undefined),
+    startAuth: () => Effect.die("unexpected MCP auth"),
+    authenticate: () => Effect.die("unexpected MCP auth"),
+    finishAuth: () => Effect.die("unexpected MCP auth"),
+    removeAuth: () => Effect.void,
+    supportsOAuth: () => Effect.succeed(false),
+    hasStoredTokens: () => Effect.succeed(false),
+    getAuthStatus: () => Effect.succeed("not_authenticated" as const),
+  }),
+)
+
+const it = testEffect(
+  AppNodeBuilder.build(LayerNode.group([SessionPrompt.node, Session.node, SessionCompaction.node, Permission.node]), [
+    [SessionSummary.node, summaryLayer],
+    [LSP.node, lspLayer],
+    [MCP.node, mcpLayer],
+  ]),
+)
+
+type Json = Record<string, any>
+type Seen = { summary: boolean; tools: number; count: number; asked: number; refused: boolean; text: string }
+
+const WINDOW = 32_768
+const FIXED = 25_000
+const SMALL = 3_000
+const OUTPUT = 8_192
+
+const provider = Effect.acquireRelease(
+  Effect.sync(() => {
+    const seen: Seen[] = []
+    const state = {
+      /** What the instructions and tools of an agent that works through tools take, as this provider counts. */
+      fixed: FIXED,
+      /** Refuse a request whose prompt and reply limit together pass the window. */
+      strict: false,
+      /** Requests for this model that it refuses as too long, whatever they hold. */
+      refuses: (_: { model: string; summary: boolean; text: string }) => false,
+      /** The tool calls to answer the next requests with, one each. */
+      calls: [] as { name: string; input: Json }[],
+    }
+    const server = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      async fetch(request) {
+        if (request.method === "GET") return Response.json({ data: [] })
+        const body = (await request.json()) as Json
+        const talk = (body.messages as Json[]).filter((message) => message.role !== "system")
+        const text = JSON.stringify(talk)
+        const tools = (body.tools ?? []).length
+        const count = (tools > 5 ? state.fixed : SMALL) + Math.ceil(text.length / 4)
+        const summary = JSON.stringify(talk.at(-1)).includes("anchored summary")
+        const asked = body.max_tokens ?? 0
+        const refused =
+          state.refuses({ model: body.model, summary, text }) ||
+          (state.strict && body.model === "small" && count + asked > WINDOW)
+        seen.push({ summary, tools, count, asked, refused, text })
+        // A turn that finds no end is stopped here, so that its test fails on what was sent and not on its time.
+        if (seen.length > 30) return Response.json({ error: { message: "Enough" } }, { status: 401 })
+        if (refused)
+          return Response.json(
+            {
+              error: {
+                code: "context_length_exceeded",
+                message: `This model's maximum context length is ${WINDOW} tokens. However, you requested ${count + asked} tokens.`,
+              },
+            },
+            { status: 400 },
+          )
+        const call = summary ? undefined : state.calls.shift()
+        const chunk = (delta: Json, finish?: string) =>
+          `data: ${JSON.stringify({
+            id: "completion",
+            model: body.model,
+            object: "chat.completion.chunk",
+            created: 1,
+            choices: [{ index: 0, delta, finish_reason: finish ?? null }],
+            ...(finish ? { usage: { prompt_tokens: count, completion_tokens: 10, total_tokens: count + 10 } } : {}),
+          })}\n\n`
+        return new Response(
+          [
+            chunk({ role: "assistant", content: "" }),
+            call
+              ? chunk({
+                  tool_calls: [
+                    {
+                      index: 0,
+                      id: `call_${seen.length}`,
+                      type: "function",
+                      function: { name: call.name, arguments: JSON.stringify(call.input) },
+                    },
+                  ],
+                })
+              : chunk({ content: summary ? "## Goal\nThe summary" : `Answer ${seen.length}` }),
+            chunk({}, call ? "tool_calls" : "stop"),
+            "data: [DONE]\n\n",
+          ].join(""),
+          { headers: { "content-type": "text/event-stream" } },
+        )
+      },
+    })
+    return { url: `http://127.0.0.1:${server.port}/v1`, seen, state, server }
+  }),
+  (input) => Effect.promise(() => input.server.stop(true)),
+)
+
+const model = (id: "small" | "large") => ({
+  providerID: ProviderV2.ID.make("lmstudio"),
+  modelID: ModelV2.ID.make(id),
+})
+
+const setup = Effect.fn("test.smallModel")(function* (input?: { compaction?: Json; permission?: Json }) {
+  const instance = yield* TestInstance
+  const fake = yield* provider
+  const file = path.join(instance.directory, "vector.json")
+  const entry = (id: string, context: number) => ({
+    id,
+    name: id,
+    attachment: false,
+    reasoning: false,
+    temperature: false,
+    tool_call: true,
+    release_date: "2026-01-01",
+    limit: { context, output: OUTPUT },
+    cost: { input: 5, output: 25 },
+    options: {},
+  })
+  yield* Effect.promise(() =>
+    Bun.write(
+      file,
+      JSON.stringify({
+        $schema: "https://vectordev.ai/config.json",
+        formatter: false,
+        lsp: false,
+        permission: input?.permission ?? "allow",
+        ...(input?.compaction ? { compaction: input.compaction } : {}),
+        provider: {
+          lmstudio: {
+            name: "Test",
+            id: "lmstudio",
+            env: [],
+            npm: "@ai-sdk/openai-compatible",
+            options: { apiKey: "test-key", baseURL: fake.url, concurrency: 64 },
+            models: { small: entry("small", WINDOW), large: entry("large", 200_000) },
+          },
+        },
+      }),
+    ),
+  )
+  const snapshot = yield* Effect.promise(() => WorkspaceTrust.snapshot(instance.directory, [file]))
+  yield* Effect.promise(() => WorkspaceTrust.approve(Global.Path.state, snapshot))
+  const prompt = yield* SessionPrompt.Service
+  const sessions = yield* Session.Service
+  const chat = yield* sessions.create({ title: "Small model" })
+  const send = Effect.fnUntraced(function* (text: string, use: "small" | "large" = "small") {
+    const from = fake.seen.length
+    const reply = yield* prompt.prompt({
+      sessionID: chat.id,
+      model: model(use),
+      agent: "build",
+      parts: [{ type: "text", text }],
+    })
+    return { reply, sent: fake.seen.slice(from) }
+  })
+  return { ...fake, chat, sessions, prompt, send }
+})
+
+const summaries = (seen: Seen[]) => seen.filter((item) => item.summary).length
+const work = (index: number, length = 0) => `Fix the parser in src/file${index}.ts ${"x".repeat(length)}`
+const command = (line: string) => ({ name: "bash", input: { command: line, description: "Say something" } })
+const failure = (message: SessionV1.WithParts) =>
+  message.info.role === "assistant" && message.info.error && "message" in message.info.error.data
+    ? message.info.error.data.message
+    : undefined
+
+describe("a model whose window Vector's own instructions and tools almost fill", () => {
+  it.instance(
+    "short answers are not summarised, though each is over the line",
+    () =>
+      Effect.gen(function* () {
+        const test = yield* setup()
+        for (const index of [1, 2, 3, 4]) {
+          const { reply, sent } = yield* test.send(work(index))
+          expect(failure(reply)).toBeUndefined()
+          expect(sent).toHaveLength(1)
+        }
+        expect(test.seen.every((item) => item.tools > 5 && item.count > WINDOW - OUTPUT)).toBe(true)
+        expect(summaries(test.seen)).toBe(0)
+      }),
+    { git: true },
+    60_000,
+  )
+
+  it.instance(
+    "a conversation that grew is summarised once, and then goes on without another",
+    () =>
+      Effect.gen(function* () {
+        const test = yield* setup()
+        yield* test.send(work(1))
+        yield* test.send(work(2, 20_000))
+        const { sent } = yield* test.send(work(3))
+        expect(sent.map((item) => item.summary)).toEqual([true, false])
+        // The long message is in the summary: kept word for word beside it, nothing would have been gained.
+        expect(sent[1]!.count).toBeLessThan(FIXED + 1_000)
+        yield* test.send(work(4))
+        yield* test.send(work(5))
+        expect(summaries(test.seen)).toBe(1)
+      }),
+    { git: true },
+    60_000,
+  )
+
+  it.instance(
+    "steps that call tools are not summarised between any two of them",
+    () =>
+      Effect.gen(function* () {
+        const test = yield* setup()
+        test.state.calls = [1, 2, 3, 4].map((index) => command(`echo ${index}`))
+        const { reply, sent } = yield* test.send(work(1))
+        expect(failure(reply)).toBeUndefined()
+        expect(sent).toHaveLength(5)
+        expect(summaries(sent)).toBe(0)
+      }),
+    { git: true },
+    60_000,
+  )
+
+  it.instance(
+    "steps whose output is long are summarised ahead of the next one, and the work goes on",
+    () =>
+      Effect.gen(function* () {
+        const test = yield* setup()
+        test.state.calls = [command("echo 1"), command(`printf '%020000d' 7`), command("echo 3"), command("echo 4")]
+        const { reply, sent } = yield* test.send(work(1))
+        expect(failure(reply)).toBeUndefined()
+        expect(sent.map((item) => item.summary)).toEqual([false, false, true, false, false, false])
+        expect(Math.max(...sent.map((item) => item.count))).toBeLessThan(WINDOW)
+      }),
+    { git: true },
+    60_000,
+  )
+
+  it.instance(
+    "a listed window that is smaller than what the model takes does not shorten the replies",
+    () =>
+      Effect.gen(function* () {
+        const test = yield* setup()
+        test.state.fixed = 60_000
+        for (const index of [1, 2, 3])
+          expect((yield* test.send(work(index))).sent.map((item) => item.asked)).toEqual([OUTPUT])
+      }),
+    { git: true },
+    60_000,
+  )
+
+  it.instance(
+    "a person's no ends the turn, also where a summary is due",
+    () =>
+      Effect.gen(function* () {
+        const test = yield* setup({ permission: { bash: "ask" } })
+        const permission = yield* Permission.Service
+        test.state.calls = [command("echo 1")]
+        const running = yield* test.send(work(1, 20_000)).pipe(Effect.forkChild)
+        const asked = yield* pollWithTimeout(
+          permission.list().pipe(Effect.map((items) => items[0])),
+          "the command was never asked for",
+        )
+        yield* permission.reply({ requestID: asked.id, reply: "reject" })
+        const { sent } = yield* Fiber.join(running)
+        expect(sent).toHaveLength(1)
+      }),
+    { git: true },
+    60_000,
+  )
+
+  it.instance(
+    "a reply without tools in between does not count as where the conversation began",
+    () =>
+      Effect.gen(function* () {
+        const test = yield* setup()
+        expect((yield* test.send("thanks")).sent.map((item) => item.tools > 5)).toEqual([false])
+        yield* test.send(work(1))
+        yield* test.send(work(2))
+        expect(summaries(test.seen)).toBe(0)
+      }),
+    { git: true },
+    60_000,
+  )
+
+  it.instance(
+    "a thanks after a long answer costs no summary, and the work after it does",
+    () =>
+      Effect.gen(function* () {
+        const test = yield* setup()
+        yield* test.send(work(1))
+        yield* test.send(work(2, 20_000))
+        const thanks = yield* test.send("thanks")
+        expect(thanks.sent.map((item) => (item.summary ? "summary" : item.tools > 5))).toEqual([false])
+        const next = yield* test.send(work(3))
+        expect(next.sent.map((item) => (item.summary ? "summary" : item.tools > 5))).toEqual(["summary", true])
+      }),
+    { git: true },
+    60_000,
+  )
+
+  it.instance(
+    "a message that a summary is written ahead of is what is to be answered, not the work before it",
+    () =>
+      Effect.gen(function* () {
+        const test = yield* setup()
+        yield* test.send(work(1))
+        yield* test.send(work(2, 20_000))
+        const { sent } = yield* test.send("What does the parser in src/a.ts return for an empty file?")
+        expect(sent.map((item) => item.summary)).toEqual([true, false])
+        const last = (JSON.parse(sent[1]!.text) as Json[]).slice(-2).map((message) => JSON.stringify(message.content))
+        expect(last[0]).toContain("return for an empty file?")
+        expect(last[1]).toContain("has not been answered yet")
+        expect(last[1]).not.toContain("Continue if you have next steps")
+      }),
+    { git: true },
+    60_000,
+  )
+
+  it.instance(
+    "a reserve set far too high does not have every answer summarised",
+    () =>
+      Effect.gen(function* () {
+        const test = yield* setup({ compaction: { reserved: 195_000 } })
+        for (const index of [1, 2, 3]) yield* test.send(work(index), "large")
+        expect(summaries(test.seen)).toBe(0)
+      }),
+    { git: true },
+    60_000,
+  )
+
+  it.instance(
+    "asks for no longer a reply than there is room for",
+    () =>
+      Effect.gen(function* () {
+        const test = yield* setup()
+        yield* test.send(work(1))
+        test.state.strict = true
+        for (const index of [2, 3, 4]) expect(failure((yield* test.send(work(index))).reply)).toBeUndefined()
+        expect(test.seen.filter((item) => item.refused)).toHaveLength(0)
+        expect(summaries(test.seen)).toBe(0)
+        // With room to spare the whole reply is asked for, as before.
+        expect((yield* test.send(work(5), "large")).sent.map((item) => item.asked)).toEqual([OUTPUT])
+      }),
+    { git: true },
+    60_000,
+  )
+
+  it.instance(
+    "the first message is answered by a server that counts the reply it is asked for",
+    () =>
+      Effect.gen(function* () {
+        const test = yield* setup()
+        test.state.strict = true
+        // Nothing has been counted yet, so the first request can be refused once. There is nothing to summarise.
+        const { reply, sent } = yield* test.send(work(1))
+        expect(failure(reply)).toBeUndefined()
+        expect(sent.filter((item) => item.refused).length).toBeLessThanOrEqual(1)
+        expect(summaries(sent)).toBe(0)
+      }),
+    { git: true },
+    60_000,
+  )
+})
+
+describe("a request the provider refuses as too long", () => {
+  it.instance(
+    "again after the summary ends the turn with what the agent needs, and another model goes on with everything",
+    () =>
+      Effect.gen(function* () {
+        const test = yield* setup()
+        test.state.fixed = 30_000
+        yield* test.send(work(1))
+        test.state.refuses = (request) => request.model === "small" && !request.summary
+        const { reply, sent } = yield* test.send(work(2))
+        expect(summaries(sent)).toBeLessThanOrEqual(1)
+        // Behind the summary nothing is counted yet, so it goes out once more with a short reply.
+        expect(sent.map((item) => (item.summary ? "summary" : item.asked))).toEqual([
+          expect.any(Number),
+          "summary",
+          OUTPUT,
+          4_096,
+        ])
+        // 30,000 as the provider counted them, and room for a conversation.
+        expect(failure(reply)).toMatch(/^small has a 32,768-token context\. Vector's agent needs about 38,000\./)
+
+        const next = yield* test.send(work(3), "large")
+        expect(failure(next.reply)).toBeUndefined()
+        expect(next.sent.at(-1)!.text).toContain("src/file2.ts")
+        expect(next.sent.at(-1)!.text).toContain("src/file3.ts")
+      }),
+    { git: true },
+    60_000,
+  )
+
+  it.instance(
+    "is not blamed on the agent when the agent fits by all that was counted",
+    () =>
+      Effect.gen(function* () {
+        const test = yield* setup()
+        test.state.fixed = 10_000
+        yield* test.send(work(1))
+        test.state.refuses = (request) => request.model === "small" && !request.summary
+        const { reply, sent } = yield* test.send(work(2))
+        expect(summaries(sent)).toBe(1)
+        expect(sent.length).toBeLessThanOrEqual(4)
+        expect(failure(reply)).toBeDefined()
+        expect(failure(reply)).not.toContain("needs about")
+      }),
+    { git: true },
+    60_000,
+  )
+
+  it.instance(
+    "in a helper reaches the agent that started it as the reason",
+    () =>
+      Effect.gen(function* () {
+        const test = yield* setup()
+        test.state.refuses = (request) => request.text.startsWith('[{"role":"user"') && !request.text.includes("PARENT")
+        test.state.calls = [
+          {
+            name: "task",
+            input: {
+              description: "Look at the parser",
+              prompt: "HELPER: fix the parser.",
+              subagent_type: "general",
+              background: false,
+            },
+          },
+        ]
+        const { reply } = yield* test.send(`PARENT: ${work(1)}`)
+        expect(failure(reply)).toBeUndefined()
+        const parts = (yield* test.sessions.messages({ sessionID: test.chat.id })).flatMap((message) => message.parts)
+        const task = parts.find((part): part is SessionV1.ToolPart => part.type === "tool" && part.tool === "task")
+        const output = task?.state.status === "completed" ? task.state.output : ""
+        expect(output).toContain('state="error"')
+        expect(output).toContain("too long for the model")
+      }),
+    { git: true },
+    60_000,
+  )
+})

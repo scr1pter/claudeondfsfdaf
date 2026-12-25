@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, expect, mock, test } from "bun:test"
+import { afterAll, afterEach, expect, mock, test } from "bun:test"
 import { createRequire } from "node:module"
 import type { ModelsProvider, useModels } from "./models"
 
@@ -21,7 +21,8 @@ mock.module("solid-js/store", () => store)
 let Models: { ModelsProvider: typeof ModelsProvider; useModels: typeof useModels }
 const cleanups: (() => void)[] = []
 
-beforeAll(async () => {
+// At the top of the file, not in a hook: a busy machine may need longer to load the app than a hook has.
+{
   Bun.plugin({
     name: "models provider Solid DOM fixture",
     setup(build) {
@@ -44,7 +45,7 @@ beforeAll(async () => {
   mock.module("@/context/platform", () => ({ usePlatform: () => ({ platform: "web" }) }))
   mock.module("@/hooks/use-providers", () => ({ useProviders: () => ({ connected: () => [] }) }))
   Models = await import("./models")
-})
+}
 afterEach(() => {
   for (const cleanup of cleanups.splice(0)) cleanup()
   localStorage.clear()

@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, expect, mock, test } from "bun:test"
+import { afterAll, afterEach, expect, mock, test } from "bun:test"
 import { createRequire } from "node:module"
 import type { VaultResult, VaultStatus } from "@/context/platform"
 import type BackupTab from "./backup"
@@ -27,7 +27,8 @@ const leave = () => {
   document.body.replaceChildren()
 }
 
-beforeAll(async () => {
+// At the top of the file, not in a hook: a busy machine may need longer to load the app than a hook has.
+{
   Bun.plugin({
     name: "brain backup Solid DOM fixture",
     setup(build) {
@@ -55,7 +56,7 @@ beforeAll(async () => {
     }),
   }))
   Tab = (await import("./backup")).default
-})
+}
 afterEach(leave)
 afterAll(() => {
   Bun.plugin.clearAll()

@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, describe, expect, mock, test } from "bun:test"
+import { afterAll, afterEach, describe, expect, mock, test } from "bun:test"
 import { createHash } from "node:crypto"
 import { createRequire } from "node:module"
 import { resolveTemplate } from "@solid-primitives/i18n"
@@ -35,7 +35,8 @@ let Share: typeof DialogShareSession
 let client: ReturnType<typeof fakeClient>
 const cleanups: (() => void)[] = []
 
-beforeAll(async () => {
+// At the top of the file, not in a hook: a busy machine may need longer to load the app than a hook has.
+{
   Bun.plugin({
     name: "share dialog Solid DOM fixture",
     setup(build) {
@@ -69,7 +70,7 @@ beforeAll(async () => {
   mock.module("@/signature/flag", () => ({ useSignature: () => () => false }))
   mock.module("@/signature/screens/session-dialogs/share", () => ({ ShareDialog: () => null }))
   Share = (await import("./dialog-share-session")).DialogShareSession
-})
+}
 
 afterEach(() => {
   for (const cleanup of cleanups.splice(0)) cleanup()

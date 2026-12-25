@@ -1,5 +1,8 @@
 import { describe, expect, test } from "bun:test"
 import type { Message, Part } from "@vectordevai/sdk/v2/client"
+import { BUDGET_STOP_CONTINUE_PROMPT } from "@/components/budget-stop-copy"
+import { WRAP_UP } from "@/features/research/research-model"
+import { browser } from "@/signature/i18n/browser"
 import {
   COMPOSER_MODES,
   EFFORT_ORDER,
@@ -268,7 +271,7 @@ describe("speed", () => {
   describe("a speed kept for a conversation whose page is built again", () => {
     // `at`: when the engine wrote it, else the number in its ID.
     type Said = { id: string; agent: string; size?: string; parts?: unknown[]; at?: number }
-    const conversation = (said: Said[], read = () => true) => {
+    const conversation = (said: Said[], read = () => true, on = true) => {
       const kept: { pick?: SpeedPick } = {}
       const open = (sessionID?: string) =>
         createSpeed({
@@ -287,8 +290,8 @@ describe("speed", () => {
           shell: () => false,
           storage: () => undefined,
           left: {
-            on: () => true,
-            get: () => kept.pick,
+            on: () => on,
+            get: () => (on ? kept.pick : undefined),
             set: (pick) => (kept.pick = pick),
             parts: (id) => {
               const item = said.find((message) => message.id === id)
@@ -346,6 +349,19 @@ describe("speed", () => {
         said.splice(0, 2, { id: "msg_1", agent: "build" })
         chat.open().set("research")
         said.push({ id: "msg_2", agent: "build", parts: parts && [...parts] })
+        expect(chat.open().value()).toBe("research")
+      })
+
+    // The words that a button of the app sends: "Wrap up", "Continue" after a budget stop, "Give back" in the browser.
+    for (const text of [WRAP_UP, BUDGET_STOP_CONTINUE_PROMPT, browser["vxs.browser.giveBack.message"]])
+      test(`holds when a button goes on with the run: ${text}`, () => {
+        const said: Said[] = [{ id: "msg_1", agent: "research" }]
+        const chat = conversation(said)
+        chat.open().set("normal")
+        said.push({ id: "msg_2", agent: "research", parts: [{ type: "text", text }] })
+        expect(chat.open().value()).toBe("normal")
+        // The same words with a picture, or others, are the person's own.
+        said.push({ id: "msg_3", agent: "research", parts: [{ type: "text", text }, { type: "file" }] })
         expect(chat.open().value()).toBe("research")
       })
 
@@ -433,6 +449,35 @@ describe("speed", () => {
       expect(chat.open().value()).toBe("research")
       said.push({ id: "msg_2", agent: "build" })
       expect(chat.open().value()).toBe("normal")
+    })
+
+    // Today's design keeps nothing for a page built again.
+    for (const [first, next] of [
+      ["research", "build"],
+      ["normal", "research"],
+    ] as const)
+      test(`today's design: a conversation started in ${first} follows a newer message in ${next}`, () => {
+        const said: Said[] = []
+        const chat = conversation(said, () => true, false)
+        const draft = chat.draft()
+        draft.set(first)
+        draft.begin("ses_kept")
+        sendsHere("msg_1")
+        said.push({ id: "msg_1", agent: first === "research" ? "research" : "build" })
+        expect(chat.open().value()).toBe(first)
+        said.push({ id: "msg_2", agent: next })
+        expect(chat.open().value()).toBe(next === "research" ? "research" : "normal")
+      })
+
+    test("today's design: Quick holds after the first message that it started a conversation with", () => {
+      const said: Said[] = []
+      const chat = conversation(said, () => true, false)
+      const draft = chat.draft()
+      draft.set("quick")
+      draft.begin("ses_kept")
+      sendsHere("msg_1")
+      said.push({ id: "msg_1", agent: "quick", size: "chat" })
+      expect(chat.open().value()).toBe("quick")
     })
   })
 })

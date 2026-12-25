@@ -45,7 +45,7 @@ import { MenuV2 } from "@vectordevai/ui/v2/menu-v2"
 import { InlineInput } from "@vectordevai/ui/inline-input"
 import { SessionRetry } from "@vectordevai/session-ui/session-retry"
 import { KnowledgeFooter } from "@vectordevai/session-ui/knowledge-footer"
-import { isScrollKeyTarget, scrollKey, scrollKeyOwner, ScrollView } from "@vectordevai/ui/scroll-view"
+import { isScrollKeyTarget, scrollKey, scrollKeyOwner, scrollKeyTop, ScrollView } from "@vectordevai/ui/scroll-view"
 import { TextReveal } from "@vectordevai/ui/text-reveal"
 import { TextShimmer } from "@vectordevai/ui/text-shimmer"
 import type {
@@ -452,6 +452,35 @@ export function MessageTimeline(props: {
   let resizePinnedIndexes: number[] = []
   let resizePinFrame: number | undefined
   let virtualContent: HTMLDivElement | undefined
+  // A key moves the chat with a smooth scroll of the browser's, and any other write of the position ends that. Rows that
+  // come into view above are measured, and the position is corrected by what they grew: the rest of the way is asked for
+  // again then. `glide` is where that way ends.
+  let glide: { top: number; home: boolean } | undefined
+  let glideTimer: ReturnType<typeof setTimeout> | undefined
+  const endGlide = () => {
+    glide = undefined
+    if (glideTimer) clearTimeout(glideTimer)
+    glideTimer = undefined
+  }
+  const keepGlide = (root: HTMLElement) => {
+    if (glideTimer) clearTimeout(glideTimer)
+    glideTimer = setTimeout(endGlide, 1_000)
+    if (glide && Math.abs(root.scrollTop - glide.top) < 1) endGlide()
+  }
+  const startGlide = (root: HTMLElement, key: NonNullable<ReturnType<typeof scrollKey>>) => {
+    endGlide()
+    if (key !== "page-up" && key !== "up" && key !== "home") return
+    const top = Math.max(0, scrollKeyTop(root, key))
+    if (root.scrollTop - top < 1) return
+    // Opening the chat can still be on its way to the end, and would go back there with the next row that is measured.
+    // The list has no public way to give that up, and a new goal of its own would stop the browser's scroll.
+    virtualizer["scrollState"] = null
+    glide = { top, home: key === "home" }
+    keepGlide(root)
+    root.scrollTo({ top, behavior: "smooth" })
+  }
+  const anchorsBottom = () => !glide && props.shouldAnchorBottom()
+  onCleanup(endGlide)
   const virtualizer = createVirtualizer<HTMLDivElement, HTMLDivElement>({
     get count() {
       return timelineRows().length
@@ -463,7 +492,13 @@ export function MessageTimeline(props: {
     scrollToFn: (offset, options, instance) => {
       // Expose the computed range before core writes an anchor correction so the browser does not clamp it to the old height.
       if (virtualContent) virtualContent.style.height = `${instance.getTotalSize()}px`
+      const root = instance.scrollElement
+      if (!glide || !root) return elementScroll(offset, options, instance)
+      const before = root.scrollTop
       elementScroll(offset, options, instance)
+      if (options.adjustments === undefined) return endGlide()
+      glide.top = glide.home ? 0 : Math.max(0, glide.top + root.scrollTop - before)
+      root.scrollTo({ top: glide.top, behavior: "smooth" })
     },
     get getItemKey() {
       const rows = timelineRows()
@@ -501,7 +536,7 @@ export function MessageTimeline(props: {
     resizeAnchorScheduled = true
     queueMicrotask(() => {
       resizeAnchorScheduled = false
-      if (!props.shouldAnchorBottom() || props.hasScrollGesture()) return
+      if (!anchorsBottom() || props.hasScrollGesture()) return
       virtualizer.scrollToEnd()
     })
   }
@@ -526,10 +561,10 @@ export function MessageTimeline(props: {
       })
     }
     resizeItem(index, size)
-    if (root && props.shouldAnchorBottom()) anchorResizedBottom()
+    if (root && anchorsBottom()) anchorResizedBottom()
   }
   virtualizer.shouldAdjustScrollPositionOnItemSizeChange = (item) => {
-    if (props.shouldAnchorBottom()) return false
+    if (anchorsBottom()) return false
     const first = virtualizer.range?.startIndex
     return first !== undefined && item.index < first
   }
@@ -550,18 +585,18 @@ export function MessageTimeline(props: {
   let overscanFrame: number | undefined
   onMount(() => {
     overscanFrame = requestAnimationFrame(() => {
-      if (props.shouldAnchorBottom()) virtualizer.scrollToEnd()
+      if (anchorsBottom()) virtualizer.scrollToEnd()
       overscanFrame = requestAnimationFrame(() => {
         overscanFrame = undefined
         if (renderOverscan() < 20) setRenderOverscan(20)
-        if (props.shouldAnchorBottom()) virtualizer.scrollToEnd()
+        if (anchorsBottom()) virtualizer.scrollToEnd()
       })
     })
   })
 
   const maybeAnchorBottom = () => {
     if (timelineRows().length === 0) return
-    if (!props.shouldAnchorBottom() || props.hasScrollGesture()) return
+    if (!anchorsBottom() || props.hasScrollGesture()) return
     if (resizePinFrame !== undefined) cancelAnimationFrame(resizePinFrame)
     clearPrependAnchor()
     if (prependAnchorFrame !== undefined) cancelAnimationFrame(prependAnchorFrame)
@@ -608,6 +643,7 @@ export function MessageTimeline(props: {
   }
 
   const handleListWheel = (event: WheelEvent & { currentTarget: HTMLDivElement }) => {
+    endGlide()
     if (!prependLoading) clearPrependAnchor()
     const root = event.currentTarget
     const delta = normalizeWheelDelta({
@@ -620,6 +656,7 @@ export function MessageTimeline(props: {
   }
 
   const handleListTouchStart = (event: TouchEvent) => {
+    endGlide()
     if (!prependLoading) clearPrependAnchor()
     touchGesture = event.touches[0]?.clientY
   }
@@ -646,6 +683,7 @@ export function MessageTimeline(props: {
   }
 
   const handleListPointerDown = (event: PointerEvent & { currentTarget: HTMLDivElement }) => {
+    endGlide()
     if (!prependLoading) clearPrependAnchor()
     if (event.target !== event.currentTarget) return
     props.onMarkScrollGesture(event.currentTarget)
@@ -658,13 +696,17 @@ export function MessageTimeline(props: {
     if (scrollKeyOwner(event.currentTarget, event.target, key) !== event.currentTarget) return
     if (!prependLoading) clearPrependAnchor()
     props.onMarkScrollGesture(event.currentTarget)
+    if (vxs()) startGlide(event.currentTarget, key)
   }
 
   const handleListScroll = (event: Event & { currentTarget: HTMLDivElement }) => {
+    // On a busy machine the first of these comes after the time a key counts as the person's own.
+    const gliding = !!glide
+    if (glide) keepGlide(event.currentTarget)
     if (prependLoading) updatePrependAnchor()
     props.onScheduleScrollState(event.currentTarget)
     props.onHistoryScroll()
-    if (!props.hasScrollGesture()) return
+    if (!gliding && !props.hasScrollGesture()) return
     props.onUserScroll()
     props.onAutoScrollHandleScroll()
     props.onMarkScrollGesture(event.currentTarget)

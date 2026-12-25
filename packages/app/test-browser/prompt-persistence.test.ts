@@ -1,4 +1,4 @@
-import { beforeAll, beforeEach, describe, expect, mock, test } from "bun:test"
+import { beforeEach, describe, expect, mock, test } from "bun:test"
 import type { AsyncStorage } from "@solid-primitives/storage"
 import { base64Encode } from "@vectordevai/core/util/encode"
 import { createEffect, createRoot, createSignal, on } from "solid-js"
@@ -28,7 +28,8 @@ const storage: AsyncStorage = {
   length: Promise.resolve(0),
 }
 
-beforeAll(async () => {
+// At the top of the file, not in a hook: a busy machine may need longer to load the app than a hook has.
+{
   mock.module("@solidjs/router", () => ({
     useBeforeLeave: () => undefined,
     useIsRouting: () => () => false,
@@ -53,7 +54,7 @@ beforeAll(async () => {
 
   Prompt = await import("@/context/prompt")
   ServerConnection = (await import("@/context/server")).ServerConnection
-})
+}
 
 beforeEach(() => (platform = { platform: "desktop", storage: () => storage }))
 

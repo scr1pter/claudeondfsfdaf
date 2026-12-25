@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, expect, mock, test } from "bun:test"
+import { afterAll, afterEach, expect, mock, test } from "bun:test"
 import { createRequire } from "node:module"
 import type { PendingUpdate } from "@/components/updater-action"
 
@@ -20,7 +20,8 @@ const installs: string[] = []
 const agents = { running: 0 }
 const loaded: { part?: typeof import("./update") } = {}
 
-beforeAll(async () => {
+// At the top of the file, not in a hook: a busy machine may need longer to load the app than a hook has.
+{
   Bun.plugin({
     name: "sidebar update Solid DOM fixture",
     setup(build) {
@@ -60,7 +61,7 @@ beforeAll(async () => {
     },
   }))
   loaded.part = await import("./update")
-})
+}
 
 const cleanups: (() => void)[] = []
 afterEach(() => {

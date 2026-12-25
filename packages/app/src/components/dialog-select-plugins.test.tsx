@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, describe, expect, mock, test } from "bun:test"
+import { afterAll, afterEach, describe, expect, mock, test } from "bun:test"
 import { createRequire } from "node:module"
 import { resolveTemplate } from "@solid-primitives/i18n"
 import { Hands } from "@vectordevai/schema/hands"
@@ -45,7 +45,8 @@ const installed: { status: McpStatus | undefined } = { status: undefined }
 const engine = { scope: ServerScope.local }
 const toasts: { title?: string; description?: string }[] = []
 
-beforeAll(async () => {
+// At the top of the file, not in a hook: a busy machine may need longer to load the app than a hook has.
+{
   Bun.plugin({
     name: "plugins dialog Solid DOM fixture",
     setup(build) {
@@ -99,7 +100,7 @@ beforeAll(async () => {
   }))
   mock.module("@vectordevai/ui/switch", () => ({ Switch: () => null }))
   Plugins = (await import("./dialog-select-plugins")).DialogSelectPlugins
-})
+}
 
 afterEach(() => {
   for (const cleanup of cleanups.splice(0)) cleanup()

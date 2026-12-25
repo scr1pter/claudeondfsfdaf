@@ -5,6 +5,7 @@ import {
   createSignal,
   For,
   lazy,
+  on,
   onCleanup,
   onMount,
   Show,
@@ -188,7 +189,8 @@ import {
   type TeamCollaborationGraph,
 } from "./layout-collaboration"
 import { noteAgentFolders } from "@/signature/data/agent-folders"
-import { LAUNCH_ONLY } from "@/signature/data/session-title"
+import { agentRecord, noteAgentRecords, setAgentRecords, spaced } from "@/signature/data/agent-records"
+import { LAUNCH_ONLY, launchOnly, unused } from "@/signature/data/session-title"
 import {
   editorWorkspacePreparation,
   holdLaunch,
@@ -1032,6 +1034,8 @@ export default function NewLayout(props: ParentProps) {
   const [followUpBusy, setFollowUpBusy] = createSignal(false)
   /** An agent that opens as soon as its own session is there, and the task it was launched from. */
   const [pendingAgentOpen, setPendingAgentOpen] = createSignal<{ id: string; task?: string }>()
+  /** An agent of another task whose review opens once its own page is there. */
+  const [pendingReview, setPendingReview] = createSignal<{ id: string; session?: string }>()
   const [agentRerun, setAgentRerun] = createSignal<{ id: string; from: string }>()
   const [backgroundTaskRecords, setBackgroundTaskRecords] = createSignal<BackgroundTaskRecord[]>([], {
     equals: samePolledRecords,
@@ -1508,6 +1512,33 @@ export default function NewLayout(props: ParentProps) {
   let launchedDraft = false
   /** The sessions that a launch made from an empty box, until they have the name of an agent without a row of its own. */
   const launchMade = new Set<string>()
+  /**
+   * An installed agent and a coordinated run have no row of their own: that of the session they were started from is the
+   * way back to them, and "New session" would not say to which. One that an earlier agent was launched from is even
+   * hidden until it has a name. With the name in its mark the engine still names it by its first message (session.ts,
+   * isUnnamed).
+   */
+  const nameLaunchParent = async (scope: { sourcePath: string; parentSessionId?: string }, name: string) => {
+    const sessionID = scope.parentSessionId
+    if (!signature() || !sessionID) return
+    const made = launchMade.delete(sessionID)
+    const session = await agentEngine()
+      .sync.session.lineage.resolve(sessionID)
+      .then(
+        (lineage) => lineage.session,
+        () => undefined,
+      )
+    // What a person wrote in it or named it since stays. Only one that cannot be read is known by its launch alone.
+    if (!(session ? launchOnly(session) || (made && unused(session)) : made)) return
+    await agentEngine()
+      .sdk.createClient({ directory: scope.sourcePath, throwOnError: true })
+      .session.update({
+        sessionID,
+        title: name,
+        metadata: { ...session?.metadata, vector: { ...LAUNCH_ONLY.vector, name } },
+      })
+      .catch(() => undefined)
+  }
   // The drafts a session was made of: Editor pressed again, or a launch, gets the same one, also until its page is drawn.
   const materializing = new Map<string, Promise<{ sourcePath: string; parentSessionId?: string }>>()
   const ensureTaskWorkspaceParent = (
@@ -1563,7 +1594,10 @@ export default function NewLayout(props: ParentProps) {
       rememberSession: (session) => target?.sync.session.remember(session),
       promoteDraft: (draftID, sessionID) => {
         if (!draft) return
+        // Another chat can be open by now, or a place over it: that one stays. Read before the draft's page goes.
+        const here = activeDraftID() === draftID
         tabs.promoteDraft(draftID, { server: draft.server, sessionId: sessionID })
+        if (!here) return
         // Over a place nothing navigates: the place now covers the session that the draft became.
         if (onPlace()) setFullscreenReturnPath(sessionHref(draft.server, sessionID))
         else launchedDraft = signature()
@@ -2766,13 +2800,32 @@ export default function NewLayout(props: ParentProps) {
     void loadBackgroundTasks({ projectPath: scope.sourcePath, taskId: scope.parentSessionId })
   }
 
-  // The page lists one task's agents. Whose folder a copy is has to be known for every one, also after a restart.
+  // The page lists one task's agents. Whose folder a copy is has to be known for every one, also after a restart, and
+  // the sidebar says of every one how it stands. The desktop tells of each change, while an agent works many a second.
   // The settings that say which design this is are read only after the page is there.
   createEffect(() => {
-    if (signature())
-      void parallelApi()
-        ?.list?.()
-        .then(noteAgentFolders, () => undefined)
+    if (!signature()) return
+    const read = spaced(
+      () =>
+        void parallelApi()
+          ?.list?.()
+          .then(
+            (all) => {
+              noteAgentFolders(all)
+              setAgentRecords(all)
+            },
+            () => undefined,
+          ),
+      5_000,
+    )
+    read.call()
+    onCleanup(read.stop)
+    const unsubscribe = window.api?.agentTasks?.onChange(read.call)
+    if (unsubscribe) onCleanup(unsubscribe)
+  })
+  createEffect(() => {
+    const records = parallelRecords()
+    if (signature()) untrack(() => noteAgentRecords(records))
   })
 
   let loadedEngineeringScope = ""
@@ -3139,12 +3192,7 @@ export default function NewLayout(props: ParentProps) {
     // The engine learns of a workspace when it is first opened, and the sidebar lists the folders the engine knows. An
     // agent whose chat nobody opened yet would stand nowhere.
     noteAgentFolders(records)
-    // Its row is the way back to the agent, and "New session" would not say which one it is.
-    if (launchMade.delete(scope.parentSessionId) && !listed)
-      void agentEngine()
-        .sdk.createClient({ directory: scope.sourcePath, throwOnError: true })
-        .session.update({ sessionID: scope.parentSessionId, title: first.name })
-        .catch(() => undefined)
+    if (!listed) void nameLaunchParent(scope, first.name)
     if (signature())
       records
         .filter((record) => record.runtime === "vector")
@@ -3276,6 +3324,7 @@ export default function NewLayout(props: ParentProps) {
       })
     setParallelBusy(false)
     if (!run) return
+    void nameLaunchParent(scope, run.name)
     const here = launch.here(scope.parentSessionId)
     const follows = launch.finish() && here
     if (here) setSwarmRuns((current) => [run, ...current.filter((item) => item.id !== run.id)])
@@ -3405,7 +3454,7 @@ export default function NewLayout(props: ParentProps) {
         return
       }
       navigate(destination.href)
-      return
+      return true
     }
     setPendingAgentOpen({ id: record.id, task: record.parentSessionId })
     showToast({
@@ -3537,6 +3586,52 @@ export default function NewLayout(props: ParentProps) {
     if (!record) return
     void openParallelWorkspace(record)
   }
+
+  const reviewAgent = (id: string) => {
+    const record = parallelRecords().find((item) => item.id === id)
+    // A worker is reviewed with its run: alone, its work would go into the run's hidden copy.
+    const run = swarmRuns().find((item) => item.id === record?.swarmRunId)
+    if (run) return openSwarmRun(run)
+    openAgentReviewByID(id)
+    void readAgentSessions(record)
+  }
+
+  /** The review, its merge and its discard work on the agents of the task on screen, so another's page opens first. */
+  const goToReview = async (record: ParallelWorkspaceRecord) => {
+    setPendingReview({ id: record.id, session: record.agentSessionId })
+    // A worker's own record names its run, and only the run knows the task it was started from.
+    const run = record.swarmRunId
+      ? await swarmApi()
+          ?.list?.()
+          .then(
+            (runs) => runs.find((item) => item.id === record.swarmRunId),
+            () => undefined,
+          )
+      : undefined
+    if (untrack(pendingReview)?.id !== record.id) return
+    const opened = await openParallelWorkspace(
+      run ? { ...record, sourcePath: run.sourcePath, parentSessionId: run.parentSessionId } : record,
+    )
+    if (!opened && untrack(pendingReview)?.id === record.id) setPendingReview(undefined)
+  }
+  createEffect(() => {
+    const pending = pendingReview()
+    if (!pending || currentSessionID() !== pending.session) return
+    const record = parallelRecords().find((item) => item.id === pending.id)
+    if (!record || (record.swarmRunId && !swarmRuns().some((run) => run.id === record.swarmRunId))) return
+    setPendingReview(undefined)
+    untrack(() => reviewAgent(record.id))
+  })
+  // Whoever goes somewhere else meanwhile does not get it later.
+  createEffect(
+    on(
+      currentSessionID,
+      (id) => {
+        if (id !== untrack(pendingReview)?.session) setPendingReview(undefined)
+      },
+      { defer: true },
+    ),
+  )
 
   const openAgentReviewByID = (id: string) => {
     const record = parallelRecords().find((item) => item.id === id)
@@ -5675,12 +5770,9 @@ export default function NewLayout(props: ParentProps) {
       launcher: openParallelWorkspaces,
       coordinatedRuns: openOrchestration,
       review: (id) => {
-        // A worker is reviewed with its run: alone, its work would go into the run's hidden copy.
-        const owner = parallelRecords().find((record) => record.id === id)?.swarmRunId
-        const run = swarmRuns().find((item) => item.id === owner)
-        if (run) return openSwarmRun(run)
-        openAgentReviewByID(id)
-        void readAgentSessions(parallelRecords().find((record) => record.id === id))
+        if (parallelRecords().some((record) => record.id === id)) return reviewAgent(id)
+        const other = agentRecord(id)
+        if (other) void goToReview(other)
       },
       workspace: (id) => handToPage(() => openAgentByID(id)),
       run: (id) => {

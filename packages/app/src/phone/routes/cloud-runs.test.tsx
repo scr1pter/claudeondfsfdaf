@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, expect, mock, test } from "bun:test"
+import { afterAll, afterEach, expect, mock, test } from "bun:test"
 import { createServer } from "node:http"
 import { createRequire } from "node:module"
 import type { AddressInfo } from "node:net"
@@ -47,7 +47,8 @@ const session = {
 const cleanups: (() => void)[] = []
 let CloudRunsRoute: typeof Route
 
-beforeAll(async () => {
+// At the top of the file, not in a hook: a busy machine may need longer to load the app than a hook has.
+{
   Bun.plugin({
     name: "phone GitHub runs Solid DOM fixture",
     setup(build) {
@@ -70,7 +71,7 @@ beforeAll(async () => {
     `http://127.0.0.1:${(server.address() as AddressInfo).port}/github`,
   )
   CloudRunsRoute = (await import("./cloud-runs")).CloudRunsRoute
-})
+}
 afterEach(() => {
   for (const cleanup of cleanups.splice(0)) cleanup()
   document.body.replaceChildren()

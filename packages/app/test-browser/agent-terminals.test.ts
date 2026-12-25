@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, mock, spyOn, test } from "bun:test"
+import { describe, expect, mock, spyOn, test } from "bun:test"
 import { createGlobalEmitter } from "@solid-primitives/event-bus"
 import { batch, createRoot, createSignal } from "solid-js"
 import type { DirectorySDK } from "@/context/sdk"
@@ -8,7 +8,8 @@ import { ServerScope } from "@/utils/server-scope"
 
 let createWorkspaceTerminalSession: typeof import("@/context/terminal").createWorkspaceTerminalSession
 
-beforeAll(async () => {
+// At the top of the file, not in a hook: a busy machine may need longer to load the app than a hook has.
+{
   mock.module("@solidjs/router", () => ({
     useNavigate: () => () => undefined,
     useParams: () => ({}),
@@ -25,7 +26,7 @@ beforeAll(async () => {
     usePlatform: () => ({ platform: "web" }),
   }))
   createWorkspaceTerminalSession = (await import("@/context/terminal")).createWorkspaceTerminalSession
-})
+}
 
 const agent = { kind: "agent", sessionID: "ses_agent" } as const
 

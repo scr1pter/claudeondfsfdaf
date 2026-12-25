@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, describe, expect, mock, test } from "bun:test"
+import { afterAll, afterEach, describe, expect, mock, test } from "bun:test"
 import { createRequire } from "node:module"
 import type { Accessor } from "solid-js"
 import type { ProjectTrustPrompt as Prompt } from "./project-trust-prompt"
@@ -31,7 +31,8 @@ const cleanups: (() => void)[] = []
 let ProjectTrustPrompt: typeof Prompt
 let ProjectTrustProvider: typeof Provider
 
-beforeAll(async () => {
+// At the top of the file, not in a hook: a busy machine may need longer to load the app than a hook has.
+{
   Bun.plugin({
     name: "project trust prompt Solid DOM fixture",
     setup(build) {
@@ -90,7 +91,7 @@ beforeAll(async () => {
   mock.module("@/signature/screens/onboarding/trust-question", () => ({ TrustQuestion: none }))
   ProjectTrustPrompt = (await import("./project-trust-prompt")).ProjectTrustPrompt
   ProjectTrustProvider = (await import("@/context/project-trust")).ProjectTrustProvider
-})
+}
 afterEach(() => {
   for (const cleanup of cleanups.splice(0)) cleanup()
   document.body.replaceChildren()

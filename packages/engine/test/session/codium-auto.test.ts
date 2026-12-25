@@ -487,7 +487,8 @@ it.instance(
         agent: "build",
         model: auto,
         size: "thorough",
-        parts: [{ type: "text", text: "Rework the cache layer" }],
+        // Long enough for a summary to shorten it.
+        parts: [{ type: "text", text: `Rework the cache layer ${"and more ".repeat(2_500)}` }],
       })
       const messages = yield* sessions.messages({ sessionID: session.id })
       const marker = messages.find((message) => message.parts.some((part) => part.type === "compaction"))

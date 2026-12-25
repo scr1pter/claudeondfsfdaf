@@ -8,7 +8,7 @@ const user = (at: number, agent: string) =>
   ({ id: `msg_${at}`, role: "user", agent, time: { created: at } }) as unknown as Message
 
 /** A chat whose list can be dropped and read again, as after many others were opened. */
-function chat(first: Message[]) {
+function chat(first: Message[], on = true) {
   const [data, setData] = createStore<{ messages?: Message[] }>({ messages: first })
   const kept: { pick?: SpeedPick } = {}
   const open = () =>
@@ -23,8 +23,8 @@ function chat(first: Message[]) {
         shell: () => false,
         storage: () => undefined,
         left: {
-          on: () => true,
-          get: () => kept.pick,
+          on: () => on,
+          get: () => (on ? kept.pick : undefined),
           set: (pick) => (kept.pick = pick),
           parts: () => [{ type: "text", text: "Go on" }] as Part[],
         },
@@ -60,6 +60,16 @@ test("a pick that still stands is there when the end of the chat is read again",
   list.read(undefined)
   expect(page.speed.value()).toBe("normal")
   list.read([user(1, "research")])
+  expect(page.speed.value()).toBe("normal")
+  page.dispose()
+})
+
+test("today's design: a pick made on the chat's own page holds there, whatever is sent from elsewhere", () => {
+  const list = chat([user(1, "research")], false)
+  const page = list.open()
+  expect(page.speed.value()).toBe("research")
+  page.speed.set("normal")
+  list.read([user(1, "research"), user(2, "research")])
   expect(page.speed.value()).toBe("normal")
   page.dispose()
 })
