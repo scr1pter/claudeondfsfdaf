@@ -1,4 +1,5 @@
-import { Duration, Effect, Exit, ScopedCache, Scope } from "effect"
+import { ConfigErrorV1 } from "@vectordevai/core/v1/config/error"
+import { Cause, Duration, Effect, Exit, ScopedCache, Scope } from "effect"
 import type { InstanceContext } from "@/project/instance-context"
 import { InstanceRef, WorkspaceRef } from "./instance-ref"
 import { registerDisposer } from "./instance-registry"
@@ -31,7 +32,15 @@ export const make = <A, E = never, R = never>(
       capacity: Number.POSITIVE_INFINITY,
       // An instance whose first load was interrupted (a stop during cold start) must load again on the next
       // request; caching the interruption would fail every later prompt until the instance is reloaded.
-      timeToLive: (exit) => (Exit.hasInterrupts(exit) ? Duration.zero : Duration.infinity),
+      timeToLive: (exit) => {
+        if (Exit.isSuccess(exit)) return Duration.infinity
+        if (Cause.hasInterrupts(exit.cause)) return Duration.zero
+        // An organization's server can answer again at any time, but not every request asks one that is down.
+        const error = Cause.squash(exit.cause)
+        return ConfigErrorV1.RemoteError.isInstance(error) || ConfigErrorV1.RemoteAuthError.isInstance(error)
+          ? Duration.seconds(5)
+          : Duration.infinity
+      },
       lookup: () =>
         Effect.gen(function* () {
           return yield* init(yield* context)

@@ -123,6 +123,7 @@ import { useSignature } from "@/signature/flag"
 import { sessionPermissionRequest, sessionQuestionRequest } from "@/pages/session/composer/session-request-tree"
 import { SignatureComposerBox } from "@/signature/composer/box"
 import {
+  hasLoneChip,
   SignatureAttachments,
   SignatureContextChips,
   SignatureDropOverlay,
@@ -571,6 +572,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   const imageAttachments = createMemo(() =>
     prompt.current().filter((part): part is ImageAttachmentPart => part.type === "image"),
   )
+  const loneChip = createMemo(() => signature() && hasLoneChip(imageAttachments()))
 
   const [store, setStore] = createPromptInputTransientState(
     () => prompt.capture(),
@@ -3193,6 +3195,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
             class={props.class}
             dragging={store.draggingType !== null}
             terminal={store.mode === "shell"}
+            loneChip={loneChip()}
             onSubmit={submitDraft}
             overlay={
               <SignatureDropOverlay

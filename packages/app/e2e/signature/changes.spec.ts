@@ -163,7 +163,8 @@ for (const width of [900, 960, 1024]) {
 
 test("flag on: a Commit button with a long branch goes under the note in a narrow panel", async ({ page }) => {
   await open(page, { on: true })
-  await page.setViewportSize({ width: 900, height: 700 })
+  // The narrowest window in which the panel stands beside the chat: with less room it lies over it.
+  await page.setViewportSize({ width: 910, height: 700 })
   await page.locator('[data-vxs-tool="changes"]').click()
   await expect(row(page, "ai-review.ts")).toBeVisible()
   const note = page.locator('[data-slot="session-review-v2-footer"] > :first-child')

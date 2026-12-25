@@ -58,6 +58,9 @@ export function SignatureAttachments(props: ComponentProps<typeof FileTiles>) {
   )
 }
 
+/** Whether exactly one of the message's files is a chip of Inspect (SignatureComposerBox `loneChip`). */
+export const hasLoneChip = (attachments: ImageAttachmentPart[]) => splitAttachments(attachments).chips.length === 1
+
 /**
  * What Inspect attached, a chip each, and the other files, one 48 px tile each: the picture (or a file mark), its name
  * along the bottom, and Remove.
