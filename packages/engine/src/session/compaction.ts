@@ -345,6 +345,16 @@ export const room = Effect.fn("SessionCompaction.room")(function* (input: {
 // How a conversation is sent to be summarised.
 const SUMMARISED = { stripMedia: true, toolOutputMaxChars: TOOL_OUTPUT_MAX_CHARS, foreign: true }
 
+/** Whether a model has the room to summarise a conversation, by our estimate and with the same margin as a reply's. */
+export const summarises = Effect.fn("SessionCompaction.summarises")(function* (input: {
+  messages: SessionV1.WithParts[]
+  model: Provider.Model
+}) {
+  const read = yield* MessageV2.toModelMessagesEffect(input.messages, input.model, SUMMARISED)
+  const estimated = Token.estimate(JSON.stringify(read))
+  return Math.ceil((estimated * 4) / 3) + HEADROOM <= input.model.limit.context
+})
+
 /**
  * What an agent's instructions and tools take of a window: the provider's count of a request, less our estimate of the
  * conversation in it. The agent is the one that replied last, unless one is named. Undefined while nothing was counted
@@ -820,10 +830,20 @@ const layer = Layer.effect(
       const prior = completedCompactions(history)
       const hidden = new Set(prior.flatMap((item) => [item.userIndex, item.assistantIndex]))
       const previousSummary = prior.at(-1)?.summary
+      // What is kept word for word has to fit the model that goes on, which can have less room than the one that writes
+      // the summary.
+      const next = history.findLast(
+        (message) => message.info.role === "user" && !message.parts.some((part) => part.type === "compaction"),
+      )?.info
+      const goesOn =
+        next?.role === "user"
+          ? yield* provider.getModel(next.model.providerID, next.model.modelID).pipe(Effect.option)
+          : Option.none<Provider.Model>()
       const selected = yield* select({
         messages: history.filter((_, index) => !hidden.has(index)),
         cfg,
-        model,
+        model:
+          Option.isSome(goesOn) && usable({ cfg, model: goesOn.value }) < usable({ cfg, model }) ? goesOn.value : model,
         floor: input.floor,
         fixed: yield* fixed({ messages: input.messages, model }),
         waits: input.auto && !input.overflow,

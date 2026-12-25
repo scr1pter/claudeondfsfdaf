@@ -135,6 +135,8 @@ const provider = Effect.acquireRelease(
       strict: false,
       /** Requests for this model that it refuses as too long, whatever they hold. */
       refuses: (_: { model: string; summary: boolean; text: string }) => false,
+      /** The models without credit. */
+      broke: [] as string[],
       /** The tool calls to answer the next requests with, one each. */
       calls: [] as { name: string; input: Json }[],
     }
@@ -157,6 +159,8 @@ const provider = Effect.acquireRelease(
         seen.push({ model: body.model, summary, tools, count, asked, refused, text })
         // A turn that finds no end is stopped here, so that its test fails on what was sent and not on its time.
         if (seen.length > 30) return Response.json({ error: { message: "Enough" } }, { status: 401 })
+        if (state.broke.includes(body.model))
+          return Response.json({ error: { message: "no credit for this model" } }, { status: 402 })
         if (refused)
           return Response.json(
             {
@@ -872,6 +876,99 @@ describe("a cloud API that counts the reply it is asked for, on a model whose re
         expect(failure(reply)).toBeUndefined()
         expect(sent.map((item) => [item.summary, item.refused])).toEqual([[false, false]])
         expect(sent[0]!.text).toContain("data:application/pdf")
+      }),
+    { git: true },
+    60_000,
+  )
+})
+
+describe("a smaller model chosen between two turns", () => {
+  it.instance(
+    "goes on behind a summary by the model that can still read the conversation",
+    () =>
+      Effect.gen(function* () {
+        const test = yield* setup()
+        test.state.fixed = 20_000
+        test.state.strict = true
+        for (const index of [1, 2, 3, 4, 5, 6]) yield* test.send(work(index, 24_000), "large")
+        const { reply, sent } = yield* test.send(work(7))
+        expect(failure(reply)).toBeUndefined()
+        expect(sent.map((item) => [item.model, item.summary])).toEqual([
+          ["large", true],
+          ["small", false],
+        ])
+        // What the summary keeps word for word is measured by the smaller one's window.
+        expect(sent[1]!.count).toBeLessThan(21_000)
+        expect(sent[1]!.text).toContain("src/file7.ts")
+      }),
+    { git: true },
+    60_000,
+  )
+
+  it.instance(
+    "writes the summary itself where it can read the conversation",
+    () =>
+      Effect.gen(function* () {
+        const test = yield* setup()
+        yield* test.send(work(1, 100_000), "large")
+        const { reply, sent } = yield* test.send(work(2), "middle")
+        expect(failure(reply)).toBeUndefined()
+        expect(sent.map((item) => [item.model, item.summary])).toEqual([["middle", false]])
+        yield* test.send(work(3, 24_000), "large")
+        const next = yield* test.send(work(4), "middle")
+        expect(next.sent.map((item) => [item.model, item.summary])).toEqual([
+          ["middle", true],
+          ["middle", false],
+        ])
+      }),
+    { git: true },
+    60_000,
+  )
+
+  it.instance(
+    "does not have the model before it try once more what it just failed at",
+    () =>
+      Effect.gen(function* () {
+        const test = yield* setup()
+        yield* test.send(work(1, 90_000), "large")
+        test.state.broke = ["large"]
+        const first = yield* test.send(work(2))
+        expect(first.sent.map((item) => [item.model, item.summary])).toEqual([["large", true]])
+        expect(failure(first.reply)).toContain("no credit")
+        const { reply, sent } = yield* test.send(work(3))
+        expect(failure(reply)).toBeUndefined()
+        expect(sent.map((item) => [item.model, item.summary])).toEqual([
+          ["small", true],
+          ["small", false],
+        ])
+        expect(sent[1]!.text).toContain("src/file3.ts")
+      }),
+    { git: true },
+    60_000,
+  )
+
+  it.instance(
+    "answers also where the model before it may no longer be used",
+    () =>
+      Effect.gen(function* () {
+        const test = yield* setup()
+        yield* test.send(work(1, 90_000), "large")
+        // As when zero data retention, Vector Local or the plan has taken it away since.
+        const gone = ModelV2.ID.make("gone")
+        for (const message of yield* test.sessions.messages({ sessionID: test.chat.id })) {
+          if (message.info.role === "assistant") yield* test.sessions.updateMessage({ ...message.info, modelID: gone })
+          if (message.info.role === "user")
+            yield* test.sessions.updateMessage({
+              ...message.info,
+              model: { providerID: message.info.model.providerID, modelID: gone },
+            })
+        }
+        const { reply, sent } = yield* test.send(work(2))
+        expect(failure(reply)).toBeUndefined()
+        expect(sent.map((item) => [item.model, item.summary])).toEqual([
+          ["small", true],
+          ["small", false],
+        ])
       }),
     { git: true },
     60_000,

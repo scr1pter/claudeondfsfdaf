@@ -3453,9 +3453,6 @@ const layer = Layer.effect(
       let step = 0
       // Rounds that were no step of the agent: one that asked for a summary, or whose request was refused as too long.
       let spared = 0
-      // The latest step of this run and the model it ran on, which has the room to summarise what it read. A message that
-      // came meanwhile can name one with less.
-      let wrote: Pick<SessionV1.User, "id" | "model" | "selected"> | undefined
       // The latest user message whose agent was checked against what the person is doing.
       let followed: MessageID | undefined
       // Every message this run writes sorts after this ID, which is how the judge finds the requests the run answered.
@@ -3810,7 +3807,26 @@ const layer = Layer.effect(
           (yield* compaction.isOverflow({ tokens: grown.tokens, model })) &&
           (yield* SessionCompaction.helps({ messages: msgs, reply: grown, model }))
         ) {
-          const by = wrote?.id === grown.id ? wrote : lastUser
+          // The model that goes on writes the summary where it has the room to read the conversation. Where it has not,
+          // the one that wrote the last reply does, unless its own summary of this has failed, or it may no longer be
+          // used: a message on it would then fail before the person's.
+          const by = yield* Effect.gen(function* () {
+            const writer = msgs.find((message) => message.info.id === grown.parentID)?.info
+            if (writer?.role !== "user") return lastUser
+            if (yield* SessionCompaction.summarises({ messages: msgs, model })) return lastUser
+            const old = yield* provider.getModel(writer.model.providerID, writer.model.modelID).pipe(Effect.option)
+            if (Option.isNone(old)) return lastUser
+            const failed = (yield* sessions.messages({ sessionID }).pipe(Effect.orDie)).some(
+              (message) =>
+                message.info.role === "assistant" &&
+                message.info.summary &&
+                message.info.error &&
+                message.info.id > grown.id &&
+                message.info.providerID === old.value.providerID &&
+                message.info.modelID === old.value.id,
+            )
+            return failed ? lastUser : writer
+          })
           yield* compaction.create({
             sessionID,
             agent: lastUser.agent,
@@ -4467,7 +4483,6 @@ const layer = Layer.effect(
                   user: lastUser,
                 }),
               })
-          wrote = { id: handle.message.id, model: lastUser.model, selected: lastUser.selected }
           const asks = { cut: false, shortest: true }
           const result = yield* handle.process({
             user: lastUser,
