@@ -24,6 +24,7 @@ import { InstanceState } from "@/effect/instance-state"
 import { Context, Duration, Effect, Fiber, Layer, Option, Schema, Semaphore } from "effect"
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/unstable/http"
 import { EffectFlock } from "@vectordevai/core/util/effect-flock"
+import { Wildcard } from "@vectordevai/core/util/wildcard"
 import type { InstanceContext } from "../project/instance-context"
 import { ConfigV1 } from "@vectordevai/core/v1/config/config"
 import { ConfigMCPV1 } from "@vectordevai/core/v1/config/mcp"
@@ -80,7 +81,8 @@ function mergeConfigConcatArrays(target: Info, source: Info): Info {
 // One word for a whole tool is that tool's pattern "*". Where a file names patterns for the tool, the word is written
 // out as that pattern if `kept` says so, and the merge puts the file's after it. A word where `outside`, the rules
 // without the repository's, has patterns is the repository's: it is written out for each of them, so none is lost. And
-// one of theirs written out beside the repository's patterns still goes where their own later patterns replace it.
+// one of theirs written out beside the repository's patterns still goes where their own later patterns replace it. A
+// file with a "*" of its own says itself where it stands.
 function writtenOut(
   rules: ConfigPermissionV1.Info,
   file: ConfigPermissionV1.Info,
@@ -92,7 +94,7 @@ function writtenOut(
     const own = outside[tool]
     if (typeof rule !== "string") return !kept(tool) && rule["*"] === own ? omit(rule, ["*"]) : rule
     if (isRecord(own)) return { ...mapValues(own, () => rule), "*": rule }
-    return kept(tool) ? { "*": rule } : rule
+    return kept(tool) && !Object.hasOwn(file[tool], "*") ? { "*": rule } : rule
   }) as ConfigPermissionV1.Info
 }
 
@@ -113,7 +115,7 @@ function mergeSource(target: Info, source: Info, owner: Source["owner"], outside
           }
         : agent,
     ) as Info["agent"]
-  return mergeConfigConcatArrays(
+  const merged = mergeConfigConcatArrays(
     {
       ...target,
       ...(target.permission && { permission: written(target.permission, source.permission, outside.permission) }),
@@ -122,6 +124,39 @@ function mergeSource(target: Info, source: Info, owner: Source["owner"], outside
     },
     source,
   )
+  if (owner !== "company") return merged
+  const placed = (key: "agent" | "mode") =>
+    mapValues(merged[key] ?? {}, (agent, name) => {
+      const company = source[key]?.[name]?.permission
+      return agent?.permission && company ? { ...agent, permission: companyLast(agent.permission, company) } : agent
+    }) as Info["agent"]
+  return {
+    ...merged,
+    ...(merged.permission && { permission: companyLast(merged.permission, source.permission ?? {}) }),
+    ...(merged.agent && { agent: placed("agent") }),
+    ...(merged.mode && { mode: placed("mode") }),
+  }
+}
+
+// A company's rules go after the person's, in the company's order. One stays where the person named it while a later rule
+// of theirs that asks or refuses may fit the same, which it would lift.
+function companyLast<T extends Record<string, unknown>>(rules: T, company: Record<string, unknown>): T {
+  const keys = Object.keys(rules)
+  const allows = (rule: unknown) =>
+    isRecord(rule) ? Object.values(rule).every((action) => action === "allow") : rule === "allow"
+  const moved = Object.keys(company).filter((key) =>
+    keys
+      .slice(keys.indexOf(key) + 1)
+      .every(
+        (later) => Object.hasOwn(company, later) || allows(rules[later]) || Wildcard.overlap(key, later)?.length === 0,
+      ),
+  )
+  return Object.fromEntries(
+    [...keys.filter((key) => !moved.includes(key)), ...moved].map((key) => {
+      const [rule, own] = [rules[key], company[key]]
+      return [key, isRecord(rule) && isRecord(own) ? companyLast(rule, own) : rule]
+    }),
+  ) as T
 }
 
 // The rules a config names, for every agent and for single ones. Only the keys it sets: merging an undefined key would
@@ -2835,9 +2870,12 @@ const layer = Layer.effect(
 
         if (Flag.VECTOR_PERMISSION && !locked.includes("permission")) {
           try {
-            const permission = JSON.parse(Flag.VECTOR_PERMISSION)
-            for (const rules of [result, userPermissions, personRules])
-              rules.permission = mergeDeep(rules.permission ?? {}, permission)
+            // The person's own, as a file of theirs is.
+            const permission: ConfigPermissionV1.Info | null = JSON.parse(Flag.VECTOR_PERMISSION)
+            if (isRecord(permission)) {
+              result = mergeSource(result, { permission }, "user", userPermissions)
+              addRules({ permission }, "user")
+            }
           } catch (err) {
             yield* Effect.logWarning("VECTOR_PERMISSION contains invalid JSON, skipping", { err })
           }
