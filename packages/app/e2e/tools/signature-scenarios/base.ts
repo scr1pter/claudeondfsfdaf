@@ -476,14 +476,19 @@ export async function installScenario(page: Page, scenario: Scenario, baseURL: s
     options: {},
     ...(agent as object),
   }))
-  // Some scenarios give each event once, so what is read here is still the page's first answer.
+  // Some scenarios give each event once, so what is read here still reaches the page, with its first answer. What that
+  // says by itself is said once: a second "server.connected" would be a reconnect.
   const read = scenario.mock.events
   const first = [...(read?.() ?? [])]
+  const answer = (now: unknown[]) => {
+    const said = new Set(now.map((event) => JSON.stringify(event)))
+    return [...first.splice(0).filter((event) => !said.has(JSON.stringify(event))), ...now]
+  }
   const vcsStatus =
     scenario.mock.vcsStatus ?? (scenario.mock.vcsDiff?.length ? scenario.mock.vcsDiff : uncommitted(scenario, first))
   await mockVectorServer(page, {
     ...scenario.mock,
-    ...(read ? { events: () => (first.length ? first.splice(0) : read()) } : {}),
+    ...(read ? { events: () => answer(read()) } : {}),
     vcsStatus,
     agents,
     baseURL,
