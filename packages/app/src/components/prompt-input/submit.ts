@@ -1169,7 +1169,7 @@ export type NewSessionWorktreeMade = (
 
 type PromptSubmitInput = {
   prompt: ReturnType<typeof usePrompt>
-  info: Accessor<{ id: string; revert?: { messageID: string } } | undefined>
+  info: Accessor<{ id: string; metadata?: Session["metadata"]; revert?: { messageID: string } } | undefined>
   imageAttachments: Accessor<ImageAttachmentPart[]>
   commentCount: Accessor<number>
   autoAccept: Accessor<boolean>
