@@ -119,6 +119,11 @@ const THROUGH = new Set([
   "findstr",
   "get-childitem",
   "grep",
+  "move",
+  "move-item",
+  "mv",
+  "ren",
+  "rename-item",
   "rg",
   "robocopy",
   "rsync",
@@ -129,6 +134,19 @@ const THROUGH = new Set([
   "xcopy",
   "zip",
 ])
+// The options with which any other program does (`chmod -R`, `ls -lR`), and those that say it for one program alone.
+const DEEP = /^(?:-\w*R|--rec)/
+const DEEP_IN = new Map([
+  ...["egrep", "fgrep", "grep"].map((name) => [name, /^(?:-\w*r|--dereference-r)/] as const),
+  ["rm", /^(?:-\w*r|--r)/i],
+  ["remove-item", /^-(?:r|[dfiv]{1,3}r)/i],
+  ...["dir", "gci", "get-childitem", "ls"].map((name) => ["ps " + name, /^-(?:r|s$|de)/i] as const),
+  ...["del", "dir", "erase", "rd", "rmdir"].map((name) => ["cmd " + name, /\/s(?:\/|$)/i] as const),
+])
+// Those that go through the folder the line is in where none is named: always, or with such an option. The first four
+// take a text before it.
+const HERE = new Set(["ack", "ag", "fd", "rg", "du", "find", "tree"])
+const HERE_DEEP = new Set(["dir", "egrep", "fgrep", "gci", "get-childitem", "grep", "ls", "rm"])
 // Variable qualifiers that name plain variables or environment variables rather than an item of another provider.
 const PS_SCOPES = new Set(["env", "variable", "global", "local", "script", "private", "using", "workflow"])
 // The built-in drives whose items are not files. Any other drive of more than one letter (`Temp:`, or one a profile
@@ -2932,16 +2950,30 @@ const scanner = Effect.gen(function* () {
     scan.names = outside({
       line: root.text,
       words: list.flatMap((item, position) => {
-        const through = !!item.cmd && THROUGH.has(path.basename(item.cmd))
+        const run = CloudCli.started(item.tokens) ?? item.tokens
+        const name = path.basename(run === item.tokens ? (item.cmd ?? "") : run[0]).replace(/\.exe$/i, "")
+        const given = run.slice(1).map((word) => word.replace(/["']/g, ""))
+        const whole = THROUGH.has(name)
+        const deep = DEEP_IN.get(name) ?? DEEP_IN.get(`${ps ? "ps" : shellKind} ${name}`)
+        const says = given.some((word) => DEEP.test(word) || deep?.test(word))
+        const through = whole || says
         const text = renamed ? undefined : searched(item.tokens)
         const opens = !!item.cmd && FILES.has(item.cmd)
         const links =
-          through && item.tokens.some((word) => /^(?:-\w*[LR]\w*|--follow|-follow|--dereference.*)$/.test(word))
+          whole && item.tokens.some((word) => /^(?:-\w*[LR]\w*|--follow|-follow|--dereference.*)$/.test(word))
         const words = item.tokens.flatMap((word, index) =>
           index === 0 || index === text ? [] : [{ text: word, from: starts[position], through, opens, links }],
         )
         const named = words.filter((word) => !word.text.startsWith("-")).length - (text === undefined ? 1 : 0)
-        return links && named < 1 ? [...words, { text: ".", from: starts[position], through, opens, links }] : words
+        const bare = (name === "find" ? given.slice(0, 1) : given).filter(
+          (word) => !/^(?:-|\/\w(?:[/:]|$))/.test(word),
+        ).length
+        const texts = ["ack", "ag", "fd", "rg"].includes(name) || searched(run) !== undefined ? 1 : 0
+        const pipe = item.node.parent?.type === "pipeline" ? item.node.parent.firstChild : undefined
+        const here = HERE_DEEP.has(name) ? says : HERE.has(name) && (!pipe || pipe.id === item.node.id)
+        return (links && named < 1) || (here && bare <= texts)
+          ? [...words, { text: ".", from: starts[position], through, opens, links }]
+          : words
       }),
       places: [...places.all],
       lost: places.unknown,
