@@ -138,6 +138,7 @@ A working list, kept by the lead while units are joined. The wording is the owne
 - A site that asks for a certificate in Vector's browser gets none of yours, and a page that goes full screen fills its own view. (both)
 - After "Stop automatic sharing", the public copies made automatically no longer follow their conversations, and one that never went through is withdrawn. (both)
 - What you type into a dialog that opens together with another page stays in that dialog.
+- Keys pressed right as a dialog opens go to the dialog.
 - Dictation leaves the keyboard in the message box.
 - Tab reaches every button of Connect a provider. (both)
 - A chat begun under zero data retention offers only the models it may use. (both)
