@@ -109,6 +109,8 @@ app
     const sent = await until(1)
     reloadSites(["github.com"])
     const posted = [...sent, ...(await until(1))]
+    // The site has seen the request by now, but the page may still load, and leaving it would end this run.
+    if (page.webContents.isLoading()) await once(page.webContents, "did-stop-loading")
     // The agent is on a page of the site when its sign-in is imported. An address it opens then may not lead there
     // unasked, and the page itself may still go on within its site.
     await page.loadURL("about:blank")
@@ -132,14 +134,16 @@ app
     const steps = { local, back: back.ok, error: back.error, auto: auto.ok, seen: site.seen.splice(0) }
     // Chromium's own Back passes over the pages one added without a click, and would land on the site's.
     const users = await runBrowserAgent(panel, { ...agent, command: "goBack" })
+    // An address the agent opens leaves the user's page as it is, so the agent loads the page again and makes it its own.
+    await runBrowserAgent(undefined, { ...agent, command: "reload" })
     await runBrowserAgent(undefined, { ...agent, url: `${site.other}added` })
     site.seen.splice(0)
     const passed = await runBrowserAgent(undefined, { ...agent, command: "goBack" })
     const added = { from: users.url, ok: passed.ok, url: passed.url, seen: site.seen.splice(0) }
     // The same address, entered by the user.
     const entered = { ok: (await runBrowserAgent(panel, found)).ok, seen: await until(1) }
-    // With two browsers open, Electron does not exit.
-    await runBrowserAgent(undefined, { contextId: "found", command: "closeBrowser" })
+    // With two browsers open, Electron does not exit. The user opened this page, so they close it.
+    await runBrowserAgent(panel, { contextId: "found", command: "closeBrowser" })
     console.log(
       `import ${JSON.stringify({ listed, imported, asked: ask, cookies, clear: bytes.includes("made-up-secret"), names, before, elsewhere, kept, removed, left, signedOut, race, posted, stored, moves, steps, added, entered, scratch: existsSync(scratch) })}`,
     )
