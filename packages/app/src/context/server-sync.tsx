@@ -42,6 +42,7 @@ import {
   loadProjectsQuery,
   loadProvidersQuery,
   loadReferencesQuery,
+  readFolderAgain,
 } from "./global-sync/bootstrap"
 import { createChildStoreManager } from "./global-sync/child-store"
 import { askingHelpers } from "./global-sync/asking-helpers"
@@ -56,7 +57,7 @@ import {
 import { trimSessions } from "./global-sync/session-trim"
 import { isInternalSession } from "@/utils/internal-sessions"
 import { readSignatureMirror } from "@/signature/flag"
-import type { ProjectMeta, State } from "./global-sync/types"
+import type { FolderNeed, ProjectMeta, State } from "./global-sync/types"
 import { SESSION_RECENT_LIMIT } from "./global-sync/types"
 import { formatServerError, isFolderGoneError, isPassingError } from "@/utils/server-errors"
 import { queryOptions, useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/solid-query"
@@ -278,7 +279,10 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
   // A read already on its way may have started before the servers changed, so it starts over.
   function loadCommands(directory: string, setStore: SetStoreFunction<State>) {
     void fetchLatest(queryClient, queryOptionsApi.commands(directoryKey(directory)), true)
-      .then((commands) => setStore("command", commands))
+      .then((commands) => {
+        setStore("command", commands)
+        setStore("known", { command: true })
+      })
       .catch((err) => {
         showToast({
           variant: "error",
@@ -754,6 +758,22 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
     /** Whether the engine said this folder is not there any more. `lose` tells of it. */
     gone: (directory: string) => gone[directoryKey(directory)] ?? false,
     lose,
+    /** Asks again for what the engine has not answered about a folder that starts up. */
+    async readAgain(directory: string, needs: readonly FolderNeed[]) {
+      const key = directoryKey(directory)
+      if (gone[key]) return
+      const [store, setStore] = children.ensureChild(directory)
+      await readFolderAgain({
+        directory,
+        scope: serverSDK.scope,
+        sdk: sdkFor(directory),
+        store,
+        setStore,
+        queryClient,
+        session: { ...session, resolve: resolveAgain },
+        needs,
+      })
+    },
     readRoots,
     /** Deletes a workspace of the project at `root`. The engine disposes its instance, which must not load it again. */
     async removeWorkspace(root: string, directory: string) {
