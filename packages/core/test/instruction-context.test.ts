@@ -308,6 +308,7 @@ describe("InstructionContext", () => {
         targets: ["AGENTS.md"],
         start: FSUtil.resolve("/repo"),
         stop: FSUtil.resolve("/repo"),
+        skip: expect.any(Function),
       })
     }),
   )
