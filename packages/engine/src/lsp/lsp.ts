@@ -249,7 +249,7 @@ const layer = Layer.effect(
           yield* Effect.logInfo("all LSPs are disabled")
         } else if (offInTaskWorkspace(cfg, ctx)) {
           yield* Effect.logInfo("LSP servers stay off in isolated task workspaces")
-        } else if (!(yield* config.trust()).trusted) {
+        } else if (!(yield* config.running()).trusted) {
           // Language servers run the project's own code: binaries under its node_modules/.bin, its tsserver and
           // ESLint config, its virtualenv's Python, build scripts. So even a user-level `lsp` setting starts them
           // only once the project is trusted.
