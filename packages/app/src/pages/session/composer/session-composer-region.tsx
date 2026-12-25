@@ -157,8 +157,11 @@ export function SessionComposerRegion(props: {
         : (planLine() ?? step() ?? running ?? language.t("ui.sessionTurn.status.thinking"))
       : undefined)
   const tasks = () => (researching() ? 0 : runningTasks())
+  // Signature keeps the box under a permission ask and under a question, a research plan's too, as the boards draw them.
+  const boxed = () => signature() && (!!controller.state.permissionRequest() || !!controller.state.questionRequest())
+  // An open ask goes first: the offer to watch stands back until it is answered.
   const watch = () => {
-    const offer = watchOffer()
+    const offer = boxed() ? undefined : watchOffer()
     return offer?.page === controller.sessionID() ? offer : undefined
   }
   const status = () => (
@@ -207,8 +210,6 @@ export function SessionComposerRegion(props: {
     [language.t("vxs.composer.question.title"), controller.state.questionRequest()?.questions[0]?.question]
       .filter(Boolean)
       .join(": ")
-  // Signature keeps the box under a permission ask and under a question, a research plan's too, as the boards draw them.
-  const boxed = () => signature() && (!!controller.state.permissionRequest() || !!controller.state.questionRequest())
   const planned = () => {
     const request = controller.state.questionRequest()
     return !!request && !!plan(request)
