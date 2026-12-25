@@ -26,7 +26,11 @@ const NONE: Status = { held: [], files: [] }
  *
  * A new `target` is another server or folder. What the last one answered is not shown for it, nor approved on it.
  */
-export function PromptTrustBanner(props: { target: () => Target | undefined }) {
+export function PromptTrustBanner(props: {
+  target: () => Target | undefined
+  /** What lies over the bar's start, as a CSS length: the sidebar, or the buttons that stand in for a hidden one. */
+  left: string
+}) {
   const language = useLanguage()
   const [open, setOpen] = createSignal(false)
   const [pending, setPending] = createSignal<Target>()
@@ -95,6 +99,7 @@ export function PromptTrustBanner(props: { target: () => Target | undefined }) {
       {(files) => (
         <div
           class="flex w-full flex-col gap-1.5 border-b border-amber-400/20 bg-amber-400/[0.08] px-4 py-2 text-12-regular text-[#f4f4f5]"
+          style={{ "padding-left": `calc(${props.left} + 16px)` }}
           role="status"
           aria-live="polite"
           data-component="prompt-trust-banner"

@@ -147,6 +147,23 @@ export function enqueue(
   return { queue: { ...(queue ?? {}), items: [...items, item] } }
 }
 
+/**
+ * Puts what a stopped run had not read in front of the others, held until the person resumes: it was sent before them,
+ * and Stop is no moment to start again.
+ */
+export function putBack(
+  queue: FollowupQueue | undefined,
+  items: readonly FollowupItem[],
+  total: number,
+  at: number,
+): { queue: FollowupQueue } | { refused: Refusal } {
+  const next = [...items, ...(queue?.items ?? [])]
+  if (next.length > SESSION_LIMIT) return { refused: "session" }
+  if (total + items.length > SERVER_LIMIT) return { refused: "server" }
+  if (attachmentBytes(next) > ATTACHMENT_LIMIT) return { refused: "attachments" }
+  return { queue: { ...(queue ?? {}), items: next, paused: { reason: "aborted", at } } }
+}
+
 const settle = (queue: FollowupQueue): FollowupQueue | undefined => (queue.items.length === 0 ? undefined : queue)
 
 /** Removes an item. An emptied queue is gone, with its pause and failure. */

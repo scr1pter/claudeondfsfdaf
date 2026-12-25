@@ -159,10 +159,11 @@ const AnthropicToolChoice = Schema.Union([
   Schema.Struct({ type: Schema.tag("tool"), name: Schema.String }),
 ])
 
-const AnthropicThinking = Schema.Struct({
-  type: Schema.tag("enabled"),
-  budget_tokens: Schema.Number,
-})
+const AnthropicThinking = Schema.Union([
+  Schema.Struct({ type: Schema.tag("enabled"), budget_tokens: Schema.Number }),
+  Schema.Struct({ type: Schema.tag("adaptive"), display: Schema.optional(Schema.String) }),
+])
+type AnthropicThinking = Schema.Schema.Type<typeof AnthropicThinking>
 
 const AnthropicBodyFields = {
   model: Schema.String,
@@ -523,7 +524,13 @@ const anthropicOptions = (request: LLMRequest) => request.providerOptions?.anthr
 
 const lowerThinking = Effect.fn("AnthropicMessages.lowerThinking")(function* (request: LLMRequest) {
   const thinking = anthropicOptions(request)?.thinking
-  if (!ProviderShared.isRecord(thinking) || thinking.type !== "enabled") return undefined
+  if (!ProviderShared.isRecord(thinking)) return undefined
+  if (thinking.type === "adaptive")
+    return {
+      type: "adaptive" as const,
+      display: typeof thinking.display === "string" ? thinking.display : undefined,
+    }
+  if (thinking.type !== "enabled") return undefined
   const budget =
     typeof thinking.budgetTokens === "number"
       ? thinking.budgetTokens
@@ -534,11 +541,22 @@ const lowerThinking = Effect.fn("AnthropicMessages.lowerThinking")(function* (re
   return { type: "enabled" as const, budget_tokens: budget }
 })
 
+// `maxTokens` is room for the answer, and Anthropic counts a thinking budget in max_tokens too. A Claude model refuses
+// more than its own output limit; what another server allows beyond the limit it is configured with is not known.
+const lowerMaxTokens = (request: LLMRequest, thinking: AnthropicThinking | undefined) => {
+  const limit = request.model.defaults?.limits?.output ?? request.model.route.defaults.limits?.output
+  const answer = request.generation?.maxTokens ?? limit ?? 4096
+  if (thinking?.type !== "enabled") return answer
+  const total = answer + thinking.budget_tokens
+  if (limit === undefined || limit <= thinking.budget_tokens || !request.model.id.includes("claude-")) return total
+  return Math.min(total, limit)
+}
+
 const fromRequest = Effect.fn("AnthropicMessages.fromRequest")(function* (request: LLMRequest) {
   const toolChoice = request.toolChoice ? yield* lowerToolChoice(request.toolChoice) : undefined
   const generation = request.generation
   const toolSchemaCompatibility = request.model.compatibility?.toolSchema
-  const outputLimit = request.model.defaults?.limits?.output ?? request.model.route.defaults.limits?.output ?? 4096
+  const thinking = yield* lowerThinking(request)
   // Allocate the 4-breakpoint budget in invalidation order: tools → system →
   // messages. Tools live highest in the cache hierarchy, so when callers
   // over-mark we keep their tool hints and shed the message-tail ones first.
@@ -574,12 +592,12 @@ const fromRequest = Effect.fn("AnthropicMessages.fromRequest")(function* (reques
     tools,
     tool_choice: toolChoice,
     stream: true as const,
-    max_tokens: generation?.maxTokens ?? outputLimit,
+    max_tokens: lowerMaxTokens(request, thinking),
     temperature: generation?.temperature,
     top_p: generation?.topP,
     top_k: generation?.topK,
     stop_sequences: generation?.stop,
-    thinking: yield* lowerThinking(request),
+    thinking,
     context_management: yield* AnthropicContext.lower(request),
   }
 })

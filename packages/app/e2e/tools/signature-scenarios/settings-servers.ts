@@ -33,7 +33,7 @@ export type TrustState =
   | "trusted"
   /** Trusted, and taking that back fails. */
   | "revoke-fails"
-  /** Trusted by the host, for a guest, who may not take it back. */
+  /** Trusted by the owner, for somebody else, who may not take it back. */
   | "trusted-guest"
   /** Trusted while work runs in it, so nothing is loaded yet. */
   | "trusted-later"
@@ -43,7 +43,7 @@ export type TrustState =
   | "none"
   /** The engine runs with its own switch that leaves repository settings off. */
   | "pure"
-  /** An invited guest: only the host may trust it. */
+  /** Not the owner: only the owner may trust it. */
   | "guest"
   | "loading"
   /** The engine cannot say. */

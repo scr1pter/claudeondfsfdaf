@@ -8,15 +8,16 @@ import { defaultView, type ViewOptions } from "../sidebar/tree/model"
 import { useSignature } from "../flag"
 import { movePin, pinKey, PINNED_KEY, withPin, withoutPin, type PinnedState } from "./pinned-store"
 import {
-  carriedWidth,
   clampSidebarWidth,
   defaultSidebarState,
   drawnSidebarWidth,
   isSidebarMode,
   LEGACY_WIDTH_KEY,
+  SIDEBAR_EXPANDED,
   SIDEBAR_KEY,
   SIDEBAR_NARROW,
   sidebarColumnWidth,
+  startedWidth,
   toggledSidebar,
   type SidebarMode,
   type SidebarState,
@@ -89,12 +90,12 @@ export function SignatureStores() {
   const signature = useSignature()
   createEffect(() => {
     // With the switch off the old sidebar can still be dragged: its width is taken over when the new one shows.
-    if (!signature() || !sidebar[3]() || sidebar[0].carried) return
+    if (!signature() || !sidebar[3]() || (sidebar[0].carried && sidebar[0].start)) return
     let raw: string | null | undefined
     try {
       raw = globalThis.localStorage?.getItem(LEGACY_WIDTH_KEY)
     } catch {}
-    sidebar[1]((state) => ({ ...state, carried: true, width: carriedWidth(state.width, raw) }))
+    sidebar[1]((state) => ({ ...state, carried: true, start: SIDEBAR_EXPANDED, width: startedWidth(state, raw) }))
   })
 
   // Translucent sidebar off draws the solid set (tokens.css). Only while the shell is on, so flag off leaves html as is.

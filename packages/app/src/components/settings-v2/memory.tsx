@@ -82,7 +82,7 @@ type Scope = "repository" | "personal"
 const SETTINGS_TABS: readonly MemoryTab[] = ["memory", "about", "skills", "workflow"]
 
 export const PRIVATE =
-  "Kept from guests and from models that may train on prompts: it was learned from a private document, or it names someone or something from what you typed."
+  "Kept from models that may train on prompts: it was learned from a private document, or it names someone or something from what you typed."
 
 // The section the page opens on next, asked for from outside Settings: the workflow chip opens Workflow insights.
 const [requested, setRequested] = createSignal<MemoryTab>()
@@ -347,8 +347,8 @@ function MemoryPage(props: { directory?: string; tab: MemoryTab; onTab: (tab: Me
                   Vector saves a short lesson, decision or preference as it works, when you state one, when a fix makes
                   a failing check pass, or when a lasting decision is made, and uses it from the next request. Each one
                   is listed under Recently learned, where one click undoes it. It never writes rules: only you do. What
-                  it learns in a session that read web pages or other outside content, ran MCP tools, or had a guest or
-                  a subagent in it waits for your review instead. {ABOUT.agents}
+                  it learns in a session that read web pages or other outside content, ran MCP tools, or had a subagent
+                  in it waits for your review instead. {ABOUT.agents}
                 </div>
               </div>
               <div class="settings-v2-row-control settings-v2-row-control--compact">

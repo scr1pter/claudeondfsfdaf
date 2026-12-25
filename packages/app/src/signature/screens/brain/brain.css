@@ -510,6 +510,21 @@ html[data-shell="signature"] [data-brain="versions"] > li {
   min-height: 28px;
 }
 
+/* The question under the row it is about. */
+html[data-shell="signature"] [data-brain="versions"] > li[data-asking] {
+  flex-wrap: wrap;
+  padding-bottom: 8px;
+}
+
+html[data-shell="signature"] [data-brain="versions"] > li[data-asking] > span {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+html[data-shell="signature"] [data-brain="versions"] > li[data-asking] > [data-brain="confirm"] {
+  flex: 0 0 100%;
+}
+
 /* A value with its menu. */
 html[data-shell="signature"] [data-brain="choice"] {
   height: 24px;

@@ -250,6 +250,25 @@ test("flag on: after a press on a caption the keys still drive the picker", asyn
   await expect(page.locator('[data-component="prompt-input"]')).toBeFocused()
 })
 
+test("flag on: a press right after the picker opened keeps the focus where it went", async ({ page }) => {
+  await open(page)
+  const picker = pickerOf(page)
+  // Open, then the press, before any timer runs: a busy browser takes the person's press first too.
+  const seen = await chipOf(page).evaluate(async (chip: HTMLElement) => {
+    chip.click()
+    const surface = document.querySelector<HTMLElement>('[data-vxs-picker="popover"]')!
+    const search = surface.querySelector("input")!
+    const first = document.activeElement === search
+    surface.focus()
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    return { first, later: document.activeElement === search }
+  })
+  expect(seen).toEqual({ first: true, later: false })
+  await expect(picker).toBeFocused()
+  await page.keyboard.type("luna")
+  await expect(searchOf(picker)).toHaveValue("luna")
+})
+
 test("flag on: sections open and close by click, and stay as they were left", async ({ page }) => {
   await open(page)
   const picker = await openPicker(page)
@@ -892,6 +911,24 @@ for (const width of [228, 460])
     expect(await picker.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
   })
 
+test("flag on: in a low window of the desktop app the picker ends under the strip that moves the window", async ({
+  page,
+}) => {
+  await open(page, {}, { width: 1100, height: 480 })
+  await page.evaluate(() => {
+    document.documentElement.setAttribute("data-vector-native-chrome", "windows")
+    document.documentElement.style.setProperty("--vector-native-chrome-height", "40px")
+    const strip = document.createElement("div")
+    strip.dataset.vectorNativeWindowChrome = ""
+    document.body.append(strip)
+  })
+  const picker = await openPicker(page)
+  await settled(picker)
+  await expect.poll(async () => (await picker.boundingBox())!.y).toBeGreaterThanOrEqual(48)
+  await expect(searchOf(picker)).toBeInViewport({ ratio: 1 })
+  await expect(picker.getByRole("button", { name: "Manage models…" })).toBeInViewport({ ratio: 1 })
+})
+
 test("flag on: on the New session page the picker opens on the side of the box with more room", async ({ page }) => {
   await open(page, {}, { route: "new-session" })
   const picker = await openPicker(page)
@@ -994,6 +1031,22 @@ for (const { repository, speed } of [
       await page.locator('[data-action="prompt-execution-mode"]').click()
       await page.getByRole("menuitemradio", { name: new RegExp(`^${speed}`) }).click()
     }
+    // What a person sees of the change: the chips of each frame, right after it is drawn.
+    const over = await page.evaluateHandle(() => {
+      const seen = { frames: 0, over: [] as string[] }
+      const drawn = new MessageChannel()
+      const next = () => requestAnimationFrame(() => drawn.port2.postMessage(0))
+      drawn.port1.onmessage = () => {
+        const all = [...document.querySelectorAll('[data-component="vxs-chip-row"] [data-component="vxs-chip"]')]
+        const boxes = all.map((el) => el.getBoundingClientRect())
+        seen.frames += 1
+        if (boxes.some((box, index) => box.right > (boxes[index + 1]?.left ?? Infinity) + 0.5))
+          seen.over.push(boxes.map((box) => `${Math.round(box.left)}-${Math.round(box.right)}`).join(" "))
+        next()
+      }
+      next()
+      return seen
+    })
     // Beside Changes the chat keeps the board's width; any other pane leaves it its narrowest.
     await page.locator('[data-vxs-tool="panels"]').click()
     await page.locator("[data-vxs-panels-menu]").getByRole("menuitemradio", { name: "Context" }).click()
@@ -1007,7 +1060,11 @@ for (const { repository, speed } of [
         expect(box.right, `chip ${index}`).toBeLessThanOrEqual((boxes[index + 1]?.left ?? end) + 0.5)
       })
     }
-    await apart()
+    // The chips find their places in the first frames beside the pane.
+    await expect(apart).toPass({ timeout: 5_000 })
+    const frames = await over.evaluate((seen) => seen.frames)
+    await expect.poll(() => over.evaluate((seen) => seen.frames)).toBeGreaterThan(frames + 1)
+    expect(await over.evaluate((seen) => seen.over)).toEqual([])
     // A chevron that shows on hover takes its room from the names.
     for (const chip of ["model", "mode", "effort", "speed"]) {
       await page.locator(`[data-chip="${chip}"]`).hover()
@@ -1209,6 +1266,8 @@ for (const height of [900, 560, 480])
     const picker = pickerOf(page)
     await expect(picker).toBeVisible()
     await settled(picker)
+    // A busy computer can be here before the first frame is noted.
+    await expect.poll(() => seen.evaluate((places) => places.size)).toBeGreaterThan(0)
     expect(await seen.evaluate((places) => [...places])).toHaveLength(1)
     const at = await picker.evaluate((el) => el.getBoundingClientRect().toJSON())
     const box = await page.locator('[data-vxs-composer="box"]').evaluate((el) => el.getBoundingClientRect().top)

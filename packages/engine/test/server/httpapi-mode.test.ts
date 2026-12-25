@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test"
 import path from "node:path"
 import { Flag } from "@vectordevai/core/flag/flag"
+import { GUEST_REQUEST_HEADER } from "@vectordevai/core/free-model-guests"
 import { PermissionMode } from "@vectordevai/schema/permission-mode"
 import { ServerAuth } from "../../src/server/auth"
 import { Server } from "../../src/server/server"
@@ -8,15 +9,7 @@ import { Manual } from "../../src/session/manual"
 import { tmpdir } from "../fixture/fixture"
 import { testProviderConfig } from "../lib/test-provider"
 
-const keys = [
-  "VECTOR_SERVER_USERNAME",
-  "VECTOR_SERVER_PASSWORD",
-  "VECTOR_SERVER_GUEST_USERNAME",
-  "VECTOR_SERVER_GUEST_PASSWORD",
-  "VECTOR_SERVER_GUEST_WORKSPACES",
-  "VECTOR_SERVER_GUEST_WORKSPACE_DIRECTORIES",
-  "VECTOR_DISABLE_DEFAULT_PLUGINS",
-] as const
+const keys = ["VECTOR_SERVER_USERNAME", "VECTOR_SERVER_PASSWORD", "VECTOR_DISABLE_DEFAULT_PLUGINS"] as const
 
 const body = (delta: unknown, finish: string) =>
   [
@@ -70,20 +63,17 @@ test("only the owner's window sets the mode, and a turn anybody starts in Manual
   Object.assign(process.env, {
     VECTOR_SERVER_USERNAME: "vector",
     VECTOR_SERVER_PASSWORD: "owner-secret",
-    VECTOR_SERVER_GUEST_USERNAME: "guest",
-    VECTOR_SERVER_GUEST_PASSWORD: "guest-secret",
-    VECTOR_SERVER_GUEST_WORKSPACES: "wrk_allowed",
-    VECTOR_SERVER_GUEST_WORKSPACE_DIRECTORIES: JSON.stringify({ wrk_allowed: tmp.path }),
     VECTOR_DISABLE_DEFAULT_PLUGINS: "1",
   })
   Flag.VECTOR_WORKSPACE_ID = "wrk_allowed"
   const listener = await Server.listen({ hostname: "127.0.0.1", port: 0 })
-  const owner = ServerAuth.header({ username: "vector", password: "owner-secret" }) ?? ""
-  const guest = ServerAuth.header({ username: "guest", password: "guest-secret" }) ?? ""
-  const send = (method: string, route: string, who: string, input?: unknown) =>
+  const owner = { authorization: ServerAuth.header({ username: "vector", password: "owner-secret" }) ?? "" }
+  // Owner credentials with the mark of a guest, which only ever narrows what they may do.
+  const guest = { ...owner, [GUEST_REQUEST_HEADER]: "1" }
+  const send = (method: string, route: string, who: Record<string, string>, input?: unknown) =>
     fetch(new URL(`${route}?directory=${encodeURIComponent(tmp.path)}`, listener.url), {
       method,
-      headers: { authorization: who, "content-type": "application/json" },
+      headers: { ...who, "content-type": "application/json" },
       ...(input === undefined ? {} : { body: JSON.stringify(input) }),
       keepalive: false,
     })
@@ -91,7 +81,7 @@ test("only the owner's window sets the mode, and a turn anybody starts in Manual
   const ran = () => Bun.file(path.join(tmp.path, "f")).exists()
   try {
     // What the engine says it can do is for who may use it.
-    const able = (who: string) =>
+    const able = (who: Record<string, string>) =>
       json<{ permissionMode?: boolean }>(send("GET", "/experimental/capabilities", who)).then(
         (value) => value.permissionMode === true,
       )

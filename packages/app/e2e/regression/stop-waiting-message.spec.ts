@@ -102,6 +102,42 @@ for (const design of ["old", "new"] as const)
         await expect(composer(page)).toHaveText("")
       })
 
+    test(
+      design === "new"
+        ? "where nothing works, Send is Stop while a message waits, and a double click on Send does not press it"
+        : "where nothing works, Send says it is busy while a message waits",
+      async ({ page }) => {
+        const { calls, release } = await working(page, true)
+        await write(page, "also check the tests")
+        await submitButton(page).dblclick()
+        await expect.poll(() => calls).toEqual(["mode"])
+        if (design === "old") {
+          await expect(submitButton(page)).toHaveAttribute("aria-label", "Send")
+          await expect(submitButton(page)).toHaveAttribute("aria-busy", "true")
+          await expect(submitButton(page)).toBeDisabled()
+          return
+        }
+        await expect(submitButton(page)).toHaveAttribute("aria-label", "Stop")
+        await expect(submitButton(page)).not.toHaveAttribute("aria-busy")
+        await page.waitForTimeout(500)
+        await expect(toast(page, UNSENT)).toHaveCount(0)
+        // Other words on Enter wait for this one, as ever.
+        await composer(page).click()
+        await page.keyboard.press("Enter")
+        await expect(submitButton(page)).toHaveAttribute("aria-label", "Stop")
+        await submitButton(page).click()
+        await expect(toast(page, UNSENT)).toBeVisible()
+        await expect(submitButton(page)).toHaveAttribute("aria-label", "Send")
+        release()
+        await page.waitForTimeout(500)
+        expect(calls).toEqual(["mode"])
+        await expect(composer(page)).toHaveText("also check the tests")
+        await submitButton(page).click()
+        await expect.poll(() => calls).toEqual(["mode", "mode", "prompt_async"])
+        await expect(composer(page)).toHaveText("")
+      },
+    )
+
     test("Esc keeps a queued message that was steered, and the queue waits for Resume", async ({ page }) => {
       const { calls, release } = await working(page)
       release()

@@ -734,8 +734,12 @@ html[data-shell="signature"] .vxs-local-setup [data-list="models"] > [role="row"
   grid-template-columns: minmax(0, 1fr) 96px 120px 64px;
   gap: 12px;
   align-items: center;
-  min-height: 36px;
   padding: 0 14px;
+  font-variant-numeric: tabular-nums;
+}
+
+html[data-shell="signature"] .vxs-local-setup [data-list="models"] > [role="row"]:not([data-part="columns"]) {
+  min-height: 37px;
 }
 
 html[data-shell="signature"] .vxs-local-setup [data-list="models"] [data-part="name"],
@@ -747,7 +751,7 @@ html[data-shell="signature"] .vxs-local-setup [data-part="role"] {
   display: flex;
   align-items: center;
   gap: 12px;
-  min-height: 48px;
+  min-height: 49px;
   border-bottom: 1px solid var(--vxs-hairline);
 }
 

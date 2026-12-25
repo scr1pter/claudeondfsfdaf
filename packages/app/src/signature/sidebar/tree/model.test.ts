@@ -109,6 +109,13 @@ describe("the rows a repository lists", () => {
     expect(list.more).toBe(1)
   })
 
+  test("a pinned one that is open is lit in Pinned, not here a second time", () => {
+    const old = [session("run", 5000, 4000, { working: true }), session("pinned", 5002, 4000)]
+    const list = listRows(old, { now: NOW, selected: "pinned", pinned: new Set(["pinned"]), view })
+    expect(list.rows.map((row) => row.id)).toEqual(["run"])
+    expect(list.more).toBe(1)
+  })
+
   test("meta is the diff when the session changed lines, otherwise its age; the second line is for attention", () => {
     const rows = listRows(vector, { now: NOW, selected: "warn", view }).rows
     const by = (id: string) => rows.find((row) => row.id === id)!

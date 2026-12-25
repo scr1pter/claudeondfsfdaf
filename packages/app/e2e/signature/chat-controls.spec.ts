@@ -86,6 +86,30 @@ for (const beside of ["last on screen", "opened beside the chat"] as const)
     await expect(chip(page, AI_REVIEW)).toBeVisible()
   })
 
+test("Review leaves the focus with whoever went on to the next button before the list was read", async ({ page }) => {
+  const read = { hold: Promise.resolve(), asked: false }
+  await open(page, () =>
+    page.route(/\/vcs\/diff(?:\?|$)/, async (route) => {
+      read.asked = true
+      await read.hold
+      return route.fallback()
+    }),
+  )
+  await pane(page, "Context")
+  const gate = Promise.withResolvers<void>()
+  Object.assign(read, { hold: gate.promise, asked: false })
+  await card(page).getByRole("button", { name: "Review", exact: true }).press("Enter")
+  await expect.poll(() => read.asked).toBe(true)
+  const next = card(page).getByRole("button", { name: `Open diff for ${AI_REVIEW}` })
+  await next.focus()
+  gate.resolve()
+  await expect(page.locator('[data-slot="session-review-v2-file-row"]').first()).toBeVisible()
+  await page.waitForTimeout(300)
+  await expect(next).toBeFocused()
+  await page.keyboard.press("Enter")
+  await expect(chip(page, AI_REVIEW)).toBeVisible()
+})
+
 for (const files of [1, 2])
   test(`Review opens the list of changes, from another pane and from a file, for ${files} edited`, async ({ page }) => {
     await open(page, undefined, files)

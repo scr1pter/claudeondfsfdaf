@@ -163,6 +163,11 @@ type Scan = {
   beforeRun?: Effect.Effect<void>
 }
 
+/** The folders a line is read against, and whether git keeps them. */
+type ScanPlace = Pick<InstanceContext, "directory" | "worktree"> & {
+  readonly project: Pick<InstanceContext["project"], "vcs">
+}
+
 type Chunk = {
   text: string
   size: number
@@ -1560,15 +1565,12 @@ const psParser = grammar(
 )
 
 /**
- * The shell tool's permission scan, asks and admission, for a command line another tool hands to a shell (the terminal
- * tool's submitted lines). It reads with the child process spawner (git check-ignore, cygpath) and FSUtil, as the shell
- * does.
+ * The permission scan of a command line. It reads with the child process spawner (git check-ignore, cygpath) and FSUtil,
+ * as the shell does, and asks nothing.
  */
-export const ShellPermission = Effect.gen(function* () {
+const scanner = Effect.gen(function* () {
   const spawner = yield* ChildProcessSpawner
   const fs = yield* FSUtil.Service
-  const computer = yield* ComputerSession.Service
-  const sessions = yield* Session.Service
 
   const cygpath = Effect.fn("ShellTool.cygpath")(function* (shell: string, text: string) {
     const lines = yield* spawner
@@ -1638,7 +1640,7 @@ export const ShellPermission = Effect.gen(function* () {
     cwd: string,
     ps: boolean,
     shell: string,
-    instance: InstanceContext,
+    instance: ScanPlace,
   ) {
     const scan: Scan = {
       dirs: new Set<string>(),
@@ -2145,6 +2147,40 @@ export const ShellPermission = Effect.gen(function* () {
     return { ...scan, fed: true }
   })
 
+  return { resolvePath, collect }
+})
+
+/**
+ * What a line does, for core's bash tool (shell/command-scan.ts): the scan the shell tool itself asks by. `unread`: the
+ * scan could not read all of the line.
+ */
+export const ShellScan = Effect.gen(function* () {
+  const lines = yield* scanner
+  return Effect.fn("ShellScan.read")(function* (input: {
+    readonly command: string
+    readonly cwd: string
+    readonly shell: string
+    readonly instance: ScanPlace
+  }) {
+    const ps = Shell.ps(input.shell)
+    const scan = yield* Effect.scoped(
+      Effect.acquireRelease(parse(input.command, ps, Shell.name(input.shell) === "cmd"), (tree) =>
+        Effect.sync(() => tree.delete()),
+      ).pipe(Effect.flatMap((tree) => lines.collect(tree.rootNode, input.cwd, ps, input.shell, input.instance))),
+    )
+    return { ...scan, unread: [...scan.patterns].some((pattern) => pattern.startsWith(UNREAD)) }
+  })
+})
+
+/**
+ * The shell tool's permission scan, asks and admission, for a command line another tool hands to a shell (the terminal
+ * tool's submitted lines).
+ */
+export const ShellPermission = Effect.gen(function* () {
+  const lines = yield* scanner
+  const computer = yield* ComputerSession.Service
+  const sessions = yield* Session.Service
+
   // The command's conversation ancestry, read once per command: its root, whose history and computer the gate checks,
   // and whether it or a session above it carries the unattended shell mark (UnattendedShell.marked over the same
   // reads). A session that is not stored is judged by the tool context's parent. A failed read is refused with
@@ -2172,7 +2208,7 @@ export const ShellPermission = Effect.gen(function* () {
   })
 
   return {
-    resolvePath,
+    resolvePath: lines.resolvePath,
     lineage,
     ask: Effect.fn("ShellPermission.ask")(function* (
       ctx: Tool.Context,
@@ -2223,7 +2259,7 @@ export const ShellPermission = Effect.gen(function* () {
               )
           })
           yield* checkComputer
-          const scan = yield* collect(tree.rootNode, input.cwd, ps, input.shell, instance)
+          const scan = yield* lines.collect(tree.rootNode, input.cwd, ps, input.shell, instance)
           if (!containsPath(input.cwd, instance)) scan.dirs.add(input.cwd)
           const line = PermissionPolicy.trimmed(input.command)
           // `cd` to the folder the line starts in changes nothing.

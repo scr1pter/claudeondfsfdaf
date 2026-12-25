@@ -158,7 +158,7 @@ describe("ProjectTrustPrompt", () => {
     expect(asked).toEqual([])
   })
 
-  test("tells an invited guest once that the host decides, and asks the owner of an ordinary repository", async () => {
+  test("tells who is not the owner once that the owner decides, and asks the owner of an ordinary repository", async () => {
     const guest = mount({ workspace: "/work/app", settings: true, approvable: false })
     await settle()
     guest.refresh()

@@ -26,9 +26,9 @@ export function parsePinKey(key: string): { server: string; session: string } | 
   return { server: key.slice(0, at), session: key.slice(at + 2) }
 }
 
-/** Newest pin first; pinning again moves nothing. */
+/** A new pin goes below the others (More board); pinning again moves nothing. */
 export function withPin(keys: readonly string[], key: string): string[] {
-  return keys.includes(key) ? [...keys] : [key, ...keys]
+  return keys.includes(key) ? [...keys] : [...keys, key]
 }
 
 export function withoutPin(keys: readonly string[], key: string): string[] {

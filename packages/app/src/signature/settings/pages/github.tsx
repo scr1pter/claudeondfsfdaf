@@ -37,6 +37,7 @@ import { useAgentsRun } from "@/features/github-agents/use-run"
 import { useAgentsSetup } from "@/features/github-agents/use-setup"
 import { useFrameContext } from "../../frame/frame-context"
 import type { VxsKey } from "../../i18n"
+import { OrbitGlyph } from "../../sidebar/glyphs"
 import { SettingsPage, SettingsRow, SettingsSection, SettingsSelect } from "../parts"
 import { useSettingsRepository } from "../page-data"
 import "./github.css"
@@ -1065,10 +1066,11 @@ function RunDialog(props: { cwd: string; status: AgentsStatus; onClose: () => vo
           </Show>
           <Show when={state().dispatched}>
             <p data-part="sent" role="status">
+              <OrbitGlyph />
               {language.t("vxs.settings.github.dialog.sent")}
             </p>
             <Show when={state().runUrl}>
-              <a data-part="link" href={state().runUrl} target="_blank" rel="noopener noreferrer">
+              <a data-part="link" data-sent="" href={state().runUrl} target="_blank" rel="noopener noreferrer">
                 {language.t("vxs.settings.github.dialog.open")}
               </a>
             </Show>
