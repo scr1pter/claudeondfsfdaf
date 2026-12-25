@@ -32,6 +32,7 @@ async function open(
     slowStart?: boolean
     copy?: { folder: string; session: string }
     discarded?: "first" | "last"
+    failed?: "alone" | "shared"
     /** The person's own agents of another task wait in this repository. */
     agents?: boolean
   },
@@ -41,6 +42,7 @@ async function open(
     slowStart: input.slowStart,
     copy: input.copy,
     discarded: input.discarded,
+    failed: input.failed,
     own: input.agents,
   })
   const setup = { ...runs, mock: { ...runs.mock, ...(input.model ? { directoryConfig: { model: input.model } } : {}) } }
@@ -433,7 +435,7 @@ test("in the new design, an agent launched from a new session opens once its own
 })
 
 /** The session of an agent that works in a plain copy, which the server lists under that folder only. */
-async function openCopy(page: Page, discarded?: "first" | "last") {
+async function openCopy(page: Page, agents: { discarded?: "first" | "last"; failed?: "alone" | "shared" } = {}) {
   const copy = { folder: "/Users/you/copies/agent-1/workspace", session: "ses_copy" }
   const answer = {
     id: copy.session,
@@ -446,7 +448,7 @@ async function openCopy(page: Page, discarded?: "first" | "last") {
     metadata: { vector: { kind: "parallel-agent", sourcePath: directory } },
   }
   await page.route(`${servers.here}/session/${copy.session}{,?*}`, (route) => route.fulfill({ json: answer }))
-  await open(page, { selected: "here", at: "here", on: true, copy, discarded })
+  await open(page, { selected: "here", at: "here", on: true, copy, ...agents })
   const inCopy = (url: URL) => url.searchParams.get("directory") === copy.folder
   await page.route(
     (url) => url.pathname === "/session" && inCopy(url),
@@ -477,7 +479,7 @@ for (const discarded of ["first", "last"] as const)
   test(`in the new design, a copy that agents share keeps its row when one is discarded (${discarded} in the list)`, async ({
     page,
   }) => {
-    await openCopy(page, discarded)
+    await openCopy(page, { discarded })
     // Read anew, now that the server lists the copy's session.
     await page.reload()
     await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
@@ -491,6 +493,28 @@ for (const discarded of ["first", "last"] as const)
     await expect(page.getByText("Agent workspace is closed").first()).toBeVisible()
     await page.waitForTimeout(500)
     await expect(row).toContainText("Fix the footer links")
+  })
+
+for (const failed of ["alone", "shared"] as const)
+  test(`in the new design, Remove takes the row of an agent's plain copy ${failed === "alone" ? "with it" : "only when no other agent works there"}`, async ({
+    page,
+  }) => {
+    await openCopy(page, { failed })
+    await page.reload()
+    await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+    const row = page.locator('[data-vxs-key="ses_copy"]')
+    await expect(row.first()).toContainText("Fix the footer links", { timeout: 15_000 })
+    await page.locator('[data-vxs-part="sidebar-verbs"] [aria-haspopup]').press("Enter")
+    await page.getByRole("menuitem", { name: "Agent Dashboard" }).click()
+    const card = page.locator('[data-vxs-agents="root"] [data-agent="ws_failed"]')
+    await card.hover()
+    await page.locator('[data-agent-menu="ws_failed"]').click()
+    await page.getByRole("menuitem", { name: "Remove…" }).click()
+    await page.getByRole("alertdialog").getByRole("button", { name: "Remove", exact: true }).click()
+    await expect(card).toHaveCount(0)
+    if (failed === "alone") return expect(row).toHaveCount(0)
+    await page.waitForTimeout(500)
+    await expect(row.first()).toContainText("Fix the footer links")
   })
 
 test("in the new design, the Agent Dashboard over a new session shows the repository's agents", async ({ page }) => {

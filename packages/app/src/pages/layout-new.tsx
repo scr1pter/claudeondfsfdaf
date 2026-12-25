@@ -3964,6 +3964,8 @@ export default function NewLayout(props: ParentProps) {
       return undefined
     })
     if (!removed) return
+    // The list is without it now. Its folder is deleted, unless another agent of its group works there.
+    noteAgentFolders([{ ...record, mergeState: "discarded" }, ...removed])
     if (parallelSelectedID() === record.id) setParallelSelectedID(undefined)
     await loadParallelWorkspaces()
     void loadBackgroundTasks()
