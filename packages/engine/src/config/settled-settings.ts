@@ -79,6 +79,7 @@ const layer = Layer.effect(
             mapValues(settled.config.agent ?? {}, (agent) => agent?.permission),
           ),
           ceiling: settled.ceiling && rules(settled.ceiling.permission, settled.ceiling.agent),
+          company: rules(settled.company.permission, settled.company.agent),
           policies: policies(settled),
           plugins: (settled.config.plugin_origins ?? []).map((origin) => ({
             package: ConfigPlugin.pluginSpecifier(origin.spec),

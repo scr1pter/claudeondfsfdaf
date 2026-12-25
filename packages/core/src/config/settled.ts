@@ -28,6 +28,8 @@ export interface Settings {
    * deny on they hold again after the repository's.
    */
   readonly ceiling?: Rules
+  /** The company's own rules alone: what they deny holds over every other rule. */
+  readonly company?: Rules
   readonly policies: readonly Policy.Info[]
   /** What each plugin is loaded from, and whether a trusted repository names it. */
   readonly plugins: readonly {
