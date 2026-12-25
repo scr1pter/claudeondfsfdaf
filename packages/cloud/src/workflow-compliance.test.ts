@@ -611,6 +611,35 @@ test("the test workflow runs the CLI suite on both unit lanes", async () => {
   })
 })
 
+// turbo has no test task for packages/desktop either. A desktop test that fails only on GitHub's machines has to fail on a
+// pull request, not first in a release.
+test("the test workflow runs the whole desktop suite as the release does", async () => {
+  type Step = { name?: string; run?: string; env?: Record<string, string>; "working-directory"?: string }
+  const turbo = (await Bun.file(`${root}/turbo.json`).json()) as { tasks: Record<string, unknown> }
+  expect(Object.keys(turbo.tasks).filter((task) => /(^|desktop#)test$/.test(task))).toEqual([])
+  const workflow = Bun.YAML.parse(await read(".github/workflows/test.yml")) as { jobs: { desktop: { steps: Step[] } } }
+  const release = Bun.YAML.parse(await read(".github/workflows/vector-desktop-release.yml")) as {
+    jobs: {
+      test: {
+        strategy: { matrix: { include: Array<{ name: string; directory: string; command: string }> } }
+        steps: Step[]
+      }
+    }
+  }
+  const desktop = release.jobs.test.strategy.matrix.include.find((entry) => entry.name === "desktop")!
+  const run = release.jobs.test.steps.find((step) => step.name === "Run package tests")!
+  expect(run.run).toEndWith("GITHUB_ACTIONS=false ${{ matrix.command }}")
+  expect(workflow.jobs.desktop.steps.find((step) => step.name === "Run desktop tests")).toEqual({
+    name: "Run desktop tests",
+    "working-directory": desktop.directory,
+    env: run.env,
+    run: `GITHUB_ACTIONS=false ${desktop.command}`,
+  })
+  expect(workflow.jobs.desktop.steps.find((step) => step.name === "Install the Electron runtime")?.run).toBe(
+    release.jobs.test.steps.find((step) => step.name === "Install the Electron runtime")?.run,
+  )
+})
+
 // The legacy SDK and packages/sdk/openapi.json are generated from the engine. Both CI lanes that check the generated
 // client also regenerate the legacy SDK and fail when the committed copy differs.
 test("CI fails when the legacy SDK or its OpenAPI document is not regenerated", async () => {
