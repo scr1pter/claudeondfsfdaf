@@ -117,7 +117,6 @@ async function load() {
     sdk: await import("@/context/server-sdk"),
     sync: await import("@/context/server-sync"),
     zdr: await import("@/features/zdr/use-zdr"),
-    settings: await import("@/context/settings"),
     dialog: await import("@vectordevai/ui/context/dialog"),
     queue: await import("@/features/followup/followup-queue"),
     store: await import("@/features/followup/followup-store"),

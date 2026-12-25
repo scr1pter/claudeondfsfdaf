@@ -205,6 +205,15 @@ html[data-shell="signature"] [data-vxs-settings="nav"] [data-part="search"]:focu
   border-color: rgba(182, 159, 247, 0.45);
 }
 
+/* Larger click targets: the box grows with its 42 px input, and the glyph stays in its middle. */
+html[data-shell="signature"][data-vector-larger-targets="true"] [data-vxs-settings="nav"] [data-part="search"] {
+  height: 44px;
+}
+
+html[data-shell="signature"][data-vector-larger-targets="true"] [data-vxs-settings="nav"] [data-part="search-glyph"] {
+  top: 14px;
+}
+
 html[data-shell="signature"] [data-vxs-settings="nav"] [data-part="search-glyph"] {
   position: absolute;
   top: 6px;
