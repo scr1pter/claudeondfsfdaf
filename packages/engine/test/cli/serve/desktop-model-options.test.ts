@@ -57,6 +57,11 @@ const settings = (baseURL: string) => ({
     // Their keys are in the environment, beside a name that says where they are and the keys of OpenAI and Anthropic.
     "azure-cognitive-services": { options: { baseURL } },
     databricks: { options: { baseURL } },
+    // Its key is in the environment and saved in Vector, its account, "v1", only beside the saved one.
+    "cloudflare-workers-ai": {
+      api: baseURL.replace(/v1$/, "${CLOUDFLARE_ACCOUNT_ID}"),
+      models: { plain: { limit } },
+    },
     // Nothing has a key for it.
     minimax: { options: { baseURL } },
     neon: {
@@ -446,6 +451,11 @@ const cases: Record<string, Case> = {
     signed: "Bearer own",
     sent: { max_output_tokens: 32_000, store: false, reasoning: { effort: "medium", summary: "auto" }, ...encrypted },
   },
+  "a key of the environment before the saved one at Cloudflare": {
+    model: "cloudflare-workers-ai/plain",
+    signed: "Bearer own",
+    sent: { max_tokens: 32_000 },
+  },
   "a provider with Anthropic's package and no key": {
     model: "minimax/MiniMax-M2",
     signed: "",
@@ -617,11 +627,13 @@ describe("a model's options and effort levels", () => {
         const app = yield* vector.serve({
           env: {
             VECTOR_CONFIG_CONTENT: "{}",
-            VECTOR_AUTH_CONTENT: JSON.stringify(
-              Object.fromEntries(
+            VECTOR_AUTH_CONTENT: JSON.stringify({
+              ...Object.fromEntries(
                 ["token", "named", "bearer"].map((name) => [`saved-${name}`, { type: "api", key: "k" }]),
               ),
-            ),
+              "cloudflare-workers-ai": { type: "api", key: "k", metadata: { accountId: "v1" } },
+            }),
+            CLOUDFLARE_API_KEY: "own",
             VECTOR_TEST_LISTED_KEY: "k",
             ANTHROPIC_API_KEY: "k",
             OPENAI_API_KEY: "other",
