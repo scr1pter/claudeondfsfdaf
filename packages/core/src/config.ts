@@ -207,7 +207,7 @@ const layer = Layer.effect(
         executable: () => true,
         executablePath: (_entry, input) => input,
         trust: () => Effect.promise(() => WorkspaceTrust.status(global.state, settled.trust)),
-        outdated: () => Effect.promise(() => outdated(global.state, settled.trust, settled.trusted)),
+        outdated: settled.outdated,
         approve: () => Effect.promise(() => WorkspaceTrust.approve(global.state, settled.trust)),
         ceiling: (agent) => ceiling(settled.ceiling, agent),
         allowed: handover.allowed,

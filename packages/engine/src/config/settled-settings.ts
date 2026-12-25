@@ -15,6 +15,7 @@ import { VECTORSCOPE_AGENT } from "@vectordevai/core/review/prompt"
 import { sha256 } from "@vectordevai/core/util/sha256"
 import { ConfigErrorV1 } from "@vectordevai/core/v1/config/error"
 import type { ConfigPermissionV1 } from "@vectordevai/core/v1/config/permission"
+import { WorkspaceTrust } from "@vectordevai/core/workspace-trust/workspace-trust"
 import { Auth } from "@/auth"
 import { Permission as Rules } from "@/permission"
 import { ConfigAgent } from "./agent"
@@ -87,6 +88,17 @@ const layer = Layer.effect(
           })),
           trust: settled.trust,
           trusted: settled.trusted,
+          outdated: Effect.fn("SettledSettings.outdated")(function* () {
+            if (settled.trusted)
+              return !(yield* Effect.promise(() => WorkspaceTrust.hasApproval(Global.Path.state, settled.trust)))
+            // The approval counts for the files as they are now. Opening the folder in this engine may have added a line
+            // to them since, so they are read again.
+            return yield* read(location).pipe(
+              Effect.map((now) => now.trusted),
+              // The folder opens anew and says what is wrong.
+              Effect.orElseSucceed(() => true),
+            )
+          }),
           current: Effect.fn("SettledSettings.current")(function* (input) {
             const key = sha256(input.key)
             if (known.get(input.integrationID) === key) return true
