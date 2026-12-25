@@ -66,6 +66,14 @@ const modelOutput = (output: Output) => {
   return `${warnings.trimStart()}${warnings ? "\n\n" : ""}Command exited with code ${output.exit}.`
 }
 
+// What a rule may refuse of a line, in the words the agent and the person read.
+const REFUSED: Record<string, string | undefined> = {
+  [name]: "this command",
+  edit: "changing this file",
+  read: "reading this file",
+  external_directory: "this folder",
+}
+
 const isTimeout = (error: AppProcess.AppProcessError) =>
   error.cause instanceof Error && error.cause.message === "Timed out"
 
@@ -323,11 +331,18 @@ const layer = Layer.effectDiscard(
                 ...(warnings.length ? { warnings } : {}),
               }
             }).pipe(
-              Effect.mapError((error) =>
-                error instanceof ToolFailure
-                  ? error
-                  : Tool.failure(`Unable to execute command: ${input.command}`)(error),
-              ),
+              Effect.mapError((error) => {
+                if (error instanceof ToolFailure) return error
+                const refused =
+                  error instanceof PermissionV2.DeniedError &&
+                  error.resource !== undefined &&
+                  REFUSED[error.action ?? ""]
+                return Tool.failure(
+                  refused
+                    ? `Not run, because the rules for this agent do not allow ${refused}: ${error.resource}`
+                    : `Unable to execute command: ${input.command}`,
+                )(error)
+              }),
             ),
         }),
       })

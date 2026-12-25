@@ -125,9 +125,10 @@ test.describe("with the desktop spend ledger", () => {
     await field(panel, "While you watch", "Warn at").fill("50%")
     await field(panel, "While you watch", "Warn at").press("Tab")
     await expect.poll(async () => (await bridge.ledger.policy()).interactive.perRun?.warnAt).toBe(0.5)
-    expect(JSON.parse(await readFile(bridge.file, "utf8")).policy.interactive).toEqual({
-      perRun: { usd: 0.01, warnAt: 0.5 },
-    })
+    // The ledger answers from memory a moment before its file is written.
+    await expect
+      .poll(async () => JSON.parse(await readFile(bridge.file, "utf8")).policy.interactive)
+      .toEqual({ perRun: { usd: 0.01, warnAt: 0.5 } })
 
     // A negative amount is refused and changes nothing.
     await field(panel, "While you watch", "Per day").fill("-3")

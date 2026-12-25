@@ -39,6 +39,7 @@ export function Automations(props: {
   // Preselected in the form, so opening this from a focused repository does not
   // make the user find it again.
   focusedRepository?: string
+  modelIn?: Parameters<typeof useAutomationForm>[0]["modelIn"]
   onClose: () => void
   onCreate: (input: AutomationInput) => Promise<boolean>
   onTogglePause: (id: string, paused: boolean) => void
@@ -191,6 +192,7 @@ export function Automations(props: {
                     repositories={props.repositories}
                     sessions={props.sessions}
                     focusedRepository={props.focusedRepository}
+                    modelIn={props.modelIn}
                     onCancel={() => setComposing(false)}
                     onCreate={async (input) => {
                       const created = await props.onCreate(input)
@@ -369,6 +371,7 @@ function AutomationForm(props: {
   repositories: AutomationRepository[]
   sessions: AutomationSession[]
   focusedRepository?: string
+  modelIn?: Parameters<typeof useAutomationForm>[0]["modelIn"]
   onCancel: () => void
   onCreate: (input: AutomationInput) => Promise<boolean>
 }) {
@@ -559,6 +562,13 @@ function AutomationForm(props: {
           . Merge it on the default branch to apply the schedule.
         </p>
       </Show>
+      <Show when={form.modelNote()}>
+        {(note) => (
+          <p class="mt-4 text-[12.5px] text-white/65" role="status">
+            {note().words}
+          </p>
+        )}
+      </Show>
       <div class="mt-4 flex items-center justify-between gap-3">
         <span class="text-[12.5px] text-white/40">{form.summary()}</span>
         <div class="flex shrink-0 gap-2">
@@ -574,6 +584,7 @@ function AutomationForm(props: {
             disabled={
               !form.built().ok ||
               form.submitting() ||
+              form.modelNote()?.stops ||
               (form.github.enabled && (!form.cron() || !form.githubAvailable() || !!form.github.url))
             }
             class="rounded-full bg-white/[0.12] px-4 py-1.5 text-[13px] font-medium text-white transition enabled:hover:bg-white/[0.18] disabled:cursor-not-allowed disabled:opacity-40"

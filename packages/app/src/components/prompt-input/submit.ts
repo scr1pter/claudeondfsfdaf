@@ -1903,8 +1903,11 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       own.slot.key = key
       setSessionSends((keys) => new Set([...keys, key]))
     }
+    // Right after the app has started, the project's lists can still be on their way.
+    const unlisted =
+      !waited?.models && (!sync().data.provider_ready || (!sync().data.agent_read && sync().data.agent.length === 0))
     try {
-      requireResearch(mode !== "shell" && requestedExecutionMode === "research", sync().data.agent)
+      requireResearch(!unlisted && mode !== "shell" && requestedExecutionMode === "research", sync().data.agent)
       await requireLocalEngine(destination.client)
     } catch (error) {
       showToast({ title: "This engine cannot run this request", description: errorMessage(error) })
@@ -1912,15 +1915,19 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     }
     if (!newest(own) || strayed()) return
 
-    // Nothing is sent with a model the project's own settings may have closed: its list comes first.
-    if (!waited?.models && !sync().data.provider_ready) {
+    // Nothing is sent with a model the project's own settings may have closed, or before its agents are known: the lists
+    // come first.
+    if (unlisted) {
       const waiting = own.lane
       const before = modelWaits()[waiting]
       if (before && same(before, currentPrompt)) return
       setModelWaits((current) => ({ ...current, [waiting]: currentPrompt }))
       // Here a corrected message may take the place of this one, so the session is free until the models are known.
       releaseSlot(own.slot)
-      await serverSync().providersSettled?.(destination.directory)
+      await Promise.all([
+        serverSync().providersSettled?.(destination.directory),
+        serverSync().agentsSettled?.(destination.directory),
+      ])
       if (!newest(own) || modelWaits()[waiting] !== currentPrompt) return
       endModelWait(waiting)
       if (strayed()) return

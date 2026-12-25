@@ -1,5 +1,5 @@
 import { describe, expect } from "bun:test"
-import { Effect, Layer, LayerMap, RcMap } from "effect"
+import { Effect, Exit, Layer, LayerMap, RcMap, Scope } from "effect"
 import { TestClock } from "effect/testing"
 import { Location } from "@vectordevai/core/location"
 import { Pty } from "@vectordevai/core/pty"
@@ -73,7 +73,8 @@ describe("PtyHold", () => {
   it.effect("letting go of a terminal from before a reload leaves the folder's new services up", () =>
     Effect.gen(function* () {
       const { map, ref, ends, state } = yield* fixture
-      const hold = (id: string) => PtyHold.whileRunning(map as never, ref, PtyID.make(id)).pipe(Effect.provide(map.get(ref)))
+      const hold = (id: string) =>
+        PtyHold.whileRunning(map as never, ref, PtyID.make(id)).pipe(Effect.provide(map.get(ref)))
       yield* hold("pty_before")
       PtyHold.carry(ref)
       yield* RcMap.invalidate(map.rcMap, ref)
@@ -89,6 +90,20 @@ describe("PtyHold", () => {
       yield* Effect.yieldNow
       yield* TestClock.adjust("61 minutes")
       expect(state).toEqual({ built: 2, ended: 2 })
+    }),
+  )
+
+  it.effect("a terminal from before a reload ends when Vector quits", () =>
+    Effect.gen(function* () {
+      const app = yield* Scope.make()
+      const { map, ref, state } = yield* fixture.pipe(Scope.provide(app))
+      yield* PtyHold.whileRunning(map as never, ref, PtyID.make("pty_quit")).pipe(Effect.provide(map.get(ref)))
+      PtyHold.carry(ref)
+      yield* RcMap.invalidate(map.rcMap, ref)
+      expect(state).toEqual({ built: 1, ended: 0 })
+      yield* Scope.close(app, Exit.void)
+      expect(state).toEqual({ built: 1, ended: 1 })
+      expect(PtyHold.carried(map as never, ref)).toEqual([])
     }),
   )
 

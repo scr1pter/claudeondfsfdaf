@@ -365,11 +365,11 @@ const main = Effect.gen(function* () {
 
   app.on("open-url", (event: Event, url: string) => {
     event.preventDefault()
+    if (openAgain.asked([url])) return
     void routeDeepLinks([url])
   })
-  // On Windows and Linux the link that starts Vector arrives as an argument, not through second-instance or open-url.
-  // It waits in the queue until a window's page loads.
-  void routeDeepLinks(launchDeepLinks(process.argv, process.platform))
+  // The links Vector starts with wait in the queue until a window's page loads.
+  void routeDeepLinks(launchDeepLinks(process.argv))
 
   let quitting = false
   let quitFinished = false
@@ -440,6 +440,7 @@ const main = Effect.gen(function* () {
         if (!sidecarsStopping) openAgain.quits()
         void stopSidecars().finally(() => {
           quitFinished = true
+          openAgain.start()
           app.quit()
         })
       }
@@ -509,6 +510,7 @@ const main = Effect.gen(function* () {
   })
 
   app.on("activate", () => {
+    if (openAgain.asked()) return
     if (quitting) return
     const win = getMainWindow()
     if (win) {

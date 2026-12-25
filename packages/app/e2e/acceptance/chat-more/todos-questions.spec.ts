@@ -1,11 +1,11 @@
 import type { Page } from "@playwright/test"
 import {
+  askTakesAnswer,
   expect,
   harness,
   messagesOf,
   newSession,
   openProject,
-  questionTakesAnswer,
   sendPrompt,
   test,
   textOf,
@@ -67,7 +67,7 @@ test("the todo dock follows the agent's list and the chosen answer reaches the m
   const pending = await engineJSON<QuestionRequest[]>("/question", harness().project)
   expect(pending.filter((request) => request.sessionID === sessionID)).toHaveLength(1)
 
-  await questionTakesAnswer(page)
+  await askTakesAnswer(page)
   await dockPrompt.getByRole("radio", { name: /Spaces/ }).click()
   await expect(dockPrompt.getByRole("radio", { name: /Spaces/ })).toHaveAttribute("aria-checked", "true")
   await dockPrompt.getByRole("button", { name: "Submit" }).click()
@@ -101,7 +101,7 @@ test("dismissing the agent's question ends the turn without an answer", async ({
   await sendPrompt(page, "Reformat the files after asking me which indentation to use")
   const dockPrompt = question(page)
   await expect(dockPrompt.getByText("Which indentation should the files use?")).toBeVisible()
-  await questionTakesAnswer(page)
+  await askTakesAnswer(page)
   await dockPrompt.getByRole("button", { name: "Dismiss" }).click()
   await expect(dockPrompt).toBeHidden()
   await waitForIdle(page)
@@ -142,7 +142,7 @@ test("several questions: a typed answer, several choices, and Back to change one
   await expect(dockPrompt.getByText("Which indentation should the files use?")).toBeVisible()
 
   // A typed answer instead of an option.
-  await questionTakesAnswer(page)
+  await askTakesAnswer(page)
   await dockPrompt.getByRole("radio", { name: /Type your own answer/ }).click()
   await dockPrompt.locator('[data-slot="question-custom-input"]').fill("Three spaces")
   await dockPrompt.locator('[data-slot="question-custom-input"]').press("Enter")
@@ -152,18 +152,18 @@ test("several questions: a typed answer, several choices, and Back to change one
   await dockPrompt.getByRole("checkbox", { name: /Lint/ }).click()
   await dockPrompt.getByRole("checkbox", { name: /Build/ }).click()
   // Back shows the first answer kept; then change the second. A page that has just turned takes no answer yet.
-  await questionTakesAnswer(page)
+  await askTakesAnswer(page)
   await dockPrompt.getByRole("button", { name: "Back" }).click()
   await expect(dockPrompt.getByText("Which indentation should the files use?")).toBeVisible()
   await expect(dockPrompt.locator('[data-slot="question-option"][data-custom="true"]')).toHaveAttribute(
     "aria-checked",
     "true",
   )
-  await questionTakesAnswer(page)
+  await askTakesAnswer(page)
   await dockPrompt.getByRole("button", { name: "Next" }).click()
   await dockPrompt.getByRole("checkbox", { name: /Build/ }).click()
   await dockPrompt.getByRole("checkbox", { name: /Test/ }).click()
-  await questionTakesAnswer(page)
+  await askTakesAnswer(page)
   await dockPrompt.getByRole("button", { name: "Submit" }).click()
   await waitForReply(page, "Three spaces it is, then lint and test.")
 
