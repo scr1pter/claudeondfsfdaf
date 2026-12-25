@@ -1,6 +1,7 @@
 import { createStore } from "solid-js/store"
 import { render } from "solid-js/web"
 import { Show } from "solid-js"
+import { LanguageProvider } from "../../src/context/language"
 import { PlatformProvider } from "../../src/context/platform"
 import { codiumChanged } from "../../src/vector-account"
 import { GithubAgentsSetup } from "../../src/features/github-agents/setup-card"
@@ -281,41 +282,43 @@ yieldLaunchScreen("app")
 render(
   () => (
     <PlatformProvider value={platform}>
-      <main style={{ padding: "28px", "max-width": "900px", margin: "auto" }}>
-        <Show
-          when={query.get("view") === "automations"}
-          fallback={
-            <>
-              <GithubAgentsSetup
-                cwd={state.cwd}
-                model="openrouter/example"
-                keys={["OPENROUTER_API_KEY"]}
-                onStatus={(status) => setState("status", status)}
-                onGithubConnected={() => calls.push(["authRefreshed"])}
-              />
-              <Show when={query.get("manager") === "1" && state.status}>
-                {(status) => <GithubBindingsList cwd={state.cwd} status={status()} />}
-              </Show>
-            </>
-          }
-        >
-          <Automations
-            open
-            supported
-            repositories={[{ directory: "/repo/one", name: "One" }]}
-            sessions={[]}
-            records={[]}
-            focusedRepository="/repo/one"
-            onClose={() => {}}
-            onCreate={async (input) => {
-              calls.push(["localCreate", input])
-              return true
-            }}
-            onTogglePause={() => {}}
-            onDelete={() => {}}
-          />
-        </Show>
-      </main>
+      <LanguageProvider locale="en">
+        <main style={{ padding: "28px", "max-width": "900px", margin: "auto" }}>
+          <Show
+            when={query.get("view") === "automations"}
+            fallback={
+              <>
+                <GithubAgentsSetup
+                  cwd={state.cwd}
+                  model="openrouter/example"
+                  keys={["OPENROUTER_API_KEY"]}
+                  onStatus={(status) => setState("status", status)}
+                  onGithubConnected={() => calls.push(["authRefreshed"])}
+                />
+                <Show when={query.get("manager") === "1" && state.status}>
+                  {(status) => <GithubBindingsList cwd={state.cwd} status={status()} />}
+                </Show>
+              </>
+            }
+          >
+            <Automations
+              open
+              supported
+              repositories={[{ directory: "/repo/one", name: "One" }]}
+              sessions={[]}
+              records={[]}
+              focusedRepository="/repo/one"
+              onClose={() => {}}
+              onCreate={async (input) => {
+                calls.push(["localCreate", input])
+                return true
+              }}
+              onTogglePause={() => {}}
+              onDelete={() => {}}
+            />
+          </Show>
+        </main>
+      </LanguageProvider>
     </PlatformProvider>
   ),
   document.getElementById("root"),

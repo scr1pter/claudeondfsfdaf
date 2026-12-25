@@ -2,7 +2,7 @@
 // The page is a native view of the desktop app, so the desktop here is a stand-in (signature-scenarios/browser.ts):
 // what these prove is which commands the panel sends, when it hides the page, and what goes into the message.
 // Run: bunx playwright test e2e/signature/browser-inspect.spec.ts
-import { expect, test, type Page, type Request, type WebSocketRoute } from "@playwright/test"
+import { expect, test, type Locator, type Page, type Request, type WebSocketRoute } from "@playwright/test"
 import { installScenario } from "../tools/signature-scenarios/base"
 import scenario, { PAGE_ERRORS, type BrowserOptions, type FakeCommand } from "../tools/signature-scenarios/browser"
 import { inspectLogs } from "../tools/signature-scenarios/browser-inspect-page"
@@ -726,6 +726,32 @@ test("removing a pick's chip takes its picture and its mark on the page away", a
   await button(page, "Done").click()
   await expect.poll(async () => (await native(page)).shown).toBe(true)
   await expect(button(page, "Pick an element")).toBeFocused()
+})
+
+test("a lone chip stands in the message's line, also beside a picture, which stands over it", async ({ page }) => {
+  await open(page)
+  await pickPro(page)
+  const form = page.locator('[data-vxs-composer="box"]')
+  const middle = async (part: Locator) => {
+    const box = (await part.boundingBox())!
+    return box.y + box.height / 2
+  }
+  const inLine = async () => Math.abs((await middle(chips(page))) - (await middle(composer(page))))
+  await expect.poll(inLine).toBeLessThan(6)
+  await form.locator('input[type="file"]').setInputFiles({
+    name: "card.png",
+    mimeType: "image/png",
+    buffer: Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+      "base64",
+    ),
+  })
+  const tile = form.locator('[data-slot="attachments"] [data-slot="tile"]')
+  await expect(tile).toBeVisible()
+  await expect.poll(inLine).toBeLessThan(6)
+  const picture = (await tile.boundingBox())!
+  expect(picture.y + picture.height).toBeLessThanOrEqual((await chips(page).boundingBox())!.y)
+  expect((await composer(page).boundingBox())!.x).toBeGreaterThan((await chips(page).boundingBox())!.x)
 })
 
 test("picking works by the keyboard alone, and Esc leaves one thing at a time", async ({ page }) => {

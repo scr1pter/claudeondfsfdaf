@@ -2464,8 +2464,8 @@ describe("tool.shell permissions", () => {
             capture(requests),
           )
           expect(requests.length).toBe(1)
-          expect(requests[0].always.length).toBeGreaterThan(0)
-          expect(requests[0].always.some((item) => item.endsWith("*"))).toBe(true)
+          // cmd runs a file of that name in the current folder first, so an answer there is for the line as it was written.
+          expect(requests[0].always).toEqual([sh() === "cmd" ? "git status --short" : "git status *"])
         }),
       )
     }),
@@ -2528,7 +2528,7 @@ describe("tool.shell permissions", () => {
           yield* run({ command: "ls -la" }, capture(requests))
           const bashReq = requests.find((r) => r.permission === "bash")
           expect(bashReq).toBeDefined()
-          expect(bashReq!.always[0]).toBe("ls *")
+          expect(bashReq!.always[0]).toBe(sh() === "cmd" ? "ls -la" : "ls *")
         }),
       )
     }),

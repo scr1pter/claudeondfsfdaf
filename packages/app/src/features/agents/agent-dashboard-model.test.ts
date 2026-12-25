@@ -93,6 +93,16 @@ describe("findClashes", () => {
     expect(clashes[0]!.agentNames.sort()).toEqual(["Alpha", "Beta"])
   })
 
+  test("takes the same file name in two repositories for two files", () => {
+    const agents = ["/work/one", "/work/two"].map((sourcePath) => agent({ sourcePath, changedFiles: ["README.md"] }))
+    expect(findClashes(agents)).toEqual([])
+    expect(summarize(agents)).toMatchObject({ changedFiles: 2, clashes: 0 })
+    const third = agent({ name: "Gamma", sourcePath: "/work/two", changedFiles: ["README.md"] })
+    expect(findClashes([...agents, third])).toEqual([
+      { file: "README.md", agentIds: [agents[1]!.id, third.id], agentNames: [agents[1]!.name, "Gamma"] },
+    ])
+  })
+
   test("does not report a file only one agent touches", () => {
     expect(findClashes([agent({ changedFiles: ["a.ts"] }), agent({ changedFiles: ["b.ts"] })])).toEqual([])
   })

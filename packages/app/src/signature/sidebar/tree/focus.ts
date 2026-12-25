@@ -51,6 +51,9 @@ export function followFocus(sidebar: () => HTMLElement | undefined, tree: Tree) 
   // archived, the tree no longer knows where it was.
   let trail: string[] = []
   let next: string[] = []
+  // Where the focus was before a menu gave it to its button. In Safari a press gives a button no focus: the person is
+  // still on the row they were on, and when the menu's own row goes, the focus goes back there.
+  let before: string[] = []
   let part: Element | null = null
   let pointer = false
   // A menu that closes leaves the focus on the page for a moment before its row gets it back. Until something takes
@@ -58,12 +61,9 @@ export function followFocus(sidebar: () => HTMLElement | undefined, tree: Tree) 
   let inMenu = false
   // It gives the focus to its button by itself, if that is still there.
   let opener: HTMLElement | undefined
-  // The button has it from the menu alone: a press need not have given it the focus before. When its row goes with what
-  // was picked, the focus belongs where it was when the menu opened.
-  let given = false
   const track = (event: FocusEvent) => {
     const menu = event.target instanceof Element ? event.target.closest(MENU) : null
-    given = inMenu && !!opener && event.target === opener
+    before = inMenu && !menu && event.target === opener ? trail : []
     inMenu = !!menu
     opener = menuButton(menu)
   }
@@ -84,7 +84,7 @@ export function followFocus(sidebar: () => HTMLElement | undefined, tree: Tree) 
     const nav = sidebar()
     const active = document.activeElement
     const inside = active === document.body ? inMenu : active?.closest(`${ROW}, ${MENU}`)
-    next = nav && inside && trail[0] ? [...trail, ...around(nav, trail[0], part)] : []
+    next = nav && inside && trail[0] ? [trail[0], ...before, ...trail.slice(1), ...around(nav, trail[0], part)] : []
   })
   createEffect(() => {
     drawn()
@@ -96,7 +96,7 @@ export function followFocus(sidebar: () => HTMLElement | undefined, tree: Tree) 
   return (event: FocusEvent) => {
     const target = event.target as Element
     const key = target.closest<HTMLElement>(ROW)?.dataset.vxsKey
-    if (given || (!key && target.closest(MENU))) return
+    if (!key && target.closest(MENU)) return
     trail = key ? tree.trail(key) : []
     part = target.closest(PART)
   }

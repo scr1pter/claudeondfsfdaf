@@ -878,3 +878,8 @@ html[data-shell="signature"] [data-vxs-agents="root"] [data-vxs-agents="empty"] 
     transition: none;
   }
 }
+
+/* Two strips under one card: only the last has the round corners. */
+html[data-shell="signature"] [data-vxs-agents="root"] [data-vxs-agents="review"]:has(~ [data-vxs-agents="review"]) {
+  border-radius: 0;
+}
