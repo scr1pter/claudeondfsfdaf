@@ -3,6 +3,7 @@ import { Cause, Effect, Layer } from "effect"
 import { LocationServiceMap } from "../../location-service-map"
 import { makeGlobalNode } from "../../effect/app-node"
 import { PluginInternal } from "../../plugin/internal"
+import { PtyHold } from "../../pty/hold"
 import { SessionRunCoordinator } from "../run-coordinator"
 import { SessionRunner } from "../runner"
 import { SessionSchema } from "../schema"
@@ -50,6 +51,17 @@ const layer = Layer.effect(
               ? Effect.void
               : Effect.logError("Failed to drain Session", cause).pipe(Effect.annotateLogs({ sessionID })),
           ),
+          // The folder read settings that changed since, or could not be used. The next message opens it on what they
+          // say then; terminals running there stay.
+          Effect.tapError((error) => {
+            if (
+              error._tag !== "SessionRunnerModel.SettingsChangedError" &&
+              error._tag !== "SessionRunnerModel.SettingsInvalidError"
+            )
+              return Effect.void
+            PtyHold.carry(session.location)
+            return locations.invalidate(session.location)
+          }),
         )
       }),
     })
