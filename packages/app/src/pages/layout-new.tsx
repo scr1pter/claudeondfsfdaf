@@ -1262,7 +1262,21 @@ export default function NewLayout(props: ParentProps) {
     const draft = tabs.store.find((tab) => tab.type === "draft" && tab.draftID === draftID)
     if (!draft || draft.type !== "draft") return ""
     // The worktree can be "create" (one that is made with the first message) or "main": no folder, so the draft's own.
-    return draft.worktree && isUsableProjectPath(draft.worktree) ? draft.worktree : draft.directory
+    return draft.worktree && isUsableProjectPath(draft.worktree) ? draft.worktree : draftFolder(draft)
+  }
+  /**
+   * The folder a draft was started in. None on a first run: with no repository to choose, the draft stands in the
+   * server's own folder (signature/session/home.tsx), and the engine gives a folder that is no repository "/" as its
+   * worktree. One that a person opened all the same counts.
+   */
+  const draftFolder = (draft: { server: string; directory: string }) => {
+    const connection = signature() ? resolveRouteServer(server.list, draft.server) : undefined
+    if (!connection) return draft.directory
+    const { projects, sync } = global.ensureServerCtx(connection)
+    const own = sync.data.path
+    if (own.worktree !== "/" || !sameFolder(draft.directory, own.directory)) return draft.directory
+    const known = projects.list().flatMap((project) => [project.worktree, ...(project.sandboxes ?? [])])
+    return known.some((folder) => sameFolder(folder, draft.directory)) ? draft.directory : ""
   }
   const activeTaskSessionID = () => routeContextSessionID() || currentSessionID() || undefined
   const returnSessionID = () =>
@@ -1316,7 +1330,7 @@ export default function NewLayout(props: ParentProps) {
       routeProjectPath(),
       routeSessionDirectory(),
       // Not its worktree: that can be "create", for one that is made with the first message.
-      draft && draft.type === "draft" ? draft.directory : undefined,
+      draft && draft.type === "draft" ? draftFolder(draft) : undefined,
       // An agent's session runs in a folder apart; the session it works for runs in the repository.
       serverSync().session.get(routeContextSessionID())?.directory,
       coveredDirectory(),

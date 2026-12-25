@@ -350,6 +350,7 @@ export function useServerHosts(input: {
           expanded: input.expanded(id),
           // The server says that there are older ones, not how many.
           uncounted: ids.some((id) => lists[id]?.more && !opening().includes(id)),
+          none: ids.every((id) => lists[id]?.sessions.length === 0),
           sessions: held.flatMap((list) => list.sessions.filter(draw.shown).map((session) => draw.row(session, known))),
         }
       })

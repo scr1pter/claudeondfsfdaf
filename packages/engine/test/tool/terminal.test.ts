@@ -1,5 +1,5 @@
 import { describe, expect } from "bun:test"
-import { writeFileSync } from "fs"
+import { mkdirSync, writeFileSync } from "fs"
 import path from "path"
 import { Cause, Effect, Exit, Layer } from "effect"
 import { CrossSpawnSpawner } from "@vectordevai/core/cross-spawn-spawner"
@@ -167,6 +167,7 @@ const syntheticPty = (
           writes.push(data)
           onWrite?.(data)
         }),
+      typed: () => Effect.succeed(false),
       create: (input, owner, beforeSpawn) =>
         Effect.gen(function* () {
           if (beforeSpawn) yield* beforeSpawn
@@ -1704,7 +1705,7 @@ describe("tool.terminal input safety", () => {
         project(({ directory }) =>
           Effect.gen(function* () {
             const tool = yield* init()
-            for (const line of lines) {
+            const asks = Effect.fnUntraced(function* (line: string) {
               const opened = yield* tool.execute({ action: "open", ...shellLike(directory, IDLE) }, context())
               const id = opened.metadata.id
               const typed = Effect.fnUntraced(function* (text: string) {
@@ -1721,54 +1722,115 @@ describe("tool.terminal input safety", () => {
                   kept ? [line, text, [text === "ls" ? "ls *" : text], undefined] : [line, text, [], true],
                 )
               yield* tool.execute({ action: "close", id }, context())
-            }
+            })
+            yield* Effect.forEach(lines, asks, { concurrency: 5, discard: true })
           }),
         ),
     )
 
   // The spellings of other shells, each beside a line of the same shell that changes nothing.
-  ptyTest('a saved "always" answers no line typed after another shell\'s own way to change', () =>
-    project(({ directory }) =>
+  for (const [shell, lines] of [
+    [
+      "pwsh",
+      [
+        ["npm run build", true],
+        ["cd sub", false],
+        ["cd..", false],
+        ["CD..", false],
+        ["cd\\", false],
+        ["ls; cd..", false],
+        ["Pop-Location", false],
+        ["Import-Alias names.csv", false],
+        ["Enter-PSSession server", false],
+      ],
+    ],
+    [
+      "cmd",
+      [
+        ["dir/b", true],
+        ["cd sub", false],
+        ["cd..", false],
+        ["cd\\", false],
+        ["cd/d sub", false],
+        ["dir && ChDir..", false],
+        ["D:", false],
+      ],
+    ],
+    // A folder's name alone, which fish takes for a change to it, and zsh and bash where they are set to.
+    [
+      "zsh",
+      [
+        ["sub/x", true],
+        ["..", false],
+        ["sub", false],
+        ["ls && ./sub", false],
+        ["...", false],
+      ],
+    ],
+    [
+      "fish",
+      [
+        ["npm run build", true],
+        ["..", false],
+        ["./sub", false],
+        ["prevd", false],
+        ["and cd sub", false],
+      ],
+    ],
+  ] as const)
+    ptyTest(`a saved "always" answers no line typed after a way of ${shell} to change`, () =>
+      project(({ directory }) =>
+        Effect.gen(function* () {
+          const tool = yield* init()
+          mkdirSync(path.join(directory, "sub"))
+          const program = shellLike(directory, IDLE, shell)
+          const asks = Effect.fnUntraced(function* ([line, kept]: readonly [string, boolean]) {
+            const opened = yield* tool.execute({ action: "open", ...program }, context())
+            const id = opened.metadata.id
+            yield* tool.execute({ action: "type", id, text: line, enter: true }, context())
+            const asked: Ask[] = []
+            yield* tool.execute({ action: "type", id, text: "npm test", enter: true }, context(asked))
+            const last = asked.findLast((ask) => ask.permission === "bash")
+            expect([line, last?.always, last?.metadata.fed]).toEqual([
+              line,
+              kept ? [shell === "fish" ? "#unread npm test" : "npm test"] : [],
+              kept ? undefined : true,
+            ])
+            yield* tool.execute({ action: "close", id }, context())
+          })
+          yield* Effect.forEach(lines, asks, { concurrency: 5, discard: true })
+        }),
+      ),
+    )
+
+  ptyTest('a saved "always" answers no line typed into a shell a person has used', () =>
+    project(({ directory, pty }) =>
       Effect.gen(function* () {
         const tool = yield* init()
-        const shells = { pwsh: shellLike(directory, IDLE, "pwsh"), cmd: shellLike(directory, IDLE, "cmd") }
-        const asks = Effect.fnUntraced(function* ([shell, line, kept]: readonly [
-          keyof typeof shells,
-          string,
-          boolean,
-        ]) {
-          const opened = yield* tool.execute({ action: "open", ...shells[shell] }, context())
-          const id = opened.metadata.id
-          yield* tool.execute({ action: "type", id, text: line, enter: true }, context())
+        const shell = shellLike(directory, IDLE)
+        const answer = Effect.fnUntraced(function* (id: string) {
           const asked: Ask[] = []
           yield* tool.execute({ action: "type", id, text: "npm test", enter: true }, context(asked))
           const last = asked.findLast((ask) => ask.permission === "bash")
-          expect([shell, line, last?.always, last?.metadata.fed]).toEqual([
-            shell,
-            line,
-            kept ? ["npm test"] : [],
-            kept ? undefined : true,
-          ])
-          yield* tool.execute({ action: "close", id }, context())
+          return [last?.always, last?.metadata.fed]
         })
-        yield* Effect.forEach(
-          [
-            ["pwsh", "npm run build", true],
-            ["pwsh", "cd sub", false],
-            ["pwsh", "cd..", false],
-            ["pwsh", "CD..", false],
-            ["pwsh", "cd\\", false],
-            ["pwsh", "ls; cd..", false],
-            ["cmd", "dir/b", true],
-            ["cmd", "cd sub", false],
-            ["cmd", "cd..", false],
-            ["cmd", "cd\\", false],
-            ["cmd", "cd/d sub", false],
-            ["cmd", "dir && ChDir..", false],
-          ] as const,
-          asks,
-          { concurrency: 6, discard: true },
-        )
+        const kept = [["npm test"], undefined]
+        const asks = [[], true]
+        const user = yield* pty.create(shell)
+        const other = yield* pty.create(shell, { kind: "agent", sessionID: "ses_other" })
+        expect(yield* answer(user.id)).toEqual(asks)
+        expect(yield* answer(other.id)).toEqual(asks)
+
+        const opened = yield* tool.execute({ action: "open", ...shell }, context())
+        const id = PtyID.make(opened.metadata.id!)
+        const person = yield* pty.attach(id, { onData: () => {}, onEnd: () => {} })
+        expect(yield* answer(id)).toEqual(kept)
+        // What a terminal's view answers a program by itself: its cursor, its kind, its focus and its colors.
+        for (const reply of ["\x1b[24;80R", "\x1b[?1;2c", "\x1b[I", "\x1b[O", "\x1b]11;rgb:0/0/0\x1b\\\x1b[?0u"])
+          person.write(reply)
+        expect(yield* answer(id)).toEqual(kept)
+        person.write("cd sub\r")
+        expect(yield* answer(id)).toEqual(asks)
       }),
     ),
   )

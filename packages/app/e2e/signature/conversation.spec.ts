@@ -115,6 +115,74 @@ test("copying with the mouse leaves the caret in the draft", async ({ page }) =>
   await expect(box).toHaveText("one and two")
 })
 
+for (const on of [true, false]) {
+  const design = on ? "new" : "today's"
+
+  test(`the caret stays where the arrow keys took it when the frame after the first press comes late (${design} design)`, async ({
+    page,
+  }) => {
+    await open(page, conversation({ header: true }), on)
+    const box = page.locator('[data-component="prompt-input"]')
+    // A busy window, without a slow machine: the frames wait until they are let go.
+    await page.evaluate(() => {
+      const frame = window.requestAnimationFrame.bind(window)
+      const held: FrameRequestCallback[] = []
+      window.requestAnimationFrame = (run) => held.push(run)
+      window.addEventListener(
+        "test:frames",
+        () => {
+          window.requestAnimationFrame = frame
+          held.forEach((run) => run(performance.now()))
+        },
+        { once: true },
+      )
+    })
+    await box.click()
+    await page.keyboard.type("one two")
+    for (const _ of "two") await page.keyboard.press("ArrowLeft")
+    await page.evaluate(() => window.dispatchEvent(new Event("test:frames")))
+    await page.keyboard.type("and ")
+    await expect(box).toHaveText("one and two")
+  })
+
+  test(`the caret is where it was after a look at the models (${design} design)`, async ({ page }) => {
+    await open(page, conversation({ header: true }), on)
+    const box = page.locator('[data-component="prompt-input"]')
+    await box.click()
+    await page.keyboard.type("one two")
+    for (const _ of "two") await page.keyboard.press("ArrowLeft")
+    await page.locator('[data-chip="model"], [data-action="prompt-model"]').first().click()
+    // The menu's search has the keyboard, and with it the caret.
+    await expect(page.locator("input:focus")).toHaveCount(1)
+    await page.keyboard.press("Escape")
+    await expect(page.locator("input:focus")).toHaveCount(0)
+    // The box has it back, or gets it with the first key typed on the page.
+    await page.waitForTimeout(300)
+    await page.keyboard.type("and ")
+    await expect(box).toHaveText("one and two")
+  })
+
+  test(`selected words stay selected when the box has the keyboard again, and a press moves the caret (${design} design)`, async ({
+    page,
+  }) => {
+    await open(page, conversation({ header: true }), on)
+    const box = page.locator('[data-component="prompt-input"]')
+    await box.click()
+    await page.keyboard.type("one two")
+    for (const _ of "two") await page.keyboard.press("Shift+ArrowLeft")
+    await box.evaluate((el) => {
+      el.blur()
+      el.focus()
+    })
+    await page.keyboard.type("three")
+    await expect(box).toHaveText("one three")
+    await box.evaluate((el) => el.blur())
+    await box.click({ position: { x: 1, y: 8 } })
+    await page.keyboard.type("in ")
+    await expect(box).toHaveText("in one three")
+  })
+}
+
 test("a copy button keeps the keyboard focus", async ({ page }) => {
   await open(page, conversation({ header: true }))
   const copy = transcript(page).getByRole("button", { name: "Copy message" }).first()
