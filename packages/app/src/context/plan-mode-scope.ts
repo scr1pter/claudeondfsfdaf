@@ -1,3 +1,6 @@
+/** The drafts whose first message made their session (tabs.promoteDraft): Plan goes along to that one alone. */
+export const sentDrafts = new Set<string>()
+
 export type PlanModeRouteScope = {
   project: string
   task?: string
