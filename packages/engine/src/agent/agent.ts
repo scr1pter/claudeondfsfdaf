@@ -1243,9 +1243,10 @@ function narrow(
   const bash = Wildcard.match("bash", rule.permission)
     ? verification.flatMap((pattern) => {
         const prefix = pattern.slice(0, -1)
-        if (Wildcard.match(prefix, rule.pattern)) return [{ ...rule, permission: "bash", pattern }]
-        if (rule.pattern.split(/[*?]/)[0].startsWith(prefix)) return [{ ...rule, permission: "bash" }]
-        return []
+        if (!Wildcard.match(prefix, rule.pattern) && !rule.pattern.split(/[*?]/)[0].startsWith(prefix)) return []
+        // Only what both name is asked for, or a question about "bun test" would be one about all of "bun test *".
+        const both = Wildcard.overlap(pattern, rule.pattern) ?? [pattern]
+        return both.map((shared) => ({ ...rule, permission: "bash", pattern: shared }))
       })
     : []
   return [...named, ...external, ...bash]

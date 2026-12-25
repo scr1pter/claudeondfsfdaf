@@ -400,6 +400,29 @@ it.instance(
   },
 )
 
+it.instance(
+  "a question about one command leaves a specialist's others refused",
+  () =>
+    Effect.gen(function* () {
+      for (const name of ["explore", "review", "judge", "security"] as const) {
+        const agent = yield* load((svc) => svc.get(name))
+        const action = (command: string) => Permission.evaluate("bash", command, agent!.permission).action
+        expect(action("bun test")).toBe("ask")
+        expect(action("bun test --coverage-reporter=x")).toBe("deny")
+        expect(action("git diff --stat")).toBe("ask")
+        expect(action("git diff --stat -p")).toBe("deny")
+      }
+    }),
+  {
+    trusted: true,
+    config: {
+      permission: {
+        bash: { "bun *": "deny", "bun test": "ask", "git *": "deny", "git diff --stat": "ask" },
+      },
+    },
+  },
+)
+
 it.instance("read-only specialists require approval before repository-controlled test and build scripts", () =>
   Effect.gen(function* () {
     for (const name of ["explore", "review", "judge", "security"] as const) {
