@@ -1063,6 +1063,16 @@ describe("the settings both engines answer from", () => {
       ],
     },
     {
+      name: "a folder the person refuses but for what is in it, beside a company that names the folder",
+      own: { permission: { external_directory: { "/work/shared": "deny", "/work/shared/*": "allow" } } },
+      company: { permission: { read: { "secrets/*": "deny" }, external_directory: { "/work/shared": "allow" } } },
+      asked: [
+        ["external_directory", "/work/shared", "deny"],
+        ["external_directory", "/work/shared/notes", "allow"],
+        ["read", "secrets/key", "deny"],
+      ],
+    },
+    {
       name: "what is in a folder the person refuses behind what they allow in it",
       own: {
         permission: { external_directory: { "/work/private/shared/*": "allow", "/work/private": "deny" } },

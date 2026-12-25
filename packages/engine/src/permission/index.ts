@@ -463,9 +463,13 @@ export function hold(rules: PermissionV1.Ruleset, company: PermissionV1.Ruleset)
     company.slice(first).flatMap((part) => {
       if (part.action === "deny") return [part]
       if (decided(part)) return []
+      // What the agent refuses first is refused before this part already. Repeated, a folder would take in what is in it.
+      const said = needed(part)
+      const lifted = said.findIndex((rule) => rule.action !== "deny")
+      if (lifted === -1) return []
       const known = parts.get(part) ?? new WeakMap<PermissionV1.Rule, PermissionV1.Rule[]>()
       parts.set(part, known)
-      return needed(part).flatMap((rule) => {
+      return said.slice(lifted).flatMap((rule) => {
         const left = known.get(rule) ?? within(rule, part)
         known.set(rule, left)
         return left
