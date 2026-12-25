@@ -909,6 +909,8 @@ export const protocol = Protocol.make({
   },
 })
 
+export const withBetas = AnthropicContext.withBetas
+
 const transport = HttpTransport.sseJson.with<AnthropicMessagesBody>()
 
 export const route = Route.make({
