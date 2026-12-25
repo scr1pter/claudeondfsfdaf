@@ -705,6 +705,11 @@ describe("follow-up drainer", () => {
     }
   })
 
+  test("a message put back after a Stop goes out as a new one, not as the one that was stopped", async () => {
+    const claimed = { ...draft("first"), id: "item_1", claim: { messageID: "msg_stopped", claimedAt: 1 } }
+    expect(queue.queuedItem(claimed, "item_2").claim).toBeUndefined()
+  })
+
   test("Send now on a working session steers: its failure leaves the session busy, while one from idle shows it idle again", async () => {
     const fake = engine({ fail: new Error("The engine refused the message") })
     fake.statuses[SESSION] = "busy"
