@@ -64,25 +64,49 @@ export function nested(words: readonly string[]) {
   return found
 }
 
-// The command that a program which only starts another one runs on this machine (`timeout 60 git push`, `xargs rm`,
-// `find . -exec rm {} +`). The package runners start a package of that name instead.
-export function started(words: readonly string[]): readonly string[] | undefined {
+/**
+ * The commands that a program which only starts others runs on this machine, each to its end (`sudo timeout 60 git push`
+ * runs `git push`): one, or as many as a find has (`find . -exec grep -q x {} ; -exec rm {} ;`). The package runners
+ * start a package of that name instead. `posix`: a line for bash, which reads `\rm` and `"rm"` as `rm`.
+ */
+export function started(words: readonly string[], posix = false): readonly (readonly string[])[] {
+  return starts(words, posix).flatMap((command) => {
+    const inner = started(command, posix)
+    return inner.length ? inner : [command]
+  })
+}
+
+/** A command, and after it each one that it starts: `sudo find x -exec rm {} +`, `find x -exec rm {} +` and `rm {}`. */
+export function chain(words: readonly string[], posix = false): readonly (readonly string[])[] {
+  return [words, ...starts(words, posix).flatMap((command) => chain(command, posix))]
+}
+
+function starts(words: readonly string[], posix: boolean): readonly (readonly string[])[] {
   const [first, ...rest] = words
   const name = first === undefined ? "" : program(first)
   const lookup = name === "command" && /^-[pvV]*[vV]/.test(rest[0] ?? "")
   const wrapper = lookup || PACKAGE_RUNNERS.has(name) ? undefined : WRAPPERS[name]
-  const exec = name === "find" ? rest.findIndex((word) => FIND_EXEC.has(word)) : -1
-  const command = wrapper
-    ? skipOptions(rest, wrapper.values).slice(wrapper.positional ?? 0)
-    : rest.slice(exec + 1).slice(0, exec === -1 ? 0 : endOf(rest.slice(exec + 1)))
-  if (!/^[\w./:@+~-]+$/.test(command[0] ?? "")) return
-  return started(command) ?? command
+  const commands = wrapper
+    ? [skipOptions(rest, wrapper.values).slice(wrapper.positional ?? 0)]
+    : name === "find"
+      ? executed(rest)
+      : []
+  return commands
+    .map(([head = "", ...tail]) => [posix ? word(head) : head, ...tail])
+    .filter(([head]) => /^[\w./:@+~-]+$/.test(head))
 }
 
-// Where the command of `find -exec` ends.
-function endOf(words: readonly string[]) {
-  const end = words.findIndex((word) => [";", "\\;", "';'", '";"', "+"].includes(word))
-  return end === -1 ? words.length : end
+// The commands of `find a -exec b {} ; -exec c {} +`, each up to its end.
+function executed(words: readonly string[]) {
+  const commands: string[][] = []
+  words.reduce((open, item) => {
+    if (open && [";", "\\;", "';'", '";"', "+"].includes(item)) return false
+    if (open) commands[commands.length - 1].push(item)
+    if (open || !FIND_EXEC.has(item)) return open
+    commands.push([])
+    return true
+  }, false)
+  return commands
 }
 
 // The words as a POSIX shell runs them, with quotes and backslash escapes removed (`ve''rcel`, `v\ercel`,
@@ -212,7 +236,8 @@ const SHELLS = new Set(["sh", "bash", "zsh", "dash", "ash", "ksh", "mksh", "fish
 const SHELL_VALUE_FLAGS = new Set(["-o", "+o", "-O", "+O", "--rcfile", "--init-file"])
 const START_VALUE_FLAGS = new Set(["-WorkingDirectory", "-WindowStyle", "-Verb"])
 const WATCH_VALUE_FLAGS = new Set(["-n", "--interval", "-d", "--differences", "-q", "--equexit"])
-const FIND_EXEC = new Set(["-exec", "-execdir", "-ok", "-okdir"])
+/** The options of find that a command to run stands behind. */
+export const FIND_EXEC: ReadonlySet<string> = new Set(["-exec", "-execdir", "-ok", "-okdir"])
 
 function unwrap(tokens: string[]): Invocation | undefined {
   const [first, ...rest] = tokens
@@ -349,8 +374,16 @@ function skipOptions(tokens: string[], values: ReadonlySet<string>): string[] {
   // `env NAME=value cmd`
   if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(first)) return skipOptions(rest, values)
   if (!first.startsWith("-") || first === "-") return tokens
-  if (values.has(first)) return skipOptions(rest.slice(1), values)
-  return skipOptions(rest, values)
+  return skipOptions(values.has(first) || bundled(first, values) ? rest.slice(1) : rest, values)
+}
+
+// Short options in one word, of which the last takes the next word for its value: `sudo -Hu www-data`, `xargs -0I {}`.
+// Behind the first one that takes a value the rest of the word is that value (`sudo -udeep`).
+function bundled(token: string, values: ReadonlySet<string>) {
+  // `arch -arm64e` is one name.
+  if (!/^-[A-Za-z0-9]{2,}$/.test(token) || token === "-arm64e") return false
+  const at = [...token.slice(1)].findIndex((letter) => values.has(`-${letter}`))
+  return at === token.length - 2
 }
 
 // The program a token names: a path's file name, without a Windows extension,

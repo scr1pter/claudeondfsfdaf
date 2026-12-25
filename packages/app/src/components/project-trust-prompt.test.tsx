@@ -25,7 +25,8 @@ mock.module("solid-js/store", () => store)
 type Target = { client: object; scope: string; directory: string }
 const contexts: { sdk?: Accessor<Target> } = {}
 const toasts: { title?: string; description?: string }[] = []
-const asked: unknown[] = []
+const asked: unknown[][] = []
+const closed: true[] = []
 const cleanups: (() => void)[] = []
 let ProjectTrustPrompt: typeof Prompt
 let ProjectTrustProvider: typeof Provider
@@ -55,6 +56,7 @@ beforeAll(async () => {
   mock.module("@vectordevai/ui/context", () => helper)
   const none = () => null
   mock.module("@/context/platform", () => ({ usePlatform: () => ({ platform: "web" }) }))
+  mock.module("@/signature/flag", () => ({ useSignature: () => () => true }))
   // Only the new design draws it, and it reaches the registries that need Vite.
   mock.module("@/signature/screens/onboarding/trust-question", () => ({ TrustQuestion: none }))
   mock.module("@/context/sdk", () => ({ useSDK: () => contexts.sdk }))
@@ -69,7 +71,11 @@ beforeAll(async () => {
     showToast: (toast: { title?: string; description?: string }) => toasts.push(toast),
   }))
   mock.module("@vectordevai/ui/context/dialog", () => ({
-    useDialog: () => ({ active: false, show: (...args: unknown[]) => asked.push(args), close: () => {} }),
+    useDialog: () => ({
+      active: false,
+      show: (...args: unknown[]) => asked.push(args),
+      close: () => closed.push(true),
+    }),
     useLayersAbove: none,
   }))
   mock.module("@vectordevai/ui/v2/button-v2", () => ({ ButtonV2: none }))
@@ -91,6 +97,7 @@ afterEach(() => {
   localStorage.clear()
   toasts.length = 0
   asked.length = 0
+  closed.length = 0
 })
 afterAll(() => {
   Bun.plugin.clearAll()
@@ -183,6 +190,20 @@ describe("ProjectTrustPrompt", () => {
     window.dispatchEvent(new Event("focus"))
     await settle()
     expect(view.reads.count).toBe(2)
+    expect(asked).toHaveLength(1)
+    // Still open when the approved settings are back: there is nothing left to ask.
+    const host = document.createElement("div")
+    cleanups.push(web.render(asked[0]![0] as () => null, host))
+    expect(closed).toHaveLength(0)
+    Object.assign(status, { trusted: true, ignored: false, changed: false })
+    window.dispatchEvent(new Event("focus"))
+    await settle()
+    expect(closed).toHaveLength(1)
+  })
+
+  test("asks once, however often the person looks at the window", async () => {
+    mount({ workspace: "/work/app", settings: true, approvable: true })
+    await settle()
     expect(asked).toHaveLength(1)
     // Asked already: another look at the window asks nothing more.
     window.dispatchEvent(new Event("focus"))

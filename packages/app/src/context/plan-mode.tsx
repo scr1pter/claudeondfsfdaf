@@ -2,7 +2,7 @@ import { createSimpleContext } from "@vectordevai/ui/context"
 import { useLocation } from "@solidjs/router"
 import { createEffect, createSignal, untrack } from "solid-js"
 import { useSignature } from "@/signature/flag"
-import { planModeRouteScope, shouldResetPlanMode } from "./plan-mode-scope"
+import { planModeRouteScope, sentDrafts, shouldResetPlanMode } from "./plan-mode-scope"
 
 export const PLAN_MODE_INSTRUCTION = [
   "PLAN MODE is ON.",
@@ -27,7 +27,8 @@ export const { use: usePlanMode, provider: PlanModeProvider } = createSimpleCont
     const signature = useSignature()
     const address = () => `${location.pathname}?${location.query.draftId ?? ""}`
     const plans = new Map<string, boolean>()
-    const shown = { at: address(), page: address() }
+    const draft = () => (location.pathname === "/new-session" ? String(location.query.draftId ?? "") : undefined)
+    const shown = { at: address(), page: address(), draft: draft() }
 
     createEffect(() => {
       const next = planModeRouteScope(location.pathname, location.search)
@@ -35,11 +36,14 @@ export const { use: usePlanMode, provider: PlanModeProvider } = createSimpleCont
       const moved = at !== shown.at
       const place = location.pathname.startsWith("/place/")
       if (moved) plans.set(shown.at, untrack(enabled))
-      if (shouldResetPlanMode(activeScope, next)) setEnabledSignal(false)
-      if (moved && untrack(signature) && (location.pathname === "/new-session" || (!place && at === shown.page)))
+      // A chat opened beside a draft is not the one its message makes.
+      const beside = untrack(signature) && !!shown.draft && !sentDrafts.has(shown.draft)
+      if (shouldResetPlanMode(activeScope, next) || (moved && beside)) setEnabledSignal(false)
+      if (moved && untrack(signature) && (draft() !== undefined || (!place && at === shown.page)))
         setEnabledSignal(plans.get(at) ?? false)
       activeScope = next
       shown.at = at
+      shown.draft = draft()
       if (!place) shown.page = at
     })
 

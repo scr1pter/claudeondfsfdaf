@@ -43,7 +43,13 @@ const session = (id: string, directory: string, rest: Partial<Session["time"]> =
 
 function engine(sessions: Session[]) {
   const asked: URL[] = []
-  const state = { broken: [] as string[], gone: [] as string[], projects: [] as Project[] }
+  const state = {
+    broken: [] as string[],
+    gone: [] as string[],
+    projects: [] as Project[],
+    /** By path: what answers instead. */
+    answers: {} as Record<string, (() => Response | Promise<Response>) | undefined>,
+  }
   const listeners = new Set<(event: { name: string; details: Event }) => void>()
   const answer = (url: URL) => {
     const directory = url.searchParams.get("directory") ?? ""
@@ -70,7 +76,7 @@ function engine(sessions: Session[]) {
   const fetch = async (request: Request) => {
     const url = new URL(request.url)
     asked.push(url)
-    return answer(url)
+    return state.answers[url.pathname]?.() ?? answer(url)
   }
   const create = (options: object = {}) =>
     load.client!.createVectorClient({ baseUrl: "http://engine", fetch: fetch as typeof globalThis.fetch, ...options })
@@ -106,7 +112,10 @@ afterEach(() => {
 })
 
 /** `first` is called before the engine has answered anything. */
-async function mount(from: ReturnType<typeof engine>, first?: (sync: Sync) => Promise<void>) {
+async function mount(
+  from: ReturnType<typeof engine>,
+  options?: { silent?: boolean; first?: (sync: Sync) => Promise<void> },
+) {
   const made: { sync?: Sync } = {}
   const root = document.createElement("div")
   cleanups.push(
@@ -117,7 +126,7 @@ async function mount(from: ReturnType<typeof engine>, first?: (sync: Sync) => Pr
           get children() {
             // In a root of its own, as context/global.tsx makes it: nothing it reads may make it anew.
             made.sync = solid.untrack(() => load.sync!.createServerSyncContextInner(from.sdk))
-            void first?.(made.sync)
+            void options?.first?.(made.sync)
             return undefined
           },
         }),
@@ -125,7 +134,7 @@ async function mount(from: ReturnType<typeof engine>, first?: (sync: Sync) => Pr
     ),
   )
   await Bun.sleep(20)
-  from.connected()
+  if (!options?.silent) from.connected()
   return made.sync!
 }
 
@@ -236,6 +245,11 @@ test("a deleted agent folder is asked for once, holds nothing up and says nothin
   expect(asks()).toBeGreaterThan(0)
   await reload()
   await sync.project.loadSessions(AGENT, { refresh: true })
+  // The chat of a merged agent is opened: it has the folder's commands and MCP servers on.
+  solid.createRoot((dispose) => {
+    cleanups.unshift(dispose)
+    solid.createMemo(() => sync.child(AGENT, { mcp: true }))
+  })
   // The query client would ask a failed one again after a second.
   await Bun.sleep(1_200)
   expect(asks()).toBe(0)
@@ -297,6 +311,9 @@ async function worktrees(sandboxes: string[], gone: string[]) {
 test("worktrees that were deleted outside the app say nothing and are not asked for again at every save", async () => {
   const trees = ["/tree1", "/tree2", "/tree3"]
   const { from, sync, asks, save } = await worktrees(trees, trees)
+  // A chat of the repository is open: a folder that only has rows is not read again when settings are saved.
+  sync.child("/repo")
+  await Bun.sleep(100)
   expect(toasts).toEqual([])
   // What reads a repository's archived sessions hears that nothing is to be said, and may ask again.
   expect(trees.map(sync.project.lose)).toEqual([true, true, true])
@@ -372,6 +389,146 @@ test("a repository that is itself away still says so", async () => {
   await Bun.sleep(100)
   expect(sync.project.lose("/repo")).toBe(false)
 })
+
+test("a reload of the engine starts no folder that only has rows, but one where something runs", async () => {
+  localStorage.setItem("vector.signature.v1", "1")
+  const from = engine([session("ses_repo", "/repo"), session("ses_idle", "/idle"), session("ses_busy", "/busy")])
+  const sync = await mount(from)
+  const folders = ["/repo", "/idle", "/busy"]
+  hold(sync, folders)
+  solid.createRoot((dispose) => {
+    cleanups.unshift(dispose)
+    solid.createMemo(() => sync.child("/repo"))
+  })
+  await Promise.all(folders.map((directory) => sync.project.watch(directory)))
+  from.emit("/busy", {
+    type: "session.status",
+    properties: { sessionID: "ses_busy", status: { type: "busy" } },
+  })
+  // The reload counts as covered by a start that was just now.
+  await Bun.sleep(1_600)
+  from.asked.length = 0
+  folders.forEach((directory) => from.emit(directory, { type: "server.instance.disposed", properties: { directory } }))
+  from.emit("global", { type: "global.disposed", properties: {} })
+  await Bun.sleep(500)
+  const started = from.asked.filter((url) => url.pathname === "/agent").map((url) => url.searchParams.get("directory"))
+  expect([...new Set(started)].sort()).toEqual(["/busy", "/repo"])
+  expect(from.asked.filter((url) => url.searchParams.get("directory") === "/idle")).toEqual([])
+})
+
+test("a first connection that comes late starts no folder that only has rows, and reads what runs there", async () => {
+  localStorage.setItem("vector.signature.v1", "1")
+  const from = engine([session("ses_repo", "/repo"), session("ses_idle", "/idle")])
+  const sync = await mount(from, { silent: true })
+  hold(sync, ["/repo", "/idle"])
+  solid.createRoot((dispose) => {
+    cleanups.unshift(dispose)
+    solid.createMemo(() => sync.child("/repo"))
+  })
+  await Promise.all(["/repo", "/idle"].map((directory) => sync.project.watch(directory)))
+  await Bun.sleep(1_600)
+  from.asked.length = 0
+  from.connected()
+  await Bun.sleep(500)
+  const asked = (directory: string) =>
+    from.asked.filter((url) => url.searchParams.get("directory") === directory).map((url) => url.pathname)
+  expect(asked("/repo")).toContain("/agent")
+  expect(asked("/idle").sort()).toEqual(["/permission", "/question", "/session/status"])
+})
+
+async function until(check: () => boolean) {
+  const deadline = Date.now() + 2_000
+  while (!check() && Date.now() < deadline) await Bun.sleep(5)
+  expect(check()).toBe(true)
+}
+
+/** What a queued message waits for (features/followup/followup-queue.tsx). */
+const NEEDS = ["agent", "config", "permission", "question", "status"] as const
+const known = (sync: Sync) => {
+  const folder = sync.child("/repo", { bootstrap: false })[0]
+  return NEEDS.filter((need) => folder.known?.[need])
+}
+
+const anew = [
+  ["the connection came back", (from: ReturnType<typeof engine>) => from.connected()],
+  [
+    "the engine was reloaded",
+    (from: ReturnType<typeof engine>) => from.emit("global", { type: "global.disposed", properties: {} }),
+  ],
+  [
+    "the folder was reloaded",
+    (from: ReturnType<typeof engine>) =>
+      from.emit("/repo", { type: "server.instance.disposed", properties: { directory: "/repo" } }),
+  ],
+] as const
+
+test.each(anew)("what was known of a folder has to be read anew once %s", async (_, happens) => {
+  const from = engine([session("ses_a", "/repo")])
+  const sync = await mount(from)
+  hold(sync, ["/repo"])
+  sync.child("/repo")
+  await until(() => known(sync).length === NEEDS.length)
+
+  from.state.answers["/question"] = () => Response.json({ name: "UnknownError" }, { status: 400 })
+  happens(from)
+  expect(known(sync)).toEqual([])
+  await until(() => known(sync).length === NEEDS.length - 1)
+  await Bun.sleep(30)
+  expect(known(sync)).toEqual(["agent", "config", "permission", "status"])
+
+  from.state.answers["/question"] = undefined
+  await sync.project.readAgain("/repo", NEEDS)
+  expect(known(sync)).toEqual([...NEEDS])
+})
+
+test.each(anew)(
+  "an answer asked for before counts for nothing once %s, and no notice tells of it",
+  async (_, happens) => {
+    const from = engine([session("ses_a", "/repo")])
+    const paths = { question: "/question", permission: "/permission", status: "/session/status", config: "/config" }
+    const early = Promise.withResolvers<void>()
+    const late = Promise.withResolvers<void>()
+    const asked = { early: 0 }
+    Object.values(paths).forEach((path) => {
+      from.state.answers[path] = async () => {
+        asked.early++
+        await early.promise
+        if (path === "/session/status")
+          return Response.json({ ses_a: { type: "retry", attempt: 1, message: "", next: 1 } })
+        return Response.json(path === "/config" ? {} : [])
+      }
+    })
+    const sync = await mount(from)
+    hold(sync, ["/repo"])
+    sync.child("/repo")
+    await until(() => asked.early >= 4)
+
+    Object.values(paths).forEach((path) => {
+      from.state.answers[path] = async () => {
+        await late.promise
+        if (path === "/session/status") return Response.json({ ses_a: { type: "busy" } })
+        if (path !== "/question") return Response.json(path === "/config" ? {} : [])
+        return Response.json([{ id: "que_1", sessionID: "ses_a", questions: [] }])
+      }
+    })
+    happens(from)
+    await Bun.sleep(60)
+    early.resolve()
+    await Bun.sleep(60)
+    expect(known(sync)).toEqual(["agent"])
+    expect(sync.session.data.session_status.ses_a).toBeUndefined()
+    // Nothing was read of these yet, so nothing says that it was.
+    const folder = sync.child("/repo", { bootstrap: false })[0]
+    expect([folder.config_read, folder.status_read].filter(Boolean)).toEqual([])
+
+    late.resolve()
+    await until(() => known(sync).length === NEEDS.length)
+    expect(sync.session.data.session_status.ses_a).toEqual({ type: "busy" })
+    expect(sync.session.data.question.ses_a?.map((item) => item.id)).toEqual(["que_1"])
+    expect(folder.status).toBe("complete")
+    expect(toasts).toEqual([])
+  },
+)
 
 /** Its chat is opened, as the page of a chat does it, and left again. */
 async function opened(sync: Sync, directory: string) {
@@ -458,7 +615,7 @@ test("a message that waits for a missing worktree as the app starts is told of, 
   const from = engine([])
   from.state.projects = [project("/repo", ["/drive/clone"])]
   from.state.gone.push("/drive/clone")
-  const sync = await mount(from, (made) => made.project.open("/drive/clone"))
+  const sync = await mount(from, { first: (made) => made.project.open("/drive/clone") })
   await Bun.sleep(100)
   expect(sync.data.project).toHaveLength(1)
   expect(said()).toEqual([RELOAD_FAILED])
