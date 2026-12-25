@@ -11,9 +11,11 @@ import type { HelperManifest } from "./build-computer-helper"
 test.skipIf(process.platform !== "darwin")(
   "unsigned Mac signing preserves runtime entitlements and release fuses without a certificate",
   async () => {
+    // The helper under test is the one this build made: the published app's, or Vector Beta's in a practice run.
+    const channel = process.env.VECTOR_CHANNEL === "beta" ? "beta" : "prod"
     const values = {
       VECTOR_ALLOW_UNSIGNED_RELEASE: "true",
-      VECTOR_CHANNEL: "prod",
+      VECTOR_CHANNEL: channel,
       VECTOR_SIGN_MAC: "false",
       VECTOR_NOTARIZE: "false",
       VECTOR_SIGN_DMG: "false",
@@ -100,7 +102,7 @@ app.exit(0)
       stage = "signing"
       const signer = await loadComputerHelperSigningNode({ directory: packageDir, environment: process.env })
       await signer.prepareComputerHelperMacSigning(
-        { app, channel: "prod", sourceManifest },
+        { app, channel, sourceManifest },
         { directory: packageDir, environment: process.env },
       )
       const packager = {
@@ -118,7 +120,7 @@ app.exit(0)
       }
       await signer.installUnsignedMacComputerHelperFuses(
         packager,
-        { channel: "prod", signUnsignedMac: module.signUnsignedMac },
+        { channel, signUnsignedMac: module.signUnsignedMac },
         { directory: packageDir, environment: process.env },
       )
       await packager.addElectronFuses(
@@ -134,7 +136,7 @@ app.exit(0)
       expect(signature.stderr.toString()).toContain("runtime")
       const helperSignature = run(["/usr/bin/codesign", "--display", "--verbose=4", helper])
       expect(helperSignature.exitCode, helperSignature.stderr.toString()).toBe(0)
-      expect(helperSignature.stderr.toString()).toContain(`Identifier=${Hands.helperBundleId(APP_IDS.prod)}`)
+      expect(helperSignature.stderr.toString()).toContain(`Identifier=${Hands.helperBundleId(APP_IDS[channel])}`)
       expect(helperSignature.stderr.toString()).toContain("Signature=adhoc")
       expect(helperSignature.stderr.toString()).toContain("runtime")
       const helperEntitlements = run(["/usr/bin/codesign", "--display", "--entitlements", ":-", "--xml", helper])

@@ -182,6 +182,7 @@ export const browser = {
   "vxs.browser.work.paused": "Paused",
   "vxs.browser.work.control": "You have control of the browser",
   "vxs.browser.ask.site": "Open {{site}} in Vector’s browser",
+  "vxs.browser.ask.act": "Click and type on {{site}}",
   "vxs.browser.ask.site.hint": "Allow always lasts until Vector quits. Local servers never ask.",
   "vxs.browser.row.steps": "{{count}} steps",
   "vxs.browser.row.steps.one": "1 step",

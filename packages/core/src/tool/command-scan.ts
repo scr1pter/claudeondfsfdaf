@@ -21,6 +21,8 @@ export type Input = {
   readonly git: boolean
   /** Whether to look up what its words name outside, which takes a rule that holds a folder. */
   readonly names?: boolean
+  /** The files that rules of the person's own hold, as those name them. A command that names one reads it. */
+  readonly files?: readonly string[]
 }
 
 export type OutsideName = {

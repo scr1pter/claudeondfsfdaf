@@ -15,7 +15,7 @@ import { beginningServer, setBeginningServer, setStartedServer, startedServer } 
 import { devServers, elsewhereOf, packageManager, startedOn, type DevServer } from "./dev-servers"
 
 const POLL_MS = 1_000
-const SLOW_MS = 60_000
+export const SLOW_MS = 60_000
 /** A server elsewhere that ends sooner than this did not start. */
 const SETTLE_MS = 3_000
 /** How often, and how many times, a restart looks whether the old server has let go of its port. */
