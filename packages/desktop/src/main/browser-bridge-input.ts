@@ -67,6 +67,7 @@ export function parseBrowserAgentInput(value: unknown): BrowserAgentInput {
     expectNames: optionalNames(input.expectNames),
     expectCookieBanner: optionalBoolean(input.expectCookieBanner, "expectCookieBanner"),
     settle: optionalBoolean(input.settle, "settle"),
+    sessionEnded: optionalBoolean(input.sessionEnded, "sessionEnded"),
   }
 }
 

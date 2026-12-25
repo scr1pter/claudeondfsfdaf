@@ -6,6 +6,14 @@ import { catalogWith, keepSavedKeys, modelButton, paths, providerList, savedKeys
 // Feature 20: the model catalog (the file the engine reads its providers and models from, VECTOR_MODELS_PATH here) and
 // the notices that say a saved credential or model was not used.
 
+const kept: { restore?: () => Promise<void> } = {}
+
+// The saved keys as the test found them, also after one that failed, so a later spec never sees Groq connected.
+test.afterEach(async () => {
+  await kept.restore?.()
+  delete kept.restore
+})
+
 test.afterAll(async () => {
   await restartEngine()
 })
@@ -50,7 +58,7 @@ test("Show more providers lists the catalog's providers, Custom first, and its s
 test("a saved key for a provider Vector does not offer, and one for a disabled provider, each get a notice", async ({
   page,
 }) => {
-  const restore = await keepSavedKeys()
+  kept.restore = await keepSavedKeys()
   // Keys saved earlier (by another tool, or before the provider was disabled), as auth.json keeps them.
   await writeFile(
     paths().auth,
@@ -73,17 +81,24 @@ test("a saved key for a provider Vector does not offer, and one for a disabled p
   expect(providers.connected).not.toContain("acme-unlisted")
   expect(providers.connected).not.toContain("groq")
 
-  // The app tells the user once each, with what to do about it.
-  await openProject(page)
-  await expect(toast(page, "acme-unlisted credential ignored")).toBeVisible()
-  await expect(toast(page, "acme-unlisted credential ignored")).toContainText(
-    "This provider is not configured. Add its endpoint and models to vector.json, or run vector providers logout acme-unlisted.",
-  )
-  await expect(toast(page, /groq credential ignored/i)).toBeVisible()
-  await expect(toast(page, /groq credential ignored/i)).toContainText(
-    "This provider is disabled in your configuration. Enable it, or run vector providers logout groq.",
-  )
-  await restore()
+  // The app tells the user once each, with what to do about it. The new design shows one notice at a time, from the
+  // moment the app is open, so they are read as they come.
+  await Promise.all([
+    openProject(page),
+    (async () => {
+      await expect(
+        toast(page, "acme-unlisted credential ignored").filter({
+          hasText:
+            "This provider is not configured. Add its endpoint and models to vector.json, or run vector providers logout acme-unlisted.",
+        }),
+      ).toBeVisible()
+      await expect(
+        toast(page, /groq credential ignored/i).filter({
+          hasText: "This provider is disabled in your configuration. Enable it, or run vector providers logout groq.",
+        }),
+      ).toBeVisible()
+    })(),
+  ])
 })
 
 test("a saved default model the catalog no longer has is replaced, with a notice naming both", async ({ page, model }) => {

@@ -292,6 +292,12 @@ html[data-shell="signature"] [data-vxs-composer="box"] [data-slot="tools"] {
   min-width: 0;
 }
 
+/* Off under zero data retention; its tooltip says why, so it keeps the pointer. */
+html[data-shell="signature"] [data-vxs-composer="box"] [data-action="prompt-mic"][aria-disabled="true"] {
+  background: transparent;
+  color: var(--vxs-text-disabled);
+}
+
 /* An empty slot takes no room and no gap. After the rules above: the same weight, so the later one decides. */
 html[data-shell="signature"] [data-vxs-composer="box"] > [data-slot="above"]:not(:has(*)),
 html[data-shell="signature"] [data-vxs-composer="box"] > [data-slot="research"]:not(:has(*)),

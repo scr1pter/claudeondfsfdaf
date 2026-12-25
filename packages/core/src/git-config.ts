@@ -1,6 +1,5 @@
 export * as GitConfig from "./git-config"
 
-import { readFileSync } from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { WorkTree } from "./util/work-tree"
@@ -84,7 +83,7 @@ function included(files: readonly string[], home: string) {
   const found = new Map<string, string>()
   const visit = (file: string, depth: number) => {
     if (found.has(file)) return
-    const text = read(file)
+    const text = WorkTree.read(file) ?? ""
     found.set(file, text)
     if (depth === 10) return
     ;["include", "includeif"]
@@ -128,12 +127,4 @@ function plain(value: string) {
     .replace(/\\(\r?\n|[^])|"/g, (_, escaped?: string) =>
       escaped === undefined || escaped.endsWith("\n") ? "" : (ESCAPED[escaped] ?? escaped),
     )
-}
-
-function read(file: string) {
-  try {
-    return readFileSync(file, "utf8")
-  } catch {
-    return ""
-  }
 }

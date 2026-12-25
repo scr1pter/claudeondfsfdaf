@@ -5,6 +5,7 @@ import { installScenario } from "../tools/signature-scenarios/base"
 import runsScenario from "../tools/signature-scenarios/workflow-runs"
 import reviewScenario from "../tools/signature-scenarios/workflow-review"
 import { keyboardAt } from "../utils/app"
+import { tabReachesBack } from "../utils/provider-dialogs"
 import { seedSignature } from "./flag"
 import { typeBehind } from "./type-behind"
 
@@ -272,3 +273,17 @@ for (const how of ["Enter", "click"] as const)
       await expect.poll(words).toContain("Pin Down it")
       await expect(page.getByRole("menu")).toHaveCount(0)
     })
+
+test("Tab reaches Back and the link in the forms that connect a provider", async ({ page }) => {
+  const setup = runsScenario({})
+  const given = setup.mock.provider as { all: object[] }
+  const anthropic = { id: "anthropic", name: "Anthropic", source: "api", models: {} }
+  await start(page, { ...setup, mock: { ...setup.mock, provider: { ...given, all: [...given.all, anthropic] } } })
+  await add(page).click()
+  await page.getByRole("menuitem", { name: /^New workspace…/ }).click()
+  await launcherOf(page)
+    .getByRole("button", { name: /^Model: / })
+    .click()
+  await page.getByRole("button", { name: "Connect a provider…" }).click()
+  await tabReachesBack(page, { row: "Anthropic", form: "Connect Anthropic" })
+})

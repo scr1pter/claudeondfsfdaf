@@ -47,6 +47,8 @@ export type SessionRow = {
   updated: number
   cloud: boolean
   href?: string
+  /** In place of an address, for an item of Live that has none. */
+  open?: () => void
 }
 export type ArtifactRow = { kind: "artifact"; id: string; title: string; artifact: PaletteArtifact }
 export type SettingRow = {

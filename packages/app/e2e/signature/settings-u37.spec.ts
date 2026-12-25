@@ -147,6 +147,7 @@ async function keyboardPick(page: Page, name: string, option: string | RegExp, s
   await expect.poll(focused).toBeGreaterThanOrEqual(0)
   await page.keyboard.press("Home")
   await expect.poll(focused).toBe(0)
+  // Of its own menu: the one before may still be fading out on the page.
   const wanted = page.getByRole("menu", { name }).getByRole("menuitemradio", { name: option, exact: true })
   const place = await wanted.evaluate((row) =>
     [...row.closest('[role="menu"]')!.querySelectorAll('[role="menuitemradio"]')].indexOf(row),

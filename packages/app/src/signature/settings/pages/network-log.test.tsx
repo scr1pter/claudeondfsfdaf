@@ -147,6 +147,40 @@ test("a row names its session without opening a repository", async () => {
   expect(engine.opened).toEqual([])
 })
 
+test("a model call says what it was for", async () => {
+  const { NetworkLogDialog } = await import("./local-dialogs")
+  engine.events = [
+    { ...event(1), agent: "build" },
+    { ...event(2), agent: "title" },
+  ]
+  show(NetworkLogDialog, { client, retainDays: 30, view: "zdr", onClose() {} } as never)
+  await until(() => !!log())
+  const calls = [...document.querySelectorAll('[role="cell"][data-part="what"] small')].map((line) => line.textContent)
+  expect(calls).toEqual(["Conversation title", "Agent: build"])
+})
+
+test("once both settings wrote to the log, it can be narrowed to what one of them decided", async () => {
+  const { NetworkLogDialog } = await import("./local-dialogs")
+  const by = () =>
+    [...document.querySelectorAll('[role="group"][aria-label="vxs.settings.local.log.setting"] button')].map(
+      (button) => button as HTMLButtonElement,
+    )
+  show(NetworkLogDialog, { client, retainDays: 30, view: "zdr", onClose() {} } as never)
+  await until(() => !!log())
+  expect(by()).toEqual([])
+  for (const cleanup of cleanups.splice(0)) cleanup()
+
+  engine.events = [event(1), { ...event(2), settings: ["local"], rule: "listed" }]
+  show(NetworkLogDialog, { client, retainDays: 30, view: "zdr", onClose() {} } as never)
+  await until(() => by().length === 3)
+  const rows = () => document.querySelectorAll('[role="row"][data-decision]').length
+  expect(rows()).toBe(2)
+  by()[1]!.click()
+  await until(() => rows() === 1)
+  by()[0]!.click()
+  await until(() => rows() === 2)
+})
+
 test("Zero data retention opens the log it keeps, with what it kept from before this Vector started", async () => {
   const page = (await import("./zdr.page")).default as unknown as { component: Component }
   const status = { enabled: true, web: false, models: [], held: [], problems: [], unreadable: [], legacy: [] }

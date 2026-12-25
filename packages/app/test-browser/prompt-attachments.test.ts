@@ -131,6 +131,21 @@ describe("what a message waits for", () => {
     })
   })
 
+  test("a file that is still on its way when the message box is drawn again", async () => {
+    await createRoot(async (dispose) => {
+      const box = createPromptState()
+      const drawn = () =>
+        createPromptAttachmentsCore({ capture: box.capture, editor: () => document.createElement("div") })
+      void drawn().addAttachments([picture("a.png")])
+      drawn()
+      expect(await filesComing(box.capture())).toBe(true)
+      expect(images(box)).toHaveLength(1)
+      void drawn().addAttachments([new File([Uint8Array.of(0, 1, 2)], "a.bin")])
+      expect(await filesComing(box.capture())).toBe(false)
+      dispose()
+    })
+  })
+
   test("a file that could not be added is told, and an empty clipboard is none", async () => {
     await createRoot(async (dispose) => {
       const { attachments, coming } = setup()

@@ -168,7 +168,7 @@ import { ImagePreview } from "@vectordevai/ui/image-preview"
 import type { ReferenceInfo } from "@vectordevai/sdk/v2/client"
 import { modelVariantDescription, modelVariantLabel, visibleModelVariants } from "@/context/model-variant"
 import { pickerModelName } from "@/utils/provider-brand"
-import { stopSignal } from "@/utils/stop-signal"
+import { stopSignal, stopWaits } from "@/utils/stop-signal"
 import { freeModelTrainingLabel } from "@vectordevai/core/free-model-choice"
 import { detectParallelIntent } from "@/features/delegation/delegation"
 import { holdsHandoff } from "@/utils/composer-handoff"
@@ -721,7 +721,8 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
         return
       }
       dictation = handle
-      if (handle && globalThis.window?.api) {
+      // The Signature box shows a pill with its own Stop in the microphone's place, which says it all.
+      if (handle && globalThis.window?.api && !signature()) {
         showToast({ title: "Listening", description: "Tap the microphone again when you are finished." })
       }
     } finally {
@@ -2476,6 +2477,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
         setComposing(false)
       },
       setPopover: (popover) => setStore("popover", popover),
+      enter: (event) => handleSubmit(event),
       newSessionWorktree: () => props.newSessionWorktree,
       onNewSessionWorktreeReset: props.onNewSessionWorktreeReset,
       onNewSessionWorktreeMade: props.onNewSessionWorktreeMade,
@@ -2577,6 +2579,9 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       },
     })
   const { abort } = submission
+  // Esc and Ctrl+G stop what runs, or a message that still waits to go to a conversation where nothing does.
+  const stoppable = () => working() || (!!props.controls.session.id && (!!early() || submission.sending?.() === true))
+  const stopHere = () => (working() ? void abort() : stopWaits(props.controls.session.id!))
   // Set while the message waits for `props.before`: Send is busy, as it is while the session is being made.
   const [waiting, setWaiting] = createSignal<{ words: Prompt; shown: KeptSettings }>()
   const waitingFirst = () => !!waiting()
@@ -2597,7 +2602,9 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     /** Whether its session was deleted. */
     gone: () => boolean
   }>()
-  const beside = () => JSON.stringify(prompt.context.items().map((item) => item.key))
+  // A comment keeps its key when it is written anew.
+  const beside = () =>
+    JSON.stringify(prompt.context.items().map((item) => [item.key, item.type === "file" ? item.comment : undefined]))
   const unsent = (description: string, back?: () => void) =>
     void showToast({
       title: language.t("vxs.chatPlace.unsent"),
@@ -2852,9 +2859,9 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
         return
       }
 
-      if (working()) {
+      if (stoppable()) {
         // Held down, it has closed a list or left the terminal already.
-        if (!event.repeat) void abort()
+        if (!event.repeat) stopHere()
         event.preventDefault()
         event.stopPropagation()
         return
@@ -2925,8 +2932,8 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
         event.preventDefault()
         return
       }
-      if (working()) {
-        void abort()
+      if (stoppable()) {
+        stopHere()
         event.preventDefault()
       }
       return
