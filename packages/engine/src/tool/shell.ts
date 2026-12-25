@@ -3524,7 +3524,7 @@ const scanner = Effect.gen(function* () {
     const quiet = outlet === "line" && !steered ? ShellQuiet.read(root) : new Map<number, ShellQuiet.Quiet>()
     const handedTo = outlet === "command" || outlet === "names"
     // The last word of a command is a name for the next one there.
-    const named = /\$(?:_(?!\w)|\{_(?!\w))/.test(root.text)
+    const repeats = /\$(?:_(?!\w)|\{_(?!\w))/.test(root.text)
     const settings = shellKind === "bash" ? settled(root) : new Map<string, string>()
     const assigns = win ? new Map<string, string[]>() : assigned(root)
     const variables = win
@@ -4371,7 +4371,7 @@ const scanner = Effect.gen(function* () {
         search,
       ]
       const texts = new Set([
-        ...said.filter((index) => !named || index !== item.command.length - 1),
+        ...said.filter((index) => !repeats || index !== item.command.length - 1),
         ...(quiet.get(item.node.id)?.texts ?? []),
         handed(item.node, cwd, ps, shell, settings, input.behind)?.word,
       ])
@@ -4807,7 +4807,18 @@ export const ShellScan = Effect.gen(function* () {
         Effect.sync(() => tree.delete()),
       ).pipe(
         Effect.flatMap((tree) =>
-          lines.read(tree.rootNode, input.cwd, ps, input.shell, input.instance, false, undefined, undefined, "line"),
+          lines.read(
+            tree.rootNode,
+            input.cwd,
+            ps,
+            input.shell,
+            input.instance,
+            false,
+            undefined,
+            undefined,
+            undefined,
+            "line",
+          ),
         ),
       ),
     )
