@@ -229,15 +229,15 @@ export const reviewUnsafeCSS = `
    set lower, they would be ignored and the theme's diff colours would show through. */
 :host {
   color-scheme: dark;
-  --vr-bg: #121117;
-  --vr-add: color-mix(in srgb, #65c78e 10%, #121117);
-  --vr-add-num: color-mix(in srgb, #65c78e 14%, #121117);
-  --vr-add-hover: color-mix(in srgb, #65c78e 13%, #121117);
-  --vr-del: color-mix(in srgb, #e6787d 10%, #121117);
-  --vr-del-num: color-mix(in srgb, #e6787d 14%, #121117);
-  --vr-del-hover: color-mix(in srgb, #e6787d 13%, #121117);
-  --vr-hover: color-mix(in srgb, #fff 2.5%, #121117);
-  --vr-sep: color-mix(in srgb, #8a84c9 5.5%, #121117);
+  --vr-bg: #121214;
+  --vr-add: color-mix(in srgb, #65c78e 10%, #121214);
+  --vr-add-num: color-mix(in srgb, #65c78e 14%, #121214);
+  --vr-add-hover: color-mix(in srgb, #65c78e 13%, #121214);
+  --vr-del: color-mix(in srgb, #e6787d 10%, #121214);
+  --vr-del-num: color-mix(in srgb, #e6787d 14%, #121214);
+  --vr-del-hover: color-mix(in srgb, #e6787d 13%, #121214);
+  --vr-hover: color-mix(in srgb, #fff 2.5%, #121214);
+  --vr-sep: color-mix(in srgb, #8a84c9 5.5%, #121214);
   --diffs-addition-color-override: #65c78e;
   --diffs-deletion-color-override: #e6787d;
   --diffs-bg-addition-emphasis-override: rgba(101, 199, 142, 0.26);
@@ -376,7 +376,7 @@ export const reviewUnsafeCSS = `
 
 [data-diff] [data-column-number][data-selected-line],
 [data-diff] [data-column-number][data-comment-selected]:not([data-selected-line]) {
-  background-color: color-mix(in srgb, #b69ff7 18%, #121117);
+  background-color: color-mix(in srgb, #b69ff7 18%, #121214);
   color: #cbbdf9;
   box-shadow:
     inset 2px 0 0 #9d84ee,
@@ -428,7 +428,7 @@ export const reviewUnsafeCSS = `
 }
 
 [data-diff] :is([data-expand-index] [data-separator-content], [data-expand-button]):hover {
-  background-color: color-mix(in srgb, #b69ff7 10%, #121117);
+  background-color: color-mix(in srgb, #b69ff7 10%, #121214);
   color: #b69ff7;
 }
 

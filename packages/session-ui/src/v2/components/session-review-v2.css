@@ -3,7 +3,7 @@
 
 [data-component="session-review-v2"] {
   --vcx-panel: #17151c;
-  --vcx-diff: #121117;
+  --vcx-diff: #121214;
   --vcx-raised: #1b1922;
   --vcx-text: #ebe7ee;
   --vcx-text-1: #e8e8ea;
@@ -694,7 +694,7 @@
   --diffs-header-font-family: var(--vcx-font) !important;
   --diffs-min-number-column-width: 3ch !important;
   /* The Vector theme's background and foreground. */
-  --color-background-stronger: #121117;
+  --color-background-stronger: #121214;
   --text-base: var(--vcx-code);
   --syntax-keyword: #b69ff7;
   --syntax-type: #a9b7f2;

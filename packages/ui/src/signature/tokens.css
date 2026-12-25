@@ -12,14 +12,14 @@
  */
 html[data-shell="signature"] {
   /* Surfaces */
-  --vxs-main: #1d1a21;
-  --vxs-sidebar: #211e2b;
-  --vxs-sidebar-tint-vibrancy: rgba(33, 30, 43, 0.86);
-  --vxs-sidebar-tint-mica: rgba(33, 30, 43, 0.84);
-  --vxs-sidebar-fill: rgba(33, 30, 43, 0.86);
+  --vxs-main: #181818;
+  --vxs-sidebar: #25212c;
+  --vxs-sidebar-tint-vibrancy: rgba(37, 33, 44, 0.86);
+  --vxs-sidebar-tint-mica: rgba(37, 33, 44, 0.84);
+  --vxs-sidebar-fill: rgba(37, 33, 44, 0.86);
   --vxs-sidebar-blur: blur(20px) saturate(1.15);
   /* The light of the boards' wallpaper, at the sidebar's top and foot. */
-  --vxs-sidebar-glow: rgba(118, 84, 232, 0.055);
+  --vxs-sidebar-glow: rgba(150, 100, 232, 0.015);
   --vxs-sidebar-shine: linear-gradient(
     var(--vxs-sidebar-glow),
     transparent 45%,
@@ -31,15 +31,15 @@ html[data-shell="signature"] {
   --vxs-hairline-strong: rgba(255, 255, 255, 0.12);
   /* Under a coloured fill: a meter, a ring, a day without use. High contrast leaves it dark, or the fill would drown. */
   --vxs-track: rgba(255, 255, 255, 0.12);
-  --vxs-raised: #2b2831;
+  --vxs-raised: #242326;
   --vxs-raised-border: rgba(255, 255, 255, 0.08);
   --vxs-raised-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.045);
   --vxs-shadow-composer: 0 8px 24px rgba(0, 0, 0, 0.22);
-  --vxs-menu: #2e2b34;
+  --vxs-menu: #2a292d;
   --vxs-menu-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 0 0 0.5px rgba(255, 255, 255, 0.08), 0 2px 6px rgba(0, 0, 0, 0.3),
     0 14px 36px rgba(0, 0, 0, 0.45);
-  --vxs-tooltip-bg: #393640;
+  --vxs-tooltip-bg: #353338;
   --vxs-tooltip-text: #ecebef;
   --vxs-tooltip-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
   --vxs-live-fill: rgba(255, 255, 255, 0.03);
@@ -87,7 +87,7 @@ html[data-shell="signature"] {
   --vxs-gradient-line: linear-gradient(90deg, #7c4dff 0%, #a883ff 52%, #d9c6ff 100%);
 
   /* New blend tokens */
-  --vxs-code: #121117;
+  --vxs-code: #121214;
   --vxs-card: rgba(255, 255, 255, 0.035);
   --vxs-card-2: rgba(255, 255, 255, 0.055);
   --vxs-chip-fill: rgba(255, 255, 255, 0.025);
@@ -113,7 +113,7 @@ html[data-shell="signature"] {
   --vxs-add-text: #a8e2bf;
   --vxs-del-bg: rgba(238, 131, 136, 0.1);
   --vxs-del-text: #f0b0b3;
-  --vxs-terminal: #121115;
+  --vxs-terminal: #121214;
   --vxs-viewport: #242428;
   --vxs-avatar: #9274ec;
   --vxs-avatar-text: #ffffff;
@@ -144,7 +144,7 @@ html[data-shell="signature"] {
 
 /* Solid sidebar set (Translucent off). */
 html[data-shell="signature"][data-vxs-glass="off"] {
-  --vxs-sidebar-fill: #211e2b;
+  --vxs-sidebar-fill: #25212c;
   --vxs-sidebar-blur: none;
 }
 
@@ -153,9 +153,9 @@ html[data-shell="signature"][data-vxs-glass="off"] {
  * least 7:1 and lines at least 3:1. Surfaces stay as they are but for the sidebar, which turns solid, and the selected
  * row. Status and diff colours keep their value, as in today's design. Both blocks hold the same values. */
 html[data-shell="signature"][data-vector-high-contrast="true"] {
-  --vxs-sidebar-tint-vibrancy: #211e2b;
-  --vxs-sidebar-tint-mica: #211e2b;
-  --vxs-sidebar-fill: #211e2b;
+  --vxs-sidebar-tint-vibrancy: #25212c;
+  --vxs-sidebar-tint-mica: #25212c;
+  --vxs-sidebar-fill: #25212c;
   --vxs-sidebar-blur: none;
   --vxs-sidebar-glow: transparent;
   --vxs-edge: rgba(255, 255, 255, 0.46);
@@ -182,9 +182,9 @@ html[data-shell="signature"][data-vector-high-contrast="true"] {
 
 @media (prefers-contrast: more) {
   html[data-shell="signature"] {
-    --vxs-sidebar-tint-vibrancy: #211e2b;
-    --vxs-sidebar-tint-mica: #211e2b;
-    --vxs-sidebar-fill: #211e2b;
+    --vxs-sidebar-tint-vibrancy: #25212c;
+    --vxs-sidebar-tint-mica: #25212c;
+    --vxs-sidebar-fill: #25212c;
     --vxs-sidebar-blur: none;
     --vxs-sidebar-glow: transparent;
     --vxs-edge: rgba(255, 255, 255, 0.46);

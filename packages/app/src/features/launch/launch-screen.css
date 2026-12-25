@@ -896,7 +896,7 @@ html[data-vector-glass="false"] .vector-launch-tile::before {
    keep the two alike. The values are the --vxs-* tokens written out, and every
    property that the app's stylesheet could change once it arrives is set. */
 html[data-vector-launch-look="signature"] .vector-launch[data-state] {
-  background: #1d1a21;
+  background: #181818;
   color: #ecebef;
   font:
     400 13px/18px -apple-system,
@@ -1017,7 +1017,7 @@ html[data-vector-launch-look="signature"] .vector-launch[data-state] .vector-lau
   border-radius: 7px;
   background: #ecebef;
   box-shadow: none;
-  color: #1d1a21;
+  color: #181818;
   font-size: 12px;
   font-weight: 600;
   line-height: 16px;
