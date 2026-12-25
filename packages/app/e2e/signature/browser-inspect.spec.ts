@@ -84,7 +84,7 @@ async function pickPro(page: Page) {
   await button(page, "Pick an element").click()
   await page.locator("#fake-native-view[data-picking]").waitFor()
   await page.locator("#fake-native-view .plan-card.pro").click()
-  await expect(note(page)).toBeVisible()
+  await expect(note(page).getByRole("textbox")).toBeFocused()
 }
 
 // The last is the narrowest the panel can be dragged to.
@@ -690,9 +690,9 @@ test("closing the drawer keeps the pick, its note and the frozen page", async ({
 test("an ask to open a site names it in the chat and in the sidebar", async ({ page }) => {
   await open(page, { browser: "waiting" })
   const ask = page.locator('[data-vxs-composer="ask"]')
-  await expect(ask).toContainText("Open vectordev.ai in Vector’s browser")
+  // The question names the site alone. What Allow always saves is beside its button, as an address.
+  await expect(ask.getByText("Open vectordev.ai in Vector’s browser", { exact: true })).toBeVisible()
   await expect(ask).toContainText("Allow always lasts until Vector quits. Local servers never ask.")
-  await expect(ask).not.toContainText("https://")
   await expect(page.locator("#root")).toContainText("Wants to open vectordev.ai")
 })
 

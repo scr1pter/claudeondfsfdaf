@@ -166,6 +166,7 @@ function VxsToastBody(props: VxsToastOptions & { toastId: number }) {
         {(label) => (
           <Toast.CloseButton data-vxs="toast-close" aria-label={label()}>
             <svg
+              data-part="glyph"
               width="14"
               height="14"
               viewBox="0 0 24 24"

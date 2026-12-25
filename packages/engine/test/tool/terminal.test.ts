@@ -1705,8 +1705,9 @@ describe("tool.terminal input safety", () => {
         project(({ directory }) =>
           Effect.gen(function* () {
             const tool = yield* init()
+            const shell = shellLike(directory, IDLE)
             const asks = Effect.fnUntraced(function* (line: string) {
-              const opened = yield* tool.execute({ action: "open", ...shellLike(directory, IDLE) }, context())
+              const opened = yield* tool.execute({ action: "open", ...shell }, context())
               const id = opened.metadata.id
               const typed = Effect.fnUntraced(function* (text: string) {
                 const asked: Ask[] = []
@@ -1723,6 +1724,7 @@ describe("tool.terminal input safety", () => {
                 )
               yield* tool.execute({ action: "close", id }, context())
             })
+            // Each line takes almost two seconds of a terminal's own waits.
             yield* Effect.forEach(lines, asks, { concurrency: 5, discard: true })
           }),
         ),

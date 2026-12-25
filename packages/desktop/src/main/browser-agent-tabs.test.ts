@@ -1030,6 +1030,35 @@ describe("tabs", () => {
     await run({ contextId, command: "closeBrowser" }, event)
   })
 
+  test("the panel hears of a page that did not load, and of a download only the user started", async () => {
+    const { event, window } = panel()
+    const contextId = "ses_told"
+    await run({ contextId, command: "attach", bounds: BOUNDS }, event)
+    await run({ contextId, command: "openUrl", url: "http://localhost:3000/one" })
+    const page = latest().webContents
+    const told = () =>
+      window.sent
+        .map((item) => item.payload)
+        .flatMap((item) => ("failed" in item ? [item.failed] : "refused" in item ? [item.refused] : []))
+    const download = () =>
+      session().emit(
+        "will-download",
+        { preventDefault: () => {} },
+        { getURL: () => "http://localhost:3000/a.zip" },
+        page,
+      )
+    download()
+    expect(told()).toEqual([])
+    await run({ contextId, command: "openUrl", url: "http://localhost:3000/one" }, event)
+    download()
+    expect(told()).toEqual(["download"])
+    // One the page left before it was there is no failure.
+    page.emit("did-fail-provisional-load", {}, -3, "ERR_ABORTED", "http://localhost:3000/two", true)
+    page.emit("did-fail-provisional-load", {}, -102, "ERR_CONNECTION_REFUSED", "http://localhost:3000/two", true)
+    expect(told()).toEqual(["download", { code: -102, url: "http://localhost:3000/two" }])
+    await run({ contextId, command: "closeBrowser" }, event)
+  })
+
   test("the panel's own list is answered at once, behind no command, and announces nothing", async () => {
     const { event, window } = panel()
     const contextId = "ses_list"

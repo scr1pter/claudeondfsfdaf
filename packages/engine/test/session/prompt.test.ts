@@ -4343,7 +4343,7 @@ noLLMServer.instance(
       yield* writeText(path.join(dir, "guide.md"), "ordinary-guide")
       const { prompt, sessions } = yield* boot()
       const permission = yield* Permission.Service
-      const send = Effect.fnUntraced(function* (command: string, words: string) {
+      const send = Effect.fnUntraced(function* (command: string, words: string, files: number) {
         const chat = yield* sessions.create({})
         const fiber = yield* prompt
           .command({ sessionID: chat.id, command, arguments: words })
@@ -4361,21 +4361,24 @@ noLLMServer.instance(
           "20 seconds",
         )
         yield* Effect.forEach(asked, (item) => permission.reply({ requestID: item.id, reply: "reject" }))
+        // The parts are stored one after another, a file's own part after what was read of it.
         const parts = yield* pollWithTimeout(
-          stored.pipe(Effect.map((items) => (items?.length ? items : undefined))),
-          "the command was not stored",
+          stored.pipe(
+            Effect.map((items) => (items?.filter((part) => part.type === "file").length === files ? items : undefined)),
+          ),
+          "the command was not stored with its files",
           "20 seconds",
         )
         yield* Fiber.interrupt(fiber)
         return { asked: asked.map((item) => [item.permission, item.patterns]), text: JSON.stringify(parts) }
       })
 
-      const named = yield* send("look", "please")
+      const named = yield* send("look", "please", 2)
       expect(named.asked).toEqual([["read", [".env"]]])
       expect(named.text).toContain("ordinary-guide")
       expect(named.text).not.toContain("TEMPLATE_VALUE")
 
-      const typed = yield* send("say", "@.env")
+      const typed = yield* send("say", "@.env", 1)
       expect(typed.asked).toEqual([])
       expect(typed.text).toContain("TEMPLATE_VALUE")
     }),

@@ -123,6 +123,7 @@ export const workflowRuns = {
   "vxs.launcher.pairing.other": "Another agent",
   "vxs.launcher.runtime": "Choose a runtime",
   "vxs.launcher.runtime.ready": "Ready",
+  "vxs.launcher.runtime.off": "Off here",
   "vxs.launcher.runtime.noProvider": "No provider connected",
   "vxs.launcher.runtime.noProviderTip": "Connect an AI provider. Vector agents run on your own keys.",
   "vxs.launcher.runtime.host": "Host locally",

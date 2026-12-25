@@ -497,9 +497,12 @@ export function setWindowVisible(
 function hardenSession(partition: Electron.Session) {
   if (hardenedSessions.has(partition)) return
   hardenedSessions.add(partition)
-  partition.setPermissionRequestHandler((_contents, permission, callback) =>
-    callback(browserPermissionAllowed(permission)),
-  )
+  partition.setPermissionRequestHandler((contents, permission, callback) => {
+    callback(browserPermissionAllowed(permission))
+    if (permission !== "media" && permission !== "geolocation") return
+    const found = contents && tabsByContents.get(contents.id)
+    if (found && usersOwn(found.context, found.tab)) emitPageEvent(found.context, found.tab, { refused: "device" })
+  })
   partition.setPermissionCheckHandler((_contents, permission) => browserPermissionAllowed(permission))
   partition.on("will-download", (event, item, contents) => {
     event.preventDefault()
@@ -510,6 +513,7 @@ function hardenSession(partition: Electron.Session) {
     const url = listed(found.context, item.getURL(), found.tab.coming === "hand")
     found.tab.networkErrors = [...found.tab.networkErrors, { url, error: DOWNLOADS_OFF }].slice(-50)
     pushAction("Cancelled a download", false, DOWNLOADS_OFF, undefined, found.context)
+    if (usersOwn(found.context, found.tab)) emitPageEvent(found.context, found.tab, { refused: "download" })
   })
   partition.webRequest.onSendHeaders((details) => {
     const tab = details.webContentsId === undefined ? undefined : tabsByContents.get(details.webContentsId)?.tab
@@ -773,7 +777,12 @@ function watchIdle() {
   idleTimer.unref?.()
 }
 
-function emitPageEvent(context: BrowserContext, tab = activeTab(context), crashed = false) {
+/** `told`: what has just happened to the page, beside where it is. */
+function emitPageEvent(
+  context: BrowserContext,
+  tab = activeTab(context),
+  told: Pick<BrowserAgentPageEvent, "crashed" | "failed" | "refused"> = {},
+) {
   if (!tab || tab.id !== context.active) return
   emitActivity(context)
   const contents = tab.contents
@@ -786,7 +795,7 @@ function emitPageEvent(context: BrowserContext, tab = activeTab(context), crashe
     canGoBack: contents.navigationHistory.canGoBack(),
     canGoForward: contents.navigationHistory.canGoForward(),
     loading: contents.isLoading(),
-    ...(crashed ? { crashed } : {}),
+    ...told,
   }
   context.hostWindow.webContents.send("browser-agent-page-event", payload)
 }
@@ -898,6 +907,10 @@ function listed(context: BrowserContext, url: string, hand: boolean) {
   return browserOrigin(url) ?? "an address"
 }
 
+/** The user has just clicked or typed in this page, or entered its address. */
+const usersOwn = (context: BrowserContext, tab: BrowserTab) =>
+  isUserNavigation({ ...context.intent, userInputAt: tab.gestureAt ?? 0 }, Date.now())
+
 function wireTab(context: BrowserContext, tab: BrowserTab) {
   const contents = tab.contents
   const blockNavigation = (url: string) => {
@@ -922,7 +935,7 @@ function wireTab(context: BrowserContext, tab: BrowserTab) {
   // key press goes wherever they chose, as in any browser, and approves that site the way
   // typing it into the address bar does.
   // Only of the page they did it in: what they type in one tab says nothing for another.
-  const byHand = () => isUserNavigation({ ...context.intent, userInputAt: tab.gestureAt ?? 0 }, Date.now())
+  const byHand = () => usersOwn(context, tab)
   // `from` is the origin of the page that starts it, where a page does: one that is open may go on to its own origin's
   // pages, approved or not. An address the agent opens gets no such leave, whatever page the tab shows. `users`: whether
   // the user stands behind it, as far as that says something for a site they opened.
@@ -1084,12 +1097,14 @@ function wireTab(context: BrowserContext, tab: BrowserTab) {
   contents.on("render-process-gone", (_event, details) => {
     tab.pageErrors = [...tab.pageErrors, `Renderer stopped: ${details.reason}`].slice(-40)
     if (details.reason !== "clean-exit") noteIssue(context, tab, consoleIssue({ message: "The page crashed" }))
-    if (details.reason !== "clean-exit") emitPageEvent(context, tab, true)
+    if (details.reason !== "clean-exit") emitPageEvent(context, tab, { crashed: true })
   })
   // An error page took the place of the page before it, which no did-navigate says. It comes before did-fail-load, which
   // also tells of a page that broke off after it landed, and not for an address that gave no page, as a download.
-  contents.on("did-fail-provisional-load", (_event, _errorCode, _errorDescription, validatedURL, isMainFrame) => {
-    if (isMainFrame) land(validatedURL)
+  contents.on("did-fail-provisional-load", (_event, errorCode, _errorDescription, validatedURL, isMainFrame) => {
+    if (!isMainFrame) return
+    land(validatedURL)
+    if (errorCode !== -3) emitPageEvent(context, tab, { failed: { code: errorCode, url: validatedURL } })
   })
   contents.on("did-fail-load", (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
     if (errorCode === -3) return
