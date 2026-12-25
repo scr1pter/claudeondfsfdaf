@@ -18,6 +18,7 @@ async function open(
   input: {
     settings?: "github" | "playbooks"
     step?: GithubStep
+    runsOn?: GithubOptions["runsOn"]
     working?: boolean
     old?: boolean
     /** What the desktop answers a binding. */
@@ -36,6 +37,7 @@ async function open(
   const setup = scenario({
     settings: input.settings ?? "github",
     github: input.step,
+    runsOn: input.runsOn,
     working: input.working,
     old: input.old,
     bind: input.bind,
@@ -281,6 +283,28 @@ for (const [state, answer, says, link] of [
   })
 }
 
+test("flag off: Run in GitHub opens above today's Settings and takes the keyboard", async ({ page }) => {
+  await open(page, { on: false })
+  const settings = await today(page)
+  await settings.getByRole("button", { name: "Run in GitHub", exact: true }).click()
+  const run = page.getByRole("dialog", { name: "Run in GitHub" })
+  const task = run.getByRole("textbox", { name: "What should Vector do?" })
+  await expect(task).toBeFocused()
+  await task.click()
+  await page.keyboard.type("Fix the flaky test")
+  await run.getByRole("button", { name: "Start run" }).click()
+  await expect(run.getByText("Run dispatched.")).toBeVisible()
+  expect(await calls(page, "run")).toHaveLength(1)
+  await run.getByRole("button", { name: "Close" }).click()
+  await expect(run).toHaveCount(0)
+  await expect(settings.getByRole("button", { name: "Run in GitHub", exact: true })).toBeFocused()
+  await page.keyboard.press("Enter")
+  await expect(task).toBeFocused()
+  await page.keyboard.press("Escape")
+  await expect(run).toHaveCount(0)
+  await expect(settings.getByRole("button", { name: "Run in GitHub", exact: true })).toBeFocused()
+})
+
 test("flag off: a pending binding says so and keeps its link too", async ({ page }) => {
   const runUrl = "https://github.com/example/vector/actions/runs/7"
   await open(page, { step: "bind", bind: { state: "pending", runUrl }, on: false })
@@ -451,6 +475,18 @@ test("a repository waiting for its binding can still change its setup", async ({
   await expect(root(page).getByRole("heading", { name: "Workflow setup" })).toBeVisible()
   await expect(button(page, "Preview workflow")).toBeVisible()
 })
+
+for (const [runsOn, shown] of [
+  ["own-key", "Your own key"],
+  ["codium", "Codium"],
+] as const)
+  test(`the setup of a repository that runs on ${shown} opens with it`, async ({ page }) => {
+    await open(page, { step: "stale", runsOn })
+    const mode = root(page).getByRole("button", { name: /^Run with/ })
+    await expect(mode).toContainText(shown)
+    await button(page, "Check again").click()
+    await expect(mode).toContainText(shown)
+  })
 
 test("signed out, the page offers the sign-in", async ({ page }) => {
   await open(page, { step: "signin" })

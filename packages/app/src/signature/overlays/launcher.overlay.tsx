@@ -216,7 +216,12 @@ function Launcher(props: OverlayProps) {
           </Show>
         </VxsDialogBody>
         {/* Outside the part that scrolls, beside the button they are about. */}
-        <Show when={!comparing() && (run() || form().runtime.get() === "vector") && unused()}>
+        <Show
+          when={
+            (comparing() ? form().compareRuntimes().includes("vector") : run() || form().runtime.get() === "vector") &&
+            unused()
+          }
+        >
           <p data-part="note" data-vxs-launcher-unused title={form().unused().servers.join(", ")}>
             {unused()}
           </p>
