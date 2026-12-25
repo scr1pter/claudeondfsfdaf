@@ -82,6 +82,30 @@ jobs:
           writeFileSync("test/tool/zz-soft-shell.test.ts", text.replace(first, () => soft))
           JS
           node soft-shell.mjs
+          cat > link.mjs <<'JS'
+          import { lstatSync, readlinkSync, symlinkSync, unlinkSync, mkdirSync, rmSync } from "node:fs"
+          import path from "node:path"
+          mkdirSync("zz-links")
+          for (const [name, to, type] of [
+            ["share-dir", "\\\\made-up-host\\share\\folder", "dir"],
+            ["share-slashes", "//made-up-host/share/folder", "dir"],
+            ["share-file", "\\\\made-up-host\\share\\a.txt", "file"],
+            ["local-junction", path.resolve("src"), "junction"],
+            ["local-dir", path.resolve("src"), "dir"],
+            ["relative-dir", "..\\src", "dir"],
+          ]) {
+            const file = path.resolve("zz-links", name)
+            const say = (what, get) => { try { console.log("LINK", process.versions.bun ? "bun" : "node", name, what, JSON.stringify(get())) } catch (error) { console.log("LINK", process.versions.bun ? "bun" : "node", name, what, "threw", error?.code, error?.message) } }
+            say("made", () => symlinkSync(to, file, type))
+            say("link", () => lstatSync(file).isSymbolicLink())
+            say("leads to", () => readlinkSync(file))
+            say("gone", () => unlinkSync(file))
+          }
+          rmSync("zz-links", { recursive: true })
+          JS
+          bun link.mjs
+          node link.mjs
+          rm link.mjs
           VECTOR_GIT_BASH_PATH='C:\Program Files\Git\bin\bash.exe' GITHUB_ACTIONS=false bun test --preload=./script/windows-holder-ci.ts --timeout 240000 ./test/tool/zz-soft-shell.test.ts -t "names another computer"
           rm soft-shell.mjs test/tool/zz-soft-shell.test.ts
         env: &holder
