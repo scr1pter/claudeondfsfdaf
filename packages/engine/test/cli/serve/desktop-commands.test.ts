@@ -140,7 +140,6 @@ describe.skipIf(process.platform === "win32")("vector serve started by the deskt
         ).toEqual({ told: [folder, folder, lock, lock, UNREAD, "completed"], files: ["kept.txt", "notes.txt"] })
 
         // A folder is the same one from wherever the line names it, and so is a file.
-        const parent = asks(`external_directory "${path.join(home, "*")}"`)
         expect(
           yield* work(
             "moved",
@@ -153,7 +152,6 @@ describe.skipIf(process.platform === "win32")("vector serve started by the deskt
             },
             [
               "cd ~ && cat private/a.txt",
-              "cat ~/priv*/a.txt",
               "cd ~/shared && cat ../private/a.txt",
               "cd packages && cp api/x.txt ../bun.lock",
               "cd packages && echo x > ../bun.lock",
@@ -167,9 +165,8 @@ describe.skipIf(process.platform === "win32")("vector serve started by the deskt
           ),
         ).toEqual({
           told: [
-            expect.stringContaining(path.join(home, "private", "*")),
-            parent,
-            expect.stringContaining(path.join(home, "private", "*")),
+            folder,
+            folder,
             lock,
             lock,
             refused('read "packages/api/.env"'),
@@ -192,6 +189,19 @@ describe.skipIf(process.platform === "win32")("vector serve started by the deskt
             told: [refused(`external_directory "${path.join(home, "private")}"`), "completed"],
             files: ["notes.txt"],
           })
+        // So does one that a wildcard leads to, however wide the rule that allows the rest.
+        expect(
+          yield* work("wildcard", { permission: { external_directory: { "*": "allow", "~/private/*": "deny" } } }, [
+            "cat ~/priv*/a.txt",
+            "cp ~/p?iv*/a.txt a.txt",
+            "cat ~/sh*/b.txt",
+            "cd ~/priv* && cat a.txt",
+            "cat < ~/priv*/a.txt",
+          ]),
+        ).toEqual({
+          told: [folder, folder, "completed", folder, folder],
+          files: ["notes.txt"],
+        })
         expect(
           yield* work("file", { permission: { external_directory: { "~/private/a.txt": "deny" } } }, [
             "cat ~/private/a.txt",
