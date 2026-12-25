@@ -22,6 +22,11 @@ export function stamp(event: LLMEvent, prefix: string | undefined): LLMEvent {
   return { ...event, providerMetadata: { ...event.providerMetadata, vector: { prefix } } }
 }
 
+/** Whether the newest signed thought of `model` was written behind `prefix`. */
+export function holds(messages: readonly SessionMessage.Message[], model: Model, prefix: string | undefined) {
+  return prefix !== undefined && messages.flatMap((message) => prefixes(message, model)).at(-1) === prefix
+}
+
 /**
  * The messages as `model` takes them behind `prefix`: every signed thought up to the last one written behind something
  * else goes without its signature. Those before it may fit again, but a thought holds only behind the same thoughts too,
@@ -29,18 +34,7 @@ export function stamp(event: LLMEvent, prefix: string | undefined): LLMEvent {
  */
 export function fitting(messages: readonly SessionMessage.Message[], model: Model, prefix: string | undefined) {
   if (prefix === undefined) return messages
-  const last = messages.findLastIndex(
-    (message) =>
-      message.type === "assistant" &&
-      message.model.id === String(model.id) &&
-      message.model.providerID === String(model.provider) &&
-      message.content.some(
-        (item) =>
-          item.type === "reasoning" &&
-          item.providerMetadata?.vector?.prefix !== undefined &&
-          item.providerMetadata.vector.prefix !== prefix,
-      ),
-  )
+  const last = messages.findLastIndex((message) => prefixes(message, model).some((written) => written !== prefix))
   return messages.map((message, index) =>
     index > last || message.type !== "assistant"
       ? message
@@ -52,5 +46,20 @@ export function fitting(messages: readonly SessionMessage.Message[], model: Mode
               : item,
           ),
         },
+  )
+}
+
+// What the signed thoughts of a message were written behind. Another model gets their words only.
+function prefixes(message: SessionMessage.Message, model: Model) {
+  if (
+    message.type !== "assistant" ||
+    message.model.id !== String(model.id) ||
+    message.model.providerID !== String(model.provider)
+  )
+    return []
+  return message.content.flatMap((item) =>
+    item.type === "reasoning" && item.providerMetadata?.vector?.prefix !== undefined
+      ? [item.providerMetadata.vector.prefix]
+      : [],
   )
 }
