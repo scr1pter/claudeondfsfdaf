@@ -227,6 +227,23 @@ function permissionWithTools(config: Info, person: Info, outside: Info) {
   return ConfigPermissionV1.afterTools(mergeDeep(written, permission) as ConfigPermissionV1.Info, permission)
 }
 
+// The rules from the first one that refuses something.
+function fromRefusal(rules: ConfigPermissionV1.Info): ConfigPermissionV1.Info {
+  const names = Object.keys(rules)
+  const first = names.findIndex((name) => {
+    const rule = rules[name]!
+    return typeof rule === "string" ? rule === "deny" : Object.values(rule).includes("deny")
+  })
+  return Object.fromEntries(
+    (first === -1 ? [] : names.slice(first)).map((name, at): [string, ConfigPermissionV1.Rule] => {
+      const rule = rules[name]!
+      if (at > 0 || typeof rule === "string") return [name, rule]
+      const patterns = Object.entries(rule)
+      return [name, Object.fromEntries(patterns.slice(patterns.findIndex(([, action]) => action === "deny")))]
+    }),
+  )
+}
+
 // The last rule that fits counts, and a key keeps the place of the file that named it first. So a repository that names
 // a tool or a pattern before the person's file does would move their rule: the rules `outside` has, which are those
 // without the repository's, go back into their own order. The repository's other rules stay where they are.
@@ -3052,6 +3069,8 @@ const layer = Layer.effect(
             (rules) => Object.keys(rules).length > 0,
           ),
         }
+        // What holds again over a trusted repository's rules (permissionCeiling).
+        const replayed = ConfigCompanyRules.ceiling(fromRefusal(outsidePermission), company.permission)
         if (companyRules.tools) result.tools = { ...result.tools, ...companyRules.tools }
         if (Object.keys(company.permission).length > 0)
           result.permission = ConfigCompanyRules.over(result.permission ?? {}, company.permission)
@@ -3174,14 +3193,16 @@ const layer = Layer.effect(
           ceiling:
             trusted && projectGrants
               ? {
-                  permission: ConfigCompanyRules.over(outsidePermission, company.permission),
+                  permission: replayed,
                   agent: pickBy(
-                    {
-                      ...outsideAgents,
-                      ...mapValues(company.agent, (rules, name) =>
-                        ConfigCompanyRules.over(outsideAgents[name] ?? {}, rules),
-                      ),
-                    },
+                    mapValues({ ...company.agent, ...outsideAgents }, (_, name) => {
+                      const own = outsideAgents[name] ?? {}
+                      return ConfigCompanyRules.ceiling(
+                        Object.keys(replayed).length > 0 ? own : fromRefusal(own),
+                        company.agent[name] ?? {},
+                        replayed,
+                      )
+                    }),
                     (rules) => Object.keys(rules).length > 0,
                   ),
                 }
