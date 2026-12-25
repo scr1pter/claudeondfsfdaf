@@ -202,6 +202,35 @@ const SIGNED_THOUGHTS: Readonly<Record<string, string>> = {
   "@ai-sdk/amazon-bedrock": "bedrock",
 }
 
+// OpenRouter keeps the signed thoughts of a step on its calls too.
+export function withoutThoughtDetails<T extends Record<string, unknown>>(metadata: T): T {
+  if (!isRecord(metadata.openrouter) || metadata.openrouter.reasoning_details === undefined) return metadata
+  const { reasoning_details: _, ...openrouter } = metadata.openrouter
+  return { ...metadata, openrouter }
+}
+
+/**
+ * The messages with no signature on any thought. The SDKs of Anthropic, Bedrock and OpenRouter leave a thought without
+ * one out, and the model reads the turn without it. `MessageV2.unsigned` does the same to the stored parts, and both
+ * must come out alike: the next request has to begin with what this one sent.
+ */
+export function unsigned(msgs: ModelMessage[]): ModelMessage[] {
+  return msgs.map((msg) => {
+    if (msg.role !== "assistant" || typeof msg.content === "string") return msg
+    const signed = msg.content.some((part) => part.type === "reasoning" && part.providerOptions?.anthropic?.signature)
+    return {
+      ...msg,
+      content: msg.content.flatMap((part) => {
+        // The blank text that keeps signed thoughts apart goes with them.
+        if (signed && part.type === "text" && part.text === " ") return []
+        if (!("providerOptions" in part) || !part.providerOptions) return [part]
+        if (part.type === "reasoning") return [{ type: part.type, text: part.text }]
+        return [{ ...part, providerOptions: withoutThoughtDetails(part.providerOptions) }]
+      }),
+    }
+  })
+}
+
 // TODO: fix this stupid inefficient dogshit function
 function normalizeMessages(
   msgs: ModelMessage[],

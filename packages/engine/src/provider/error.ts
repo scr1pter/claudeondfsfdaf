@@ -228,4 +228,16 @@ export function parseAPICallError(input: { providerID: ProviderV2.ID; error: API
   }
 }
 
+/**
+ * Whether the provider refused a request for its signed thoughts. The newer models of Anthropic take a thought back
+ * only behind exactly the system prompt, the tools and the messages it was written behind, and refuse the request once
+ * any of them changed: after a summary, for another agent, with an old output cleared. Anthropic asks to look for these
+ * words alone, since the rest of the sentence can change; a proxy passes them on inside a body of its own.
+ */
+export function refusesThoughts(error: { statusCode?: number; message: string; responseBody?: string }) {
+  return (
+    error.statusCode === 400 && /bound to a different conversation/i.test(`${error.message}\n${error.responseBody}`)
+  )
+}
+
 export * as ProviderError from "./error"

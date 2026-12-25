@@ -40,6 +40,7 @@ import { Identifier } from "@vectordevai/core/id/id"
 import { MemoryWords } from "@vectordevai/core/session/memory-words"
 import { MessageTable, PartTable, SessionTable } from "@vectordevai/core/session/sql"
 import { ProviderError } from "@/provider/error"
+import { ProviderTransform } from "@/provider/transform"
 import { iife } from "@/util/iife"
 import { errorMessage } from "@/util/error"
 import { isMedia } from "@/util/media"
@@ -173,6 +174,17 @@ function providerOwned(metadata: Record<string, unknown> | undefined) {
     isRecord(entry[1]),
   )
   return owned.length > 0 ? Object.fromEntries(owned) : undefined
+}
+
+/** The part with no signed thought in it, or the same part when it has none. */
+export function unsigned(part: Part): Part {
+  if (part.type === "reasoning" && part.metadata) {
+    const { metadata: _, ...rest } = part
+    return rest
+  }
+  if (part.type !== "tool" || !part.metadata) return part
+  const metadata = ProviderTransform.withoutThoughtDetails(part.metadata)
+  return metadata === part.metadata ? part : { ...part, metadata }
 }
 
 // Whether a failed turn is left out of the history. An aborted or budget-stopped turn stays in it: its tool calls
