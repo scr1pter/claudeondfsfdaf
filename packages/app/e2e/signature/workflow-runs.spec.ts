@@ -397,7 +397,10 @@ test("Review & merge shows on hover and on focus and opens that workspace's revi
   await expect(review).toHaveCSS("opacity", "1")
   await page.mouse.move(1200, 850)
   await expect(review).toHaveCSS("opacity", "0")
-  await review.focus()
+  // As a person gets there: from the row before it.
+  await drawer.locator('[data-part="workspace-open"]').first().focus()
+  await page.keyboard.press("Tab")
+  await expect(review).toBeFocused()
   await expect(review).toHaveCSS("opacity", "1")
   await page.keyboard.press("Enter")
   await expect(drawer).toHaveCount(0)
