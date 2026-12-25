@@ -41,6 +41,9 @@ const build = () =>
 type Effects = readonly (readonly [action: string, resource: string, effect: string])[]
 type Settings = Record<string, unknown> | string
 
+// On Windows capitals make no difference to a rule, so there the allow that comes last is for the same files.
+const capitals = (elsewhere: string) => (process.platform === "win32" ? "allow" : elsewhere)
+
 const HOME = process.env.VECTOR_TEST_HOME!
 const MANAGED = path.join(process.env.VECTOR_TEST_MANAGED_CONFIG_DIR!, "vector.json")
 const variables = ["VECTOR_AGENT_CONFIG_DIR", "VECTOR_CONFIG_CONTENT", "VECTOR_PERMISSION", "ZZ_TOOL"]
@@ -1508,9 +1511,9 @@ describe("the settings both engines answer from", () => {
       own: { permission: { read: { "docs/private/*": "ask", "config/.env": "ask" } } },
       company: { permission: { read: { "secrets/*": "deny", "Docs/*": "allow", "Config/*": "allow" } } },
       asked: [
-        ["read", "docs/private/a", "ask"],
+        ["read", "docs/private/a", capitals("ask")],
         ["read", "docs/a", "allow"],
-        ["read", "config/.env", "ask"],
+        ["read", "config/.env", capitals("ask")],
         ["read", "secrets/a", "deny"],
       ],
     },
@@ -1519,8 +1522,8 @@ describe("the settings both engines answer from", () => {
       own: { permission: { read: { "docs/*": "ask" } } },
       company: { permission: { read: { "docs/keys/*": "deny", "Docs/*": "allow" } } },
       asked: [
-        ["read", "docs/keys/a", "deny"],
-        ["read", "docs/a", "ask"],
+        ["read", "docs/keys/a", capitals("deny")],
+        ["read", "docs/a", capitals("ask")],
       ],
     },
     {
@@ -1565,7 +1568,7 @@ describe("the settings both engines answer from", () => {
         agent: { build: { permission: { "*": { "secrets/*": "allow" } } } },
       },
       asked: [
-        ["read", "Secrets/a", "deny"],
+        ["read", "Secrets/a", capitals("deny")],
         ["read", "secrets/a", "allow"],
         ["read", "docs/a", "ask"],
         ["bash", "ls", "ask"],

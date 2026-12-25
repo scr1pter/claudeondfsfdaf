@@ -2569,8 +2569,10 @@ test("hold - a file a company refuses stays refused beside its question for othe
     const own = Permission.fromConfig({ read: { [file]: "allow" } })
     return Permission.evaluate("read", file, Permission.hold(Permission.merge(rules, own), list)).action
   }
-  expect(answer({ "secrets/*": "deny", "*.MD": "ask" }, "secrets/README.md")).toBe("deny")
-  expect(answer({ "*.pem": "deny", "Certs/*": "ask" }, "certs/Server.pem")).toBe("deny")
+  // On Windows capitals make no difference to a rule, so there the question is for the same file.
+  const others = process.platform === "win32" ? "allow" : "deny"
+  expect(answer({ "secrets/*": "deny", "*.MD": "ask" }, "secrets/README.md")).toBe(others)
+  expect(answer({ "*.pem": "deny", "Certs/*": "ask" }, "certs/Server.pem")).toBe(others)
   expect(answer({ "secrets/*": "deny", "*.md": "ask" }, "secrets/README.md")).toBe("allow")
 })
 

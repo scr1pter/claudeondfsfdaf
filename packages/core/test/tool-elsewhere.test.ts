@@ -142,7 +142,7 @@ describe("a file on another computer", () => {
                   ? [itself]
                   : ["read", "grep"].includes(name)
                     ? [folder, itself]
-                    : [folder],
+                    : [folder, "//made-up-host/share/folder/a.txt"],
               ],
             ],
           })
