@@ -1505,6 +1505,111 @@ console.log(JSON.stringify(await Effect.runPromise(read.pipe(Effect.provide(Laye
     }),
   )
 
+  // What a rule that denies the folder `private` beside the project says of a line there.
+  const beside = Effect.fnUntraced(function* () {
+    const root = yield* Effect.flatMap(tmpdirScoped(), (folder) => Effect.promise(() => fs.realpath(folder)))
+    const project = path.join(root, "proj")
+    yield* Effect.promise(async () => {
+      for (const file of [
+        "private/b.txt",
+        "open/a.txt",
+        "open/deep/c.txt",
+        "proj/package.json",
+        "proj/notes.txt",
+        "proj/src/a.ts",
+        "proj/src/lib/b.ts",
+        "proj/packages/ui/package.json",
+        "proj/packages/app/package.json",
+        "proj/node_modules/.store/one/node_modules/one/index.js",
+        "proj/node_modules/.store/one/node_modules/two/index.js",
+      ])
+        await Bun.write(path.join(root, file), "Nothing.\n")
+      await fs.mkdir(path.join(project, "node_modules/@app"))
+      for (const [link, target] of [
+        ["src/out", "open"],
+        ["src/inner", "proj/src/lib"],
+        ["node_modules/one", "proj/node_modules/.store/one/node_modules/one"],
+        ["node_modules/@app/ui", "proj/packages/ui"],
+      ])
+        await fs.symlink(path.join(root, target), path.join(project, link))
+    })
+    const scan = yield* CommandScan.Service
+    const held = [`${slashed(root)}/private/*`]
+    return (line: string) =>
+      scan
+        .read({
+          command: line.replaceAll("{root}", slashed(root)),
+          cwd: project,
+          shell: "/bin/bash",
+          directory: project,
+          worktree: project,
+          git: true,
+          names: true,
+          files: ["../private/*"],
+        })
+        .pipe(
+          Effect.map((read) => ({
+            line,
+            read,
+            says: read.names.some((name) => CommandScan.namesAsked(name, held, held).length > 0)
+              ? "denied"
+              : read.unread
+                ? "unsure"
+                : "runs",
+          })),
+        )
+  })
+  const says = Effect.fnUntraced(function* (expected: { denied?: string[]; unsure?: string[]; runs: string[] }) {
+    const asked = yield* beside()
+    const lines = Object.entries(expected).flatMap(([says, lines]) => lines.map((line) => ({ line, says })))
+    const found = yield* Effect.forEach(lines, (item) => asked(item.line))
+    expect(found.map((item) => ({ line: item.line, says: item.says }))).toEqual(lines)
+  })
+
+  // Windows goes up by the name itself.
+  const links = process.platform === "win32" ? it.live.skip : it.live
+  links("a path that goes up again behind a link counts where the link leads", () =>
+    Effect.gen(function* () {
+      yield* says({
+        denied: [
+          "cat src/out/../private/b.txt",
+          "ls ./src/out/./../private",
+          "tar cf a.tar src/out/../private",
+          "grep -r x src/out/..",
+          "cat src/out/deep/../../private/b.txt",
+          "cat src/out/../priv*/b.txt",
+          "cat src/o*/../private/b.txt",
+          "cd src && cat out/../private/b.txt",
+          "sh -c 'cat src/out/../private/b.txt'",
+          "D=src/out/../private; cat $D/b.txt",
+          "grep --file=src/out/../private/b.txt x src/a.ts",
+          "echo x > src/out/../private/new.txt",
+          "find src/out -maxdepth 0 -exec cat {}/../private/b.txt \\;",
+          "find src/out/ -name a.txt -execdir cat ../private/b.txt \\;",
+          "cd src/out && cat ../private/b.txt",
+        ],
+        runs: [
+          "cat src/inner/../a.ts",
+          "cat src/../notes.txt",
+          "ls src/out/..",
+          "cat node_modules/one/../two/index.js",
+          "grep -rn x node_modules/one/..",
+          "cat node_modules/@app/ui/../app/package.json",
+          "grep -rn x node_modules/@app/ui/../..",
+          // The shell itself goes back by the way it came.
+          "cd src/out/.. && ls -R",
+          "cd src/out && cd ../.. && ls -R",
+          "pushd src/out/.. && grep -r x && popd",
+          "cd src/inner/../.. && cat notes.txt",
+        ],
+      })
+      // A rule for the files there holds them as well, by the name it gives them.
+      const asked = yield* beside()
+      expect((yield* asked("cat src/out/../private/b.txt")).read.reads).toEqual(["../private/b.txt"])
+      expect((yield* asked("cat src/inner/../a.ts")).read.reads).toEqual([])
+    }),
+  )
+
   // One test for each shell: together they take about 30 s on a loaded Windows machine.
   for (const kind of ["bash", "pwsh", "cmd"] as const)
     it.live(`a command of ${kind} that takes a folder with all in it is held to the rules for what lies there`, () =>

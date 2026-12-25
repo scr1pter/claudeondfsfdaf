@@ -1672,7 +1672,23 @@ function landing() {
   }
   // A path as Windows spells what is there.
   const spelled = (file: string) => (process.platform === "win32" && there(file) ? FSUtil.normalizePath(file) : file)
-  return { lands, spelled }
+  // As a program opens it: `..` goes up from where the link before it leads.
+  const reached = (text: string, from: string) => {
+    if (!text.includes("/..")) return path.resolve(from, text)
+    return text.split("/").reduce(
+      (at, part) => {
+        if (part !== "..") return path.join(at, part)
+        const parent = path.dirname(at)
+        const target = lands(at)
+        // Another link further up stays in the name.
+        return target && target !== path.join(lands(parent) ?? parent, path.basename(at))
+          ? path.dirname(target)
+          : parent
+      },
+      path.isAbsolute(text) ? path.parse(text).root : from,
+    )
+  }
+  return { lands, spelled, reached }
 }
 
 // The words of a change of folder, also of one the shell is told to run as its own command (`command cd src`).
@@ -2550,6 +2566,8 @@ const scanner = Effect.gen(function* () {
     /** `from`: the folder the word is surely read in. Without one it may be any of the places. */
     // `script`: text for the command itself, such as what sed and awk do, which names a file only where it is spelled out.
     // `beside`: a word that find reads where it found something, which counts only for what is there.
+    // `moves`: a word of a change of folder, for which the shell goes up by the way it came, and not from where a link
+    // leads.
     words: {
       text: string
       from?: string
@@ -2558,6 +2576,7 @@ const scanner = Effect.gen(function* () {
       links: boolean
       script: boolean
       beside?: boolean
+      moves?: boolean
     }[]
     places: string[]
     /** A change of folder leads where only a run of the line tells. */
@@ -2567,7 +2586,7 @@ const scanner = Effect.gen(function* () {
     win: boolean
     complete: (text: string) => string[]
     read: (text: string) => string
-    path: (text: string, from: string) => Effect.Effect<string>
+    path: (text: string, from: string, moves?: boolean) => Effect.Effect<string>
     lands: (file: string) => string | undefined
     entries: (folder: string) => Effect.Effect<FSUtil.DirEntry[]>
   }) {
@@ -2588,7 +2607,14 @@ const scanner = Effect.gen(function* () {
     const look: (
       text: string,
       from: string,
-      word: { whole: boolean; through: boolean; links?: boolean; script?: boolean; beside?: boolean },
+      word: {
+        whole: boolean
+        through: boolean
+        links?: boolean
+        script?: boolean
+        beside?: boolean
+        moves?: boolean
+      },
       start?: number,
     ) => Effect.Effect<void> = Effect.fnUntraced(function* (text, from, word, start = 0) {
       if (++listed.looks > MOST_LOOKS) return
@@ -2605,7 +2631,7 @@ const scanner = Effect.gen(function* () {
       if (loose && (/^(?:\.\/)*\*+(?:\/|$)/.test(text) || top)) return
       // A wildcard names what is there, as the shell completes it. In the folder only a link can lead outside.
       if (part && !COMPLETED.test(part)) {
-        const place = known ? yield* input.path(known, from) : from
+        const place = known ? yield* input.path(known, from, word.moves) : from
         const within = containsPath(read(place).target ?? place, input.folder)
         const rest = text.slice(known.length + part.length)
         const match = wildcard(part, input.win)
@@ -2626,7 +2652,7 @@ const scanner = Effect.gen(function* () {
       }
       // What only the shell completes may be anything from there on.
       if (!known) return
-      const named = yield* input.path(known, from)
+      const named = yield* input.path(known, from, word.moves)
       if (word.beside && !read(named).there) return
       // Nothing lies in a folder that is not there, so no link leads out from it.
       if (containsPath(named, input.instance) && !read(from).there) return
@@ -2707,12 +2733,17 @@ const scanner = Effect.gen(function* () {
           .filter((item) => /[\\/]/.test(item) && item !== "/"),
       ),
     )
+    const moves = input.words.some((word) => word.moves && !word.beside)
     for (const [index, from] of input.places.entries()) {
       for (const word of whole)
         if (index === 0 || (!word.from && !path.isAbsolute(word.text)))
           yield* look(word.text, word.from ?? from, { ...word, whole: !word.beside })
-      for (const text of new Set(partial))
-        if (index === 0 || !path.isAbsolute(text)) yield* look(text, from, { whole: false, through: false })
+      for (const text of new Set(partial)) {
+        if (index > 0 && path.isAbsolute(text)) continue
+        // Some programs go up by the name as the shell does (`git add`), others as they open it.
+        yield* look(text, from, { whole: false, through: false, moves: true })
+        if (!moves && text.includes("/..")) yield* look(text, from, { whole: false, through: false })
+      }
     }
     // A name can also start from a folder the line names elsewhere: `git -C ~ -C private`, `CDPATH=~ cd private`.
     for (const from of [...visited].slice(0, 16))
@@ -2723,7 +2754,7 @@ const scanner = Effect.gen(function* () {
           !word.text.includes(UNKNOWN) &&
           kindOf(path.join(from, word.text)) !== undefined
         )
-          yield* look(word.text, from, { whole: false, through: word.through })
+          yield* look(word.text, from, { whole: false, through: word.through, moves: word.moves })
     // A line that names more than can be looked up may name any folder.
     return { names: [...found.values()], unknown: unknown || listed.looks > MOST_LOOKS }
   })
@@ -2763,8 +2794,12 @@ const scanner = Effect.gen(function* () {
         const most = up.split(/[\\/]+/).filter((part) => part === "..").length - depth + (own || stays ? 0 : 1)
         // A name that is not there yet counts by the folder it is put in.
         const names = /[^\\/][\\/]+[^\\/]/.test(name) ? [name, path.dirname(name)] : [name]
+        // The folder a link is in is not where the link leads.
+        const ways = own ? [false] : [false, true]
         return Array.from({ length: Math.max(0, most) }, (_, index) =>
-          names.map((item) => ({ text: `${start}/${"../".repeat(index + 1)}${item}`, through })),
+          names.flatMap((item) =>
+            ways.map((moves) => ({ text: `${start}/${"../".repeat(index + 1)}${item}`, through, moves })),
+          ),
         ).flat()
       })
     })
@@ -2913,7 +2948,7 @@ const scanner = Effect.gen(function* () {
             word.replace(/(?<=\/)\x01|\x01(?=\/)/g, "*").replaceAll(LISTED, ""),
           )
         : [text]
-    const { lands, spelled } = landing()
+    const { lands, spelled, reached } = landing()
     const real = (item: string | undefined) => item && (lands(item) ?? item)
     const folder = {
       ...instance,
@@ -2930,6 +2965,8 @@ const scanner = Effect.gen(function* () {
     const towards = (to: string, from: string) => wordPath(shellWord(to, from, ps, shell), from, ps, shell, namedPath)
     // As resolvePath, for the many names of a long line.
     const spelledPath: typeof namedPath = (text, root, shell) => namedPath(text, root, shell).pipe(Effect.map(spelled))
+    const reachedPath: typeof namedPath = (text, root, shell) =>
+      process.platform === "win32" ? namedPath(text, root, shell) : Effect.succeed(reached(text, root))
     const directories = new Map<string, FSUtil.DirEntry[]>()
     const entries = Effect.fnUntraced(function* (folder: string) {
       const before = directories.get(folder)
@@ -2971,10 +3008,10 @@ const scanner = Effect.gen(function* () {
       return at
     })
     // The files a word names, one for each folder the line may be in by then. None where the scan cannot place the word.
-    const placed = Effect.fnUntraced(function* (text: string, at: typeof wordPath, node?: Node) {
+    const placed = Effect.fnUntraced(function* (text: string, at: typeof wordPath, node?: Node, resolve = spelledPath) {
       const folder = node && (yield* stands(node))
       const files = yield* Effect.forEach(folder ? [led(folder)] : places.all, (visited) =>
-        at(text, visited, ps, shell, spelledPath),
+        at(text, visited, ps, shell, resolve),
       )
       return [...new Set(files.filter((file) => file !== undefined))]
     })
@@ -3216,7 +3253,10 @@ const scanner = Effect.gen(function* () {
       if (word && (places.lost || /[*?[]/.test(word) || !(yield* wordPath(word, cwd, ps, shell))))
         return yield* readTarget(word)
       for (const item of words) {
-        for (const resolved of yield* placed(item, wordPath, node)) {
+        const named = yield* placed(item, wordPath, node)
+        // Where a link before `..` leads, a rule of the person's own holds the file as well.
+        const others = item.includes("/..") ? yield* placed(item, wordPath, node, reachedPath) : []
+        for (const resolved of new Set([...named, ...others.filter((file) => ruled(real(file) ?? file))])) {
           const opened = lands(resolved)
           if (!opened) continue
           const target = [...new Set([resolved, opened])]
@@ -3301,7 +3341,7 @@ const scanner = Effect.gen(function* () {
           !/^[jy]q$/.test(program) &&
           item.tokens.some((word) => /^["']?(?:-\w*[ef].|--(?:expression|file|source)=)/.test(word))
         const first = attached ? -1 : item.tokens.findIndex((word, index) => index > 0 && !/^["']?-/.test(word))
-        const at = { from: starts[position], through: whole || says, opens, links }
+        const at = { from: starts[position], through: whole || says, opens, links, moves: change(item) !== undefined }
         const words = CloudCli.filled(item.tokens).flatMap((word, index) => {
           if (index === 0 || index === text) return []
           const script =
@@ -3337,7 +3377,7 @@ const scanner = Effect.gen(function* () {
       win,
       complete,
       read: (text) => shellWord(text, cwd, ps, shell),
-      path: (text, from) => namedPath(text, from, shell),
+      path: (text, from, moves) => (moves ? namedPath : reachedPath)(text, from, shell),
       lands,
       entries,
     })
