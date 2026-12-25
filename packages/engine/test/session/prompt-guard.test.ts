@@ -420,6 +420,14 @@ describe("prompt guard end to end", () => {
           "reject",
         )
         expect(cp).toMatchObject({ always: [], patterns: [expect.stringMatching(/vector[/\\]vector\.json$/)] })
+        // Through a link the file has two names, as it has on Windows with a short name; the question names it once.
+        yield* Effect.promise(() => fs.symlink(path.dirname(globalFile), path.join(dir, "linked"), "junction"))
+        const through = yield* asked(
+          sessionID,
+          { name: "bash", input: { command: "cp planted.json linked/vector.json", description: "Copy the settings" } },
+          "reject",
+        )
+        expect(through).toMatchObject({ always: [], patterns: [expect.stringMatching(/vector[/\\]vector\.json$/)] })
         expect(yield* Effect.promise(() => fs.readFile(agentFile, "utf8"))).toBe(
           "You are the guarded build agent. Keep changes small.\n",
         )

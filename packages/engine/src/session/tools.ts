@@ -388,7 +388,8 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
         if (sourced.length > 0) {
           yield* permission.ask({
             permission: PermissionPolicy.PROMPT_SOURCE,
-            patterns: sourced,
+            // One question names a file once, however many names the edit rules were asked about.
+            patterns: PromptSource.once(sourced, instance.worktree),
             always: [],
             metadata: req.metadata,
             ...request,
@@ -410,7 +411,7 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
         if (!hold) return answer
         yield* permission.ask({
           permission: PermissionPolicy.MEMORY_SOURCE,
-          patterns: files,
+          patterns: PromptSource.once(files, instance.worktree),
           always: [],
           metadata: { ...req.metadata, hold },
           ...request,
