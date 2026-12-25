@@ -54,6 +54,15 @@ const settings = (baseURL: string) => ({
     openai: { options: { baseURL, apiKey: "k" } },
     // Its models of other makers have packages of their own.
     azure: { options: { baseURL, apiKey: "k" } },
+    // Their keys are in the environment, beside a name that says where they are and the keys of OpenAI and Anthropic.
+    "azure-cognitive-services": { options: { baseURL } },
+    databricks: { options: { baseURL } },
+    neon: {
+      npm: "@ai-sdk/openai-compatible",
+      env: ["NEON_AI_GATEWAY_BASE_URL", "NEON_AI_GATEWAY_TOKEN"],
+      options: { baseURL },
+      models: { "gpt-5-2": { limit, provider: { npm: "@ai-sdk/openai" } } },
+    },
     mixed: {
       npm: "@ai-sdk/anthropic",
       options: { baseURL, apiKey: "k" },
@@ -414,6 +423,27 @@ const cases: Record<string, Case> = {
     model: "azure/kimi-k2.5",
     sent: { max_tokens: 32_000, temperature: 1, top_p: 0.95 },
   },
+  // Never "k", the environment's key for Anthropic, nor "other", its key for OpenAI.
+  "a Claude model of a provider whose key is in the environment": {
+    model: "azure-cognitive-services/claude-opus-4-5",
+    signed: "own",
+    sent: { max_tokens: 32_000 },
+  },
+  "a compatible model of that provider": {
+    model: "azure-cognitive-services/kimi-k2.5",
+    signed: "Bearer own",
+    sent: { max_tokens: 32_000, temperature: 1, top_p: 0.95 },
+  },
+  "a model of a provider that lists its address before its key": {
+    model: "databricks/databricks-gpt-oss-20b",
+    signed: "Bearer own",
+    sent: { max_tokens: 32_000 },
+  },
+  "a model with OpenAI's package of another provider": {
+    model: "neon/gpt-5-2",
+    signed: "Bearer own",
+    sent: { max_output_tokens: 32_000, store: false, reasoning: { effort: "medium", summary: "auto" }, ...encrypted },
+  },
   "a compatible model of an Anthropic provider": { model: "mixed/plain", sent: { max_tokens: 32_000 } },
   "an effort and a length as a compatible server spells them": {
     model: "compatible/spelled",
@@ -587,7 +617,14 @@ describe("a model's options and effort levels", () => {
             ),
             VECTOR_TEST_LISTED_KEY: "k",
             ANTHROPIC_API_KEY: "k",
+            OPENAI_API_KEY: "other",
             AZURE_RESOURCE_NAME: "resource",
+            AZURE_COGNITIVE_SERVICES_RESOURCE_NAME: "resource",
+            AZURE_COGNITIVE_SERVICES_API_KEY: "own",
+            DATABRICKS_HOST: "resource",
+            DATABRICKS_TOKEN: "own",
+            NEON_AI_GATEWAY_BASE_URL: "http://127.0.0.1:9",
+            NEON_AI_GATEWAY_TOKEN: "own",
             ZHIPU_API_KEY: "other",
           },
           readyTimeoutMs: 60_000,
