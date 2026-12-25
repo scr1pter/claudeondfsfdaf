@@ -2791,8 +2791,8 @@ const ask = Effect.fn("ShellTool.ask")(function* (
 
   // The same permission the edit tool asks for, so an agent that may not edit files cannot write one through a redirect.
   if (scan.writes.size > 0) {
-    const { worktree } = yield* InstanceState.context
-    const written = yield* Effect.forEach(scan.written, (file) => editPatterns(ctx, worktree, file))
+    const instance = yield* InstanceState.context
+    const written = yield* Effect.forEach(scan.written, (file) => editPatterns(ctx, instance, file))
     yield* ctx.ask({
       permission: "edit",
       patterns: [...new Set([...scan.writes, ...written.flat()])],
@@ -3592,8 +3592,10 @@ const scanner = Effect.gen(function* () {
     const known = (file: string) => asked(win ? fold(file).replace(/^[a-z]:/, "$&/") : file)
     // Whether a rule of the person's own holds a file, given by its real path.
     const ruled = (file: string) => {
-      const name = path.relative(instance.worktree, own(file)).replaceAll("\\", "/")
-      return instance.files?.some((rule) => Wildcard.match(name, rule)) ?? false
+      const place = own(file)
+      // A file outside may be named by its whole path too (wholePaths).
+      const names = [path.relative(instance.worktree, place), ...(containsPath(place, instance) ? [] : [place])]
+      return names.some((name) => instance.files?.some((rule) => Wildcard.match(name.replaceAll("\\", "/"), rule)))
     }
     // Where a plain word is looked for: the command's folder and each one it changes to, from there and from the last.
     const places = {

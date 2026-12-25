@@ -8,6 +8,7 @@ import { UNATTENDED_KEY, UNATTENDED_SHELL_KEY, UNATTENDED_SHELL_OFFLINE } from "
 import { SessionAudience } from "@vectordevai/core/session/audience"
 import { ModelV2 } from "@vectordevai/core/model"
 import { ProviderV2 } from "@vectordevai/core/provider"
+import type { PermissionV1 } from "@vectordevai/core/v1/permission"
 import type { SessionV1 } from "@vectordevai/core/v1/session"
 import { dynamicTool, jsonSchema } from "ai"
 import { Agent } from "@/agent/agent"
@@ -29,7 +30,7 @@ import { FileState } from "@/tool/file-state"
 import type { Tool } from "@/tool/tool"
 import { ToolRegistry } from "@/tool/registry"
 import { Truncate } from "@/tool/truncate"
-import { disposeAllInstances } from "../fixture/fixture"
+import { disposeAllInstances, tmpdirScoped } from "../fixture/fixture"
 import { pollWithTimeout, testEffect } from "../lib/effect"
 
 const it = testEffect(
@@ -80,6 +81,8 @@ const resolved = Effect.fn("SessionToolsWritableTest.resolve")(function* (
     audience?: SessionAudience.Interface
     planning?: PlanGuard.Kind
     mcp?: MCP.Interface
+    /** The agent's rules, with every tool there is. */
+    rules?: PermissionV1.Ruleset
   } = {},
 ) {
   const sessions = yield* Session.Service
@@ -107,15 +110,19 @@ const resolved = Effect.fn("SessionToolsWritableTest.resolve")(function* (
   // A test tool exercises the actual runtime context and permission wrapper without a model request or filesystem write.
   // The real file tools come along, so their refusals are what SessionTools' own context makes of them.
   const probe: Tool.Def = { id: "probe", parameters: Schema.Struct({}), description: "Probe", execute }
-  const files = (yield* registry.all()).filter((item) => ["edit", "write", "apply_patch"].includes(item.id))
+  const files = (yield* registry.all()).filter(
+    (item) => options.rules || ["edit", "write", "apply_patch"].includes(item.id),
+  )
   const tools = yield* SessionTools.resolve({
     agent: {
       ...agent,
-      permission: ["edit", "bash"].map((permission) => ({
-        permission,
-        pattern: "*",
-        action: options.allow ? ("allow" as const) : ("ask" as const),
-      })),
+      permission:
+        options.rules ??
+        ["edit", "bash"].map((permission) => ({
+          permission,
+          pattern: "*",
+          action: options.allow ? ("allow" as const) : ("ask" as const),
+        })),
     },
     model,
     session,
@@ -147,6 +154,26 @@ const call = (tools: Effect.Success<ReturnType<typeof resolved>>["tools"], id: s
     Effect.exit,
     Effect.map((exit) => (Exit.isFailure(exit) ? Cause.pretty(exit.cause) : "")),
   )
+
+// Whether each call is refused by a rule, and the permission and names of the questions that came up, each answered yes.
+const refusals = Effect.fnUntraced(function* (
+  tools: Effect.Success<ReturnType<typeof resolved>>["tools"],
+  calls: Record<string, [tool: string, args: Record<string, unknown>]>,
+) {
+  const permission = yield* Permission.Service
+  const asked: string[][] = []
+  yield* Effect.gen(function* () {
+    for (const request of yield* permission.list()) {
+      asked.push([request.permission, ...request.patterns])
+      yield* permission.reply({ requestID: request.id, reply: "once" })
+    }
+    yield* Effect.sleep("10 millis")
+  }).pipe(Effect.forever, Effect.forkScoped)
+  const refused = yield* Effect.forEach(Object.entries(calls), ([name, [tool, args]]) =>
+    call(tools, tool, args).pipe(Effect.map((text) => [name, text.includes("A permission rule denies")] as const)),
+  )
+  return { refused: Object.fromEntries(refused), asked }
+})
 
 const TITLE = "Rotate the <system> keys"
 
@@ -588,5 +615,88 @@ describe("SessionTools writable context", () => {
         expect(yield* Effect.promise(() => fs.readFile(setup.notes, "utf8"))).toBe("two\n")
       }),
     options,
+  )
+})
+
+describe("SessionTools with a rule for files outside by their whole path", () => {
+  const files = (folder: string) =>
+    ({
+      read: ["read", { filePath: path.join(folder, "a.txt") }],
+      cat: ["bash", { command: `cat "${path.join(folder, "a.txt")}"`, description: "Show" }],
+      write: ["write", { filePath: path.join(folder, "one.txt"), content: "New" }],
+      redirect: ["bash", { command: `echo x > "${path.join(folder, "two.txt")}"`, description: "Write" }],
+      apply_patch: [
+        "apply_patch",
+        { patchText: `*** Begin Patch\n*** Add File: ${path.join(folder, "three.txt")}\n+New\n*** End Patch` },
+      ],
+    }) satisfies Parameters<typeof refusals>[1]
+  const setup = Effect.fnUntraced(function* () {
+    const outside = yield* tmpdirScoped()
+    yield* Effect.promise(async () => {
+      await Bun.write(path.join(outside, "private/a.txt"), "Words.\n")
+      await Bun.write(path.join(outside, "private/shared/a.txt"), "Words.\n")
+      await fs.symlink(path.join(outside, "private"), path.join(outside, "link"), "junction")
+    })
+    return { outside, spelled: outside.replaceAll("\\", "/") }
+  })
+  const all = (refused: boolean) => ({
+    read: refused,
+    cat: refused,
+    write: refused,
+    redirect: refused,
+    apply_patch: refused,
+  })
+
+  it.instance(
+    "refuses each of them, and leaves what a later rule allows",
+    () =>
+      Effect.gen(function* () {
+        const { outside, spelled } = yield* setup()
+        const held = {
+          "*": "allow",
+          [`${spelled}/private/*`]: "deny",
+          [`${spelled}/private/shared/*`]: "allow",
+        } as const
+        const { tools } = yield* resolved(() => Effect.die("Unexpected call"), {
+          rules: Permission.fromConfig({ "*": "allow", read: held, edit: held }),
+        })
+        for (const folder of ["private", "link"])
+          expect({ folder, ...(yield* refusals(tools, files(path.join(outside, folder)))) }).toEqual({
+            folder,
+            refused: all(true),
+            asked: [],
+          })
+        expect((yield* Effect.promise(() => fs.readdir(path.join(outside, "private")))).sort()).toEqual([
+          "a.txt",
+          "shared",
+        ])
+        expect(yield* refusals(tools, files(path.join(outside, "private/shared")))).toEqual({
+          refused: all(false),
+          asked: [],
+        })
+      }),
+    { ...options, git: true },
+  )
+
+  it.instance(
+    "asks about each of them",
+    () =>
+      Effect.gen(function* () {
+        const { outside, spelled } = yield* setup()
+        const asks = { "*": "allow", [`${spelled}/private/*`]: "ask" } as const
+        const { tools } = yield* resolved(() => Effect.die("Unexpected call"), {
+          rules: Permission.fromConfig({ "*": "allow", read: asks, edit: asks }),
+        })
+        const { refused, asked } = yield* refusals(tools, files(path.join(outside, "private")))
+        expect(refused).toEqual(all(false))
+        expect(asked.map((request) => [request[0], request.at(-1)])).toEqual([
+          ["read", `${spelled}/private/a.txt`],
+          ["read", `${spelled}/private/a.txt`],
+          ["edit", `${spelled}/private/one.txt`],
+          ["edit", `${spelled}/private/two.txt`],
+          ["edit", `${spelled}/private/three.txt`],
+        ])
+      }),
+    { ...options, git: true },
   )
 })
