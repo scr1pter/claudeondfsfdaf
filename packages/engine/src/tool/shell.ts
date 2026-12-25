@@ -1159,7 +1159,9 @@ function examples(glob: string) {
 // A word as a path, and what follows an option, a revision or a command in it (`--netrc-file=.netrc`, `HEAD:id_rsa`,
 // `sh -c "cat id_rsa"`, `-i.netrc`).
 function spellings(word: string) {
-  return [...new Set([word, word.replace(/^.*[=:@\s]|^-[A-Za-z]/s, "")])]
+  // The colon of a drive on Windows parts nothing (`C:/work/a.txt`, `--file=C:/work/a.txt`).
+  const drive = process.platform === "win32" ? /(?:^|[=:@\s])([a-z]:[\\/][^=:@\s]*)$/i.exec(word)?.[1] : undefined
+  return [...new Set([word, drive ?? word.replace(/^.*[=:@\s]|^-[A-Za-z]/s, "")])]
 }
 
 // Whether the read tool asks for a file by its name before any rule of the person's own (AgentV2.readDefaults), so a
