@@ -6,11 +6,12 @@ import { createGitlabPush } from "@/components/session/gitlab-push"
 import { useLanguage } from "@/context/language"
 import { OffInLocal } from "@/features/local/off-in-local"
 import { SessionDialog } from "./frame"
-import { PushForm, PushNotice, PushSignIn } from "./push"
+import { keepPushWords, PushForm, PushNotice, PushSignIn } from "./push"
 
 export function GitlabPushDialog(props: { projectPath: string }) {
   const language = useLanguage()
   const push = createGitlabPush(props)
+  keepPushWords("gitlab", props.projectPath, { ...push, busy: push.pushing })
   const selected = () => {
     const current = push.selection()
     return current?.kind === "repo" ? current.repo.pathWithNamespace : undefined

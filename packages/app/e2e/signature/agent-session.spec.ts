@@ -527,6 +527,17 @@ test("the opening card keeps the failure on show, and Retry loads the session", 
   await expect(session(page)).toBeVisible()
 })
 
+test("Retry by key gives the keyboard to the agent's message box once the agent is there", async ({ page }) => {
+  await open(page, { workspace: "missing" }, { path: PLACE })
+  const retry = page.locator('[data-vxs-agent="opening"]').getByRole("button", { name: "Retry" })
+  await expect(page.getByRole("alert").filter({ hasText: "was not found" })).toBeVisible()
+  await retry.press("Enter")
+  await expect(retry).toBeFocused()
+  await setFake(page, { state: "ready" })
+  await retry.press("Enter")
+  await expect(box(page)).toBeFocused()
+})
+
 for (const path of [undefined, PLACE])
   test(`Back on the opening card leads to the dashboard${path ? ", from its own page" : ""}`, async ({ page }) => {
     await open(page, { workspace: "loading" }, { path })
