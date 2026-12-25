@@ -11,7 +11,7 @@ export type LockCrashInput = {
   readonly stopAt?: number
   /** As on a file system without links. */
   readonly noLinks?: boolean
-  /** Take the lock again and again, and add a line to `clash` when a living process is found holding it too. */
+  /** Say so, then take the lock again and again, and add a line to `clash` when a living process is found holding it too. */
   readonly loop?: { readonly active: string; readonly clash: string; readonly taken: string }
 }
 
@@ -110,5 +110,6 @@ async function taker() {
 }
 
 const once = await taker()
+if (input.loop) process.stdout.write("runs\n")
 do await once()
 while (input.loop)
