@@ -168,7 +168,7 @@ import { provideShellBridge, type Expected, type ShellBridge } from "@/signature
 import { useShellSidebar } from "@/signature/frame/stores"
 import { leaveCover, windowCovered } from "@/signature/frame/window-cover"
 import { overlays, places, settingsPages } from "@/signature/registry/load.glob"
-import { parsePlacePath, placeHref } from "@/signature/registry/places"
+import { leavesNoSettings, parsePlacePath, placeHref } from "@/signature/registry/places"
 import { otherRunModels } from "@/signature/screens/workflows/runs/model"
 import { ExternalAgentTranscript, type ExternalAgentTurn } from "@/features/agents/external-agent-transcript"
 import { ExternalAgentComposer } from "@/features/agents/external-agent-composer"
@@ -768,7 +768,8 @@ export default function NewLayout(props: ParentProps) {
     openPlace: (id, rest) => {
       // Nothing of today's stays open on top of the place.
       Object.values(surfaces).forEach((surface) => surface.hide())
-      navigate(placeHref(id, rest))
+      const href = placeHref(id, rest)
+      navigate(href, { replace: leavesNoSettings(location.pathname, href) })
     },
     openOverlay: openSignatureOverlay,
     closeOverlay: closeSignatureOverlay,
