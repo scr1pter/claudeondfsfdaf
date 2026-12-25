@@ -141,17 +141,17 @@ const layer = Layer.effect(
       if (lexicallyInternal) return yield* new PathError({ path: input.path, reason: "location_escape" })
       const folder = input.kind === "directory" ? away : NetworkPath.parent(away)
       const named = NetworkPath.short(absolute)
-      const externalResource = slash(NetworkPath.within(folder))
+      const itself = slash(NetworkPath.within(away))
       return {
         canonical: away,
         resource: slash(away),
         externalDirectory: {
           action: "external_directory",
           directory: folder,
-          resource: externalResource,
-          requested: slash(path.join(input.kind === "directory" ? named : path.dirname(named), "*")),
-          save: externalResource,
-          ...(input.kind ? {} : { itself: slash(NetworkPath.within(away)) }),
+          resource: slash(NetworkPath.within(folder)),
+          requested: slash(path.join(input.kind === "file" ? path.dirname(named) : named, "*")),
+          // The narrower of the two, so that a yes to one folder is not one to those beside it.
+          ...(input.kind ? { save: slash(NetworkPath.within(folder)) } : { save: itself, itself }),
         },
         settle: settle(input, absolute, lexicallyInternal),
       } satisfies Target

@@ -54,6 +54,10 @@ const it = testEffect(
         PermissionV2.node,
         Layer.mock(PermissionV2.Service, {
           deniedResources: (input) => Effect.sync(() => denied(input)),
+          allowedResources: (input) =>
+            Effect.sync(() =>
+              input.resources.filter((name) => PermissionV2.evaluate(input.action, name, rules).effect === "allow"),
+            ),
           assert: (input) =>
             Effect.suspend(() => {
               asked.push(input)
@@ -188,6 +192,29 @@ describe("a file on another computer", () => {
       expect(led.exit).toMatchObject({ value: [{ canonical: "//server/share/private/a.txt" }] })
       const refused = yield* assert("//server/share/private", held("external_directory", "//server/share/private/*"))
       expect(refused.exit._tag).toBe("None")
+      // One word for the file by its name is enough, unless a rule denies the folder it really lies in.
+      const file = target("//server/share/open")
+      const named = {
+        ...file,
+        externalDirectory: { ...file.externalDirectory!, itself: "//server/share/open/a.txt/*" },
+        settle: Effect.succeed(file),
+      }
+      const byName = Effect.fnUntraced(function* (...next: PermissionV2.Rule[]) {
+        reset(held("external_directory", "*"), ...next)
+        const permission = yield* PermissionV2.Service
+        const exit = yield* ExternalDirectory.assert(
+          permission,
+          { sessionID: SessionV2.ID.make("ses_elsewhere_test") },
+          [named],
+        ).pipe(Effect.option)
+        return { asked: asked.map((item) => item.resources), exit: exit._tag }
+      })
+      const allowed = (resource: string) => ({ action: "external_directory", resource, effect: "allow" as const })
+      expect(yield* byName(allowed("//server/share/open/*"))).toEqual({
+        asked: [["//server/share/open/a.txt/*"]],
+        exit: "Some",
+      })
+      expect(yield* byName(allowed("//server/share/open/a.txt/*"))).toMatchObject({ exit: "None" })
       const before = yield* assert("//server/share/private", held("external_directory", "//server/share/open/*"))
       expect(before).toMatchObject({ asked: [["//server/share/open/*"]], exit: { _tag: "None" } })
     }),

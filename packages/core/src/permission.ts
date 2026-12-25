@@ -182,6 +182,10 @@ export function merge(...rulesets: Permission.Ruleset[]): Permission.Ruleset {
 
 export interface Interface {
   readonly deniedResources: (input: AssertInput) => EffectRuntime.Effect<ReadonlyArray<string>, SessionV2.NotFoundError>
+  /** The resources that a rule or an earlier "always" lets through without a question. Never asks. */
+  readonly allowedResources?: (
+    input: AssertInput,
+  ) => EffectRuntime.Effect<ReadonlyArray<string>, SessionV2.NotFoundError>
   readonly ask: (input: AssertInput) => EffectRuntime.Effect<AskResult, SessionV2.NotFoundError>
   readonly assert: (input: AssertInput) => EffectRuntime.Effect<void, Error | SessionV2.NotFoundError>
   readonly reply: (input: ReplyInput) => EffectRuntime.Effect<void, NotFoundError | ConfirmationRequiredError>
@@ -272,6 +276,14 @@ const layer = Layer.effect(
           ? "ask"
           : "allow"
       return { effect, rules: all }
+    })
+
+    const allowedResources = EffectRuntime.fn("PermissionV2.allowedResources")(function* (input: AssertInput) {
+      return yield* EffectRuntime.filter(input.resources, (resource) =>
+        evaluateInput({ ...input, resources: [resource], save: [resource] }).pipe(
+          EffectRuntime.map((found) => found.effect === "allow"),
+        ),
+      )
     })
 
     function request(input: AssertInput): Request {
@@ -447,7 +459,7 @@ const layer = Layer.effect(
       return Array.from(pending.values(), (item) => item.request).filter((request) => request.sessionID === sessionID)
     })
 
-    return Service.of({ deniedResources, ask, assert, reply, get, forSession, list })
+    return Service.of({ deniedResources, allowedResources, ask, assert, reply, get, forSession, list })
   }),
 )
 
