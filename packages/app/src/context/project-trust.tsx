@@ -19,7 +19,7 @@ export const { use: useProjectTrust, provider: ProjectTrustProvider } = createSi
       Persist.global("project-trust"),
       createStore({ answers: {} as Record<string, ProjectTrustAnswer> }),
     )
-    // Bumped by every approval and revoke so each open project reads its status again, wherever it came from.
+    // Bumped by every approval, revoke and `recheck` so each open project reads its status again, wherever it came from.
     const [version, setVersion] = createSignal(0)
     // Workspaces with a trust dialog open, so two views of one project never ask at once.
     const asking = new Set<string>()
@@ -37,6 +37,8 @@ export const { use: useProjectTrust, provider: ProjectTrustProvider } = createSi
     return {
       ready,
       version,
+      // Asks the engine once more: a pull or an editor changes a repository's settings while it is open here.
+      recheck: () => setVersion((value) => value + 1),
       answer,
       remember,
       claim(scope: ServerScope, workspace: string) {
