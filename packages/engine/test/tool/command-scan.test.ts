@@ -426,6 +426,41 @@ const LINES: Record<"bash" | "sh" | "zsh" | "pwsh" | "cmd", Record<string, Expec
       commands: ["taskset -c '0','1' vercel --prod", "vercel --prod"],
       asks: [{ action: "vector_cloud_publish", resource: "vercel/{folder}/production/shell deploy" }],
     },
+    // Lists without quotes, `--` for another program and `--option=value` are read as the same words in quotes.
+    "Get-ChildItem -Recurse -Include *.ts,*.tsx | Select-Object Name, Length": {
+      commands: ["Get-ChildItem -Recurse -Include *.ts,*.tsx", "Select-Object Name, Length"],
+    },
+    "Get-Content notes.txt, .env": { commands: ["Get-Content notes.txt, .env"], reads: [".env"] },
+    "Remove-Item notes.txt, {out}/private/a.txt -Force": {
+      commands: ["Remove-Item notes.txt, {out}/private/a.txt -Force"],
+      directories: ["{out}/private"],
+    },
+    "Copy-Item notes.txt, src/a.ts src/api": {
+      commands: ["Copy-Item notes.txt, src/a.ts src/api"],
+      writes: ["src/api/notes.txt", "src/api/a.ts"],
+    },
+    "npm run test -- --watch=false; git diff HEAD~1 -- .env": {
+      commands: ["npm run test -- --watch=false", "git diff HEAD~1 -- .env"],
+      reads: [".env"],
+    },
+    'git log --since="2 weeks ago" --output=bun.lock': {
+      commands: ['git log --since="2 weeks ago" --output=bun.lock'],
+      writes: ["bun.lock"],
+    },
+    'node --env-file=".env" src/a.ts': {
+      commands: ['node --env-file=".env" src/a.ts'],
+      reads: ["--env-file=.env", ".env"],
+    },
+    // Where such a word is no plain argument, or the line runs or holds what does not stand in it, it is not read.
+    "Get-Content -- notes.txt": { unread: true },
+    "Get-Content notes.txt, -Force": { unread: true },
+    "Get-Content notes.txt, $f": { unread: true },
+    "Get-Content @a -- notes.txt, .env": { unread: true },
+    "git log --format=%s | iex": { unread: true },
+    "echo 'a -- b'; ls aa, bb #'": { unread: true },
+    'git log --format="a\u201d; ls; echo \u201cb"': { unread: true },
+    "npm, test": { unread: true },
+    "env A=1,2 tee notes.txt": { unread: true },
     // Text for another shell, or for this one, is a line of its own.
     "bash -c \"cat '.env'\"": { commands: ["bash -c \"cat '.env'\"", "cat '.env'"], reads: [".env"] },
     'cmd /c "type .env & del notes.txt"': {

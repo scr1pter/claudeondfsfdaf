@@ -371,7 +371,13 @@ const HOLDS = new Set([
 // as they are written, beside those words.
 function listed(item: Node): Part[] {
   const inner = item.namedChildren.filter((child): child is Node => child !== null)
-  const whole = { type: item.type, text: item.text.replace(/^,\s*/, "") }
+  const text = item.text.replace(/^,\s*/, "")
+  // `--file=".env"`, which the tree has as one string (see psLine), is `'--file=.env'`.
+  const joined = item.type === "string_literal" && /^[^'"@]/.test(text)
+  const whole = {
+    type: item.type,
+    text: joined ? `'${text.replace(/'([^']*)'|"([^"]*)"/g, "$1$2").replaceAll("'", "''")}'` : text,
+  }
   if (item.type === "array_literal_expression") return inner.flatMap(listed)
   const holds =
     (HOLDS.has(item.type) && (inner.length === 1 || item.type === "statement_list")) ||
@@ -2785,6 +2791,24 @@ const parse = Effect.fn("ShellTool.parse")(function* (
   // What the grammar reads in its place, one letter for each.
   text = cmd ? cmdLine(command) : command,
 ) {
+  const tree = yield* parsed(command, ps, text)
+  if (!ps || !tree.rootNode.hasError) return tree
+  const line = psLine(command)
+  if (line.words.length === 0) return tree
+  const second = yield* parsed(command, ps, line.text)
+  const sound =
+    !second.rootNode.hasError &&
+    line.words.every((word) => argument(second.rootNode, word)) &&
+    // What a program behind another one does with its words is known for bash alone.
+    !commands(second.rootNode)
+      .flatMap((node) => [parts(node), parts(node, true)])
+      .some((words) => CloudCli.started(words.map((item) => item.text)).length > 0)
+  const [kept, other] = sound ? [second, tree] : [tree, second]
+  other.delete()
+  return kept
+})
+
+const parsed = Effect.fnUntraced(function* (command: string, ps: boolean, text: string) {
   // The tree reads its text again for each node's `text`, which is the command as written.
   const read = { text }
   // A poisoned runtime (TreeSitter.poison) may misread the command without failing, so it is not parsed at all.
@@ -2797,6 +2821,45 @@ const parse = Effect.fn("ShellTool.parse")(function* (
   read.text = command
   return tree
 })
+
+// PowerShell takes `*.ts, *.tsx`, `--` and `--format=%s` for plain words of a command, and its grammar for errors. The
+// line with a string of the same length in the place of each, and where they stand.
+type PsWord = { readonly at: number; readonly end: number }
+function psLine(command: string) {
+  const words: PsWord[] = []
+  // What stands behind `--%` is not PowerShell's, and what a variable holds or another program runs is not in the line.
+  if (/--%|[$`]|(?<=^|[\s,;|&(){}])@\w/.test(command) || PS_RUNS.test(command)) return { text: command, words }
+  const text = command.replace(PS_WORD, (word, at: number) => {
+    const end = at + word.length
+    if (word.length < 2 || /^(?:['"]|-(?!-))/.test(word)) return word
+    const listed = command.slice(0, at).trimEnd().endsWith(",") || command.slice(end).trimStart().startsWith(",")
+    if (word !== "--" && !listed && !/^--[\w-]+=/.test(word)) return word
+    words.push({ at, end })
+    return `'${"_".repeat(word.length - 2)}'`
+  })
+  return { text, words }
+}
+const PS_RUNS =
+  /(?<![\w.-])(?:bash|cmd|icm|iex|invoke-\w+|parallel|powershell|pwsh|saps|sh|start-\w+|wsl|xargs|zsh)\b|(?:^|[;|{(&\n])[ \t]*start\b/i
+// Letters that mean nothing to PowerShell in the middle of a word, and quoted text in it without a variable. It takes
+// curly quotes for straight ones.
+const PS_WORD =
+  /'[^']*'|"[^"]*"|(?<=[\s,])(?:[\w.\\/:*?%=~+^-]|(?<=\w)@|'[^'\r\n\u2018-\u201e]*'|"[^"$`\r\n\u2018-\u201e]*")+(?=[\s,;|]|$)/g
+
+// Whether such a word is by itself an argument of a command. For a command of PowerShell's own a `--` changes what follows.
+function argument(root: Node, word: PsWord) {
+  const node = root.descendantForIndex(word.at, word.end - 1)
+  const item = [node, node?.parent, node?.parent?.parent].find((item) => item?.type === "string_literal")
+  if (item?.startIndex !== word.at || item.endIndex !== word.end) return false
+  const list = item.parent?.type === "unary_expression" ? item.parent.parent : undefined
+  const elements = list?.type === "array_literal_expression" ? list.parent : undefined
+  const command = elements?.type === "command_elements" ? elements.parent : undefined
+  if (command?.type !== "command") return false
+  return word.end - word.at > 2 || OWN_OPTIONS.test(command.childForFieldName("command_name")?.text ?? "")
+}
+// Programs that get a `--` as any other word.
+const OWN_OPTIONS =
+  /^(?:bun|cargo|deno|docker|dotnet|gh|git|go|kubectl|node|npm|npx|pnpm|python\d?|rg|uv|yarn)(?:\.(?:cmd|exe))?$/i
 
 // cmd is read with the bash grammar, so what only bash gives a meaning becomes a plain character, one for one: cmd has
 // no `#` comment, single quote, backtick, `$` expansion, backslash escape, `[[ ]]` test or heredoc, `^"` opens no quote,
