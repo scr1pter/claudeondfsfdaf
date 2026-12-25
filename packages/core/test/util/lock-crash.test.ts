@@ -60,6 +60,15 @@ async function endedPid() {
 const killedItself = (end: { code: number | null; signal: NodeJS.Signals | null }) =>
   process.platform === "win32" ? end.code === 1 : end.signal === "SIGKILL"
 
+/** Whether a program has this number now. */
+function numbered(pid: number) {
+  try {
+    return process.kill(pid, 0)
+  } catch {
+    return false
+  }
+}
+
 const lockOf = (dir: string, key: string) => path.join(dir, Hash.fast(key) + ".lock")
 
 /** The lock of a process that has ended, which held it until then. */
@@ -258,12 +267,33 @@ describe("a process killed while it takes, holds or gives back a lock", () => {
     // Ten seconds, and on a machine too busy to take it often enough in them, as long as that needs.
     const until = Date.now() + 10_000
     const on = async () => Date.now() < until || (Date.now() < until + 50_000 && (await taken()) <= 20)
+    const killed: { readonly pid: number | undefined; readonly at: number }[] = []
+    // Windows soon gives the number of an ended process to another program. A lock of the ended one is then free only once
+    // its heartbeat has stood still for a minute, and that minute is put behind it here. In the folder that is that
+    // process's alone, so the heartbeat of a living one stays as it is.
+    const lock = lockOf(input.dir, input.key)
+    const renumbered = async () => {
+      const names = await fs.readdir(input.dir).catch(() => [])
+      await Promise.all(
+        names.map(async (name) => {
+          const folder = path.join(input.dir, name)
+          const text = await fs.readFile(path.join(folder, "meta.json"), "utf8").catch(() => undefined)
+          const owner = text ? JSON.parse(text) : undefined
+          if (!owner || folder !== LockFs.prepared(lock, owner.token) || !numbered(owner.pid)) return
+          if (!killed.some((item) => item.pid === owner.pid && Date.parse(owner.createdAt) <= item.at)) return
+          const before = new Date(Date.now() - 61_000)
+          await fs.utimes(path.join(folder, "heartbeat"), before, before).catch(() => undefined)
+        }),
+      )
+    }
     const slot = async (index: number) => {
       const kind = kinds[index % 2]
       const run = start({ ...input, kind })
       await Bun.sleep(400 + Math.random() * 1_200)
       run.proc.kill("SIGKILL")
+      killed.push({ pid: run.proc.pid, at: Date.now() })
       expect(await run.ended).toEqual({ code: null, signal: "SIGKILL", stderr: "" })
+      await renumbered()
       if (await on()) await slot(index)
     }
     await Promise.all([0, 1, 2, 3, 4, 5].map(slot))
