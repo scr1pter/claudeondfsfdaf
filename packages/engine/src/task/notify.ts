@@ -544,7 +544,7 @@ const layer = Layer.effect(
       // a batch with nothing in it that wakes, such as stopped subagents: stopping work never makes the agent carry on
       // alone.
       const halted = (yield* guard.snapshot(parentID))?.stopped !== undefined
-      const messageID = receipt?.messageID ?? MessageID.ascending()
+      const messageID = receipt?.messageID ?? MessageID.after(yield* sessions.newestMessageID(parentID))
       // Each result note is claimed for this message, so it is sent once: another engine on this database may have
       // recovered it into a human's prompt while it was held.
       const claimed: SessionID[] = []

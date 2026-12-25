@@ -1153,6 +1153,17 @@ describe("follow-up optimistic echo", () => {
     return steps
   }
 
+  test("a message goes out after the last one of the conversation, also where the clock says it is older", async () => {
+    // From before the time in an ID started over, as every conversation of July 2026.
+    const last = "msg_f7cd28800001aaaaaaaaaaaaaa"
+    const sent = await send({}, [
+      { id: "msg_f7cd28700001aaaaaaaaaaaaaa", role: "user", time: { created: 1 } },
+      { id: last, role: "assistant", parentID: "msg_f7cd28700001aaaaaaaaaaaaaa", time: { created: 2, completed: 3 } },
+    ])
+    const id = (sent.find((step) => step.kind === "echo")?.parts[0] as { messageID?: string } | undefined)?.messageID
+    expect(id! > last).toBe(true)
+  })
+
   test("refuses queued research after switching to an engine without research", async () => {
     engineAgents = [{ name: "build" }]
     await expect(send({ agent: "research" })).rejects.toThrow("not available on this engine")

@@ -76,6 +76,7 @@ const QueryParameterSchemas: Record<string, OpenApiSchema> = {
   "GET /session archived": QueryBooleanOpenApi,
   "GET /session limit": { type: "number" },
   "GET /session/{sessionID}/message limit": { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER },
+  "GET /vcs/status stats": QueryBooleanOpenApi,
   "GET /vcs/diff context": { type: "integer", minimum: 0 },
   "GET /api/session limit": { type: "number" },
   "GET /api/session start": { type: "number" },
