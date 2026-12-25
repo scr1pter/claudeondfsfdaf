@@ -573,6 +573,31 @@ test("an address typed into a new tab opens beside the page that was there", asy
   await expect(browser(page).getByRole("tab", { name: /vectordev.ai/ })).toHaveAttribute("aria-selected", "true")
 })
 
+test("at the first and the last screenshot the keyboard stays with the arrows", async ({ page }) => {
+  await open(page, { browser: "idle" })
+  await steps(page)
+    .getByRole("button", { name: /^Step 1:/ })
+    .click()
+  const film = page.locator("[data-vxs-browser-film]")
+  const [previous, next] = ["Previous screenshot", "Next screenshot"].map((name) => film.getByRole("button", { name }))
+  await expect(film).toContainText("Step 1 of 7")
+  await expect(previous).toBeDisabled()
+  await next.focus()
+  await page.keyboard.press("Enter")
+  await expect(previous).toBeEnabled()
+  await previous.focus()
+  await page.keyboard.press("Enter")
+  await expect(film).toContainText("Step 1 of 7")
+  await expect(next).toBeFocused()
+  await expect(async () => {
+    if (await next.isEnabled()) await page.keyboard.press("ArrowRight")
+    await expect(next).toBeDisabled({ timeout: 100 })
+  }).toPass()
+  await expect(previous).toBeFocused()
+  await page.keyboard.press("ArrowLeft")
+  await expect(next).toBeEnabled()
+})
+
 test("the page steps aside for a menu and for the screenshots, and comes back", async ({ page }) => {
   await open(page, { browser: "idle" })
   await expect.poll(async () => (await view(page)).shown).toBe(true)
