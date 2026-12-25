@@ -4249,12 +4249,13 @@ async function mergeWork(id: string, force = false, commit?: { message: string }
   const state = await workState(record)
   const checkpointPath = await createCheckpoint(record)
   let kept = { note: "", cleared: true }
-  let unfiltered: string | void
+  let unfiltered = ""
   try {
     await landOrUndo(record, state, expected, async () => {
-      unfiltered = await (record.isolation === "git-worktree"
-        ? mergeGitWorktree(record, force, checkpointPath, Boolean(refreshed.mergeStartedAt))
-        : mergeCopy(record, force, checkpointPath))
+      unfiltered =
+        (await (record.isolation === "git-worktree"
+          ? mergeGitWorktree(record, force, checkpointPath, Boolean(refreshed.mergeStartedAt))
+          : mergeCopy(record, force, checkpointPath))) || ""
       // Copying these can take seconds, so it comes before the last look at the work.
       kept = await keepLeftBehind(record, checkpointPath)
       // The folder goes next, so work that arrived during the merge would go with it.
