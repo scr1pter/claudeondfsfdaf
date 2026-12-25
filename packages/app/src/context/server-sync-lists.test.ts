@@ -103,7 +103,7 @@ afterEach(() => {
   toasts.length = 0
 })
 
-async function mount(from: ReturnType<typeof engine>) {
+async function mount(from: ReturnType<typeof engine>, options?: { silent?: boolean }) {
   const made: { sync?: Sync } = {}
   const root = document.createElement("div")
   cleanups.push(
@@ -121,7 +121,7 @@ async function mount(from: ReturnType<typeof engine>) {
     ),
   )
   await Bun.sleep(20)
-  from.connected()
+  if (!options?.silent) from.connected()
   return made.sync!
 }
 
@@ -267,4 +267,24 @@ test("a reload of the engine starts no folder that only has rows, but one where 
   const started = from.asked.filter((url) => url.pathname === "/agent").map((url) => url.searchParams.get("directory"))
   expect([...new Set(started)].sort()).toEqual(["/busy", "/repo"])
   expect(from.asked.filter((url) => url.searchParams.get("directory") === "/idle")).toEqual([])
+})
+
+test("a first connection that comes late starts no folder that only has rows, and reads what runs there", async () => {
+  localStorage.setItem("vector.signature.v1", "1")
+  const from = engine([session("ses_repo", "/repo"), session("ses_idle", "/idle")])
+  const sync = await mount(from, { silent: true })
+  hold(sync, ["/repo", "/idle"])
+  solid.createRoot((dispose) => {
+    cleanups.unshift(dispose)
+    solid.createMemo(() => sync.child("/repo"))
+  })
+  await Promise.all(["/repo", "/idle"].map((directory) => sync.project.watch(directory)))
+  await Bun.sleep(1_600)
+  from.asked.length = 0
+  from.connected()
+  await Bun.sleep(500)
+  const asked = (directory: string) =>
+    from.asked.filter((url) => url.searchParams.get("directory") === directory).map((url) => url.pathname)
+  expect(asked("/repo")).toContain("/agent")
+  expect(asked("/idle").sort()).toEqual(["/permission", "/question", "/session/status"])
 })
