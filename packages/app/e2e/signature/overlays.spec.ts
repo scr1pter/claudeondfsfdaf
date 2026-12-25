@@ -901,3 +901,35 @@ test("a popover's field with an input method open keeps its Escape; the next one
   await expect(field).toHaveCount(0)
   await expect(page.getByTestId("keys-search")).toBeFocused()
 })
+
+for (const { name, demo, opener, by, role } of [
+  { name: "a popover opened by key", demo: "keys", opener: "keys-popover", by: "Enter", role: "dialog" },
+  { name: "a popover opened by click", demo: "keys", opener: "keys-popover", by: "click", role: "dialog" },
+  { name: "a dialog", demo: "dialog", opener: undefined, by: undefined, role: "dialog" },
+  { name: "a question", demo: "question", opener: "ask", by: "Enter", role: "alertdialog" },
+] as const)
+  test(`${name} leaves the focus on the button a person has reached while it opens`, async ({ page }) => {
+    // The person is there after the surface has asked for its first focus and before the timer that gives it.
+    await page.addInitScript(() => {
+      const reach = (event: Event) => {
+        const surface = event.target
+        if (!(surface instanceof HTMLElement)) return
+        queueMicrotask(() => {
+          const buttons = [...surface.querySelectorAll<HTMLElement>("button")]
+          const button = buttons.find((item) => item.textContent === "Save") ?? buttons.at(-1)
+          button?.setAttribute("data-reached", "")
+          button?.focus()
+        })
+      }
+      document.addEventListener("focusScope.autoFocusOnMount", reach, { capture: true, once: true })
+    })
+    await page.goto(fixture(demo))
+    if (opener && by === "Enter") await page.getByTestId(opener).press("Enter")
+    if (opener && by === "click") await page.getByTestId(opener).click()
+    const reached = page.getByRole(role).locator("[data-reached]")
+    await expect(reached).toBeVisible()
+    // The surface's own first focus has come and gone by then.
+    for (const _ of [1, 2, 3])
+      await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => setTimeout(done))))
+    await expect(reached).toBeFocused()
+  })

@@ -2,6 +2,7 @@ import { Dialog, useDialogContext } from "@kobalte/core/dialog"
 import { createMemo, onCleanup, Show, splitProps, type ComponentProps, type JSX, type ParentProps } from "solid-js"
 import { useLayersAbove } from "../../context/dialog"
 import { dismissWhile, leaveOnClose } from "./closing"
+import { firstFocus, stops } from "./first-focus"
 import { menuButton } from "./menu-button"
 
 /**
@@ -95,14 +96,15 @@ export function VxsDialog(props: VxsDialogProps) {
         queueMicrotask(() => !content?.contains(document.activeElement) && take())
         return
       }
-      // Kobalte chooses the first one a tick later. A key that comes before that is the dialog's too, or goes to the
+      // The first one is chosen a tick later. A key that comes before that is the dialog's too, or goes to the
       // field that the dialog itself has given the focus to.
       if (!content?.contains(document.activeElement)) content?.focus({ preventScroll: true })
-      if (!local.alert || !content?.querySelector("[data-vxs-safe]")) return
-      event.preventDefault()
-      // A tick later, as Kobalte does it: the Enter that asked must not press the safe answer too, and the focus trap
-      // listens only by then.
-      setTimeout(() => content?.querySelector<HTMLElement>("[data-vxs-safe]")?.focus())
+      // The Enter that asked must not press the safe answer too, and the focus trap listens only a tick later.
+      firstFocus(
+        event,
+        () => !content?.hasAttribute("inert"),
+        (surface) => (local.alert && surface.querySelector<HTMLElement>("[data-vxs-safe]")) || stops(surface)[0],
+      )
     },
     onCloseAutoFocus: (event: Event) => {
       // It was opened again as it faded out: the one drawn since has the focus.
