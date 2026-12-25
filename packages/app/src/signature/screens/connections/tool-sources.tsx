@@ -34,6 +34,7 @@ import { useServerSync } from "@/context/server-sync"
 import { useSync } from "@/context/sync"
 import { useMcpToggle } from "@/context/mcp"
 import { savedEntries, savedRequest } from "@/features/background-tasks/workflow-model"
+import { cloudApi } from "@/features/cloud/cloud-api"
 import { useHostedComputer, type HostedComputer } from "@/features/cloud/hosted/hosted-composer"
 import { decodeJobs, isLive, type HostedJob } from "@/features/cloud/hosted/hosted-model"
 import { agentsApi } from "@/features/github-agents/agents-model"
@@ -48,6 +49,7 @@ import { desktopOwns } from "@/pages/layout-computer-notify"
 import { showToast } from "@/utils/toast"
 import {
   underPolicy,
+  type AccountSource,
   type AutoReviewSource,
   type CloudSource,
   type HandsSource,
@@ -423,6 +425,49 @@ export function useConnectedReader(input: {
   }
 }
 
+const UNREAD: readonly AccountSource[] = [
+  { provider: "vercel", unread: true },
+  { provider: "supabase", unread: true },
+]
+
+/** The accounts the deploy console of earlier versions connected. The desktop keeps them for the whole computer. */
+function useAccounts() {
+  const api = cloudApi()?.connections
+  const [accounts, setAccounts] = createSignal<readonly AccountSource[]>([])
+  const [leaving, setLeaving] = createSignal<readonly AccountSource["provider"][]>([])
+  const reads = { last: 0 }
+  const read = () => {
+    const mine = ++reads.last
+    void api?.list().then(
+      (items) =>
+        mine === reads.last &&
+        setAccounts(
+          items.filter((item) => item.connected).map((item) => ({ provider: item.provider, account: item.account })),
+        ),
+      // Never nothing: an account that cannot be seen could still be used.
+      () => mine === reads.last && setAccounts((before) => (before.length > 0 ? before : UNREAD)),
+    )
+  }
+  read()
+  return {
+    accounts: () => accounts().map((item) => ({ ...item, leaving: leaving().includes(item.provider) })),
+    again: read,
+    /** Says whether the access is gone on the other side too. The row stays until `forget`. */
+    disconnect: async (provider: AccountSource["provider"]) => {
+      setLeaving((before) => [...before, provider])
+      return api
+        ?.disconnect(provider)
+        .then((answer) => answer.revoked)
+        .finally(() => setLeaving((before) => before.filter((item) => item !== provider)))
+    },
+    forget: (provider: AccountSource["provider"]) => {
+      // What was asked before the account left could still name it.
+      reads.last++
+      setAccounts((before) => before.filter((item) => item.provider !== provider))
+    },
+  }
+}
+
 /** The whole input of the table. `repository` is undefined until one is open. */
 export function useToolSources(input: {
   repository?: RepositoryTools
@@ -499,6 +544,7 @@ export function useToolSources(input: {
     )
   })
 
+  const accounts = useAccounts()
   const github = createReading(
     () => {
       const api = agentsApi()
@@ -547,6 +593,7 @@ export function useToolSources(input: {
       hands: sample.hands ?? (desktopOwns(platform.computer, serverSDK().scope) ? hands() : undefined),
       cloud: input.repository?.cloud(),
       autoReview: autoReview(),
+      accounts: accounts.accounts(),
       mcp: (input.repository?.mcp() ?? []).map((item) => underPolicy(status()?.policy, item)),
       workflows: input.repository?.workflows() ?? [],
       skills: input.repository?.skills(),
@@ -557,8 +604,10 @@ export function useToolSources(input: {
     sources,
     local: () => local()?.reader,
     status,
+    accounts,
     again: () => {
       github.again()
+      accounts.again()
       input.repository?.again()
       local()?.reader.refresh()
     },
