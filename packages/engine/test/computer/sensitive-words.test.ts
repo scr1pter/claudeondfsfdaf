@@ -1,6 +1,7 @@
 import path from "node:path"
 import { describe, expect, test } from "bun:test"
 import { Computer } from "@vectordevai/schema/computer"
+import { ComputerCredential } from "@vectordevai/core/computer/credential"
 import { ComputerSensitive } from "@vectordevai/core/computer/sensitive"
 
 type WindowInspect = Exclude<Computer.InspectResult, { readonly scope: "app-menu" }>
@@ -1147,5 +1148,45 @@ describe("the fields and keys of a web form", () => {
     for (const name of ["Exit full screen", "Exit fullscreen"])
       expect([name, why(click, target(name))]).toEqual([name, undefined])
     expect(why(click, target("Exit"))).toBe("disruptive")
+  })
+})
+
+describe("fields only the person fills in", () => {
+  const field = (label: string) => ComputerCredential.field(target(label, {}, "AXTextField").element)
+
+  test("one-time codes, PINs and TANs in German, and a wallet's recovery phrase and key", () => {
+    for (const name of [
+      "Einmalpasswort",
+      "Einmalpasswort eingeben",
+      "Einmalkennwort",
+      "Geheimzahl",
+      "Ihre Geheimzahl",
+      "TAN",
+      "mTAN",
+      "TAN eingeben",
+      "TAN-Nummer",
+      "Bitte Ihre TAN eingeben",
+      "SMS-TAN",
+      "Recovery phrase",
+      "Seed phrase",
+      "Enter your 12-word seed phrase",
+      "Secret recovery phrase",
+      "Secret phrase",
+      "Private key",
+    ])
+      expect([name, field(name)]).toEqual([name, true])
+  })
+
+  test("words that only look like one stay ordinary fields", () => {
+    for (const name of [
+      "¿Qué tan satisfecho está con el servicio?",
+      "Tan pronto como sea posible",
+      "Standort",
+      "Tangente",
+      "Search phrase",
+      "Primary key",
+      "Geheimtipp",
+    ])
+      expect([name, field(name)]).toEqual([name, false])
   })
 })

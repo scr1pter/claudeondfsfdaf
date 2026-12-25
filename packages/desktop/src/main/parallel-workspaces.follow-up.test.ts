@@ -256,6 +256,44 @@ describe("sending a follow-up to an external workspace", () => {
     expect(asked).toEqual(answers.map(() => `GET /global/zdr Basic ${Buffer.from("vector:secret").toString("base64")}`))
   })
 
+  test("an agent started from a conversation asks its engine too whether that one began under zero data retention", async () => {
+    const chats: Record<string, () => Response> = {
+      ses_began: () => Response.json({ id: "ses_began", metadata: { "vector.zdr": { since: 1 } } }),
+      ses_plain: () => Response.json({ id: "ses_plain" }),
+      // Of another server, whose settings only the app can read.
+      ses_elsewhere: () => Response.json({ name: "NotFoundError" }, { status: 404 }),
+      ses_broken: () => Response.json({ name: "UnknownError" }, { status: 500 }),
+    }
+    using server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: (request) => {
+        const { pathname } = new URL(request.url)
+        if (pathname === "/global/zdr") return Response.json({ enabled: false })
+        return chats[pathname.replace("/session/", "")]!()
+      },
+    })
+    const live = { url: server.url.href, username: "vector", password: "secret" }
+    const read = async (chat: Record<string, unknown>) => {
+      const answers: unknown[] = []
+      runHandler = async (input) => {
+        answers.push(await input.zeroDataRetention().catch(() => "unread"))
+        return { exitCode: 0, summary: "stubbed", output: [] }
+      }
+      const seeded = await seed(chat)
+      started.push(seeded.id)
+      await runParallelWorkspace(seeded.id, live, undefined, dependencies)
+      await settle(seeded.id)
+      return answers
+    }
+    expect(await read({ parentSessionId: "ses_began" })).toEqual(["started"])
+    // A coordinated run's agent names the run, and the conversation the run was started from.
+    expect(await read({ parentSessionId: "swarm:1", engineParentSessionId: "ses_began" })).toEqual(["started"])
+    expect(await read({ parentSessionId: "ses_plain" })).toEqual([false])
+    expect(await read({ parentSessionId: "ses_elsewhere" })).toEqual([false])
+    expect(await read({ parentSessionId: "ses_broken" })).toEqual(["unread"])
+  })
+
   test("a refused start leaves the workspace failed with the reason, and the agent is not started again", async () => {
     const seeded = await seed()
     started.push(seeded.id)

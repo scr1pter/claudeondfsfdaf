@@ -278,10 +278,13 @@ export function createInspect(browser: BrowserController) {
   createEffect(on([pickable, () => browser.front()?.id, () => browser.front()?.url], leave, { defer: true }))
   // So does sending the message it was for: a new one is in the chat, or a queued one left the composer at once with its
   // text and its picks.
-  const asked = createMemo(
-    () => (sync().data.message[browser.contextId] ?? []).findLast((message) => message.role === "user")?.id,
-  )
-  createEffect(on(asked, leave, { defer: true }))
+  // The conversation can still be on its way while the user picks, and its coming is no message sent.
+  const asked = createMemo(() => {
+    const id = browser.contextId
+    const last = (sync().data.message[id] ?? []).findLast((message) => message.role === "user")?.id
+    return { read: sync().session.whole(id), last }
+  })
+  createEffect(on(asked, (now, was) => was?.read && now.last !== was.last && leave(), { defer: true }))
   // A pick whose chip the user took away was not sent: they go on picking.
   const inMessage = createMemo(() => prompt.current().flatMap((part) => (part.type === "image" ? [part.id] : [])))
   createEffect(

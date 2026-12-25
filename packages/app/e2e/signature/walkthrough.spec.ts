@@ -384,10 +384,9 @@ test("Tab stays inside, Back and the dots move, and nothing under the tour is re
   await expect(prompt(page)).toHaveText("")
   expect(page.url()).toBe(url)
 
-  // And they work again afterwards: from the turn after the key that ended the tour, which is no shortcut itself.
+  // And they work again afterwards.
   await page.keyboard.press("Escape")
   await expect(card(page)).toHaveCount(0)
-  await page.evaluate(() => new Promise((next) => setTimeout(next)))
   await page.keyboard.press(`${await mod(page)}+b`)
   await expect(page.locator("[data-vxs-sidebar]")).toHaveCount(0)
 })

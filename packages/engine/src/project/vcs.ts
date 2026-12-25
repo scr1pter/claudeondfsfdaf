@@ -4,6 +4,7 @@ import { formatPatch, structuredPatch } from "diff"
 import { InstanceState } from "@/effect/instance-state"
 import { Watcher } from "@vectordevai/core/filesystem/watcher"
 import { GitGuard } from "@vectordevai/core/git-guard"
+import { GitPrograms } from "@vectordevai/core/git-programs"
 import { GitStage } from "@vectordevai/core/git-stage"
 import { Egress } from "@vectordevai/core/local-mode/egress"
 import { Git } from "@/git"
@@ -291,10 +292,11 @@ const validBranchName = Effect.fnUntraced(function* (git: Git.Interface, cwd: st
 
 // Why git may not start in the folder, or could only answer wrongly there. Asked first, as each read answers it like no
 // changes.
-const refusal = (cwd: string, subcommand = "status") => GitGuard.start([subcommand], cwd, process.env).refused
+const refusal = (cwd: string, subcommand = "status") =>
+  Effect.promise((signal) => GitPrograms.aside(() => GitGuard.start([subcommand], cwd, process.env).refused, signal))
 
 const readable = Effect.fnUntraced(function* (cwd: string) {
-  const refused = refusal(cwd)
+  const refused = yield* refusal(cwd)
   if (refused !== undefined) return yield* new ReadError({ message: refused })
 })
 
@@ -544,7 +546,7 @@ const layer: Layer.Layer<Service, never, Git.Service | EventV2Bridge.Service> = 
             reason: "non-git",
           })
         }
-        const refused = refusal(ctx.directory, "apply")
+        const refused = yield* refusal(ctx.directory, "apply")
         if (refused !== undefined) return yield* new PatchApplyError({ message: refused, reason: "refused" })
         const applied = yield* git.applyPatch(ctx.directory, input.patch)
         if (applied.exitCode !== 0) {
@@ -568,7 +570,7 @@ const layer: Layer.Layer<Service, never, Git.Service | EventV2Bridge.Service> = 
         const local = Egress.policy().enabled
 
         // Changes that could not be shown are not committed either.
-        const refused = refusal(cwd)
+        const refused = yield* refusal(cwd)
         if (refused !== undefined) return yield* new CommitError({ message: refused, reason: "commit-failed" })
 
         // Never commit a clean tree — report a no-op instead of creating an empty commit. With Vector Local on, git may
@@ -690,7 +692,7 @@ const layer: Layer.Layer<Service, never, Git.Service | EventV2Bridge.Service> = 
           })
         }
         const cwd = ctx.directory
-        const refused = refusal(cwd, "switch")
+        const refused = yield* refusal(cwd, "switch")
         if (refused !== undefined) return yield* new SwitchError({ message: refused, reason: "switch-failed" })
         const name = input.branch.trim()
         if (!(yield* validBranchName(git, cwd, name))) {

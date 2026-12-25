@@ -207,6 +207,13 @@ html[data-shell="signature"] [data-vxs-part="tree-note"] {
   color: var(--vxs-text-3);
 }
 
+/* A repository without sessions (Onboarding 183): under its name. */
+html[data-shell="signature"] [data-vxs-part="tree-none"] {
+  padding: 2px 18px 0 42px;
+  font: var(--vxs-type-line2);
+  color: var(--vxs-text-3);
+}
+
 /* Project row. */
 html[data-shell="signature"] [data-vxs-part="tree-project"],
 html[data-shell="signature"] [data-vxs-part="tree-label"] {

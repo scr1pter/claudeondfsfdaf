@@ -19,12 +19,21 @@ type FakeDesktop = {
 }
 type SentFile = { type: string; mime?: string; url?: string; filename?: string; text?: string }
 
-async function open(page: Page, input: BrowserOptions & { on?: boolean; sidebar?: number; chat?: number } = {}) {
+async function open(
+  page: Page,
+  /** `read`: the conversation's messages come once it is done. */
+  input: BrowserOptions & { on?: boolean; sidebar?: number; chat?: number; read?: Promise<void> } = {},
+) {
   const setup = scenario({ browser: "idle", ...input, inspect: true })
   const requests: Request[] = []
   page.on("request", (request) => requests.push(request))
   await page.setViewportSize({ width: 1520, height: 900 })
   await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+  if (input.read)
+    await page.route(/\/message\?/, async (route) => {
+      await input.read
+      await route.fallback()
+    })
   await seedSignature(page, {
     on: input.on ?? true,
     storage: {
@@ -205,6 +214,19 @@ test("a note is kept as it is typed: sending from the message box takes it along
   expect(text(prompts()[0]!.find((part) => part.mime === "text/plain"))).toContain("Two words, typed on")
   await expect(button(page, "Pick an element")).toHaveAttribute("aria-pressed", "false")
   await expect.poll(async () => (await native(page)).shown).toBe(true)
+})
+
+test("the conversation that is read only while the user picks does not end picking", async ({ page }) => {
+  const read = Promise.withResolvers<void>()
+  await open(page, { read: read.promise })
+  await pickPro(page)
+  await note(page).getByRole("textbox", { name: "Note for this pick" }).fill("Mine")
+  const came = page.waitForResponse(/\/message\?/)
+  read.resolve()
+  await (await came).finished()
+  await expect(page.locator("[data-message-id]").first()).toBeVisible()
+  await expect(note(page).getByRole("textbox", { name: "Note for this pick" })).toHaveValue("Mine")
+  await expect(button(page, "Pick an element")).toHaveAttribute("aria-pressed", "true")
 })
 
 test("a message sent while the user has the page, and Vector is still at work, ends picking too", async ({ page }) => {
@@ -656,6 +678,7 @@ test("only a server started here can be restarted, and it starts again in a new 
 test("closing the drawer keeps the pick, its note and the frozen page", async ({ page }) => {
   await open(page)
   await pickPro(page)
+  await expect(note(page).getByRole("textbox")).toBeFocused()
   await page.keyboard.type("Too tight")
   await button(page, "Collapse the drawer").click()
   await expect(note(page).getByRole("textbox")).toHaveValue("Too tight")

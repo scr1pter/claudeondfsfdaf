@@ -470,6 +470,14 @@ export function createBrowserController(input: {
   // Vector acts on the desktop's front tab, so a tab or an address the user picks while it drives would pull it along.
   // An engine that does not answer must not swallow what the user asked for: it is said, and the next try asks again.
   const mine = async (quietly = false) => {
+    // Whether Vector drives is in the conversation, which can still be on its way.
+    if (sessionID && working() && !sync().session.whole(sessionID))
+      await Promise.race([
+        sync()
+          .session.sync(sessionID)
+          .catch(() => undefined),
+        new Promise<void>((resolve) => setTimeout(resolve, LINK_WAITS)),
+      ])
     if (!pending.stop && phase() !== "driving") return true
     const stop = takeOver()
     const free = await Promise.race([

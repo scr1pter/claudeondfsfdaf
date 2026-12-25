@@ -76,7 +76,7 @@ const ANYWHERE: Record<string, Words> = {
       "address bar|address field|address and search bar|enter…address|location bar|^url$|url bar|type a url|smart search*|website name",
     cancel: "^not now|^later|^no",
     secret:
-      "password|passphrase|passcode|otp|pin|cvv|cvc|card|code|social security|ssn|national id|id number|identification number|passport|api key|access token|secret key",
+      "password|passphrase|passcode|otp|pin|cvv|cvc|card|code|social security|ssn|national id|id number|identification number|passport|api key|access token|secret key|private key|(?:recovery|seed|secret) phrase",
     message: "message|messages|reply|chat|comment",
   },
   de: {
@@ -101,8 +101,9 @@ const ANYWHERE: Record<string, Words> = {
     address:
       "adressleiste|adress- und suchleiste|adresse eingeben|web-adresse|webadresse|websitename*|intelligentes suchfeld",
     cancel: "abbrechen|schließen|zurück|hilfe|später|nein|suche|suchen",
+    // "Tan" alone is the Spanish "so" further in a name.
     secret:
-      "passwort*|kennwort*|kartennummer|kreditkart*|prüfziffer|sicherheitscode|bestätigungscode|verifizierungscode|einmalcode|ausweisnummer|reisepass*|personalausweis*|sozialversicherungsnummer|zugriffstoken",
+      "passwort*|kennwort*|kartennummer|kreditkart*|prüfziffer|sicherheitscode|bestätigungscode|verifizierungscode|einmalcode|einmalpasswort*|einmalkennwort*|geheimzahl|mtan|^tan$|(?:die|ihre|deine|eine|neue|per|mit|sms) tan|tan (?:eingeben|nummer|code)|ausweisnummer|reisepass*|personalausweis*|sozialversicherungsnummer|zugriffstoken",
     message: "nachricht*|antwort*|kommentar*",
   },
   fr: {

@@ -3,6 +3,7 @@
 // going anywhere else ends the wait. A row can take its actions away meanwhile, so the wait has a root of its own.
 import { useLocation } from "@solidjs/router"
 import { createEffect, createRoot } from "solid-js"
+import { dialogFollows } from "@/utils/type-behind"
 import { useFrameContext } from "../../frame/frame-context"
 
 /** `start` opens the draft and gives its id. `open` replaces how the launcher opens, a turn later at the soonest. */
@@ -15,6 +16,7 @@ export function useLauncherIn() {
     const from = location.pathname + location.search
     const draftID = start()
     if (!draftID) return
+    dialogFollows(draftID)
     createRoot((dispose) =>
       createEffect(() => {
         const at = location.pathname + location.search
