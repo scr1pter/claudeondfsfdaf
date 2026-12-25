@@ -39,6 +39,7 @@ import { useFileComponent } from "@vectordevai/ui/context/file"
 import { useDialog } from "@vectordevai/ui/context/dialog"
 import { type UiI18n, useI18n } from "@vectordevai/ui/context/i18n"
 import { BasicTool, GenericTool } from "./basic-tool"
+import { AgentBrief } from "@vectordevai/core/agent-brief"
 import { useSignatureAppearance } from "@vectordevai/ui/signature/appearance"
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import { getDiagnostics, type Diagnostic } from "./message-part-diagnostics"
@@ -1254,7 +1255,13 @@ export function UserMessageDisplay(props: {
   )
   const hosted = createMemo(() => hostedJobNote(textPart()))
 
-  const text = createMemo(() => cleanVisibleUserText(textPart()?.text || ""))
+  // Signature: the first message of an agent in a workspace of its own shows what the person asked. What Vector wrote
+  // around it stays in a closed row.
+  const brief = createMemo(() => {
+    const read = vxs() ? AgentBrief.read(textPart()?.text ?? "") : undefined
+    return read?.task ? read : undefined
+  })
+  const text = createMemo(() => cleanVisibleUserText(brief()?.task ?? textPart()?.text ?? ""))
 
   const files = createMemo(() => (props.parts?.filter((p) => p.type === "file") as FilePart[]) ?? [])
 
@@ -1379,6 +1386,14 @@ export function UserMessageDisplay(props: {
               />
             </div>
           </div>
+          <Show when={brief()}>
+            {(brief) => (
+              <details data-slot="user-message-brief">
+                <summary>{i18n.t("ui.message.brief")}</summary>
+                <div data-slot="user-message-brief-text">{brief().instructions}</div>
+              </details>
+            )}
+          </Show>
           <div data-slot="user-message-copy-wrapper">
             <Show when={metaHead() || metaTail()}>
               <span data-slot="user-message-meta-wrap">

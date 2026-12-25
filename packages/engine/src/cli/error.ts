@@ -115,6 +115,10 @@ export function FormatError(input: unknown): string | undefined {
     ].join("\n")
   }
 
+  // ConfigRemoteError: { message: string }
+  const remote = configData(input, "ConfigRemoteError")
+  if (remote) return stringField(remote, "message") ?? ""
+
   // ConfigInvalidError: { path?: string, message?: string, issues?: Array<{ message: string, path: string[] }> }
   const configInvalid = configData(input, "ConfigInvalidError")
   if (configInvalid) {

@@ -6,9 +6,11 @@ import {
   InvalidProviderOutputReason,
   InvalidRequestReason,
   LLMError,
+  Message,
   type ContentPart,
   type LLMRequest,
   type MediaPart,
+  type ReasoningPart,
   type ToolFileContent,
   type TextPart,
   type ToolResultPart,
@@ -298,6 +300,21 @@ export const unsupportedContent = (
   role: LLMRequest["messages"][number]["role"],
   types: ReadonlyArray<ContentType>,
 ) => invalidRequest(`${route} ${role} messages only support ${formatContentTypes(types)} content for now`)
+
+/**
+ * The messages without assistant reasoning that has no signature, which a provider that signs its reasoning refuses,
+ * and without assistant messages that held nothing else. A turn that was stopped while thinking has such reasoning.
+ */
+export const withSignedReasoning = (
+  messages: LLMRequest["messages"],
+  signature: (part: ReasoningPart) => string | undefined,
+): LLMRequest["messages"] =>
+  messages.flatMap((message) => {
+    if (message.role !== "assistant") return [message]
+    const content = message.content.filter((part) => part.type !== "reasoning" || signature(part) !== undefined)
+    if (content.length === 0) return []
+    return [content.length === message.content.length ? message : Message.make({ ...message, content })]
+  })
 
 /**
  * Build a `validate` step from a Schema decoder. Replaces the per-route

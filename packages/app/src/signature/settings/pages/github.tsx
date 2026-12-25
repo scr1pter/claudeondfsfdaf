@@ -59,9 +59,10 @@ export default function GithubPage() {
   createEffect(
     on(repository, () => setPage({ change: false, run: false, signingIn: false, ownKey: false }), { defer: true }),
   )
-  // Codium is chosen while it is offered, also after "Check again", until the person picks their own key.
+  // Codium is chosen while it is offered, also after "Check again", until the person picks their own key. A repository
+  // that already runs on their own key stays on it.
   createEffect(() => {
-    if (view().codium && !page.ownKey) setup.setState("mode", "codium")
+    if (view().codium && !page.ownKey && status()?.options?.mode !== "own-key") setup.setState("mode", "codium")
   })
   createEffect(() => {
     if (!status()) setPage("run", false)

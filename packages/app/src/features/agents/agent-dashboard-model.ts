@@ -45,6 +45,8 @@ export type DashboardAgentInput = {
   previewUrl?: string
   mergeState: "none" | "merged" | "discarded"
   error?: string
+  /** The top folder of the repository the agent works on. */
+  sourcePath?: string
   isolatedPath?: string
   baseCommit?: string
 }
@@ -80,7 +82,11 @@ export function needsAttention(agent: DashboardAgentInput) {
   return agent.status === "failed" || agent.status === "needs review" || Boolean(agent.error)
 }
 
-// Two agents "clash" when both still hold uncommitted work on the same file.
+// A changed file is named from its repository's top folder, so the name alone is another file in another repository.
+const filesOf = (agent: DashboardAgentInput) =>
+  [...new Set(agent.changedFiles)].map((file) => ({ file, key: JSON.stringify([agent.sourcePath, file]) }))
+
+// Two agents "clash" when both still hold uncommitted work on the same file of the same repository.
 // Merged and discarded agents are excluded: their changes are already resolved,
 // so reporting them would produce a permanent false alarm the user cannot clear.
 export type AgentClash = {
@@ -91,15 +97,15 @@ export type AgentClash = {
 
 export function findClashes(agents: readonly DashboardAgentInput[]): AgentClash[] {
   const live = agents.filter((agent) => agent.mergeState === "none" && !isFinished(agent.status))
-  const byFile = new Map<string, DashboardAgentInput[]>()
+  const byFile = new Map<string, { file: string; holders: DashboardAgentInput[] }>()
   for (const agent of live) {
-    for (const file of new Set(agent.changedFiles)) {
-      byFile.set(file, [...(byFile.get(file) ?? []), agent])
+    for (const { file, key } of filesOf(agent)) {
+      byFile.set(key, { file, holders: [...(byFile.get(key)?.holders ?? []), agent] })
     }
   }
-  return [...byFile.entries()]
-    .filter(([, holders]) => holders.length > 1)
-    .map(([file, holders]) => ({
+  return [...byFile.values()]
+    .filter(({ holders }) => holders.length > 1)
+    .map(({ file, holders }) => ({
       file,
       agentIds: holders.map((agent) => agent.id),
       agentNames: holders.map((agent) => agent.name),
@@ -152,7 +158,7 @@ export function summarize(agents: readonly DashboardAgentInput[]): DashboardSumm
     running: agents.filter((agent) => isRunning(agent.status)).length,
     attention: agents.filter(needsAttention).length,
     finished: agents.filter((agent) => isFinished(agent.status)).length,
-    changedFiles: new Set(agents.flatMap((agent) => agent.changedFiles)).size,
+    changedFiles: new Set(agents.flatMap((agent) => filesOf(agent).map((item) => item.key))).size,
     clashes: findClashes(agents).length,
     teams: new Set(agents.map((agent) => agent.teamId).filter(Boolean)).size,
   }

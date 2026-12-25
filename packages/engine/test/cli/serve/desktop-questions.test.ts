@@ -6,7 +6,8 @@ import path from "node:path"
 import { Effect, Schedule } from "effect"
 import { cliIt } from "../../lib/cli-process"
 
-const REASON = "Your settings ask before this. An agent that works on its own cannot ask you, so it was not done."
+const asks = (what: string) =>
+  `Your settings ask before ${what}. An agent that works on its own cannot ask you, so it was not done.`
 
 describe("vector serve started by the desktop app", () => {
   cliIt.live(
@@ -92,15 +93,15 @@ describe("vector serve started by the desktop app", () => {
         expect(
           content.flatMap((part) => (part.type === "tool" ? [part.state?.error?.message ?? part.state?.status] : [])),
         ).toEqual([
-          REASON,
-          REASON,
-          "Not run, because the rules for this agent do not allow this command: rm notes.txt",
+          asks('bash "touch made.txt"'),
+          asks('edit "written.txt"'),
+          'A permission rule denies bash "rm notes.txt". Do not retry it.',
           "completed",
         ])
         expect(content.findLast((part) => part.type === "text")?.text).toBe("Finished without the command.")
 
         const inputs = yield* llm.inputs
-        expect(JSON.stringify(inputs[1].messages)).toContain(REASON)
+        expect(JSON.stringify(inputs[1].messages)).toContain("An agent that works on its own cannot ask you")
         // Its own question tool would wait as long, so it is not offered one.
         const offered = JSON.stringify(inputs[0].tools)
         expect(offered).toContain('"name":"bash"')

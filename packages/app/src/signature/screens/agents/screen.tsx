@@ -36,6 +36,7 @@ import { createLeave } from "../../places/leave"
 import { DashboardGlyph } from "../../sidebar/glyphs"
 import { PlusGlyph } from "../../sidebar/tree/glyphs"
 import { openAgentSession } from "./agent-session-mount"
+import { agentState } from "../../composer/agent-notice"
 import { AgentMenu, canRemove, RemoveDialog } from "./actions"
 import { AgentCard, AgentRow } from "./card"
 import { CloudDialog, needsControl } from "./cloud"
@@ -207,6 +208,10 @@ export function AgentsScreen(props: { held: Held }) {
     const item = () => items().get(props.id)
     // An installed agent's own page has its review and what follows it.
     const reviewable = () => item()?.reviewable && agent()?.runtime === "vector"
+    const ready = () => {
+      const record = ctx.bridge.parallelRecords().find((entry) => entry.id === props.id)
+      return !!record && !!reviewable() && agentState(record) === "review"
+    }
     const target = createMemo(() => {
       const value = agent()
       return value && directoryReviewTarget(value)
@@ -233,6 +238,16 @@ export function AgentsScreen(props: { held: Held }) {
                     : undefined
                 }
               />
+            </Show>
+            {/* A list row keeps it in its menu. */}
+            <Show when={props.as === AgentCard && ready()}>
+              <div data-vxs-agents="review">
+                <div data-slot="actions">
+                  <VxsButton kind="secondary" size={24} aria-haspopup="dialog" onClick={() => review(props.id)}>
+                    {words.t("vxs.agents.menu.review")}
+                  </VxsButton>
+                </div>
+              </div>
             </Show>
             <Show when={target()}>{(review) => <AgentReview {...review()} />}</Show>
           </>

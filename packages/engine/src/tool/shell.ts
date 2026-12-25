@@ -535,14 +535,87 @@ const BASH_EXPANSION = /\$\([^)]*\)?|\$\{[^}]*\}?|\$(?:[A-Za-z_]\w*|[0-9?!#@*$-]
 // A wildcard as a regular expression over names, lower-case ones for PowerShell and cmd. There `?` may also match
 // nothing, as cmd lets a trailing one do. A `[...]` set stands for any one character, so the test can only match more.
 // bash matches a leading dot only when the name spells it (`.en?`, not `*` or `?env`), which `hidden` says.
+// A run of stars is one: each more would multiply the ways to try.
 function wildcard(glob: string, win: boolean, hidden = win || !/^[*?[]/.test(glob)) {
-  const source = (win ? glob.toLowerCase() : glob).replace(/\[[^\]]*\]|[*?]|[^*?[]+|\[/g, (part) => {
-    if (part === "*") return ".*"
-    if (part === "?") return win ? ".?" : "."
-    if (part.length > 1 && part.startsWith("[")) return "."
-    return part.replace(/[.+^${}()|[\]\\]/g, "\\$&")
-  })
+  const source = (win ? glob.toLowerCase() : glob)
+    .replace(/\*+/g, "*")
+    .replace(/\[[^\]]*\]|[*?]|[^*?[]+|\[/g, (part) => {
+      if (part === "*") return ".*"
+      if (part === "?") return win ? ".?" : "."
+      if (part.length > 1 && part.startsWith("[")) return "."
+      return part.replace(/[.+^${}()|[\]\\]/g, "\\$&")
+    })
   return new RegExp(`^${hidden ? "" : "(?!\\.)"}${source}$`, "s")
+}
+
+// The text with what `group` makes of each pair of brackets, those in one another from the inside out.
+function grouped(text: string, [open, close]: "()" | "{}", group: (inner: string) => string) {
+  const parts = [""]
+  for (const piece of text.split(open === "(" ? /([()])/ : /([{}])/)) {
+    if (piece === open) {
+      parts.push("")
+      continue
+    }
+    const inner = piece === close && parts.length > 1 ? parts.pop() : undefined
+    parts[parts.length - 1] += inner === undefined ? piece : group(inner)
+  }
+  return parts.join(open)
+}
+
+// The options of a search that take no value, as letters. Where another one stands before it, the text a search looks
+// for is not told from that one's value.
+const SEARCHES = new Map([
+  ["grep", "abcEFGhHiIlLnoPqRrsTuUvVwxyzZ"],
+  ["egrep", "abchHiIlLnoqRrsTuUvVwxyzZ"],
+  ["fgrep", "abchHiIlLnoqRrsTuUvVwxyzZ"],
+  ["rg", "0acFHiIlLnNopPqsSuUvwxz"],
+  ["git grep", "acEFGhHiIlLnopPqrvwWz"],
+])
+
+// Which word of a bash command is the text a search looks for, and so no file (`grep -rn process.env src`): the first
+// one that is no option, and only where no option names the text or a file of texts instead, wherever it stands, and
+// where the shell makes no option of a word (`$X`, `{-e,x}`, or `*` in a folder with a file of such a name).
+function searched(words: readonly string[]) {
+  const start = words[0] === "git" ? 2 : 1
+  const flags = SEARCHES.get(words.slice(0, start).join(" "))
+  if (flags === undefined) return
+  const rest = words.slice(start)
+  const options = rest.map(bashWord)
+  const first = options.findIndex(
+    (word) =>
+      !/^--[\w-]+=/.test(word) &&
+      !(
+        /^-\w+$/.test(word) &&
+        word
+          .slice(1)
+          .split("")
+          .every((letter) => flags.includes(letter))
+      ),
+  )
+  const index = options[first] === "--" ? first + 1 : first
+  if (first === -1 || rest[index] === undefined || (index === first && options[index].startsWith("-"))) return
+  const bare = (word: string) => word.replace(/\\[\s\S]|'[^']*'|"[^"$`\\]*"/g, "")
+  // After `--` every word is the text or a file.
+  const open = index === first ? rest : rest.slice(0, first)
+  if (open.some((word) => /[$`{"']/.test(bare(word)))) return
+  if (open.some((word) => /[*?[]/.test(bare(word)) && !/^(?:[\w./~]|--[\w-]+=)/.test(word))) return
+  const names = (word: string) => {
+    if (!word.startsWith("--")) return /^-.*[ef]/.test(word)
+    const name = word.replace(/=.*$/s, "")
+    return name.length > 2 && ["--regexp", "--files"].some((option) => option.startsWith(name))
+  }
+  if (options.slice(0, open.length).some(names)) return
+  return /[*?[\]{}$`"']/.test(bare(rest[index])) ? undefined : start + index
+}
+
+// Whether a bash line may make something else of a program's name: by a function, a variable, or one of the shell's own
+// words other than a change of folder.
+function renames(root: Node) {
+  if (root.hasError || root.descendantsOfType([...STATEMENTS, "for_statement"]).length > 0) return true
+  return commands(root).some((node) => {
+    const name = node.text.split(/\s/)[0]
+    return !/^[\w./:+-]+$/.test(name) || (CHANGES.has(name.toLowerCase()) && !CWD.has(name.toLowerCase()))
+  })
 }
 
 // The same for a wildcard: a name's ending (`*.pem`) stands for a file with the wildcard's own stem. One that spells less
@@ -1262,11 +1335,16 @@ const cloudRequests = Effect.fn("ShellTool.cloudRequests")(function* (
   if (found) return [found]
   const inner = CloudCli.script(tokens)
   if (!inner?.trim() || depth >= 8) return []
-  const tree = yield* parse(inner, false)
-  const nested = yield* Effect.forEach(commands(tree.rootNode), (node) =>
-    cloudRequests(
-      parts(node).map((item) => item.text),
-      depth + 1,
+  const nested = yield* Effect.scoped(
+    Effect.acquireRelease(parse(inner, false), (tree) => Effect.sync(() => tree.delete())).pipe(
+      Effect.flatMap((tree) =>
+        Effect.forEach(commands(tree.rootNode), (node) =>
+          cloudRequests(
+            parts(node).map((item) => item.text),
+            depth + 1,
+          ),
+        ),
+      ),
     ),
   )
   return nested.flat()
@@ -1660,6 +1738,7 @@ const scanner = Effect.gen(function* () {
     ps: boolean,
     shell: string,
     instance: ScanPlace,
+    changed = false,
   ) {
     const scan: Scan = {
       dirs: new Set<string>(),
@@ -1752,6 +1831,13 @@ const scanner = Effect.gen(function* () {
         places.lost ||= !next[1]
       }
     }
+    for (const visited of places.all) if (!containsPath(visited, instance)) scan.dirs.add(visited)
+    // The files a word names, one for each folder the line may be in by then. None where the scan cannot place the word.
+    const placed = Effect.fnUntraced(function* (text: string, at: typeof wordPath) {
+      const files = yield* Effect.forEach(places.all, (visited) => at(text, visited, ps, shell))
+      return [...new Set(files.filter((file) => file !== undefined))]
+    })
+    const renamed = win || changed || renames(root)
     const askedRead = Effect.fnUntraced(function* (text: string) {
       const file = fileName(shellWord(text, cwd, ps, shell), win, expansion)
       // PowerShell reads an unquoted `$_.Key` as a property, and `${C:\x}` is read as the variable it is, further down.
@@ -1765,21 +1851,40 @@ const scanner = Effect.gen(function* () {
       // only an expansion (`$file`) may be anything, as `cat $file` may be in bash.
       // bash's brace expansion (`.e{n,}v`) and zsh's glob syntax (`.e(n|x)v`, `.env(N)`) open names a plain wildcard
       // would, so each group counts as one.
-      // Git's own Unix programs open bash's braces themselves where cmd starts them.
-      const braces = ps ? file.name : file.name.replace(/\{[^{}]*(?:,|\.\.)[^{}]*\}/g, "*")
-      const grouped = win ? braces : braces.replace(/\([^()]*\)/g, "*")
-      const glob = grouped.replace(expansion, "*")
-      if (!file.name.replace(expansion, "") || !/[*?[]/.test(glob)) return yield* openedRead(words)
-      const folder = /[*?[]/.test(file.dir) ? undefined : yield* wordPath(file.dir || ".", cwd, ps, shell)
-      const names = folder
-        ? (yield* entries(folder)).flatMap((entry) =>
-            entry.type === "directory" && known(entry.name) === "word" ? [] : [entry.name],
-          )
-        : examples(glob)
+      // Git's own Unix programs open bash's braces themselves where cmd starts them. A group with a space or a double
+      // quote in it is mostly text (`{ a: 1, b: 2 }`, `{"a":1,"b":2}`), so there one of its words has to be in the name.
+      const texts: string[][] = []
+      const braces = ps
+        ? file.name
+        : grouped(file.name, "{}", (inner) => {
+            if (!/,|\.\./.test(inner)) return `{${inner}}`
+            if (/[\s"]/.test(inner)) texts.push(inner.split(","))
+            return "*"
+          })
+      const name = win ? braces : grouped(braces, "()", () => "*")
+      const glob = name.replace(expansion, "*")
+      if (!name.replace(expansion, "") || !/[*?[]/.test(glob)) return yield* openedRead(words)
+      const folders = /[*?[]/.test(file.dir) ? [] : yield* placed(file.dir || ".", wordPath)
+      const listed = (yield* Effect.forEach(folders, entries))
+        .flat()
+        .flatMap((entry) => (entry.type === "directory" && known(entry.name) === "word" ? [] : [entry.name]))
       // An expansion may begin with the dot a wildcard would not match.
       const match = wildcard(glob, win, win || !/^[*?[]/.test(file.name))
-      const found = names.filter((item) => match.test(fold(item)) && known(file.dir + item))
-      for (const item of folder ? found : found.slice(0, 1)) yield* readTarget(file.dir + item)
+      const fits = (item: string) =>
+        match.test(fold(item)) &&
+        known(file.dir + item) &&
+        texts.every((group) =>
+          group.some((part) =>
+            fold(part)
+              .replace(expansion, "*")
+              .split(/\[[^\]]*\]|[*?]/)
+              .every((piece) => fold(item).includes(piece)),
+          ),
+        )
+      const found = new Set(listed.filter(fits))
+      // Where the line may be in a folder the scan cannot place, it may be one of these there.
+      const elsewhere = folders.length === 0 || places.lost ? examples(glob).filter(fits).slice(0, 1) : []
+      for (const item of found.size > 0 ? found : elsewhere) yield* readTarget(file.dir + item)
     })
     const entries = (folder: string) =>
       fs.readDirectoryEntries(folder).pipe(Effect.catch(() => Effect.succeed([] as FSUtil.DirEntry[])))
@@ -1794,25 +1899,27 @@ const scanner = Effect.gen(function* () {
       // written.
       if (!win && (new RegExp(BASH_EXPANSION.source).test(word) || /^~[^/]/.test(word))) unread(scan, `< ${text}`)
       const file = fileName(word, win, expansion)
-      // Inside or outside is decided on the file's real path, as the read tool decides it, so a link in the
-      // repository to a file outside it asks for that folder.
-      const folder = yield* real(yield* wordPath(file.dir || ".", cwd, ps, shell))
-      if (folder && !containsPath(folder, instance)) scan.dirs.add(folder)
-      const resolved = yield* real(
-        /[*?[]/.test(file.name) ? undefined : yield* wordPath(file.dir + file.name, cwd, ps, shell),
-      )
-      if (resolved && !containsPath(resolved, instance)) scan.dirs.add(path.dirname(resolved))
       const match = wildcard(file.name, win)
-      const opened = resolved
-        ? [resolved]
-        : folder
-          ? (yield* entries(folder))
-              .filter((entry) => match.test(fold(entry.name)))
-              .map((entry) => path.join(folder, entry.name))
-          : []
+      const opened = yield* Effect.forEach(places.all, (visited) =>
+        Effect.gen(function* () {
+          // Inside or outside is decided on the file's real path, as the read tool decides it, so a link in the
+          // repository to a file outside it asks for that folder.
+          const folder = yield* real(yield* wordPath(file.dir || ".", visited, ps, shell))
+          if (folder && !containsPath(folder, instance)) scan.dirs.add(folder)
+          const resolved = yield* real(
+            /[*?[]/.test(file.name) ? undefined : yield* wordPath(file.dir + file.name, visited, ps, shell),
+          )
+          if (resolved && !containsPath(resolved, instance)) scan.dirs.add(path.dirname(resolved))
+          if (resolved) return [resolved]
+          if (!folder) return []
+          return (yield* entries(folder))
+            .filter((entry) => match.test(fold(entry.name)))
+            .map((entry) => path.join(folder, entry.name))
+        }),
+      )
       // A name the scan cannot resolve (`< "$IN"`), or a wildcard that matches nothing, is asked for as written.
-      if (opened.length === 0) scan.reads.add(file.dir + file.name)
-      for (const item of opened) scan.reads.add(path.relative(instance.worktree, item))
+      if (opened.flat().length === 0) scan.reads.add(file.dir + file.name)
+      for (const item of opened.flat()) scan.reads.add(path.relative(instance.worktree, item))
     })
     const real = (item: string | undefined) =>
       Effect.try({ try: () => (item ? FSUtil.realpath(item) : undefined), catch: (cause) => cause }).pipe(
@@ -1843,8 +1950,10 @@ const scanner = Effect.gen(function* () {
     })
     // A name with a wildcard (`*.env`) is asked for as written, not as the folder it starts in.
     const readTarget = Effect.fnUntraced(function* (word: string) {
-      const resolved = /[*?[]/.test(word) ? undefined : yield* wordPath(word, cwd, ps, shell)
-      scan.reads.add(resolved ? path.relative(instance.worktree, resolved) : word)
+      const files = /[*?[]/.test(word) ? [] : yield* placed(word, wordPath)
+      if (files.length === 0) scan.reads.add(word)
+      for (const [index, file] of files.entries())
+        if (index === 0 || (yield* fs.isFile(file))) scan.reads.add(path.relative(instance.worktree, file))
     })
     const input = inputs(root, ps)
     // A directory change anywhere in the command leaves unknown where git diff starts looking for its work tree.
@@ -1897,9 +2006,10 @@ const scanner = Effect.gen(function* () {
           const resolved = yield* argPath(arg, cwd, ps, shell)
           yield* Effect.logInfo("resolved path", { arg, resolved })
           paths.push(resolved)
-          if (!resolved || containsPath(resolved, instance)) continue
-          const dir = (yield* fs.isDir(resolved)) ? resolved : path.dirname(resolved)
-          scan.dirs.add(dir)
+          for (const file of CWD.has(cmd) ? [resolved] : yield* placed(arg, argPath)) {
+            if (!file || containsPath(file, instance)) continue
+            scan.dirs.add((yield* fs.isDir(file)) ? file : path.dirname(file))
+          }
         }
       }
 
@@ -1923,7 +2033,8 @@ const scanner = Effect.gen(function* () {
       )
         scan.patterns.add(["git", "diff", "--no-index", ...tokens.slice(2)].join(" "))
 
-      for (const arg of item.command.slice(1)) yield* askedRead(arg.text)
+      const text = renamed ? undefined : searched(item.command.map((arg) => arg.text))
+      for (const [index, arg] of item.command.entries()) if (index > 0 && index !== text) yield* askedRead(arg.text)
 
       // A file a command writes by name asks what the edit tool asks, as a redirect's does, so the edit rules and the
       // prompt guard see it, under PowerShell and cmd as under bash. A copy into a folder writes each source's name
@@ -1935,20 +2046,21 @@ const scanner = Effect.gen(function* () {
             ? cmdWrites(cmd, args)
             : writes(cmd, tokens.slice(1))
         for (const write of found) {
-          const resolved = yield* targetPath(write.target, cwd, ps, shell)
-          const into =
-            resolved !== undefined &&
-            write.sources.length > 0 &&
-            (write.folder ||
-              (win ? /[\\/]$/ : /\/$/).test(targetWord(write.target, cwd, ps, shell)) ||
-              (yield* fs.isDir(resolved)))
-          const name = (source: string) =>
-            win ? path.win32.basename(shellWord(source, cwd, ps, shell)) : path.basename(bashWord(source))
-          const files = resolved && into ? write.sources.map((source) => path.join(resolved, name(source))) : [resolved]
-          for (const file of files) {
-            if (file) scan.written.add(file)
-            scan.writes.add(file ? path.relative(instance.worktree, file) : write.target)
-            if (file && !containsPath(file, instance)) scan.dirs.add(path.dirname(file))
+          const targets = yield* placed(write.target, targetPath)
+          if (targets.length === 0) scan.writes.add(write.target)
+          for (const target of targets) {
+            const into =
+              write.sources.length > 0 &&
+              (write.folder ||
+                (win ? /[\\/]$/ : /\/$/).test(targetWord(write.target, cwd, ps, shell)) ||
+                (yield* fs.isDir(target)))
+            const name = (source: string) =>
+              win ? path.win32.basename(shellWord(source, cwd, ps, shell)) : path.basename(bashWord(source))
+            for (const file of into ? write.sources.map((source) => path.join(target, name(source))) : [target]) {
+              scan.written.add(file)
+              scan.writes.add(path.relative(instance.worktree, file))
+              if (!containsPath(file, instance)) scan.dirs.add(path.dirname(file))
+            }
           }
         }
       }
@@ -2114,11 +2226,13 @@ const scanner = Effect.gen(function* () {
 
     // A target that cannot be resolved (`> "$OUT"`) is asked for as written, so a rule that denies edits denies it.
     for (const target of redirects(root, ps, Shell.name(shell) === "zsh")) {
-      const resolved = yield* targetPath(target, cwd, ps, shell)
-      if (resolved) scan.written.add(resolved)
-      scan.writes.add(resolved ? path.relative(instance.worktree, resolved) : target)
-      if (!resolved || containsPath(resolved, instance)) continue
-      scan.dirs.add(path.dirname(resolved))
+      const files = yield* placed(target, targetPath)
+      if (files.length === 0) scan.writes.add(target)
+      for (const file of files) {
+        scan.written.add(file)
+        scan.writes.add(path.relative(instance.worktree, file))
+        if (!containsPath(file, instance)) scan.dirs.add(path.dirname(file))
+      }
     }
 
     // PowerShell's grammar has none of these node types. "Always" approves
@@ -2283,7 +2397,7 @@ export const ShellPermission = Effect.gen(function* () {
               )
           })
           yield* checkComputer
-          const scan = yield* lines.collect(tree.rootNode, input.cwd, ps, input.shell, instance)
+          const scan = yield* lines.collect(tree.rootNode, input.cwd, ps, input.shell, instance, input.changed)
           if (!containsPath(input.cwd, instance)) scan.dirs.add(input.cwd)
           const line = PermissionPolicy.trimmed(input.command)
           // `cd` to the folder the line starts in changes nothing.

@@ -272,6 +272,42 @@ test("flag off: a second Enter on Run does not send the request that went to the
   expect(sent).toEqual([])
 })
 
+for (const on of [true, false])
+  test(`${on ? "Signature" : "flag off"}: on a busy computer, Enter twice on Ask Vector to run it asks once and sends nothing`, async ({
+    page,
+  }) => {
+    await open(page, { status: "busy" }, { on })
+    const sent: string[] = []
+    page.on("request", (request) => {
+      const path = new URL(request.url()).pathname
+      if (request.method() === "POST" && /\/(prompt_async|message|command|shell)$/.test(path)) sent.push(path)
+    })
+    await composer(page).click()
+    await composer(page).fill("/workflow deps")
+    await page.keyboard.press("Enter")
+    const form = page.getByRole("dialog", { name: /workflow/i })
+    await form.locator('button[type="submit"]').click()
+    const ask = form.getByRole("button", { name: "Ask Vector to run it" })
+    await expect(ask).toBeEnabled()
+    // The new design takes no press for as long as a double click on Check plan may take.
+    await page.waitForTimeout(600)
+    await ask.focus()
+    // The next frame comes late, as on a computer that is at work, and the second Enter before it: by then the closed
+    // form has given the box its focus back.
+    await page.evaluate(() => {
+      const frame = window.requestAnimationFrame.bind(window)
+      window.requestAnimationFrame = (run) => window.setTimeout(() => frame(run), 600)
+    })
+    await page.keyboard.press("Enter")
+    await page.waitForTimeout(400)
+    await page.keyboard.press("Enter")
+    await expect(form).toHaveCount(0)
+    await expect(composer(page)).toBeFocused()
+    await settle(page)
+    expect((await composer(page).innerText()).match(/Run the saved workflow/g)).toHaveLength(1)
+    expect(sent).toEqual([])
+  })
+
 test("Escape closes the form and gives the message box its focus back", async ({ page }) => {
   await open(page)
   await slash(page, "/workflow")

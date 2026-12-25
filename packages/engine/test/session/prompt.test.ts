@@ -3025,6 +3025,42 @@ finishingSnapshots.instance(
   30_000,
 )
 
+finishingSnapshots.instance(
+  "a message sent right after a stop is answered by its own run, not ended with the one that still closes",
+  () =>
+    Effect.gen(function* () {
+      Object.assign(closingSnapshot, { entered: defer<void>(), release: defer<void>(), tracks: 0 })
+      const { llm } = yield* useServerConfig(providerCfg)
+      const prompt = yield* SessionPrompt.Service
+      const sessions = yield* Session.Service
+      const chat = yield* sessions.create({ title: "Pinned" })
+      yield* llm.text("done")
+      yield* llm.text("answered")
+      const run = yield* prompt
+        .prompt({ sessionID: chat.id, agent: "build", model: ref, parts: [{ type: "text", text: "hello" }] })
+        .pipe(Effect.forkChild)
+      yield* Effect.promise(() => closingSnapshot.entered.promise)
+      const stopping = yield* prompt.cancel(chat.id).pipe(Effect.forkChild)
+      yield* Effect.sleep("20 millis")
+      const next = yield* joinRun(chat.id, "and now this")
+      expect(stopping.pollUnsafe()).toBeUndefined()
+      closingSnapshot.release.resolve()
+      yield* Fiber.join(stopping)
+      yield* Fiber.await(run)
+      yield* Fiber.join(next)
+      const stored = yield* sessions.messages({ sessionID: chat.id })
+      const asked = stored.filter((message) => message.info.role === "user").at(-1)
+      expect(asked?.parts).toMatchObject([{ type: "text", text: "and now this" }])
+      const replies = stored.filter(
+        (message) => message.info.role === "assistant" && message.info.parentID === asked?.info.id,
+      )
+      expect(replies).toHaveLength(1)
+      expect(replies[0]?.info).not.toHaveProperty("error")
+      expect(replies[0]?.parts).toContainEqual(expect.objectContaining({ type: "text", text: "answered" }))
+    }).pipe(Effect.ensuring(Effect.sync(() => closingSnapshot.release.resolve()))),
+  30_000,
+)
+
 it.instance("cancel interrupts loop and resolves with an assistant message", () =>
   Effect.gen(function* () {
     const { llm } = yield* useServerConfig(providerCfg)
@@ -3158,6 +3194,44 @@ it.instance("a stop ends each message its run had not read yet, so none is left 
     })
     expect(next.parts).toContainEqual(expect.objectContaining({ type: "text", text: "answered" }))
     expect(JSON.stringify((yield* llm.hits).at(-1)?.body)).toContain("and then this")
+  }),
+)
+
+it.instance("a stop during a compaction also ends a message that was sent just before it", () =>
+  Effect.gen(function* () {
+    const { llm } = yield* useServerConfig(providerCfg)
+    const prompt = yield* SessionPrompt.Service
+    const sessions = yield* Session.Service
+    const compaction = yield* SessionCompaction.Service
+    const chat = yield* sessions.create({ title: "Pinned" })
+    let go = () => {}
+    yield* llm.push(
+      raw({
+        head: [{ choices: [{ delta: { content: "one, two" } }] }],
+        wait: new Promise<void>((resolve) => (go = resolve)),
+        tail: [{ choices: [{ delta: {}, finish_reason: "stop" }] }],
+      }),
+    )
+    yield* llm.hang
+    const running = yield* prompt
+      .prompt({ sessionID: chat.id, agent: "build", model: ref, parts: [{ type: "text", text: "count" }] })
+      .pipe(Effect.forkChild)
+    yield* llm.wait(1)
+    const joined = yield* joinRun(chat.id, "and this")
+    yield* compaction.create({ sessionID: chat.id, agent: "build", model: ref, auto: false })
+    go()
+    // The summary is being written: it is stored behind the message, and answers nothing.
+    yield* llm.wait(2)
+    yield* prompt.cancel(chat.id)
+    yield* Effect.all([Fiber.await(running), Fiber.await(joined)])
+    const stored = yield* sessions.messages({ sessionID: chat.id })
+    const sent = stored.find((message) =>
+      message.parts.some((part) => part.type === "text" && part.text === "and this"),
+    )!.info.id
+    expect(stored.some((message) => message.info.role === "assistant" && message.info.summary)).toBe(true)
+    expect(
+      stored.filter((message) => message.info.role === "assistant" && message.info.parentID === sent),
+    ).toMatchObject([{ info: { error: { name: "MessageAbortedError" } } }])
   }),
 )
 
