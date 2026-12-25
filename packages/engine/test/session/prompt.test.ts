@@ -3366,6 +3366,7 @@ finishingSnapshots.instance(
       const prompt = yield* SessionPrompt.Service
       const sessions = yield* Session.Service
       const compaction = yield* SessionCompaction.Service
+      const state = yield* SessionRunState.Service
       const chat = yield* sessions.create({ title: "Pinned" })
       yield* llm.text("done")
       yield* llm.text("the summary")
@@ -3374,7 +3375,13 @@ finishingSnapshots.instance(
         .pipe(Effect.forkChild)
       yield* Effect.promise(() => closingSnapshot.entered.promise)
       const stopping = yield* prompt.cancel(chat.id).pipe(Effect.forkChild)
-      yield* Effect.sleep("20 millis")
+      yield* pollWithTimeout(
+        state.assertNotBusy(chat.id).pipe(
+          Effect.as(true),
+          Effect.catch(() => Effect.succeed(undefined)),
+        ),
+        "the stop never reached the run",
+      )
       yield* compaction.create({ sessionID: chat.id, agent: "build", model: ref, auto: false })
       expect(stopping.pollUnsafe()).toBeUndefined()
       closingSnapshot.release.resolve()
@@ -3698,6 +3705,75 @@ it.instance("a message sent before a compaction is answered by its own agent and
     expect(JSON.stringify(inputs[3]!.messages)).toContain("and this")
   }),
 )
+
+it.instance("work goes on after a compaction asked for in the middle of it, and the results of its last step are read", () =>
+  Effect.gen(function* () {
+    const { llm } = yield* useServerConfig(providerCfg)
+    const prompt = yield* SessionPrompt.Service
+    const sessions = yield* Session.Service
+    const compaction = yield* SessionCompaction.Service
+    const chat = yield* sessions.create({
+      title: "Pinned",
+      permission: [{ permission: "*", pattern: "*", action: "allow" }],
+    })
+    const send = (text: string) =>
+      prompt.prompt({ sessionID: chat.id, agent: "build", model: ref, parts: [{ type: "text", text }] })
+    for (const text of ["zero", "one"]) {
+      yield* llm.text(`reply ${text}`)
+      yield* send(text)
+    }
+    let go = () => {}
+    const call = { name: "bash", arguments: JSON.stringify({ command: "echo $((6 * 7))x", description: "count" }) }
+    yield* llm.push(
+      raw({
+        head: [{ choices: [{ delta: { content: "at work" } }] }],
+        wait: new Promise<void>((resolve) => (go = resolve)),
+        tail: [
+          { choices: [{ delta: { tool_calls: [{ index: 0, id: "call_1", type: "function", function: call }] } }] },
+          { choices: [{ delta: {}, finish_reason: "tool_calls" }] },
+        ],
+      }),
+    )
+    yield* llm.text("the summary")
+    yield* llm.text("it is 42x")
+    const running = yield* send("count").pipe(Effect.forkChild)
+    yield* llm.wait(3)
+    yield* compaction.create({ sessionID: chat.id, agent: "build", model: ref, auto: false })
+    const looped = yield* prompt.loop({ sessionID: chat.id }).pipe(Effect.forkChild)
+    go()
+    const answer = yield* Fiber.join(running)
+    yield* Fiber.await(looped)
+    expect(answer.parts).toContainEqual(expect.objectContaining({ type: "text", text: "it is 42x" }))
+    const inputs = yield* llm.inputs
+    expect(inputs).toHaveLength(5)
+    const wire = inputs[4]!.messages as { role: string; content: unknown }[]
+    expect(JSON.stringify(wire)).toContain("the summary")
+    expect(JSON.stringify(wire.find((message) => message.role === "tool"))).toContain("42x")
+    expect(wire.at(-1)!.role).toBe("user")
+  }),
+)
+
+for (const work of ["finished", "left where it was"] as const)
+  it.instance(`a compaction asked for while nothing runs starts no work, with the work before it ${work}`, () =>
+    Effect.gen(function* () {
+      const { llm } = yield* useServerConfig(providerCfg)
+      const prompt = yield* SessionPrompt.Service
+      const sessions = yield* Session.Service
+      const compaction = yield* SessionCompaction.Service
+      const chat = yield* sessions.create({ title: "Pinned" })
+      yield* llm.tool("glob", { pattern: "*" })
+      yield* llm.text("done")
+      yield* prompt.prompt({ sessionID: chat.id, agent: "build", model: ref, parts: [{ type: "text", text: "count" }] })
+      // As a stop leaves it that comes between two steps.
+      const last = (yield* sessions.messages({ sessionID: chat.id })).at(-1)!.info.id
+      if (work === "left where it was") yield* sessions.removeMessage({ sessionID: chat.id, messageID: last })
+      yield* llm.text("the summary")
+      yield* llm.text("never requested")
+      yield* compaction.create({ sessionID: chat.id, agent: "build", model: ref, auto: false })
+      expect((yield* prompt.loop({ sessionID: chat.id })).info).toMatchObject({ summary: true, finish: "stop" })
+      expect(yield* llm.calls).toBe(3)
+    }),
+  )
 
 it.instance("the last step an agent may take ends its request with a message, not with a reply", () =>
   Effect.gen(function* () {

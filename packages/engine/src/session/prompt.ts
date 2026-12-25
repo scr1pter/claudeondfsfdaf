@@ -3737,11 +3737,14 @@ const layer = Layer.effect(
           const unread = [...(waiting.get(sessionID)?.keys() ?? [])].some(
             (messageID) => messageID < task.messageID && (!answered || messageID > answered),
           )
+          // Asked for while this run was at work, whose last step called tools: no step has read their results yet.
+          const unfinished =
+            step > 1 && !lastAssistant?.error && (lastAssistant?.finish === "tool-calls" || hasToolCalls)
           const result = yield* compaction.process({
             messages: msgs,
             parentID: task.messageID,
             sessionID,
-            auto: task.auto || unread,
+            auto: task.auto || unread || unfinished,
             overflow: task.overflow,
             context: yield* researchDigest(sessionID),
             // A fork's summary covers what it inherited; only its own messages can be kept word for word.
