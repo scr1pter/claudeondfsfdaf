@@ -2447,6 +2447,29 @@ test("in the full view the keyboard goes along to all the steps, and with a pict
   await expect(box).toBeFocused()
 })
 
+test("in the full view, starting a server from its list keeps the keyboard on the button", async ({ page }) => {
+  await open(page, { browser: "empty", tabs: false, stage: true })
+  await browser(page).getByRole("button", { name: "Expand to full view" }).click()
+  await browser(page)
+    .getByRole("button", { name: /^Dev servers/ })
+    .click()
+  const button = page.locator('[data-slot="run-server"]').getByRole("button")
+  await expect(button).toHaveAccessibleName("Start vector-web and open it here")
+  await button.press("Enter")
+  await expect(button).toHaveAccessibleName("Stop vector-web")
+  await expect(button).toBeFocused()
+})
+
+test("in the full view the rows of the card's menu work by mouse and do not drag the card", async ({ page }) => {
+  await open(page, { browser: "idle", tabs: false, stage: true })
+  await browser(page).getByRole("button", { name: "Expand to full view" }).click()
+  await header(page).getByRole("button", { name: "More options" }).click()
+  await page.getByRole("menuitem", { name: "Pin", exact: true }).click()
+  await expect(page.getByRole("menu")).toHaveCount(0)
+  await header(page).getByRole("button", { name: "More options" }).click()
+  await expect(page.getByRole("menuitem", { name: "Unpin", exact: true })).toBeVisible()
+})
+
 test("a message steered into the run keeps its steps, and a picture in the queue is called a screenshot", async ({
   page,
 }) => {
