@@ -3,8 +3,8 @@ import { fileURLToPath } from "node:url"
 import { docsMoved, docsOrder } from "../src/data/docs-nav"
 
 // Vector has no invitations: no page, draft or component offers any, and the old address of the page about them leads
-// to Follow mode on the desktop app page. The notes of past releases keep their wording, so vector-releases.ts is not
-// read here.
+// to Follow mode on the desktop app page. The notes of past releases keep their wording, so vector-releases.ts and the
+// changelog in docs-content.ts are not read here.
 const web = fileURLToPath(new URL("..", import.meta.url))
 const read = (path: string) => Bun.file(`${web}${path}`).text()
 const plain = (text: string) => text.replace(/<[^>]+>/g, "").replace(/\s+/g, " ")
@@ -16,7 +16,10 @@ const files = await Promise.all(
     )),
     "src/data/docs-nav.ts",
     "src/data/docs-content.ts",
-  ].map(async (path) => ({ path: path.replaceAll("\\", "/"), text: await read(path) })),
+  ].map(async (path) => ({
+    path: path.replaceAll("\\", "/"),
+    text: (await read(path)).replace(/^export const changelog = \[$[\s\S]*?^\]$/m, ""),
+  })),
 )
 const matching = (pattern: RegExp, view: (text: string) => string = (text) => text) =>
   files.filter((file) => pattern.test(view(file.text))).map((file) => file.path)
