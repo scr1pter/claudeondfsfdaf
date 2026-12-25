@@ -480,11 +480,18 @@ test("a page made private pauses Vector on it, until it is shared again", async 
   await expect(share).toHaveText("Private")
   expect(await sent(page, "setShared")).toMatchObject([{ shared: false }])
   await expect(run(page).getByRole("status")).toHaveText("Vector is paused: this page is private")
+  // The chat says the same, in the row of its steps and in the line over the box.
+  await expect(rows(page).last()).toContainText("Paused on a private page · vectordev.ai/docs/browser")
+  await expect(rows(page).last().locator("[data-pending]")).toHaveCount(0)
+  await expect(page.locator('[data-vxs-composer="work"][data-paused]')).toContainText(
+    "Codium · Paused on a private page",
+  )
   // The switch is not a stop: the run goes on and hears from the desktop that the page is closed to it.
   expect(posts(/\/abort$/)).toHaveLength(0)
   await share.press("Enter")
   await expect(share).toHaveAttribute("aria-pressed", "true")
   await expect(run(page).getByRole("status")).toHaveText(/Vector is using this tab/)
+  await expect(rows(page).last()).toContainText("Typing into Search docs")
 })
 
 test("Esc stops the run from the panel, but not from a field or over the screenshots", async ({ page }) => {

@@ -3,7 +3,7 @@
 // Run: bunx playwright test e2e/signature/header.spec.ts (CI only).
 import { expect, test, type Page } from "@playwright/test"
 import scenario from "../tools/signature-scenarios/header"
-import base, { installScenario, type Scenario } from "../tools/signature-scenarios/base"
+import base, { installScenario, projects, type Scenario } from "../tools/signature-scenarios/base"
 import panels from "../tools/signature-scenarios/panels"
 import simulator, { SIM_BRANCH, SIM_TITLE } from "../tools/signature-scenarios/simulator"
 import { installSseTransport } from "../utils/sse-transport"
@@ -361,6 +361,43 @@ test("flag on: Enter before the branches are read takes the branch with that nam
   await expect(dialog).toHaveCount(0)
   await expect.poll(() => asked).toEqual([{ branch: "main", create: false }])
 })
+
+for (const worktree of [false, true]) {
+  const where = worktree ? "a worktree of its own" : "the main checkout"
+  test(`flag on: in ${where}, the branch menu ${worktree ? "says how the work comes back" : "has no word on worktrees"}`, async ({
+    page,
+  }) => {
+    const plain = scenario()
+    const directory = projects[0]!.directory
+    await open(page, {
+      setup: {
+        ...plain,
+        setup: async (page, baseURL) => {
+          await plain.setup?.(page, baseURL)
+          if (!worktree) return
+          await page.route(/\/project(?:\?|$)/, (route) =>
+            route.fulfill({
+              json: [
+                {
+                  id: "proj_vector",
+                  worktree: `${directory}-main`,
+                  vcs: "git",
+                  sandboxes: [directory],
+                  time: { created: 1, updated: 1 },
+                },
+              ],
+              headers: { "access-control-allow-origin": "*" },
+            }),
+          )
+        },
+      },
+    })
+    await page.locator('[data-vxs-part="branch-chip"]').click()
+    const dialog = page.getByRole("dialog", { name: "Switch branch" })
+    await expect(dialog.locator('[data-vxs-part="branch-row"]').first()).toBeVisible()
+    await expect(dialog.getByText("then merge scope-evidence in the main checkout")).toHaveCount(worktree ? 1 : 0)
+  })
+}
 
 test("flag on: the branch chip opens Switch branch with the search field focused", async ({ page }) => {
   await open(page)
