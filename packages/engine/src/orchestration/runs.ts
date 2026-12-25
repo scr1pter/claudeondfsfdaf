@@ -566,7 +566,7 @@ const layer = Layer.effect(
                 if (prompt.sessionID !== state.runID || prompt.agent !== WorkflowMarkers.WORKFLOW_AGENT)
                   return yield* real.prompt(prompt)
                 const now = yield* Clock.currentTimeMillis
-                const userID = prompt.messageID ?? MessageID.ascending()
+                const userID = prompt.messageID ?? MessageID.after(yield* sessions.newestMessageID(prompt.sessionID))
                 yield* sessions.updateMessage({
                   id: userID,
                   sessionID: prompt.sessionID,

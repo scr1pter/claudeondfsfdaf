@@ -167,8 +167,8 @@ describe.skipIf(process.platform === "win32")("vector serve started by the deskt
           ),
         ).toEqual({
           told: [
-            expect.stringContaining(path.join(home, "private", "*")),
-            expect.stringContaining(path.join(home, "private", "*")),
+            folder,
+            folder,
             lock,
             lock,
             refused('read "packages/api/.env"'),
@@ -193,6 +193,19 @@ describe.skipIf(process.platform === "win32")("vector serve started by the deskt
             told: [refused(`external_directory "${path.join(home, "private")}"`), "completed"],
             files: ["notes.txt"],
           })
+        // So does one that a wildcard leads to, however wide the rule that allows the rest.
+        expect(
+          yield* work("wildcard", { permission: { external_directory: { "*": "allow", "~/private/*": "deny" } } }, [
+            "cat ~/priv*/a.txt",
+            "cp ~/p?iv*/a.txt a.txt",
+            "cat ~/sh*/b.txt",
+            "cd ~/priv* && cat a.txt",
+            "cat < ~/priv*/a.txt",
+          ]),
+        ).toEqual({
+          told: [folder, folder, "completed", folder, folder],
+          files: ["notes.txt"],
+        })
         expect(
           yield* work("file", { permission: { external_directory: { "~/private/a.txt": "deny" } } }, [
             "cat ~/private/a.txt",

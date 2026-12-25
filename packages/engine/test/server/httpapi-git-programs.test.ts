@@ -52,6 +52,9 @@ describe("the Changes of a repository whose own settings name programs", () => {
       expect((yield* ask(root, "/vcs/status")).body).toEqual([
         { file: "f", additions: 1, deletions: 1, status: "modified" },
       ])
+      expect((yield* ask(root, "/vcs/status?stats=false")).body).toEqual([
+        { file: "f", additions: 0, deletions: 0, status: "modified" },
+      ])
       expect((yield* ask(root, "/vcs/diff?mode=git")).body[0].patch).toContain("+1111")
       expect(ran()).toBe(false)
     }),

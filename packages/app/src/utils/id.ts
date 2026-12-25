@@ -22,15 +22,15 @@ export namespace Identifier {
   }
 
   /**
-   * An id that sorts behind `last`, the newest one of a conversation. The engine makes most of a conversation's ids, and
-   * its clock may be ahead of this device's: a message under an id from before the last reply counts as answered by it.
+   * The ID of a message that goes out after `messages`, the conversation's in their order. The clock's own would sort
+   * before the last of them on a device that is behind, and in every conversation from before 2026-08-14, when the time
+   * in an ID started over: the engine would take the message for one that is answered already.
    */
-  export function after(prefix: Prefix, last: string | undefined) {
-    const fresh = create(prefix, false)
-    if (!last || fresh > last || !/^[a-z]+_[0-9a-f]{12}/.test(last)) return fresh
-    const at = prefixes[prefix].length + 1
-    const next = (BigInt(`0x${last.slice(at, at + 12)}`) + BigInt(1)).toString(16).padStart(12, "0")
-    return `${prefixes[prefix]}_${next}${fresh.slice(at + 12)}`
+  export function next(messages: readonly { id: string }[] | undefined) {
+    const id = create("message", false)
+    const newest = /^msg_([0-9a-f]{12})/.exec(messages?.at(-1)?.id ?? "")?.[1]
+    if (!newest || newest < id.slice(4, 16)) return id
+    return `msg_${(BigInt(`0x${newest}`) + 1n).toString(16).padStart(12, "0")}${id.slice(16)}`
   }
 }
 

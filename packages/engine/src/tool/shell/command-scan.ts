@@ -36,9 +36,11 @@ export const node = makeGlobalNode({
             },
           }).pipe(
             Effect.flatMap((scan) =>
-              (input.names ? scan.names : Effect.succeed([])).pipe(
-                Effect.map((names) => ({
-                  ...(scan.unread ? CommandScan.whole(input.command, UNREAD) : { commands: [...scan.patterns] }),
+              (input.names ? scan.names : Effect.succeed({ names: [], unknown: false })).pipe(
+                Effect.map(({ names, unknown }) => ({
+                  ...(scan.unread || unknown
+                    ? CommandScan.whole(input.command, UNREAD)
+                    : { commands: [...scan.patterns] }),
                   ...found(scan),
                   names,
                 })),
@@ -62,9 +64,12 @@ export const node = makeGlobalNode({
 })
 
 const found = (
-  scan: Pick<Effect.Success<ReturnType<Effect.Success<typeof ShellScan>>>, "dirs" | "writes" | "reads" | "cloud">,
+  scan: Pick<
+    Effect.Success<ReturnType<Effect.Success<typeof ShellScan>>>,
+    "dirs" | "spread" | "writes" | "reads" | "cloud"
+  >,
 ) => ({
-  directories: [...scan.dirs],
+  directories: [...new Set([...scan.dirs, ...scan.spread])],
   writes: [...scan.writes],
   reads: [...scan.reads],
   asks: [...scan.cloud].map(([resource, item]) => ({ action: item.permission, resource })),

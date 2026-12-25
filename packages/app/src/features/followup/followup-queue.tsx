@@ -719,7 +719,7 @@ function ServerDrain() {
         ],
       })
     },
-    messageID: (sessionID) => Identifier.after("message", serverSync().session.data.message[sessionID]?.at(-1)?.id),
+    messageID: (sessionID) => Identifier.next(serverSync().session.data.message[sessionID]),
     now: () => Date.now(),
   }
 

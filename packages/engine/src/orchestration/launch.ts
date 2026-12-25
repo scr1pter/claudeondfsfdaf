@@ -62,7 +62,7 @@ export function make(input: Input) {
         })
       state.message = yield* input.sessions.updateMessage({
         ...input.message,
-        id: MessageID.ascending(),
+        id: MessageID.after(yield* input.sessions.newestMessageID(input.runID)),
         sessionID: input.runID,
         role: "assistant",
         mode: WorkflowMarkers.WORKFLOW_AGENT,

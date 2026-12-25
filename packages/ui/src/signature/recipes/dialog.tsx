@@ -1,7 +1,7 @@
 import { Dialog, useDialogContext } from "@kobalte/core/dialog"
-import { onCleanup, Show, splitProps, type ComponentProps, type JSX, type ParentProps } from "solid-js"
+import { createMemo, onCleanup, Show, splitProps, type ComponentProps, type JSX, type ParentProps } from "solid-js"
 import { useLayersAbove } from "../../context/dialog"
-import { dismissWhile } from "./closing"
+import { dismissWhile, leaveOnClose } from "./closing"
 import { menuButton } from "./menu-button"
 
 /**
@@ -12,6 +12,9 @@ import { menuButton } from "./menu-button"
  *
  * Keyboard: Kobalte hands the focus back to a trigger only, and most dialogs are opened without one. When nothing has
  * taken it as the dialog goes, it returns to where it was: from a menu's row, to the button of that menu.
+ *
+ * Closed by a key or a click it hands the focus back at once and takes nothing more while it fades out: a second Enter
+ * would save again. The scrim still takes a press until it is gone, so a double click hits nothing under the dialog.
  *
  * It has the keyboard from the moment it opens. The control marked `data-vxs-focus` gets it, else the first one does.
  * `data-vxs-focus="select"` also selects the text of a field, for a name that is typed anew.
@@ -39,6 +42,8 @@ export function VxsDialog(props: VxsDialogProps) {
   const [local, root] = splitProps(props, ["width", "portal", "class", "children", "alert", "held"])
   let content: HTMLElement | undefined
   let before: Element | null = null
+  /** It has given the focus back as it closed; the person may have gone on from there. */
+  let left = false
   const trigger = (event: FocusEvent) => {
     const to = event.type === "focusin" ? event.target : event.relatedTarget
     if (!(to instanceof Element) || !to.matches("[aria-haspopup]") || content?.contains(to)) return
@@ -52,9 +57,12 @@ export function VxsDialog(props: VxsDialogProps) {
     document[how]("focusin", trigger as EventListener)
   }
   onCleanup(() => listen("removeEventListener"))
+  const giveBack = () => {
+    if (before instanceof HTMLElement && before.isConnected) before.focus({ preventScroll: true })
+  }
   const focus = {
     onOpenAutoFocus: (event: Event) => {
-      // A dialog may have given the focus to a field of its own by now; `body` noted where it was before that.
+      // A dialog may have given the focus to a field of its own by now; `surface` noted where it was before that.
       if (!content?.contains(document.activeElement)) before = document.activeElement
       // Opened from a menu row, the row goes away: where it was is the button of that menu. A menu that names none
       // offers the focus to its trigger.
@@ -76,22 +84,45 @@ export function VxsDialog(props: VxsDialogProps) {
       // listens only by then.
       setTimeout(() => content?.querySelector<HTMLElement>("[data-vxs-safe]")?.focus())
     },
-    onCloseAutoFocus: () => {
+    onCloseAutoFocus: (event: Event) => {
+      // It was opened again as it faded out: the one drawn since has the focus.
+      if (event.target !== content) return
       listen("removeEventListener")
-      if (!local.alert && document.activeElement !== document.body) return
-      if (before instanceof HTMLElement && before.isConnected) before.focus({ preventScroll: true })
+      if ((!local.alert || left) && document.activeElement !== document.body) return
+      giveBack()
     },
   }
   const stay = (event: Event) => local.held && event.preventDefault()
   // Functions, so they run inside <Dialog> and find its context.
   const body = () => {
-    before = document.activeElement
-    useLayersAbove({ panel: () => content, open: useDialogContext().isOpen })
-    return surface()
+    const open = useDialogContext().isOpen
+    useLayersAbove({ panel: () => content, open })
+    leaveOnClose(
+      open,
+      () => {
+        const at = document.activeElement
+        return at instanceof HTMLElement && content?.contains(at) ? at : undefined
+      },
+      () => {
+        left = true
+        return giveBack
+      },
+    )
+    // Opened again before it was gone it is drawn anew: Kobalte gives a surface its first focus only when it is made.
+    const times = createMemo<number>((count) => (open() ? count + 1 : count), 0)
+    return (
+      <>
+        <Dialog.Overlay data-vxs="scrim" />
+        <Show when={times()} keyed>
+          {(_) => surface(open)}
+        </Show>
+      </>
+    )
   }
-  const surface = () => (
-    <>
-      <Dialog.Overlay data-vxs="scrim" />
+  const surface = (open: () => boolean) => {
+    before = document.activeElement
+    left = false
+    return (
       <div data-vxs="dialog-frame">
         <Dialog.Content
           ref={(element) => (content = element)}
@@ -101,14 +132,15 @@ export function VxsDialog(props: VxsDialogProps) {
           onEscapeKeyDown={stay}
           onInteractOutside={stay}
           {...focus}
-          {...dismissWhile(useDialogContext().isOpen)}
+          {...dismissWhile(open)}
           {...(local.alert ? { role: "alertdialog" as const } : {})}
+          inert={!open() || undefined}
         >
           {local.children}
         </Dialog.Content>
       </div>
-    </>
-  )
+    )
+  }
   return (
     <Dialog {...root}>
       <Show when={local.portal !== false} fallback={body()}>
