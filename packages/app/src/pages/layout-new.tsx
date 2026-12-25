@@ -179,6 +179,7 @@ import {
   type ExternalAgentFollowUpDrafts,
 } from "@/features/agents/external-agent-follow-up"
 import { fileFindShown, findCovered } from "@/utils/find-shortcut"
+import { isCovered } from "@/signature/frame/covers"
 import {
   adoptCollaborationGraph,
   collaborationLinkKey,
@@ -4842,6 +4843,9 @@ export default function NewLayout(props: ParentProps) {
       return
     }
     if (event.key === "Escape" && chatSearchOpen()) {
+      // What is open over the page, or a field that is not the find bar's, has this Escape: the bar takes the next one.
+      const at = event.target instanceof Element ? event.target : undefined
+      if (signature() && !at?.closest("[data-vxs-find]") && (isCovered() || at?.closest("input, textarea"))) return
       event.preventDefault()
       setChatSearchOpen(false)
       setChatSearchValue("")

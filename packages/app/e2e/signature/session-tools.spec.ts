@@ -1094,6 +1094,21 @@ for (const how of ["Enter", "click"] as const)
     await expect(terminalTabs(page).nth(1)).toHaveText("Pin Down it")
   })
 
+test("a right click inside the menu of a terminal's tab leaves the menu where it is", async ({ page }) => {
+  await open(page, { busy: false, terminals: true })
+  await page.locator('[data-vxs-tool="terminal"]').click()
+  await settled(page)
+  await terminalTabs(page).nth(1).click({ button: "right" })
+  const menu = page.getByRole("menu")
+  // It grows as it opens.
+  await menu.evaluate((element) => Promise.all(element.getAnimations().map((animation) => animation.finished)))
+  const before = await menu.boundingBox()
+  await menu.getByRole("menuitem", { name: "Close" }).click({ button: "right" })
+  // Time enough for it to move.
+  await page.waitForTimeout(300)
+  expect(await menu.boundingBox()).toEqual(before)
+})
+
 test("a finished terminal ends with its exit code, once however often it is opened", async ({ page, context }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"])
   await open(page, { busy: false, terminals: true })

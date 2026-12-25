@@ -136,6 +136,8 @@ function TerminalTab(props: { pty: LocalPTY; label: string; selected: boolean; o
       data-dragging={sortable.isActiveDraggable ? "" : undefined}
       onContextMenu={(event) => {
         event.preventDefault()
+        // Its own menu is drawn elsewhere in the page, but Solid hands the presses in it on to here.
+        if (!event.currentTarget.contains(event.target)) return
         setMenu({ x: event.clientX, y: event.clientY })
       }}
     >

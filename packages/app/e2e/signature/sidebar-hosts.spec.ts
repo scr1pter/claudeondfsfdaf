@@ -616,6 +616,17 @@ test("Add server and Pair a phone open where servers and phones are set up", asy
   await expect(settings.getByRole("heading", { level: 1, name: "Remote", exact: true })).toBeVisible()
 })
 
+test("a right click inside the Hosts menu opens no second menu", async ({ page, box, second }) => {
+  await open(page, [box, second])
+  const menu = page.getByRole("menu", { name: "Hosts" })
+  await page.locator('[data-component="vxs-tree-host"]').first().click()
+  await menu.getByRole("menuitemradio").first().click({ button: "right" })
+  // Time enough for the second one to come.
+  await page.waitForTimeout(300)
+  await expect(page.getByRole("menu", { name: "View options" })).toHaveCount(0)
+  await expect(menu).toBeVisible()
+})
+
 test("without the Remote page the Hosts menu has no Pair a phone", async ({ page, box, second }) => {
   await open(page, [box, second])
   await hostsMenu(page).click()
