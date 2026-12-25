@@ -2286,9 +2286,19 @@ describe("tool.terminal input safety", () => {
         [["build() { ls; }", `ls build; ${cat}`], "typed"],
         [["build() { ls; }", `npm run build && ${cat}`], "typed"],
         [["build() { ls; }", `echo "build" build; ${cat}`], "typed"],
-        ...["go", '"go"', "X=1 go", "! go", "ls; go", "if go; then ls; fi", "eval 'ls && go'", "{ go; }", "> a go"].map(
-          (call): [string[], string] => [[`go() { cd ${outside}; }`, `${call}\n${cat}`], "refused"],
-        ),
+        ...[
+          "go",
+          '"go"',
+          "X=1 go",
+          'X="a; b" go',
+          "X=a\\ b go",
+          "! go",
+          "ls; go",
+          "if go; then ls; fi",
+          "eval 'ls && go'",
+          "{ go; }",
+          "> a go",
+        ].map((call): [string[], string] => [[`go() { cd ${outside}; }`, `${call}\n${cat}`], "refused"]),
       ],
     ],
     [
