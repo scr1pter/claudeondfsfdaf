@@ -176,6 +176,10 @@ html[data-shell="signature"] [data-component="menu-v2-content"][data-review-menu
   min-width: 0;
 }
 
+html[data-shell="signature"] [data-review-menu="comment"] [data-component="menu-v2-item"] {
+  padding: 0 8px;
+}
+
 /* The mode menu at the board's width. It is drawn on the body, so it is named by its rows. */
 html[data-shell="signature"] [data-slot="select-v2-content"]:has([data-slot="session-review-v2-mode-name"]) {
   box-sizing: border-box;

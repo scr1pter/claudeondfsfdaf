@@ -105,7 +105,7 @@ function ReviewCommentMenuV2(props: {
   const i18n = useI18n()
   return (
     <div onMouseDown={(event) => event.stopPropagation()} onClick={(event) => event.stopPropagation()}>
-      <MenuV2 {...(props.signature ? { placement: "bottom-end" as const, gutter: 2, shift: -5 } : { gutter: 4 })}>
+      <MenuV2 {...(props.signature ? { placement: "bottom-end" as const, gutter: 2, shift: -4 } : { gutter: 4 })}>
         <MenuV2.Trigger
           as="button"
           type="button"
