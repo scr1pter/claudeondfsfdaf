@@ -1007,7 +1007,7 @@ const layer = Layer.effect(
           })
           if (limited) return yield* new Error({ code: "rate_limited", message: limited })
           const entry = {
-            id: MessageID.ascending(),
+            id: MessageID.after(yield* sessions.newestMessageID(session.id)),
             sender: input.sessionID,
             text,
             delivery: input.delivery ?? ("steer" as const),
@@ -1803,7 +1803,7 @@ const layer = Layer.effect(
                     queued = false
                     yield* SubagentLifecycle.update(sessions, id, { status: "running", slotReason: undefined }, attempt)
                   }
-                  const since = MessageID.ascending()
+                  const since = MessageID.after(yield* sessions.newestMessageID(id))
                   const shaped = yield* shape(record)
                   const structured = record.structured && !record.fork ? record.structured : undefined
                   const result = yield* ops.prompt({
