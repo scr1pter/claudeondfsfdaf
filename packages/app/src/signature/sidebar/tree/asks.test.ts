@@ -1,9 +1,10 @@
 import { expect, test } from "bun:test"
 import type { Part, PermissionRequest, QuestionRequest } from "@vectordevai/sdk/v2/client"
+import { PermissionV1 } from "@vectordevai/core/v1/permission"
 import type { useLanguage } from "@/context/language"
 import { research } from "../../i18n/research"
 import { tree } from "../../i18n/tree"
-import { askLine } from "./asks"
+import { askLine, failLine } from "./asks"
 
 const words = { ...tree, ...research }
 const language = {
@@ -68,4 +69,12 @@ test("a waiting research plan is no plain question", () => {
   expect(askLine(language, undefined, question, { msg_a: [part("research_plan", { plan })] })).toBe(
     "Research plan waiting",
   )
+})
+
+test("a row says what failed, and a turn that ended on the person's own Deny did not fail", () => {
+  const failed = (message?: string) => failLine(language, { name: "UnknownError", data: { message } })
+  expect(failLine(language, undefined)).toBeUndefined()
+  expect(failed("The model did not answer")).toBe("The model did not answer")
+  expect(failed()).toBe(tree["vxs.tree.row.failed"])
+  expect(failed(new PermissionV1.RejectedError().message)).toBeUndefined()
 })
