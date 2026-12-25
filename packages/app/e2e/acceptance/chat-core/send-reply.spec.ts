@@ -7,6 +7,7 @@ import {
   sendPrompt,
   test,
   transcript,
+  sessionStatus,
   waitForIdle,
   waitForReply,
 } from "../helpers"
@@ -27,7 +28,7 @@ test("a sent message streams the model's reply into the transcript, and the engi
   const id = await openSessionID(page)
   await expect(answers(page).getByText("Streaming answer from the scripted model.").first()).toBeVisible()
   // Still running: the header says so, the composer offers Stop and the model's stream is open.
-  await expect(page.locator("[data-vector-session-status]").first()).not.toHaveAttribute("data-status", "ready")
+  await expect(sessionStatus(page)).not.toHaveAttribute("data-status", "ready")
   await expect(submitButton(page)).toHaveAttribute("aria-label", "Stop")
   expect((await modelState()).open).toBe(1)
 

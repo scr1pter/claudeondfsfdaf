@@ -11,7 +11,7 @@ import { usePlatform } from "@/context/platform"
 import { usePrompt } from "@/context/prompt"
 import { useSDK } from "@/context/sdk"
 import { stopComputer } from "@/features/computer/stop-computer"
-import { stopWaits } from "@/utils/stop-signal"
+import { stopSignal, stopWaits } from "@/utils/stop-signal"
 import { showToast } from "@/utils/toast"
 import type { PlanSession, UsePlan } from "./use-plan"
 import { planReading, planUnsaved } from "./use-plan-drafts"
@@ -99,15 +99,17 @@ export function usePlanActions(plan: UsePlan) {
         const value = mode()
         const notes = comments()
         const draft = prompt.capture()
+        const stop = stopSignal(session.id)
         planMode.setEnabled(false)
         // The run and its helpers go by the conversation's mode, so nothing is sent until the engine has it.
         const taken = await access(session, value)
         // The composer sends with the model and the agent on screen, which are another session's by now if one was
-        // opened meanwhile.
-        if (taken && !onScreen(session)) failed()
+        // opened meanwhile. Stopped or undone since, there is nothing to start.
+        const still = onScreen(session) && !stop.aborted
+        if (taken && !still) failed()
         const sent =
           taken &&
-          onScreen(session) &&
+          still &&
           (await target.send({
             sessionID: session.id,
             text: language.t(value === "full" ? "vxs.plan.approve.full" : "vxs.plan.approve.manual"),
@@ -128,8 +130,7 @@ export function usePlanActions(plan: UsePlan) {
       once(async () => {
         planMode.setEnabled(true)
         const target = composer()
-        if (comments().length > 0) return target ? target.submit() : false
-        target?.focus()
+        await (comments().length > 0 ? target?.submit() : target?.focus())
         return true
       }),
     /** Sets the one comment a step can hold; an empty text removes it. */
@@ -183,14 +184,13 @@ export function usePlanActions(plan: UsePlan) {
         // discard either. A question of Vector's stands in the composer's place, so there may be none to stop it with.
         const session = plan.session()
         if (!session) return false
-        // Sent later, after the discard, it would start the planning again.
-        composer()?.giveUp()
+        // Sent later, after the discard, it would start the planning again: a typed message, or one from the queue.
+        stopWaits(session.id)
         const busy = ["running", "drafting"].includes(plan.view().state)
         const client = sdk().client
         const stop = () => {
           const box = composer()
           if (box) return box.stop()
-          stopWaits(session.id)
           stopComputer(platform, session.id)
           return client.session.abort({ sessionID: session.id }).then(
             () => true,

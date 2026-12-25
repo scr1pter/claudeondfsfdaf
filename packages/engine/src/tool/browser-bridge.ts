@@ -35,9 +35,10 @@ export function command<T extends { readonly ok: boolean; readonly error?: strin
 }
 
 /**
- * Closes the agent browsers of these sessions (each session's browser is named by its id, the browser tool's
- * contextId), with their tabs and the pages running in them. Nothing outside the desktop app; a browser already closed,
- * or a desktop that does not answer within a few seconds, is left as it is.
+ * Closes the agent browsers of these sessions, which are gone or were a stopped helper's, so no Preview shows them (each
+ * session's browser is named by its id, the browser tool's contextId), with their tabs, the user's own too, and the
+ * pages running in them. Nothing outside the desktop app; a browser already closed, or a desktop that does not answer
+ * within a few seconds, is left as it is.
  */
 export const close = (sessionIDs: readonly string[]) =>
   Effect.suspend(() =>
@@ -45,7 +46,7 @@ export const close = (sessionIDs: readonly string[]) =>
       available() ? sessionIDs : [],
       (contextId) =>
         Effect.promise(() =>
-          command({ contextId, command: "closeBrowser" }, AbortSignal.timeout(5_000)).then(
+          command({ contextId, command: "closeBrowser", sessionEnded: true }, AbortSignal.timeout(5_000)).then(
             () => undefined,
             () => undefined,
           ),

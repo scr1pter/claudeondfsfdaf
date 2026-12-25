@@ -452,7 +452,8 @@ html[data-shell="signature"] [data-brain-session="documents"] [data-slot="sugges
 /* ---- The Codium helpers question ---- */
 
 /* The board dims the window behind it and does not blur it. */
-html[data-shell="signature"]:has([data-brain-session="consent"]) [data-component="dialog-overlay"] {
+html[data-shell="signature"]
+  [data-component="dialog-overlay"]:has(+ [data-dialog-layer] [data-brain-session="consent"]) {
   backdrop-filter: none;
 }
 

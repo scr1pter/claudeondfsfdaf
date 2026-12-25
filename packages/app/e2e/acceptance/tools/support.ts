@@ -3,7 +3,7 @@ import { mkdir, writeFile } from "node:fs/promises"
 import http from "node:http"
 import path from "node:path"
 import type { Page } from "@playwright/test"
-import { composer, expect, harness, messagesOf, textOf, type Hit } from "../helpers"
+import { composer, expect, harness, messagesOf, textOf, transcript, type Hit } from "../helpers"
 
 // Steps the tools specs share: the open session, the engine's own record of its tool calls, the results the engine sent
 // the model, the trust dialog, the terminals the engine runs, what the page's terminals received, and a loopback page.
@@ -173,4 +173,18 @@ export async function loopbackSite(pages: Record<string, { type: string; body: s
 /** A unique word, so a reply matches only its own prompt. */
 export function token(name: string) {
   return `${name}-${Date.now().toString(36)}`
+}
+
+/**
+ * The new design's card of a turn's changed files: each file with the lines added and removed. It stands for the cards
+ * today's transcript has for every single edit, write and patch.
+ */
+export async function expectEditedFiles(page: Page, files: Record<string, string>) {
+  const card = transcript(page).locator('[data-component="vxs-edited-card"]')
+  await expect(card).toHaveCount(1)
+  await expect(card.locator('[data-slot="vxs-edited-row"]')).toHaveCount(Object.keys(files).length)
+  for (const [file, lines] of Object.entries(files)) {
+    const row = card.locator('[data-slot="vxs-edited-row"]').filter({ has: page.getByTitle(file, { exact: true }) })
+    await expect(row.locator('[data-slot="vxs-edited-counts"]')).toHaveText(lines)
+  }
 }

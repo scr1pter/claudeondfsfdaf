@@ -4215,6 +4215,45 @@ toolTests.instance("a batch the user took over after two of three steps says two
   ),
 )
 
+for (const code of ["stale_ref", "paused"] as const)
+  toolTests.instance(`a batch that ends midway as ${code} says which steps ran, and is not sent again`, () =>
+    toolCase(({ desktop, execute, bridge, sessionID }) =>
+      Effect.gen(function* () {
+        desktop.handle = ({ body }) => {
+          if (body.command === "act") return { ok: false, code, error: "The second step did not happen.", done: 1 }
+          if (body.command === "awaitControl") return { result: "resumed" }
+        }
+        const result = yield* execute({ action: "click", actions: threeClicks }, { callID: `call_midway_${code}` })
+        expect(result.metadata.executed).toBe(1)
+        expect(bridge.commands().filter((command) => command === "act")).toHaveLength(1)
+        // The first step ran, the second may have, and the third never began.
+        const log = yield* readComputerLog(sessionID)
+        const steps = (decision: string) =>
+          log.records.filter((record) => record.decision === decision).map((record) => record.step?.index)
+        expect(steps("executed")).toEqual([0])
+        expect(steps("unconfirmed")).toEqual([1])
+        expect(steps("not_executed")).toEqual([2])
+        if (code === "paused") return expect(result.metadata.paused).toMatchObject({ by: "input" })
+        expect(result.metadata.code).toBe(code)
+        expect(result.output.split(batchFailure)).toHaveLength(2)
+      }),
+    ),
+  )
+
+toolTests.instance("a batch the user took over as its last step settled says all of it ran", () =>
+  toolCase(({ desktop, execute }) =>
+    Effect.gen(function* () {
+      desktop.handle = ({ body }) => {
+        if (body.command === "act") return { ok: false, code: "paused", error: "The user took over.", done: 3 }
+        if (body.command === "awaitControl") return { result: "resumed" }
+      }
+      const result = yield* execute({ action: "click", actions: threeClicks }, { callID: "call_settling" })
+      expect(result.metadata).toMatchObject({ executed: 3, paused: { by: "input" } })
+      expect(result.output).not.toContain(batchFailure)
+    }),
+  ),
+)
+
 toolTests.instance("Stop at the check-in before typing says nothing ran", () =>
   toolCase(({ desktop, execute, sessionID }) =>
     Effect.gen(function* () {

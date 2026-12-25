@@ -335,6 +335,8 @@ export function SignatureNewSessionPage(props: {
     const text = language.t("vxs.new.setup.task.prompt")
     if (!composerTakes({ dirty: prompt.dirty(), context: prompt.context.items(), open: true }))
       return void tabs.newDraft({ server: ServerConnection.key(serverSDK().server), directory: sdk().directory }, text)
+    // The box is empty, but may wait for a terminal command: these are words for the agent.
+    prompt.capture().setShell(false)
     prompt.set(handoffPrompt({ text, send: false }), text.length)
     props.onDone()
   }

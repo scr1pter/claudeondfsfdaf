@@ -76,4 +76,5 @@ export const editor = {
   "vxs.terminal.tabs": "Terminals",
   "vxs.terminal.close": "Close {{label}}",
   "vxs.terminal.hide": "Hide terminal",
+  "vxs.terminal.ended": "Process exited with code {{code}}",
 }

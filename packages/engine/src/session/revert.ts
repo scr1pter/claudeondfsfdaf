@@ -75,6 +75,7 @@ export interface Interface {
   readonly changed: (
     input: ChangedInput,
   ) => Effect.Effect<Changed, Session.BusyError | Snapshot.SnapshotUnavailableError | IsolatedError | WorkflowError>
+  /** Completes the session's pending undo, if it still has one: the undone messages go for good. */
   readonly cleanup: (session: Session.Info) => Effect.Effect<void>
 }
 
@@ -168,7 +169,11 @@ const layer = Layer.effect(
       if (!session.revert) return
       const sessionID = session.id
       const msgs = yield* sessions.messages({ sessionID }).pipe(Effect.orDie)
-      const messageID = session.revert.messageID
+      // The copy handed in may be older than a message that has completed this undo since. This is read after the
+      // messages, so an undo still pending here has none among them that was sent once it was complete.
+      const undo = (yield* sessions.get(sessionID).pipe(Effect.orDie)).revert
+      if (!undo) return
+      const messageID = undo.messageID
       const remove = [] as SessionV1.WithParts[]
       let target: SessionV1.WithParts | undefined
       for (const msg of msgs) {
@@ -177,13 +182,13 @@ const layer = Layer.effect(
           remove.push(msg)
           continue
         }
-        if (session.revert.partID) {
+        if (undo.partID) {
           target = msg
           continue
         }
         remove.push(msg)
       }
-      const partID = session.revert.partID
+      const partID = undo.partID
       const idx = target && partID ? target.parts.findIndex((part) => part.id === partID) : -1
       const removeParts = target && idx >= 0 ? target.parts.slice(idx) : []
       // A background task or command launched by a call the commit removes would keep spending and editing on top of

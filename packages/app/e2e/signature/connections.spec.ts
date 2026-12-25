@@ -1197,7 +1197,7 @@ const WAITS: [string, Pick<Setup, "questions" | "permissions">][] = [
   ],
 ]
 for (const [what, waits] of WAITS)
-  test(`findings for a conversation that waits for ${what} queue behind it, go out once after it, and are no answer to it`, async ({
+  test(`findings for a conversation that waits for ${what} go there once, after it, and are no answer to it`, async ({
     page,
   }) => {
     const sent = messages(page)
@@ -1208,10 +1208,10 @@ for (const [what, waits] of WAITS)
     const app = await open(page, { path: "/place/connections", idle: true, runs: [warnReview()], ...waits })
     await screen(page).locator('[data-part="runs"]').getByRole("button", { name: "Fix", exact: true }).click()
     await expect(page).toHaveURL(/\/session\/ses_warn/)
-    // The message box stays beside the question, so they wait where a typed message would, and can be taken back.
+    // It stands in the conversation, above the message box, and what waits there still waits.
+    const queued = page.locator('[data-component="session-prompt-dock"]').getByText(/cr_fixture/)
+    await expect(queued).toBeVisible()
     const queue = page.getByRole("region", { name: "Follow-up queue" })
-    await expect(queue).toContainText("fix findings")
-    await expect(queue).toContainText("cr_fixture")
     await expect(queue.getByRole("button", { name: "Remove from queue" })).toBeVisible()
     await expect(page.locator('[data-component="prompt-input"]').first()).toHaveText("")
     await page.waitForTimeout(500)

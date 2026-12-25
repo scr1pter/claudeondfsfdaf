@@ -1,5 +1,6 @@
 import path from "node:path"
 import type { Locator } from "@playwright/test"
+import { signature } from "../../utils/app"
 import {
   expect,
   newProject,
@@ -51,6 +52,10 @@ test.afterAll(async () => {
 
 const card = (dialog: Locator, id: string) => dialog.locator(`[data-plugin="${id}"]`)
 
+/** A card's button by the word on it. For a reader of the screen the new design adds which plugin it is for. */
+const button = (card: Locator, word: "Connect" | "Connect…" | "Remove" | "Fix token…" | "Authorize") =>
+  card.getByRole("button").filter({ hasText: new RegExp(`^\\s*${word}\\s*$`) })
+
 /** The fake npx's starts for one package. */
 const launches = (pkg: string) =>
   readLog(npx.log).filter((entry) => entry.event === "start" && entry.argv?.includes(pkg))
@@ -62,22 +67,22 @@ test("the catalog shows how each plugin connects, and marks community and coming
   const dialog = await openPluginsDialog(page)
   await expect(dialog).toContainText(/0 connected · \d+ available/)
 
-  await expect(card(dialog, "memory").getByRole("button", { name: "Connect", exact: true })).toBeVisible()
-  await expect(card(dialog, "vercel").getByRole("button", { name: "Connect", exact: true })).toBeVisible()
-  await expect(card(dialog, "firecrawl").getByRole("button", { name: "Connect…", exact: true })).toBeVisible()
-  await expect(card(dialog, "github").getByRole("button", { name: "Connect…", exact: true })).toBeVisible()
+  await expect(button(card(dialog, "memory"), "Connect")).toBeVisible()
+  await expect(button(card(dialog, "vercel"), "Connect")).toBeVisible()
+  await expect(button(card(dialog, "firecrawl"), "Connect…")).toBeVisible()
+  await expect(button(card(dialog, "github"), "Connect…")).toBeVisible()
   await expect(card(dialog, "postgres")).toContainText("Soon")
-  await expect(card(dialog, "postgres").getByRole("button", { name: /^Connect/ })).toHaveCount(0)
+  await expect(card(dialog, "postgres").getByRole("button").filter({ hasText: /^\s*Connect/ })).toHaveCount(0)
   await expect(card(dialog, "datadog")).toContainText("Community")
 
   // A token plugin's Connect… opens its form, with the key field and a link to where the key is made; Install waits for
   // the key.
-  await card(dialog, "firecrawl").getByRole("button", { name: "Connect…", exact: true }).click()
+  await button(card(dialog, "firecrawl"), "Connect…").click()
   const form = card(dialog, "firecrawl").locator("form")
   await expect(form.getByLabel("API key")).toBeVisible()
   await expect(form.getByRole("link", { name: /Create a key on firecrawl\.dev/ })).toBeVisible()
   await expect(form.getByRole("button", { name: "Install", exact: true })).toBeDisabled()
-  await card(dialog, "firecrawl").getByRole("button", { name: "Connect…", exact: true }).click()
+  await button(card(dialog, "firecrawl"), "Connect…").click()
   await expect(form).toHaveCount(0)
   // Nothing was installed by looking.
   expect(await mcpStatus(project)).toEqual({})
@@ -94,7 +99,7 @@ test("a plugin without auth installs as a repository MCP server through npx, its
   await enterSession(page)
 
   const dialog = await openPluginsDialog(page)
-  await card(dialog, "memory").getByRole("button", { name: "Connect", exact: true }).click()
+  await button(card(dialog, "memory"), "Connect").click()
   await expect(toast(page, "MCP connected")).toBeVisible()
   await expect(card(dialog, "memory")).toContainText("Connected")
   await expect(dialog).toContainText(/1 connected · \d+ available/)
@@ -117,18 +122,20 @@ test("a plugin without auth installs as a repository MCP server through npx, its
   // Its card's switch turns it off, and the MCP dialog shows the same server.
   const again = await openPluginsDialog(page)
   await flip(card(again, "memory"))
-  await expect(card(again, "memory")).toContainText("Off")
+  await expect(card(again, "memory")).toContainText(/Off|Turned off/)
   await expect.poll(async () => (await mcpStatus(project)).memory?.status).toBe("disabled")
   await closeDialog(again)
   const mcp = await openMcpDialog(page)
-  await expect(mcpRow(mcp, "memory")).toContainText("disabled")
+  // The new design leaves a plugin's server to Plugins; the page under both dialogs says that it is off.
+  const row = page.locator('[data-vxs-connections="screen"] [data-tool="mcp:memory"]')
+  await expect((await signature(page)) ? row : mcpRow(mcp, "memory")).toContainText(/disabled|Turned off/)
   await closeDialog(mcp)
 
   const last = await openPluginsDialog(page)
-  await card(last, "memory").getByRole("button", { name: "Remove", exact: true }).click()
-  await card(last, "memory").getByRole("button", { name: "Remove integration?", exact: true }).click()
+  await button(card(last, "memory"), "Remove").click()
+  await card(last, "memory").getByRole("button", { name: /^Remove( integration)?\?$/ }).click()
   await expect(toast(page, "Integration removed")).toBeVisible()
-  await expect(card(last, "memory").getByRole("button", { name: "Connect", exact: true })).toBeVisible()
+  await expect(button(card(last, "memory"), "Connect")).toBeVisible()
   expect(integrationStore(project)?.mcp?.memory).toBeUndefined()
   expect(Object.keys(await mcpStatus(project))).not.toContain("memory")
 })
@@ -140,7 +147,7 @@ test("a token plugin keeps its key out of the config and gives it only to the se
   await enterSession(page)
 
   const dialog = await openPluginsDialog(page)
-  await card(dialog, "firecrawl").getByRole("button", { name: "Connect…", exact: true }).click()
+  await button(card(dialog, "firecrawl"), "Connect…").click()
   const form = card(dialog, "firecrawl").locator("form")
   await form.getByLabel("API key").fill(key)
   await expect(form.getByLabel("API key")).toHaveAttribute("type", "password")
@@ -160,9 +167,9 @@ test("a token plugin keeps its key out of the config and gives it only to the se
   expect(launches("firecrawl-mcp@3.34.1").at(-1)?.env).toEqual({ FIRECRAWL_API_KEY: key })
 
   // Remove drops the key with the integration.
-  await card(dialog, "firecrawl").getByRole("button", { name: "Remove", exact: true }).click()
-  await card(dialog, "firecrawl").getByRole("button", { name: "Remove integration?", exact: true }).click()
-  await expect(card(dialog, "firecrawl").getByRole("button", { name: "Connect…", exact: true })).toBeVisible()
+  await button(card(dialog, "firecrawl"), "Remove").click()
+  await card(dialog, "firecrawl").getByRole("button", { name: /^Remove( integration)?\?$/ }).click()
+  await expect(button(card(dialog, "firecrawl"), "Connect…")).toBeVisible()
   expect(integrationStore(project)?.mcp?.firecrawl).toBeUndefined()
   expect(credentialText()).not.toContain(key)
 })
@@ -176,7 +183,7 @@ test("a remote token plugin whose service cannot be reached shows Failed, keeps 
   await enterSession(page)
 
   const dialog = await openPluginsDialog(page)
-  await card(dialog, "github").getByRole("button", { name: "Connect…", exact: true }).click()
+  await button(card(dialog, "github"), "Connect…").click()
   const form = card(dialog, "github").locator("form")
   await form.getByLabel("Personal access token").fill(secret)
   await form.getByRole("button", { name: "Install", exact: true }).click()
@@ -193,15 +200,15 @@ test("a remote token plugin whose service cannot be reached shows Failed, keeps 
 
   // The form stays for a corrected token; Fix token… closes and reopens it empty.
   await expect(form.getByLabel("Personal access token")).toHaveValue(secret)
-  const fix = card(dialog, "github").getByRole("button", { name: "Fix token…", exact: true })
+  const fix = button(card(dialog, "github"), "Fix token…")
   await fix.click()
   await expect(form).toHaveCount(0)
   await fix.click()
   await expect(card(dialog, "github").locator("form").getByLabel("Personal access token")).toHaveValue("")
 
-  await card(dialog, "github").getByRole("button", { name: "Remove", exact: true }).click()
-  await card(dialog, "github").getByRole("button", { name: "Remove integration?", exact: true }).click()
-  await expect(card(dialog, "github").getByRole("button", { name: "Connect…", exact: true })).toBeVisible()
+  await button(card(dialog, "github"), "Remove").click()
+  await card(dialog, "github").getByRole("button", { name: /^Remove( integration)?\?$/ }).click()
+  await expect(button(card(dialog, "github"), "Connect…")).toBeVisible()
   expect(integrationStore(project)?.mcp?.github).toBeUndefined()
   expect(credentialText()).not.toContain(secret)
 })
@@ -213,14 +220,14 @@ test("an OAuth plugin's Connect needs its real service: unreachable, it fails in
   await openProject(page, project)
   await enterSession(page)
   const dialog = await openPluginsDialog(page)
-  await card(dialog, "vercel").getByRole("button", { name: "Connect", exact: true }).click()
+  await button(card(dialog, "vercel"), "Connect").click()
   await expect(toast(page, "MCP not connected")).toBeVisible()
   await expect(card(dialog, "vercel")).toContainText("Failed")
-  await expect(card(dialog, "vercel").getByRole("button", { name: "Authorize", exact: true })).toHaveCount(0)
+  await expect(button(card(dialog, "vercel"), "Authorize")).toHaveCount(0)
   // The engine keeps the URL as it parses it, with the root path.
   expect(integrationStore(project)?.mcp?.vercel).toMatchObject({ type: "remote", url: "https://mcp.vercel.com/" })
 
-  await card(dialog, "vercel").getByRole("button", { name: "Remove", exact: true }).click()
-  await card(dialog, "vercel").getByRole("button", { name: "Remove integration?", exact: true }).click()
-  await expect(card(dialog, "vercel").getByRole("button", { name: "Connect", exact: true })).toBeVisible()
+  await button(card(dialog, "vercel"), "Remove").click()
+  await card(dialog, "vercel").getByRole("button", { name: /^Remove( integration)?\?$/ }).click()
+  await expect(button(card(dialog, "vercel"), "Connect")).toBeVisible()
 })

@@ -50,19 +50,13 @@ const rules = (css: string) =>
     match[1]!.trim().startsWith("@") ? [] : split(match[1]!.replace(/\s+/g, " "), /,/),
   )
 
-/** Two of the memory screens, still to be moved. They cost nothing until a dialog or the older notice was drawn. */
-const KNOWN = [
-  'html[data-shell="signature"]:has([data-brain="guard"] > *) [data-component="prompt-trust-banner"]',
-  'html[data-shell="signature"]:has([data-brain-session="consent"]) [data-component="dialog-overlay"]',
-]
-
 describe("rules that would restyle the whole page", () => {
   test("no sheet of the new design has one", async () => {
     expect(sheets.length).toBeGreaterThan(50)
     const found = await Promise.all(
       sheets.map(async (sheet) => rules(await Bun.file(join(packages, sheet)).text()).filter(wide)),
     )
-    expect(found.flat().filter((rule) => !KNOWN.includes(rule))).toEqual([])
+    expect(found.flat()).toEqual([])
   })
 
   test("they are told apart from the harmless ones", () => {

@@ -97,13 +97,15 @@ export function DialogShareSession(props: { sessionID: string; unshareOnly?: boo
     await client.session
       .shareAutomaticStop({ sessionID: props.sessionID }, { throwOnError: true })
       .then(() => {
-        if (alive)
-          setState({
-            automatic: false,
-            remember: false,
-            status: "Automatic sharing of future sessions is off. Existing public copies are unchanged.",
-            active: 0,
-          })
+        if (!alive) return
+        // An automatic copy no longer follows its conversation.
+        if (state.info?.updates) refresh()
+        setState({
+          automatic: false,
+          remember: false,
+          status: "Automatic sharing of future sessions is off. Existing public copies are unchanged.",
+          active: 0,
+        })
       })
       .catch((error) => {
         if (alive) setState("status", errorMessage(error))

@@ -437,7 +437,7 @@ export type PermissionView = {
   directory: string
   title: string
   detail?: string
-  /** What the detail leaves out, and where to see it. */
+  /** What the detail leaves out, and where to see it, and why it asks. */
   note?: string
   denyOnly?: true
 }
@@ -472,6 +472,9 @@ const TITLES: Record<string, string> = {
 /** How much of a command, of typed text or of a list of files the card of a permission request shows. */
 const MAX_DETAIL = 2_000
 
+/** Questions about files or folders, which may come from a command that does not name them as they are. */
+const REACHES = new Set(["edit", "external_directory", "read"])
+
 /** One pending permission request, in words, with what it would do. */
 export function permissionView(value: unknown, directory: string): PermissionView | undefined {
   if (!value || typeof value !== "object") return undefined
@@ -485,10 +488,13 @@ export function permissionView(value: unknown, directory: string): PermissionVie
   const command = typeof metadata.command === "string" ? metadata.command : undefined
   const consent = consentDetail(permission, metadata)
   const typed = terminalDetail(permission, metadata)
-  // An edit shows what the question on the computer does: its files, and the change or the command that makes it.
+  // What the question on the computer shows: a command with the folder it runs in, and otherwise the files or folders
+  // that are reached, above the change or the command that reaches them.
   const change = permission === "edit" && typeof metadata.diff === "string" && metadata.diff ? metadata.diff : undefined
-  const edit = [patterns.join("\n"), change?.replaceAll("\r\n", "\n") ?? command].filter(Boolean).join("\n\n")
-  const what = PermissionPolicy.readable(typed ?? (permission === "edit" ? edit : (command ?? patterns.join("\n"))))
+  const asked = PermissionPolicy.asked({ permission, patterns, metadata }).join("\n")
+  const reached = [asked, change?.replaceAll("\r\n", "\n") ?? command].filter(Boolean).join("\n\n")
+  const text = permission === "bash" ? asked : REACHES.has(permission) ? reached : (command ?? asked)
+  const what = PermissionPolicy.readable(typed ?? text)
   const room = change === undefined ? MAX_DETAIL : Connect.MAX_PHONE_APPROVAL_DIFF
   // The computer sends these without the app and the step, so only their pattern would be left to show.
   const hands = PermissionPolicy.handsAsk(permission)
@@ -503,7 +509,11 @@ export function permissionView(value: unknown, directory: string): PermissionVie
           : undefined
   // An edit whose question carries no change names only its files, on the computer too: the change is in the chat there.
   const names = permission === "edit" && change === undefined && command === undefined
-  const note = missing ?? (names ? "Open it on your computer to see the change." : undefined)
+  // Why it asks, in the computer's words.
+  const reason = typeof metadata.reason === "string" ? PermissionPolicy.readable(metadata.reason.trim()) : ""
+  const note = [missing ?? (names ? "Open it on your computer to see the change." : undefined), reason]
+    .filter(Boolean)
+    .join(" ")
   const detail = hands
     ? "Open Vector on your computer to review this request. Here you can only deny it."
     : (consent ?? head(what, room))

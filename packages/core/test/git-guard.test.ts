@@ -678,7 +678,8 @@ describe.skipIf(process.platform === "win32")("the engine's git in a repository 
     expect((await git(linked, "status", "--porcelain")).error).toContain(`The repository in ${linked} was made after`)
     await fs.rename(path.join(linked, ".git"), path.join(main, "planted"))
     const admin = path.join(main, "planted", "worktrees", "feature")
-    await $`mkdir -p ${admin} && cp planted/HEAD planted/index ${admin} && echo ../.. > ${path.join(admin, "commondir")} && echo ${path.join(linked, ".git")} > ${path.join(admin, "gitdir")} && echo gitdir: ${admin} > ${path.join(linked, ".git")}`
+    // The index keeps its time, by which git knows to read a file that was changed in the same second.
+    await $`mkdir -p ${admin} && cp -p planted/HEAD planted/index ${admin} && echo ../.. > ${path.join(admin, "commondir")} && echo ${path.join(linked, ".git")} > ${path.join(admin, "gitdir")} && echo gitdir: ${admin} > ${path.join(linked, ".git")}`
       .cwd(main)
       .quiet()
     expect((await git(linked, "status", "--porcelain")).error).toContain(`The repository in ${linked} was made after`)

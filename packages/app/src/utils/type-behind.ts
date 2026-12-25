@@ -16,6 +16,8 @@ const SEND = Symbol("send")
 /** How long a page that has come may go without a message box: one of an agent has none. */
 const NO_BOX_MS = 3_000
 
+const DIALOG = '[role="dialog"], [role="alertdialog"]'
+
 const composers = new Set<Composer>()
 const state: { hold?: ReturnType<typeof hold>; quiet: boolean } = { quiet: false }
 
@@ -50,6 +52,7 @@ export function useTypeBehind(composer: Composer) {
 
 function hold(first: string, route: { path: () => string; routing: () => boolean }) {
   const old = new Set([...composers].map((item) => item.box()))
+  const dialogs = new Set(document.querySelectorAll(DIALOG))
   const started = performance.now()
   const pieces: Piece[] = []
   const now = { to: first, catching: true, arrived: 0, frame: 0, composing: false }
@@ -68,6 +71,10 @@ function hold(first: string, route: { path: () => string; routing: () => boolean
   const keydown = (event: KeyboardEvent) => {
     if (!now.catching || !event.isTrusted) return
     const target = event.composedPath()[0]
+    // A dialog that opened since, such as the launcher for another repository, has the keyboard for itself. One that was
+    // there at the press, such as the search palette, is on its way out.
+    const dialog = target instanceof Element && target.closest(DIALOG)
+    if (dialog && !dialogs.has(dialog)) return void (now.catching = false)
     const typing = editable(target)
     const mod = event.metaKey || event.ctrlKey
     const paste = mod && !event.altKey && event.key.toLowerCase() === "v"

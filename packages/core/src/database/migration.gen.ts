@@ -56,5 +56,6 @@ export const migrations = (
     import("./migration/20261112120658_review_deletion_fence"),
     import("./migration/20261112181354_review_source_binding"),
     import("./migration/20261113015459_review-memory-fence"),
+    import("./migration/20261224232306_public_session_automatic"),
   ])
 ).map((module) => module.default) satisfies DatabaseMigration.Migration[]

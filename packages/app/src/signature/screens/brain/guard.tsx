@@ -1,7 +1,7 @@
 // Prompt files outside the repository that changed since the owner last approved them: the engine holds them until the
 // owner approves. The question spans Settings, over its list of pages and this page, so it is drawn there.
 import { makeEventListener } from "@solid-primitives/event-listener"
-import { createSignal, For, onCleanup, onMount, Show } from "solid-js"
+import { createEffect, createSignal, For, onCleanup, onMount, Show } from "solid-js"
 import { Portal } from "solid-js/web"
 import { approval, outcome, refreshes } from "@/components/prompt-trust-model"
 import { useServerSDK } from "@/context/server-sdk"
@@ -51,6 +51,12 @@ export function Guard() {
     body.prepend(element)
     setHost(element)
     onCleanup(() => element.remove())
+  })
+  // For the older line over the window, which stays away while this one shows (brain.css).
+  createEffect(() => {
+    if (!shown() || !host()) return
+    document.documentElement.dataset.brainGuard = ""
+    onCleanup(() => delete document.documentElement.dataset.brainGuard)
   })
   const approve = async () => {
     const client = brain.client()

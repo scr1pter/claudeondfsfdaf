@@ -6,7 +6,6 @@ import {
   expect,
   harness,
   newProject,
-  newSession,
   openProject,
   restartEngine,
   sendPrompt,
@@ -23,6 +22,7 @@ import {
   answerTrustWhenAsked,
   closeDialog,
   enterSession,
+  mcpField,
   mcpStatus,
   openMcpDialog,
   stdioServer,
@@ -48,8 +48,6 @@ test.afterAll(async () => {
   await state.proxy?.close()
 })
 
-/** enterSession goes by today's sidebar and Home; the new design has neither. */
-const enter = async (page: Page) => ((await signature(page)) ? newSession(page) : enterSession(page))
 const ring = (page: Page) =>
   page.getByRole("button", { name: "View context usage", exact: true }).filter({ visible: true }).first()
 const popup = (page: Page) => page.getByRole("dialog", { name: "Context", exact: true })
@@ -113,12 +111,12 @@ test("shows what fills the context, and turns off the server that takes most of 
   const server = stdioServer()
   const trust = await answerTrustWhenAsked(page, "trust")
   await openProject(page, project)
-  await enter(page)
+  await enterSession(page)
   await trust.answered()
   const dialog = await openMcpDialog(page)
   await addLocal(dialog, "github", `${server.command("github", server.log("github"))} --more-tools 60`)
   // The form clears once the server connected.
-  await expect(dialog.getByPlaceholder("Name, e.g. filesystem")).toHaveValue("")
+  await expect(mcpField(dialog, "local", "Name")).toHaveValue("")
   await addLocal(dialog, "docs", server.command("docs", server.log("docs")))
   await expect.poll(async () => (await mcpStatus(project)).docs?.status).toBe("connected")
   await closeDialog(dialog)
@@ -244,7 +242,7 @@ test.describe("after a refused request", () => {
   test("a failed request and a reload do not hide what is in use", async ({ page, model }) => {
     const project = await newProject("context-failed")
     await openProject(page, project)
-    await enter(page)
+    await enterSession(page)
     await model.text("The build has two steps.")
     await sendPrompt(page, "Describe the build")
     await waitForReply(page, "The build has two steps.")
@@ -288,7 +286,7 @@ test.describe("reading the numbers again after a reply leaves what is being type
       ...["First", "Second"].map((round) => ({ text: `${round} done.`, hold: 1_500 })),
     )
     await openProject(page, project)
-    await enter(page)
+    await enterSession(page)
     await sendPrompt(page, "Say ready")
     await waitForReply(page, "Ready.")
     const state = { typed: "" }
@@ -395,7 +393,7 @@ test("the ring and /context open and close it, and it never opens the side panel
   const project = await newProject("context-open")
   await model.text("Ready.")
   await openProject(page, project)
-  await enter(page)
+  await enterSession(page)
 
   await sendPrompt(page, "Say ready")
   await waitForReply(page, "Ready.")
@@ -461,9 +459,14 @@ test("the ring and /context open and close it, and it never opens the side panel
   await expect(popup(page)).toContainText("40K / 100K")
   await insideWindow(page)
 
-  // The editor covers the conversation and its ring: the command opens it in the window's corner.
+  // The editor covers the conversation and its ring: the command opens it in the window's corner. The new design keeps
+  // the conversation beside the code, without the ring.
   await page.keyboard.press("Escape")
-  await page.getByRole("group", { name: "Workspace mode" }).getByRole("button", { name: "editor" }).click()
+  await page
+    .getByRole("group", { name: /^(Workspace mode|Agent or Editor)$/ })
+    .getByRole("button", { name: "editor" })
+    .click()
+  if (await signature(page)) await expect(page.getByRole("region", { name: "Code editor", exact: true })).toBeVisible()
   await expect(page.getByRole("button", { name: "View context usage", exact: true }).first()).not.toBeInViewport()
   await fromPalette()
   await insideWindow(page)
@@ -487,7 +490,7 @@ test("the ring and /context open and close it, and it never opens the side panel
   await page.goto(first)
   await expect(composer(page)).toBeVisible()
   await waitForIdle(page)
-  await page.getByRole("button", { name: "Hide Vector sidebar" }).click()
+  await page.getByRole("button", { name: /^Hide (Vector )?sidebar$/ }).click()
   for (const size of [
     { width: 390, height: 844 },
     { width: 320, height: 568 },
@@ -516,7 +519,7 @@ test("Compact now waits for the run to end, then shrinks the conversation", asyn
     { text: "Third.", hold: 3_000 },
   )
   await openProject(page, project)
-  await enter(page)
+  await enterSession(page)
   await sendPrompt(page, `Describe the layout ${"in detail ".repeat(30)}`)
   await waitForReply(page, "First answer.")
   const id = await openSessionID(page)
@@ -564,7 +567,7 @@ test("where auto-compact runs can be changed and put back to the default", async
   const project = await newProject("context-limit")
   await model.queue({ text: "Ready." })
   await openProject(page, project)
-  await enter(page)
+  await enterSession(page)
   await sendPrompt(page, "Say ready")
   await waitForReply(page, "Ready.")
   const id = await openSessionID(page)
