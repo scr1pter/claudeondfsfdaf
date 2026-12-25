@@ -497,6 +497,37 @@ describe("a model whose reply may be as long as its window", () => {
   )
 })
 
+describe("a summary in the middle of the work", () => {
+  it.instance(
+    "is written by the model whose step filled the window, not by the smaller one of the message that waits",
+    () =>
+      Effect.gen(function* () {
+        const test = yield* setup()
+        test.state.fixed = 18_000
+        test.state.refuses = (request) => request.model === "small" && request.text.length / 4 + 3_000 > WINDOW
+        const started = path.join((yield* TestInstance).directory, "started")
+        test.state.calls = [command(`touch ${started}; sleep 1; echo 1`)]
+        const first = yield* test.send(work(1, 160_000), "middle").pipe(Effect.forkChild)
+        yield* pollWithTimeout(
+          Effect.promise(() => Bun.file(started).exists()).pipe(Effect.map((there) => (there ? true : undefined))),
+          "the command never ran",
+        )
+        const second = yield* test.send(work(2)).pipe(Effect.forkChild)
+        const { reply } = yield* Fiber.join(second)
+        yield* Fiber.join(first)
+        expect(failure(reply)).toBeUndefined()
+        expect(test.seen.map((item) => [item.model, item.summary, item.refused])).toEqual([
+          ["middle", false, false],
+          ["middle", true, false],
+          ["small", false, false],
+        ])
+        expect(test.seen.at(-1)!.text).toContain("src/file2.ts")
+      }),
+    { git: true },
+    60_000,
+  )
+})
+
 describe("a request the provider refuses as too long", () => {
   it.instance(
     "is told to nobody where the next one is answered, and once where the turn ends with it",
