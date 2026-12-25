@@ -23,7 +23,7 @@ import { useServerSync } from "@/context/server-sync"
 import { decode64 } from "@/utils/base64"
 import { isInternalSession } from "@/utils/internal-sessions"
 import { pathKey } from "@/utils/path-key"
-import { formatServerError } from "@/utils/server-errors"
+import { formatServerError, isFolderGoneError } from "@/utils/server-errors"
 import { sessionHref } from "@/utils/session-route"
 import { showToast } from "@/utils/toast"
 import type { CloudHost } from "../../data/cloud-host"
@@ -304,6 +304,7 @@ export function useTree(options: { archived?: () => boolean; cloud?: CloudHost; 
     archived: boolean,
     merge: (rows: Session[], changed: Set<string>) => void,
   ) => {
+    if (untrack(() => serverSync().project.gone(directory))) return
     const sdk = serverSDK()
     const key = `${archived ? "all" : "active"}:${directory}`
     const turn = ++turns
@@ -316,6 +317,7 @@ export function useTree(options: { archived?: () => boolean; cloud?: CloudHost; 
     reading.delete(changed)
     // The sidebar was closed and hears no events any more, or another server is selected: these are not its sessions.
     if (gone || sdk !== serverSDK()) return
+    if ("error" in answer && isFolderGoneError(answer.error) && serverSync().project.lose(directory)) return
     if ("error" in answer) return answer
     if (turn < (merged.get(key) ?? 0)) return
     merged.set(key, turn)

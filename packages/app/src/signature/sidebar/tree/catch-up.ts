@@ -1,6 +1,7 @@
 // What another window archives or unarchives while the connection is down is told by no event, and the app's list is not
 // read again. So once the connection is back every repository's root sessions are read, whether the sidebar is open,
 // a rail or hidden.
+import { isFolderGoneError } from "@/utils/server-errors"
 import { createEffect, onCleanup, untrack } from "solid-js"
 import { useLayout } from "@/context/layout"
 import { useServerSDK } from "@/context/server-sdk"
@@ -34,7 +35,7 @@ export function useCatchUp() {
           sync.project
             .readRoots(directory, () => readRootSessions(client, directory, true))
             .then(() => [])
-            .catch(() => [directory]),
+            .catch((error: unknown) => (isFolderGoneError(error) && sync.project.lose(directory) ? [] : [directory])),
         ),
       )
       const left = failed.flat()
