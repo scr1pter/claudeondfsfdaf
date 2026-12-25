@@ -13,6 +13,7 @@ import {
   type LLMRequest,
   type MediaPart,
   type ProviderMetadata,
+  type ReasoningPart,
   type ToolCallPart,
   type ToolDefinition,
   type ToolContent,
@@ -266,10 +267,12 @@ const cacheControl = (breakpoints: Cache.Breakpoints, cache: CacheHint | undefin
 
 const anthropicMetadata = (metadata: Record<string, unknown>): ProviderMetadata => ({ anthropic: metadata })
 
-const signatureFromMetadata = (metadata: ProviderMetadata | undefined): string | undefined => {
-  const anthropic = metadata?.anthropic
-  if (!ProviderShared.isRecord(anthropic)) return undefined
-  return typeof anthropic.signature === "string" ? anthropic.signature : undefined
+const reasoningSignature = (part: ReasoningPart): string | undefined => {
+  const anthropic = part.providerMetadata?.anthropic
+  return (
+    part.encrypted ??
+    (ProviderShared.isRecord(anthropic) && typeof anthropic.signature === "string" ? anthropic.signature : undefined)
+  )
 }
 
 const lowerTool = (breakpoints: Cache.Breakpoints, tool: ToolDefinition, inputSchema: JsonSchema): AnthropicTool =>
@@ -425,18 +428,19 @@ const lowerMessages = Effect.fn("AnthropicMessages.lowerMessages")(function* (
   breakpoints: Cache.Breakpoints,
 ) {
   const messages: AnthropicMessage[] = []
+  const sent = ProviderShared.withSignedReasoning(request.messages, reasoningSignature)
   // Results synthesized after cancellation may have no metadata or current tool definition.
   const computerCalls = new Set(
-    request.messages.flatMap((message) =>
+    sent.flatMap((message) =>
       message.content.flatMap((part) => (part.type === "tool-call" && AnthropicComputer.call(part) ? [part.id] : [])),
     ),
   )
 
-  for (const [index, message] of request.messages.entries()) {
+  for (const [index, message] of sent.entries()) {
     if (message.role === "system") {
-      if (splitsLocalToolResults(request.messages, index))
+      if (splitsLocalToolResults(sent, index))
         return yield* invalid("Anthropic Messages system updates cannot split a local tool call from its tool result")
-      if (supportsNativeSystemUpdates(request) && canUseNativeSystemUpdate(request.messages, index)) {
+      if (supportsNativeSystemUpdates(request) && canUseNativeSystemUpdate(sent, index)) {
         messages.push(yield* lowerNativeSystemUpdate(message, breakpoints))
         continue
       }
@@ -477,7 +481,7 @@ const lowerMessages = Effect.fn("AnthropicMessages.lowerMessages")(function* (
           content.push({
             type: "thinking",
             thinking: part.text,
-            signature: part.encrypted ?? signatureFromMetadata(part.providerMetadata),
+            signature: reasoningSignature(part),
           })
           continue
         }
