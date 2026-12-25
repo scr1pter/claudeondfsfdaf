@@ -3482,6 +3482,48 @@ invalidRemoteWellKnown.it.instance("wellknown remote_config rejects non-object c
   }),
 )
 
+const organization = { asking: 0, most: 0, username: "first" }
+configIt({
+  auth: wellKnownAuth("https://example.com"),
+  client: HttpClient.make((request) =>
+    Effect.gen(function* () {
+      organization.asking++
+      organization.most = Math.max(organization.most, organization.asking)
+      const answer = json(request, { config: { username: organization.username } })
+      yield* Effect.sleep("1 second")
+      organization.asking--
+      return answer
+    }),
+  ),
+}).instance(
+  "folders that open together share one request to an organization's server, and a later one asks again",
+  () =>
+    Effect.gen(function* () {
+      const outside = yield* tmpdirScoped()
+      const parent = yield* InstanceRef
+      if (!parent) throw new Error("Missing parent instance")
+      const open = (name: string) =>
+        Effect.promise(() => fs.mkdir(path.join(outside, name))).pipe(
+          Effect.andThen(Config.use.get()),
+          Effect.provideService(InstanceRef, {
+            ...parent,
+            directory: path.join(outside, name),
+            worktree: path.join(outside, name),
+          }),
+          Effect.map((config) => config.username),
+        )
+      expect(yield* Effect.all([open("one"), open("two"), open("three")], { concurrency: "unbounded" })).toEqual([
+        "first",
+        "first",
+        "first",
+      ])
+      expect(organization.most).toBe(1)
+
+      organization.username = "second"
+      expect(yield* open("four")).toBe("second")
+    }),
+)
+
 const loginPageWellKnown = wellKnown({
   remoteConfig: { url: "https://config.example.com/vector.json" },
   remoteHtml: "<!DOCTYPE html><html><head><title>Sign in</title></head><body>Login required</body></html>",

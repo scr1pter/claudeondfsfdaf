@@ -1,5 +1,5 @@
 import fs from "fs/promises"
-import { realpathSync } from "node:fs"
+import { realpathSync, symlinkSync } from "node:fs"
 import path from "path"
 import { describe, expect, test } from "bun:test"
 import { Effect, Layer, Schema } from "effect"
@@ -15,6 +15,7 @@ import { AppProcess } from "@vectordevai/core/process"
 import { AbsolutePath } from "@vectordevai/core/schema"
 import { SessionV2 } from "@vectordevai/core/session"
 import { BashTool } from "@vectordevai/core/tool/bash"
+import { which } from "@vectordevai/core/util/which"
 import { CommandScan } from "@vectordevai/core/tool/command-scan"
 import { ToolRegistry } from "@vectordevai/core/tool/registry"
 import { ToolOutputStore } from "@vectordevai/core/tool-output-store"
@@ -450,7 +451,7 @@ describe("BashTool", () => {
             const cwd = realpathSync(folder)
             expect(inputs).toEqual(
               ["first", "second"].map((command) => ({
-                shell: process.platform === "win32" ? (process.env.COMSPEC ?? "cmd.exe") : "/bin/sh",
+                shell: process.platform === "win32" ? (process.env.COMSPEC ?? "cmd.exe") : (which("bash") ?? "/bin/sh"),
                 command,
                 cwd,
                 workspaceRoot: realpathSync(tmp.path),
@@ -552,7 +553,7 @@ describe("BashTool", () => {
               reset()
               configEntries = [new Config.Document({ type: "document", info: new Config.Info({ shell }) })]
               yield* withTool(tmp.path, (registry) => executeTool(registry, call({ command: "pwd" })))
-              expect(runs, shell).toMatchObject([{ command: "pwd", shell: "/bin/sh" }])
+              expect(runs, shell).toMatchObject([{ command: "pwd", shell: which("bash") ?? "/bin/sh" }])
             }
           }),
         (tmp) => Effect.promise(() => tmp[Symbol.asyncDispose]()),
@@ -603,7 +604,7 @@ describe("BashTool", () => {
             Effect.andThen(
               Effect.sync(() => {
                 expect(assertions.map((input) => input.action)).toEqual(["bash"])
-                expect(runs).toMatchObject([{ shell: "/bin/sh" }])
+                expect(runs).toMatchObject([{ shell: which("bash") ?? "/bin/sh" }])
               }),
             ),
           )
@@ -734,10 +735,29 @@ describe("BashTool", () => {
           ])
           expect(yield* named(["read", "web/key.env", "deny"])).toEqual([["read", "$PWD/api/key.env"]])
           expect(yield* named(["read", "web/key.env", "allow"])).toEqual([])
+          // An "always" there is for what the question names, and not for the wildcard of a rule.
+          yield* named(
+            ["read", "api/*.env", "ask"],
+            ["read", "api/key.env", "ask"],
+            ["external_directory", "/private", "ask"],
+            ["external_directory", "/sha*", "ask"],
+          )
+          expect(asked()[0]).toEqual(["external_directory", "/private", "/shared/*"])
+          expect(assertions.map((input) => [input.action, input.save])).toEqual([
+            ["external_directory", ["/private", "/shared/*"]],
+            ["edit", ["*"]],
+            ["bash", []],
+            ["read", ["api/key.env", "$PWD/api/key.env"]],
+            [cloud[0], []],
+          ])
 
-          // A rule against the line as a whole still counts.
-          yield* run([{ action: "bash", resource: "ls && *", effect: "deny" }])
-          expect(asked()).toContainEqual(["bash", ...line.commands, command])
+          // A rule about a line of more than one command still counts, one about a single command is for those alone.
+          for (const effect of ["deny", "ask"] as const) {
+            yield* run([{ action: "bash", resource: "ls && *", effect }])
+            expect(asked()).toContainEqual(["bash", ...line.commands, command])
+          }
+          yield* run([{ action: "bash", resource: "ls *.lock", effect: "deny" }])
+          expect(asked()).toContainEqual(["bash", ...line.commands])
 
           for (const denied of ["external_directory", "edit", "bash", "read", "vector_cloud_publish"]) {
             yield* run([{ action: "*", resource: "*", effect: "ask" }], denied)
@@ -746,6 +766,67 @@ describe("BashTool", () => {
           }
         }),
       (tmp) => Effect.promise(() => tmp[Symbol.asyncDispose]()),
+    ),
+  )
+
+  it.live("asks about a file by its name in the checkout, in any case and through a link, and saves no wildcard", () =>
+    Effect.acquireUseRelease(
+      Effect.promise(() => Promise.all([tmpdir(), tmpdir()])),
+      ([active, elsewhere]) =>
+        Effect.gen(function* () {
+          const link = path.join(elsewhere.path, "link")
+          const loop = path.join(elsewhere.path, "loop")
+          symlinkSync(active.path, link)
+          symlinkSync(loop, loop)
+          const root = realpathSync(active.path)
+          const from = (file: string) => path.relative(root, file)
+          const run = (command: string, files: Partial<CommandScan.Line>, rules: PermissionV2.Ruleset) => {
+            reset()
+            configEntries = [new Config.Document({ type: "document", info: new Config.Info({ permissions: rules }) })]
+            const line = { commands: [command], directories: [], writes: [], reads: [], names: [], asks: [], ...files }
+            return withTool(link, (registry) => executeTool(registry, call({ command })), appProcess, undefined, {
+              read: () => Effect.succeed(line),
+            }).pipe(Effect.map(() => assertions.map((input) => [input.action, input.resources, input.save])))
+          }
+          const deny = (action: string, resource: string) => [{ action, resource, effect: "deny" as const }]
+
+          expect(
+            yield* run("./x", { writes: [from(path.join(link, "sub", "a.txt")), from(path.join(loop, "b"))] }, []),
+          ).toEqual([
+            ["edit", [path.join("sub", "a.txt"), from(path.join(loop, "b"))], ["*"]],
+            ["bash", ["./x"], ["./x"]],
+          ])
+          // An "always" for a folder outside is for that folder, whichever word named it.
+          expect(
+            yield* run("head /keys/id", { names: [{ path: "/keys/id", folder: "/keys", through: false, all: true }] }, [
+              { action: "external_directory", resource: "/keys/*", effect: "ask" },
+            ]),
+          ).toEqual([
+            ["external_directory", ["/keys/*"], ["/keys/*"]],
+            ["bash", ["head /keys/id"], ["head /keys/id"]],
+          ])
+          expect(
+            yield* run("./x", { reads: [from(path.join(link, "api", ".env"))] }, deny("read", "api/.env")),
+          ).toEqual([
+            ["bash", ["./x"], ["./x"]],
+            ["read", [path.join("api", ".env")], [path.join("api", ".env")]],
+          ])
+          expect(yield* run("cat .ENV", { reads: [".ENV"] }, deny("read", "*.env"))).toEqual([
+            ["bash", ["cat .ENV"], ["cat .ENV"]],
+            ["read", [".ENV"], [".ENV"]],
+          ])
+          expect(
+            yield* run("cat $PWD/API/.ENV .e*", { reads: ["$PWD/API/.ENV", ".e*"] }, deny("read", "api/.env")),
+          ).toEqual([
+            ["bash", ["cat $PWD/API/.ENV .e*"], []],
+            ["read", ["api/.env", "$PWD/API/.ENV", ".e*"], ["api/.env", "$PWD/API/.ENV"]],
+          ])
+          // A folder of the checkout is not outside, whatever leads to it.
+          expect(yield* run("ls", { directories: [link] }, deny("external_directory", "*"))).toEqual([
+            ["bash", ["ls"], ["ls"]],
+          ])
+        }),
+      (tmps) => Effect.promise(() => Promise.all(tmps.map((tmp) => tmp[Symbol.asyncDispose]())).then(() => undefined)),
     ),
   )
 
@@ -763,12 +844,17 @@ describe("BashTool", () => {
           }
           const deny = (action: string, resource = "*") => [{ action, resource, effect: "deny" as const }]
           const allow = (action: string, resource = "*") => [{ action, resource, effect: "allow" as const }]
+          const ask = (action: string, resource = "*") => [{ action, resource, effect: "ask" as const }]
           for (const info of [
             { permissions: deny("bash", "rm *") },
             { permissions: deny("edit") },
             { permissions: deny("external_directory", "/private/*") },
             { permissions: deny("*") },
             { permissions: allow("bash", "ls *") },
+            { permissions: deny("read", "*.pem") },
+            { permissions: ask("edit") },
+            { permissions: [...allow("bash"), ...ask("read")] },
+            { permissions: [...ask("*"), ...allow("bash")] },
             { agents: { build: { permissions: deny("edit", "*.lock") } } },
           ]) {
             expect(yield* run(info), JSON.stringify(info)).toEqual({ type: "error", value: CommandScan.UNAVAILABLE })
@@ -777,7 +863,9 @@ describe("BashTool", () => {
           for (const info of [
             {},
             { permissions: allow("*") },
-            { permissions: [{ action: "edit", resource: "*", effect: "ask" as const }] },
+            // A question about every command is about this one too.
+            { permissions: ask("bash") },
+            { permissions: ask("*") },
             { permissions: deny("webfetch") },
             { agents: { plan: { permissions: deny("bash", "rm *") } } },
           ]) {

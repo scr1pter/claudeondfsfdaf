@@ -106,20 +106,28 @@ const PS_ALIASES = new Map([
 ])
 // Programs that go through all that lies in a folder they are given, however deep.
 const THROUGH = new Set([
+  "ack",
+  "ag",
   "cp",
   "diff",
   "du",
+  "egrep",
+  "fd",
+  "fgrep",
   "find",
+  "findstr",
   "get-childitem",
+  "grep",
+  "rg",
   "robocopy",
   "rsync",
   "scp",
+  "select-string",
   "tar",
   "tree",
   "xcopy",
   "zip",
 ])
-const SEARCHES = new Set(["ack", "ag", "egrep", "fd", "fgrep", "findstr", "grep", "rg", "select-string"])
 // Variable qualifiers that name plain variables or environment variables rather than an item of another provider.
 const PS_SCOPES = new Set(["env", "variable", "global", "local", "script", "private", "using", "workflow"])
 // The built-in drives whose items are not files. Any other drive of more than one letter (`Temp:`, or one a profile
@@ -567,6 +575,76 @@ function wildcard(glob: string, win: boolean, hidden = win || !/^[*?[]/.test(glo
       return part.replace(/[.+^${}()|[\]\\]/g, "\\$&")
     })
   return new RegExp(`^${hidden ? "" : "(?!\\.)"}${source}$`, "s")
+}
+
+// The text with what `group` makes of each pair of brackets, those in one another from the inside out.
+function grouped(text: string, [open, close]: "()" | "{}", group: (inner: string) => string) {
+  const parts = [""]
+  for (const piece of text.split(open === "(" ? /([()])/ : /([{}])/)) {
+    if (piece === open) {
+      parts.push("")
+      continue
+    }
+    const inner = piece === close && parts.length > 1 ? parts.pop() : undefined
+    parts[parts.length - 1] += inner === undefined ? piece : group(inner)
+  }
+  return parts.join(open)
+}
+
+// The options of a search that take no value, as letters. Where another one stands before it, the text a search looks
+// for is not told from that one's value.
+const SEARCHES = new Map([
+  ["grep", "abcEFGhHiIlLnoPqRrsTuUvVwxyzZ"],
+  ["egrep", "abchHiIlLnoqRrsTuUvVwxyzZ"],
+  ["fgrep", "abchHiIlLnoqRrsTuUvVwxyzZ"],
+  ["rg", "0acFHiIlLnNopPqsSuUvwxz"],
+  ["git grep", "acEFGhHiIlLnopPqrvwWz"],
+])
+
+// Which word of a bash command is the text a search looks for, and so no file (`grep -rn process.env src`): the first
+// one that is no option, and only where no option names the text or a file of texts instead, wherever it stands, and
+// where the shell makes no option of a word (`$X`, `{-e,x}`, or `*` in a folder with a file of such a name).
+function searched(words: readonly string[]) {
+  const start = words[0] === "git" ? 2 : 1
+  const flags = SEARCHES.get(words.slice(0, start).join(" "))
+  if (flags === undefined) return
+  const rest = words.slice(start)
+  const options = rest.map(bashWord)
+  const first = options.findIndex(
+    (word) =>
+      !/^--[\w-]+=/.test(word) &&
+      !(
+        /^-\w+$/.test(word) &&
+        word
+          .slice(1)
+          .split("")
+          .every((letter) => flags.includes(letter))
+      ),
+  )
+  const index = options[first] === "--" ? first + 1 : first
+  if (first === -1 || rest[index] === undefined || (index === first && options[index].startsWith("-"))) return
+  const bare = (word: string) => word.replace(/\\[\s\S]|'[^']*'|"[^"$`\\]*"/g, "")
+  // After `--` every word is the text or a file.
+  const open = index === first ? rest : rest.slice(0, first)
+  if (open.some((word) => /[$`{"']/.test(bare(word)))) return
+  if (open.some((word) => /[*?[]/.test(bare(word)) && !/^(?:[\w./~]|--[\w-]+=)/.test(word))) return
+  const names = (word: string) => {
+    if (!word.startsWith("--")) return /^-.*[ef]/.test(word)
+    const name = word.replace(/=.*$/s, "")
+    return name.length > 2 && ["--regexp", "--files"].some((option) => option.startsWith(name))
+  }
+  if (options.slice(0, open.length).some(names)) return
+  return /[*?[\]{}$`"']/.test(bare(rest[index])) ? undefined : start + index
+}
+
+// Whether a bash line may make something else of a program's name: by a function, a variable, or one of the shell's own
+// words other than a change of folder.
+function renames(root: Node) {
+  if (root.hasError || root.descendantsOfType([...STATEMENTS, "for_statement"]).length > 0) return true
+  return commands(root).some((node) => {
+    const name = node.text.split(/\s/)[0]
+    return !/^[\w./:+-]+$/.test(name) || (CHANGES.has(name.toLowerCase()) && !CWD.has(name.toLowerCase()))
+  })
 }
 
 // The same for a wildcard: a name's ending (`*.pem`) stands for a file with the wildcard's own stem. One that spells less
@@ -1305,11 +1383,16 @@ const cloudRequests = Effect.fn("ShellTool.cloudRequests")(function* (
   if (found) return [found]
   const inner = CloudCli.script(tokens)
   if (!inner?.trim() || depth >= 8) return []
-  const tree = yield* parse(inner, false)
-  const nested = yield* Effect.forEach(commands(tree.rootNode), (node) =>
-    cloudRequests(
-      parts(node).map((item) => item.text),
-      depth + 1,
+  const nested = yield* Effect.scoped(
+    Effect.acquireRelease(parse(inner, false), (tree) => Effect.sync(() => tree.delete())).pipe(
+      Effect.flatMap((tree) =>
+        Effect.forEach(commands(tree.rootNode), (node) =>
+          cloudRequests(
+            parts(node).map((item) => item.text),
+            depth + 1,
+          ),
+        ),
+      ),
     ),
   )
   return nested.flat()
@@ -1856,6 +1939,7 @@ const scanner = Effect.gen(function* () {
     ps: boolean,
     shell: string,
     instance: ScanPlace,
+    changed = false,
   ) {
     const scan: Scan = {
       dirs: new Set<string>(),
@@ -1960,6 +2044,7 @@ const scanner = Effect.gen(function* () {
       const files = yield* Effect.forEach(places.all, (visited) => at(text, visited, ps, shell))
       return [...new Set(files.filter((file) => file !== undefined))]
     })
+    const renamed = win || changed || renames(root)
     const askedRead = Effect.fnUntraced(function* (text: string) {
       const file = fileName(shellWord(text, cwd, ps, shell), win, expansion)
       // PowerShell reads an unquoted `$_.Key` as a property, and `${C:\x}` is read as the variable it is, further down.
@@ -1973,21 +2058,40 @@ const scanner = Effect.gen(function* () {
       // only an expansion (`$file`) may be anything, as `cat $file` may be in bash.
       // bash's brace expansion (`.e{n,}v`) and zsh's glob syntax (`.e(n|x)v`, `.env(N)`) open names a plain wildcard
       // would, so each group counts as one.
-      // Git's own Unix programs open bash's braces themselves where cmd starts them.
-      const braces = ps ? file.name : file.name.replace(/\{[^{}]*(?:,|\.\.)[^{}]*\}/g, "*")
-      const grouped = win ? braces : braces.replace(/\([^()]*\)/g, "*")
-      const glob = grouped.replace(expansion, "*")
-      if (!file.name.replace(expansion, "") || !/[*?[]/.test(glob)) return yield* openedRead(words)
-      const folder = /[*?[]/.test(file.dir) ? undefined : yield* wordPath(file.dir || ".", cwd, ps, shell)
-      const names = folder
-        ? (yield* entries(folder)).flatMap((entry) =>
-            entry.type === "directory" && known(entry.name) === "word" ? [] : [entry.name],
-          )
-        : examples(glob)
+      // Git's own Unix programs open bash's braces themselves where cmd starts them. A group with a space or a double
+      // quote in it is mostly text (`{ a: 1, b: 2 }`, `{"a":1,"b":2}`), so there one of its words has to be in the name.
+      const texts: string[][] = []
+      const braces = ps
+        ? file.name
+        : grouped(file.name, "{}", (inner) => {
+            if (!/,|\.\./.test(inner)) return `{${inner}}`
+            if (/[\s"]/.test(inner)) texts.push(inner.split(","))
+            return "*"
+          })
+      const name = win ? braces : grouped(braces, "()", () => "*")
+      const glob = name.replace(expansion, "*")
+      if (!name.replace(expansion, "") || !/[*?[]/.test(glob)) return yield* openedRead(words)
+      const folders = /[*?[]/.test(file.dir) ? [] : yield* placed(file.dir || ".", wordPath)
+      const listed = (yield* Effect.forEach(folders, entries))
+        .flat()
+        .flatMap((entry) => (entry.type === "directory" && known(entry.name) === "word" ? [] : [entry.name]))
       // An expansion may begin with the dot a wildcard would not match.
       const match = wildcard(glob, win, win || !/^[*?[]/.test(file.name))
-      const found = names.filter((item) => match.test(fold(item)) && known(file.dir + item))
-      for (const item of folder ? found : found.slice(0, 1)) yield* readTarget(file.dir + item)
+      const fits = (item: string) =>
+        match.test(fold(item)) &&
+        known(file.dir + item) &&
+        texts.every((group) =>
+          group.some((part) =>
+            fold(part)
+              .replace(expansion, "*")
+              .split(/\[[^\]]*\]|[*?]/)
+              .every((piece) => fold(item).includes(piece)),
+          ),
+        )
+      const found = new Set(listed.filter(fits))
+      // Where the line may be in a folder the scan cannot place, it may be one of these there.
+      const elsewhere = folders.length === 0 || places.lost ? examples(glob).filter(fits).slice(0, 1) : []
+      for (const item of found.size > 0 ? found : elsewhere) yield* readTarget(file.dir + item)
     })
     const entries = (folder: string) =>
       fs.readDirectoryEntries(folder).pipe(Effect.catch(() => Effect.succeed([] as FSUtil.DirEntry[])))
@@ -2097,15 +2201,9 @@ const scanner = Effect.gen(function* () {
     scan.names = outside({
       line: root.text,
       words: list.flatMap((item) => {
-        const program = item.cmd ? path.basename(item.cmd) : ""
-        const words = item.tokens.slice(1)
-        // The first word of a search is what it looks for, unless an option gives that.
-        const text =
-          SEARCHES.has(program) && !words.some((word) => /^-(?:-files|-regexp|-file|[a-z]*[ef])/i.test(word))
-            ? words.findIndex((word) => !word.startsWith("-"))
-            : -1
-        const through = THROUGH.has(program) || SEARCHES.has(program)
-        return words.flatMap((word, index) => (index === text ? [] : [{ text: word, through }]))
+        const through = !!item.cmd && THROUGH.has(path.basename(item.cmd))
+        const text = renamed ? undefined : searched(item.tokens)
+        return item.tokens.flatMap((word, index) => (index === 0 || index === text ? [] : [{ text: word, through }]))
       }),
       places: [...places.all],
       instance,
@@ -2157,7 +2255,8 @@ const scanner = Effect.gen(function* () {
       )
         scan.patterns.add(["git", "diff", "--no-index", ...tokens.slice(2)].join(" "))
 
-      for (const arg of item.command.slice(1)) yield* askedRead(arg.text)
+      const text = renamed ? undefined : searched(item.command.map((arg) => arg.text))
+      for (const [index, arg] of item.command.entries()) if (index > 0 && index !== text) yield* askedRead(arg.text)
 
       // A file a command writes by name asks what the edit tool asks, as a redirect's does, so the edit rules and the
       // prompt guard see it, under PowerShell and cmd as under bash. A copy into a folder writes each source's name
@@ -2520,7 +2619,7 @@ export const ShellPermission = Effect.gen(function* () {
               )
           })
           yield* checkComputer
-          const scan = yield* lines.collect(tree.rootNode, input.cwd, ps, input.shell, instance)
+          const scan = yield* lines.collect(tree.rootNode, input.cwd, ps, input.shell, instance, input.changed)
           if (!containsPath(input.cwd, instance)) scan.dirs.add(input.cwd)
           const line = PermissionPolicy.trimmed(input.command)
           // `cd` to the folder the line starts in changes nothing.
