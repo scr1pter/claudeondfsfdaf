@@ -89,6 +89,24 @@ it.instance("an agent generated on Codium Auto runs on the model Auto picks, rea
   }),
 )
 
+it.instance("an agent is generated with a low temperature where the model takes one", () =>
+  Effect.gen(function* () {
+    const agents = yield* Agent.Service
+    const newest = { ...codiumModel, id: "anthropic/claude-opus-5.6", name: "Newest" }
+    planCatalog.current = { enabled: true, models: [codiumModel, newest] }
+    gateway.state.mode = "object"
+    const before = gateway.seen.length
+    for (const { id } of [codiumModel, newest])
+      yield* agents.generate({
+        description: "Check database migrations",
+        model: { providerID: codiumAuto.providerID, modelID: ModelV2.ID.make(id) },
+      })
+    gateway.state.mode = "ok"
+    planCatalog.current = withAuto
+    expect(chats(before).map((item) => (item.body as { temperature?: number }).temperature)).toEqual([0.3, undefined])
+  }),
+)
+
 it.instance(
   "an agent generated on Codium Auto fails with Auto's notice, sending nothing, when the plan offers none",
   () =>

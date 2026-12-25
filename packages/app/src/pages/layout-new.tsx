@@ -2993,7 +2993,9 @@ export default function NewLayout(props: ParentProps) {
     }
     setParallelBusy(true)
     setParallelError("")
-    const scope = await ensureTaskWorkspaceParent(unresolvedScope, true).catch((error: unknown) => {
+    // Only one of Vector's own agents has a row in the lists. Any other is found through the session it was launched from.
+    const listed = runtimes.every((runtime) => runtime === "vector")
+    const scope = await ensureTaskWorkspaceParent(unresolvedScope, listed).catch((error: unknown) => {
       setParallelError(desktopWords(error))
       return undefined
     })
@@ -3113,7 +3115,7 @@ export default function NewLayout(props: ParentProps) {
       })
       const stored = persist
         ? await teamsApi.setGraph(team.id, graph).catch((error: unknown) => {
-            setParallelError(`Pairing was not saved: ${error instanceof Error ? error.message : String(error)}`)
+            setParallelError(`Pairing was not saved: ${desktopWords(error)}`)
             return undefined
           })
         : undefined
@@ -3220,7 +3222,8 @@ export default function NewLayout(props: ParentProps) {
     }
     setParallelBusy(true)
     setParallelError("")
-    const scope = await ensureTaskWorkspaceParent(unresolvedScope, true).catch((error: unknown) => {
+    // A run is shown in the session it was started from, which so stays in the lists.
+    const scope = await ensureTaskWorkspaceParent(unresolvedScope).catch((error: unknown) => {
       setParallelError(desktopWords(error))
       return undefined
     })
@@ -3557,7 +3560,7 @@ export default function NewLayout(props: ParentProps) {
       return
     }
     const record = await api.run(id, Number.POSITIVE_INFINITY).catch((error: unknown) => {
-      setParallelError(error instanceof Error ? error.message : String(error))
+      setParallelError(desktopWords(error))
       return undefined
     })
     if (!record) return
@@ -3990,7 +3993,7 @@ export default function NewLayout(props: ParentProps) {
     const run = await api
       .stop(id)
       .catch((error: unknown) => {
-        setParallelError(error instanceof Error ? error.message : String(error))
+        setParallelError(desktopWords(error))
         return undefined
       })
       .finally(() => setStoppingSwarms((ids) => new Set([...ids].filter((item) => item !== id))))
@@ -4006,7 +4009,7 @@ export default function NewLayout(props: ParentProps) {
       return
     }
     const run = await api.resume(id).catch((error: unknown) => {
-      setParallelError(error instanceof Error ? error.message : String(error))
+      setParallelError(desktopWords(error))
       return undefined
     })
     if (!run) return
@@ -4078,7 +4081,7 @@ export default function NewLayout(props: ParentProps) {
       return
     }
     const run = await api.discard(id).catch((error: unknown) => {
-      setParallelError(error instanceof Error ? error.message : String(error))
+      setParallelError(desktopWords(error))
       return undefined
     })
     if (!run) return
@@ -5510,9 +5513,7 @@ export default function NewLayout(props: ParentProps) {
         await stopParallelWorkspace(id)
         await Promise.all(
           others.map((sessionID) =>
-            client?.session
-              .abort({ sessionID })
-              .catch((error: unknown) => setParallelError(error instanceof Error ? error.message : String(error))),
+            client?.session.abort({ sessionID }).catch((error: unknown) => setParallelError(desktopWords(error))),
           ),
         )
       },

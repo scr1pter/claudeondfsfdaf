@@ -122,10 +122,10 @@ export function scopeLabel(scope: Research.Scope) {
  * The latest message the user sent that says which mode the session is in. A greeting the quick lane answered on its own
  * (the quick agent without the composer's Quick pick, which sends the Chat size) does not.
  */
-export const modeMessage = (messages: readonly Message[], counts: (id: string) => boolean = () => true) =>
+export const modeMessage = (messages: readonly Message[], counts: (message: UserMessage) => boolean = () => true) =>
   messages.findLast(
     (message): message is UserMessage =>
-      message.role === "user" && !(message.agent === "quick" && message.size !== "chat") && counts(message.id),
+      message.role === "user" && !(message.agent === "quick" && message.size !== "chat") && counts(message),
   )
 
 /** The mode a session is in: Deep research while its latest message went to the research agent. */

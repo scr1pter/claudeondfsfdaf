@@ -125,6 +125,82 @@ test("model-input preparation skips credential presence and transport headers wh
   expect(prepared.messages).toContainEqual({ role: "user", content: "Fix the failing test." })
 })
 
+test("Claude 4.7 and later get no sampling field, whoever set it and however the provider names it", async () => {
+  const fields = { temperature: 0.2, top_p: 0.5, top_k: 20 }
+  const sent = async (id: string, npm: string, providerID: string) => {
+    const selected = model(id, npm, providerID)
+    const value = input({
+      model: {
+        ...selected,
+        capabilities: { ...selected.capabilities, temperature: true },
+        options: {
+          ...fields,
+          modelParams: fields,
+          additionalModelRequestFields: { ...fields, anthropic_beta: ["context-1m-2025-08-07"] },
+        },
+      },
+      directory: "/test",
+    })
+    const prepared = await prepare({
+      ...value,
+      agent: { ...value.agent, temperature: 0.2, topP: 0.5, options: { top_k: 20 } },
+      plugin: {
+        ...value.plugin,
+        trigger: (name, _input, output) => {
+          if (name === "chat.params") Object.assign(output as object, { topK: 20 })
+          return Effect.succeed(output)
+        },
+      },
+    })
+    return {
+      ...Object.fromEntries(
+        Object.entries(prepared.params).filter(
+          ([key, value]) => ["temperature", "topP", "topK"].includes(key) && value !== undefined,
+        ),
+      ),
+      options: Object.fromEntries(
+        ["temperature", "top_p", "top_k", "modelParams", "additionalModelRequestFields"].flatMap((key) =>
+          key in prepared.params.options ? [[key, prepared.params.options[key]]] : [],
+        ),
+      ),
+    }
+  }
+
+  for (const [id, npm, providerID] of [
+    ["claude-opus-4-7", "@ai-sdk/anthropic", "anthropic"],
+    ["claude-opus-5-6", "@ai-sdk/anthropic", "anthropic"],
+    ["claude-haiku-5-5", "@ai-sdk/anthropic", "anthropic"],
+    ["claude-fable-5-2", "@ai-sdk/anthropic", "anthropic"],
+    ["us.anthropic.claude-sonnet-5-6-20261020-v1:0", "@ai-sdk/amazon-bedrock", "amazon-bedrock"],
+    ["claude-sonnet-5@20260601", "@ai-sdk/google-vertex/anthropic", "google-vertex-anthropic"],
+    ["claude-opus-4-8@default", "@ai-sdk/google-vertex/anthropic", "google-vertex-anthropic"],
+    ["anthropic/claude-opus-4.7", "@openrouter/ai-sdk-provider", "openrouter"],
+    ["~anthropic/claude-sonnet-latest", "@openrouter/ai-sdk-provider", "openrouter"],
+  ] as const)
+    expect(await sent(id, npm, providerID), id).toEqual({
+      options: { modelParams: {}, additionalModelRequestFields: { anthropic_beta: ["context-1m-2025-08-07"] } },
+    })
+
+  for (const [id, npm, providerID] of [
+    ["claude-opus-4-20250514", "@ai-sdk/anthropic", "anthropic"],
+    ["eu.anthropic.claude-haiku-4-5-20251001-v1:0", "@ai-sdk/amazon-bedrock", "amazon-bedrock"],
+    ["claude-opus-4-6@default", "@ai-sdk/google-vertex/anthropic", "google-vertex-anthropic"],
+    ["anthropic/claude-sonnet-4.6", "@openrouter/ai-sdk-provider", "openrouter"],
+    ["qwen/qwen3-coder", "@openrouter/ai-sdk-provider", "openrouter"],
+  ] as const)
+    expect<unknown>(await sent(id, npm, providerID), id).toEqual({
+      temperature: 0.2,
+      // No Claude takes a top_p beside a temperature.
+      ...(id.includes("claude-") ? {} : { topP: 0.5 }),
+      topK: 20,
+      options: {
+        ...fields,
+        modelParams: fields,
+        additionalModelRequestFields: { ...fields, anthropic_beta: ["context-1m-2025-08-07"] },
+      },
+    })
+})
+
 describe("internal stable-prefix marker", () => {
   const selected = {
     ...model("gpt-6.1-sol", "@ai-sdk/openai", "openai"),

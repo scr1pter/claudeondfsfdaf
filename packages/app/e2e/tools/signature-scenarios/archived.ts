@@ -172,12 +172,6 @@ export function archiveServer() {
         const directory = url.searchParams.get("directory")
         const archived = url.pathname.endsWith("/experimental/session") && url.searchParams.get("archived") === "true"
         if (directory && archived) reads.push(directory)
-        if (directory && directory === state.away)
-          return json(
-            route,
-            { name: "DirectoryUnavailableError", data: { message: "The requested directory is unavailable." } },
-            500,
-          )
         // The session list sends archived sessions too; the app leaves them out.
         const rows = [...sessions.values()].filter((row) => !directory || folder(row.directory) === folder(directory))
         if (!url.pathname.endsWith("/experimental/session")) {
@@ -215,6 +209,18 @@ export function archiveServer() {
         const directory = new URL(route.request().url()).searchParams.get("directory")
         return json(route, !directory || directory === projects[0]!.directory ? questions : [])
       })
+      await page.route(
+        (url) => !!state.away && url.searchParams.get("directory") === state.away,
+        (route) => {
+          const url = new URL(route.request().url())
+          if (url.pathname.endsWith("/experimental/session")) reads.push(state.away)
+          return json(
+            route,
+            { name: "DirectoryUnavailableError", data: { message: "The requested directory is unavailable." } },
+            500,
+          )
+        },
+      )
       // The palette also searches files, which the mock does not know.
       await page.route(/\/find\/file(?:\?|$)/, (route) => (request(route) ? json(route, []) : route.fallback()))
       await page.route(/\/session\/ses_[^/?]+(?:\?|$)/, async (route) => {

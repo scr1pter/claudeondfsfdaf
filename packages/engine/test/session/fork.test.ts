@@ -503,6 +503,58 @@ describe("SessionFork.inherited", () => {
       }),
   )
 
+  it.instance("the parent's signed thoughts go along only behind the parent's own instructions and tools", () =>
+    Effect.gen(function* () {
+      const forks = yield* SessionFork.Service
+      const session = yield* Session.Service
+      const { root, first, launching } = yield* conversation()
+      const earlier = (yield* session.messages({ sessionID: root.id })).find(
+        (message) => message.info.role === "assistant" && message.info.parentID === first.id,
+      )!.info
+      yield* session.updatePart({
+        id: PartID.ascending(),
+        sessionID: root.id,
+        messageID: earlier.id,
+        type: "reasoning",
+        text: "The parser comes first.",
+        time: { start: 1, end: 2 },
+        metadata: { anthropic: { signature: "signed-by-the-model" } },
+      })
+      const model = { providerID: ref.providerID, modelID: ModelV2.ID.make("claude-opus-5-5") }
+      const prefix = prefixOf(root.id, launching.id)
+      const request = { ...prefix.request, model: { ...prefix.request.model, id: model.modelID } }
+      yield* forks.remember({ ...prefix, request })
+      const fork = yield* forkChild(root.id, launching.id, "Fix the parser.")
+      const base = {
+        session: fork.child,
+        record: fork.record,
+        messages: yield* own(fork.child.id),
+        model,
+        agent: "build",
+        personal: true,
+        audience: "owner" as const,
+        guest: false,
+      }
+      const warm = (yield* forks.inherited(base))!
+      expect(warm.prefix).toBeDefined()
+      expect(JSON.stringify(warm.messages)).toContain("signed-by-the-model")
+      const cold = (yield* forks.inherited({ ...base, variant: "high" }))!
+      expect(cold.prefix).toBeUndefined()
+      expect(JSON.stringify(cold.messages)).not.toContain("signed-by-the-model")
+      expect(JSON.stringify(cold.messages)).toContain("The parser comes first.")
+      // Any other model takes them as they are.
+      expect(JSON.stringify((yield* forks.inherited({ ...base, model: ref }))!.messages)).toContain(
+        "signed-by-the-model",
+      )
+      // A fork gets no computer, so its tools are not the parent's.
+      const computer = tool({ description: "Use the computer", inputSchema: schema, execute: async () => "" })
+      yield* forks.remember({ ...prefix, request: { ...request, tools: { ...definitions(), computer } } })
+      const other = (yield* forks.inherited(base))!
+      expect(other.prefix).toBeDefined()
+      expect(JSON.stringify(other.messages)).not.toContain("signed-by-the-model")
+    }),
+  )
+
   it.instance("returns a fresh copy every call: two siblings over three steps send identical parts", () =>
     Effect.gen(function* () {
       const forks = yield* SessionFork.Service

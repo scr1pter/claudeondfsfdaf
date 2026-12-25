@@ -2390,7 +2390,10 @@ test("Codium progress, sticky footer and durable review count contain no private
   expect(result.log).toContain("Spent: Codium")
   expect(result.log.join("\n")).not.toContain("Spent $0.0000")
   expect(sticky(w)?.body).toContain("Vector Codium · vector-flash · Codium")
-  expect(sticky(w)?.body).not.toContain("987")
+  // Any digits may stand in the name of the reviewed commit, and in the hidden state, which is read by itself.
+  const shown = sticky(w)?.body.replaceAll(short(w.head), "").replace(/<!-- vector-review:state .*? -->/, "")
+  expect(shown).not.toContain("987")
+  expect(JSON.stringify(state(w)).replaceAll(w.head, "").replaceAll(w.base, "")).not.toContain("987")
   expect(sticky(w)?.body).not.toContain("$99")
   expect(state(w)).toMatchObject({ costUsd: 0, tokens: [0, 0], codiumReviews: 1 })
 }, 30_000)

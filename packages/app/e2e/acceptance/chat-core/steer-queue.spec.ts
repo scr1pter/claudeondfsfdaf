@@ -49,6 +49,9 @@ test("Enter while a turn runs steers: the message joins the turn's next step", a
   await sendPrompt(page, "Read the README and summarise it")
   await expect(submitButton(page)).toHaveAttribute("aria-label", "Stop")
 
+  // The button says Stop before the engine has stored the first step. What is sent earlier than that stands before it.
+  await expect.poll(async () => (await model.chats()).length).toBe(1)
+
   // With text typed, the button names what Enter will do: Send, which steers.
   await composer(page).click()
   await page.keyboard.type("Also mention the licence")
