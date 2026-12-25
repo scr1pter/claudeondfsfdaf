@@ -13,8 +13,8 @@ import {
   type JSX,
   type ParentProps,
 } from "solid-js"
-import { noteMenuButton } from "./menu-button"
-import { dismissWhile } from "./dismiss-while"
+import { blockWhile, dismissWhile, leaveOnClose } from "./closing"
+import { menuButton, noteMenuButton } from "./menu-button"
 import { overDialog } from "./over-dialog"
 
 /**
@@ -54,9 +54,14 @@ export type VxsMenuRootProps = ComponentProps<typeof DropdownMenu>
 
 /**
  * The menu a surface belongs to. `open`: a closed one stays on the page until its animation ends. `shut` closes every
- * level at once; Kobalte does it in a timer after the press, and a key can come before that.
+ * level at once; Kobalte does it in a timer after the press, and a key can come before that. `blocks`: the page takes
+ * no press while the menu is open.
  */
-const OpenContext = createContext<{ open: Accessor<boolean>; shut(): void }>({ open: () => true, shut: () => {} })
+const OpenContext = createContext<{ open: Accessor<boolean>; blocks: Accessor<boolean>; shut(): void }>({
+  open: () => true,
+  blocks: () => false,
+  shut: () => {},
+})
 
 /** Root: gutter 6 (BLEND 2.5), flips at the window edge. */
 export function VxsMenu(props: VxsMenuRootProps) {
@@ -69,7 +74,7 @@ export function VxsMenu(props: VxsMenuRootProps) {
   const open = () => props.open ?? own()
   // Kobalte is told, never asked: a surface it draws would otherwise be open to Kobalte a moment before it is to us.
   return (
-    <OpenContext.Provider value={{ open, shut: () => open() && change(false) }}>
+    <OpenContext.Provider value={{ open, blocks: () => props.modal !== false, shut: () => open() && change(false) }}>
       <DropdownMenu {...merged} open={open()} onOpenChange={change} />
     </OpenContext.Provider>
   )
@@ -218,7 +223,8 @@ export function VxsMenuContent(props: VxsMenuContentProps) {
     event.stopImmediatePropagation()
   }
   const drawn = () => {
-    const open = useContext(OpenContext).open
+    const root = useContext(OpenContext)
+    const open = root.open
     const nav = useNav(open)
     let panel: HTMLElement | undefined
     // Kobalte gives its first focus in a timer after the surface is drawn, also when a row has the focus by then: Enter
@@ -242,10 +248,24 @@ export function VxsMenuContent(props: VxsMenuContentProps) {
       if (openedByKey()) queueMicrotask(take)
       setTimeout(take)
     })
+    // Also from a submenu's row, which stands in a surface of its own. A menu a right click opened has no button.
+    leaveOnClose(
+      open,
+      () => {
+        const at = document.activeElement
+        return at instanceof HTMLElement && at.closest('[role="menu"]') ? at : undefined
+      },
+      (row) => {
+        const button = menuButton(row)
+        return button && (() => button.focus({ preventScroll: true }))
+      },
+    )
+    // Made here: in the element it would be made anew each time the menu opens or closes.
+    const closing = mergeProps(rest, dismissWhile(open), blockWhile(open, root.blocks))
     return (
       <NavContext.Provider value={nav}>
         <DropdownMenu.Content
-          {...mergeProps(rest, dismissWhile(open))}
+          {...closing}
           {...surface(local, nav)}
           // On its way out it takes no focus: the pointer leaving its row would bring it back here.
           inert={!open() || undefined}
@@ -487,7 +507,7 @@ export function VxsMenuSub(props: VxsMenuSubProps) {
         },
       }}
     >
-      <OpenContext.Provider value={{ open: () => outer.open() && open(), shut: outer.shut }}>
+      <OpenContext.Provider value={{ open: () => outer.open() && open(), blocks: outer.blocks, shut: outer.shut }}>
         <DropdownMenu.Sub {...merged} open={open()} onOpenChange={change} />
       </OpenContext.Provider>
     </SubContext.Provider>
