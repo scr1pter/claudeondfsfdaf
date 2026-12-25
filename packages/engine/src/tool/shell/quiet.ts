@@ -110,6 +110,8 @@ type Program = {
   readonly says?: RegExp
   // How its first plain word looks where that is such a text, or the command is not known.
   readonly first?: RegExp
+  // Its first plain word names a file, whatever that word looks like.
+  readonly opens?: true
   // Which of its plain words are such texts, and which are those behind an option that takes a list of them.
   readonly all?: RegExp
   readonly lists?: RegExp
@@ -308,7 +310,7 @@ const PROGRAMS = new Map<string, Program>([
     },
   ],
   ["sort", { valued: /^-[kt]$/, alone: /^-[Mbdfghinrsuz]*(?:[kt].+)?$/s, passes: true }],
-  ["sqlite3", { all: QUERY, alone: SQLITE_SHOWS, most: 2 }],
+  ["sqlite3", { opens: true, all: QUERY, alone: SQLITE_SHOWS, most: 2 }],
   ["tail", { valued: /^-[cn]$/, alone: /^(?:-[cn]?\d+|-q)$/, passes: true }],
   ["tr", { alone: /^-[Ccds]+$/, passes: true }],
   [
@@ -345,7 +347,7 @@ function known(words: readonly Word[]) {
       // A Mac's sed takes an empty word for the end of the copy's name.
       if (!(inPlace && word === "" && texts[at - 1] === "-i")) {
         if (list && word === "@") return
-        if (list || program.all?.test(word)) found.push(at)
+        if (list || (program.all?.test(word) && !(program.opens && plain.length === 0))) found.push(at)
         if (!list) plain.push(at)
       }
       at += 1
