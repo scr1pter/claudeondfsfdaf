@@ -414,7 +414,10 @@ export function merge(...rulesets: PermissionV1.Ruleset[]): PermissionV1.Rule[] 
 export function hold(rules: PermissionV1.Ruleset, company: PermissionV1.Ruleset): PermissionV1.Rule[] {
   const first = company.findIndex((rule) => rule.action === "deny")
   if (first === -1) return merge(rules)
-  const needed = finder(rules)
+  // What the agent refuses with no later rule of its own on the same is refused, whatever the company says: once at the
+  // end does for all parts.
+  const refused = lasting(rules)
+  const needed = finder(rules.filter((rule) => !refused.has(rule)))
   return merge(
     rules,
     company.slice(first).flatMap((part) => {
@@ -426,6 +429,30 @@ export function hold(rules: PermissionV1.Ruleset, company: PermissionV1.Ruleset)
         known.set(rule, left)
         return left
       })
+    }),
+    [...refused],
+  )
+}
+
+// The refusals that no later rule of the same list lifts for any call, in any letter case.
+function lasting(rules: PermissionV1.Ruleset) {
+  const others = rules.flatMap((rule, at) =>
+    rule.action === "deny" ? [] : [{ at, permission: rule.permission, pattern: holdbackSpelling(rule.pattern) }],
+  )
+  const sharing = Wildcard.sharing(others.map((other) => other.pattern))
+  return new Set(
+    rules.filter((rule, at) => {
+      if (rule.action !== "deny") return false
+      const own = holdbackSpelling(rule.pattern)
+      const from = others.findIndex((other) => other.at > at)
+      return (
+        from === -1 ||
+        sharing(own, from).every(
+          (other) =>
+            Wildcard.overlap(own, others[other]!.pattern)?.length === 0 ||
+            Wildcard.overlap(rule.permission, others[other]!.permission)?.length === 0,
+        )
+      )
     }),
   )
 }
