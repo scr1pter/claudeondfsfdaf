@@ -24,3 +24,12 @@ The specs ask for the one or the other.
 | Inspect                         | no strip beside the page: the name and "Vector never reads this field" stand on the page at the pointer. A pick freezes the page and asks for a note; Done leaves |
 | Picks in the message            | a chip with a number and its picture, no dialog with the text; the specs read that text as the agent gets it. The file is always called "Element on a page"       |
 | Picking and the agent           | sending the message ends picking, so there is no notice that the agent took the page                                                                              |
+
+## Run again on `a5bd077f9` (25 December, 07:08 UTC)
+
+With `browser-pane` as the sixth file: 29 of 29 in the new design (9.1 minutes) and 29 of 29 in the old one (10.1
+minutes), each on the first try, with the same Chromium 147 and Electron 42.11.4. `browser-pane` and `inspect` (4 tests
+each) always open the new design, so the old design is proven by the other 21.
+
+On a fresh checkout Electron's own program may be missing, and then every file fails with "Electron exited with 127".
+`bun packages/desktop/node_modules/electron/install.js`, from the repository's root, brings it.
