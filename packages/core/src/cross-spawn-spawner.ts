@@ -425,20 +425,23 @@ export const make = Effect.gen(function* () {
     return { stdout, stderr, all: Stream.merge(stdout, stderr) }
   }
 
+  // Nothing is started yet that would have to be stopped, so this comes before the start and ends with its caller. A
+  // cleanup that no Stop may cut off is not cut off here either.
+  const decided = (command: ChildProcess.StandardCommand, opts: NodeChildProcess.SpawnOptions) =>
+    command.command !== "git" || (ProcessIsolation.required() && ProcessIsolation.nativeBuild().enabled)
+      ? Effect.succeed(undefined)
+      : Effect.tryPromise({
+          try: (signal) => GitPrograms.aside(() => program(command, opts), signal),
+          catch: (error) => toPlatformError("spawn", toError(error), command),
+        })
+
   const spawn = Effect.fnUntraced(function* (
     command: ChildProcess.StandardCommand,
     opts: NodeChildProcess.SpawnOptions,
+    git: ReturnType<typeof program> | undefined,
   ) {
     const ownership = OwnedProcess.options(command)
     const native = ProcessIsolation.required() && ProcessIsolation.nativeBuild().enabled
-    const git =
-      native || command.command !== "git"
-        ? undefined
-        : yield* Effect.tryPromise({
-            try: (signal) => GitPrograms.aside(() => program(command, opts), signal),
-            catch: (error) => toPlatformError("spawn", toError(error), command),
-            // Nothing is started yet that would have to be stopped.
-          }).pipe(Effect.interruptible)
     const isolated = yield* Effect.try({
       try: () => {
         if (native) {
@@ -641,15 +644,17 @@ export const make = Effect.gen(function* () {
           const extra = fds(command.options)
           const dir = yield* cwd(command.options)
 
+          const opts = {
+            cwd: dir,
+            env: env(command.options),
+            stdio: stdios(sin, sout, serr, extra),
+            detached: command.options.detached ?? process.platform !== "win32",
+            shell: command.options.shell,
+            windowsHide: process.platform === "win32",
+          }
+          const git = yield* decided(command, opts)
           const [proc, signal, captured, owner, owned] = yield* Effect.acquireRelease(
-            spawn(command, {
-              cwd: dir,
-              env: env(command.options),
-              stdio: stdios(sin, sout, serr, extra),
-              detached: command.options.detached ?? process.platform !== "win32",
-              shell: command.options.shell,
-              windowsHide: process.platform === "win32",
-            }),
+            spawn(command, opts, git),
             Effect.fnUntraced(function* ([proc, signal, captured, owner, owned]) {
               if (owner) return yield* owner.cleanup().pipe(Effect.orDie)
               if (owned) {

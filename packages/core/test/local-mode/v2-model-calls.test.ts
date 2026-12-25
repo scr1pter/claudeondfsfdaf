@@ -131,7 +131,8 @@ const execution = Layer.effect(
   Effect.gen(function* () {
     const sessionRunner = yield* SessionRunner.Service
     const coordinator = yield* SessionRunCoordinator.make<SessionV2.ID, SessionRunner.RunError>({
-      drain: (sessionID, force) => sessionRunner.run({ sessionID, force }),
+      drain: (sessionID, force) =>
+        sessionRunner.run({ sessionID, force }).pipe(Effect.catchTag("SessionRunner.OutdatedError", Effect.die)),
     })
     return SessionExecution.Service.of({
       resumeFreeModels: () => Effect.die("Free-model retry is outside this fixture"),

@@ -291,7 +291,7 @@ html[data-shell="signature"] [data-vxs-codium="jobs"] [data-slot="actions"] {
   margin-top: 12px;
 }
 
-html[data-shell="signature"] [data-vxs-codium="jobs"] [data-component="vxs-button"] {
+html[data-shell="signature"] [data-vxs-codium="jobs"] [data-component="vxs-button"][data-size] {
   border-radius: 7px;
 }
 

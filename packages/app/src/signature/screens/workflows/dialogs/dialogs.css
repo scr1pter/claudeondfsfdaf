@@ -10,8 +10,8 @@ html[data-shell="signature"] [data-vxs-session-dialog="workflow"] [data-part="vi
   min-height: 0;
 }
 /* The board sets each part's own distance. */
-html[data-shell="signature"] [data-vxs-session-dialog="workflow"] [data-vxs="dialog-body"],
-html[data-shell="signature"] [data-vxs-session-dialog="race"] [data-vxs="dialog-body"] {
+html[data-shell="signature"] [data-vxs-session-dialog="workflow"] [data-vxs="dialog-body"][data-vxs],
+html[data-shell="signature"] [data-vxs-session-dialog="race"] [data-vxs="dialog-body"][data-vxs] {
   gap: 0;
 }
 /* The board's line is inside the footer, not on top of it. */

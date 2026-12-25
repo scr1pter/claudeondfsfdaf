@@ -1244,8 +1244,8 @@ html[data-shell="signature"] [data-vxs-launcher-amounts] p {
 @media (prefers-reduced-motion: reduce) {
   html[data-shell="signature"] .vxs-runs,
   html[data-shell="signature"] .vxs-runs *,
-  html[data-shell="signature"] .vxs-launcher.vxs-launcher * {
-    animation: none;
-    transition: none;
+  html[data-shell="signature"] .vxs-launcher * {
+    animation: none !important;
+    transition: none !important;
   }
 }

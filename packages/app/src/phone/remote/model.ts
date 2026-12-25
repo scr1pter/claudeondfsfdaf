@@ -417,8 +417,12 @@ export function applyMessageEvent(messages: MessageView[], sessionID: string, ev
     const message = find(properties.messageID)
     const target = message?.parts.find((item) => item.id === properties.partID)
     if (!message || !target) return { messages, stale: true }
-    if (target.kind === "text" && properties.field === "text" && typeof properties.delta === "string")
-      Object.assign(target, { text: target.text + properties.delta })
+    if (target.kind !== "text" || properties.field !== "text" || typeof properties.delta !== "string")
+      return { messages: next, stale: false }
+    // The engine says where the words stand: a loaded session may already hold them, or lack the ones before them.
+    const held = typeof properties.at === "number" ? target.text.length - properties.at : 0
+    if (held < 0) return { messages, stale: true }
+    Object.assign(target, { text: target.text + properties.delta.slice(held) })
     return { messages: next, stale: false }
   }
   if (event.type === "message.part.removed") {
