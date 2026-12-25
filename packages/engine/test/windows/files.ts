@@ -16,8 +16,13 @@ asWindows({
     "\\\\srv\\share\\RULES.md",
     "\\\\srv\\share\\docs\\a.txt",
     "\\\\srv\\share\\other\\a.txt",
+    "\\\\wsl.localhost\\Ubuntu\\home\\me\\a.txt",
+    "\\\\wsl.localhost\\Ubuntu\\home\\me\\b.txt",
+    `${project}\\packages\\b\\docs\\b.md`,
   ],
   links: {
+    [`${project}\\notes.txt`]: "D:\\private\\a.txt",
+    [`${project}\\packages\\a\\docs`]: "\\\\srv\\share\\docs",
     [`${project}\\data`]: "\\\\srv\\share\\docs",
     [`${project}\\link`]: "D:\\private",
     "Z:\\": "\\\\srv\\share",
@@ -36,6 +41,10 @@ const { InstanceRef } = await import("@/effect/instance-ref")
 const { Permission } = await import("../../src/permission")
 const { Instruction } = await import("../../src/session/instruction")
 const { MessageID, SessionID } = await import("../../src/session/schema")
+const { Agent } = await import("../../src/agent/agent")
+const { LSP } = await import("@/lsp/lsp")
+const { ReadTool } = await import("../../src/tool/read")
+const { Truncate } = await import("@/tool/truncate")
 const { assertElsewhere, assertExternalDirectoryEffect, filterReadListing, withoutDenied } = await import(
   "../../src/tool/external-directory"
 )
@@ -184,6 +193,59 @@ test("a rule for a link's own name holds on this computer too", async () => {
   expect(asked).toHaveLength(1)
 })
 
+test("a link to a file is asked about as the folder it leads to, and a rule for the folder it is in holds", async () => {
+  const layer = AppNodeBuilder.build(
+    LayerNode.group([Agent.node, FSUtil.node, Instruction.node, LSP.node, Truncate.node]),
+    [
+      [FSUtil.node, files],
+      [Config.node, Layer.succeed(Config.Service, TestConfig.make())],
+    ],
+  )
+  // This disk opens no file, so the tool ends once it was let through.
+  const read = (rules: Rules) => {
+    const { ctx, asked } = conversation(rules)
+    return Effect.gen(function* () {
+      const tool = yield* (yield* ReadTool).init()
+      return yield* tool.execute(
+        { filePath: "notes.txt" },
+        { ...ctx, ask: (request) => (request.permission === "read" ? Effect.void : ctx.ask(request)) },
+      )
+    }).pipe(
+      Effect.catchCause((cause) => Effect.succeed(String(cause).includes("refused") ? "refused" : "opened")),
+      Effect.map((is) => ({ is, always: asked.map((item) => item.always) })),
+      Effect.provide(layer),
+      Effect.provideService(InstanceRef, instance),
+      Effect.scoped,
+      Effect.runPromise,
+    )
+  }
+  const asks = { is: "opened", always: [["D:\\private\\*"]] }
+  expect(await read({})).toEqual(asks)
+  expect(await read({ "*": "allow", "D:/private/*": "ask" })).toEqual(asks)
+  expect(await read({ "*": "deny", "D:/private/*": "allow" })).toEqual({ is: "opened", always: [] })
+  expect(await read({ "*": "allow", "C:/work/proj/*": "deny" })).toEqual({ is: "refused", always: [] })
+})
+
+test("a folder that a rule asks about is asked about by itself where the one it lies in is denied", async () => {
+  const rules: Rules = { "*": "deny", "//srv/share/docs/*": "ask" }
+  for (const target of [DOCS, `${project}\\data`]) {
+    const { ctx, asked } = conversation(rules)
+    expect({ target, is: await open(ctx, target, "directory") }).toEqual({ target, is: "opened" })
+    expect(asked.map((item) => item.always)).toEqual([[`${DOCS}\\*`]])
+  }
+  expect(await open(conversation(rules).ctx, "\\\\srv\\share\\other", "directory")).toBe("refused")
+  // It turns out to be a file, in the folder that is denied.
+  const file = conversation({ "*": "deny", "//srv/share/other/a.txt/*": "ask" })
+  expect(await open(file.ctx, "\\\\srv\\share\\other\\a.txt", "file")).toBe("refused")
+})
+
+test("Linux on this computer is no other one: one answer is for the folder", async () => {
+  const { ctx, asked } = conversation({})
+  for (const name of ["a.txt", "b.txt"])
+    expect(await open(ctx, `\\\\wsl.localhost\\Ubuntu\\home\\me\\${name}`, "file")).toBe("opened")
+  expect(asked.map((item) => item.always)).toEqual([["\\\\wsl.localhost\\Ubuntu\\home\\me\\*"]])
+})
+
 test("a rule for a mapped drive holds, and one for the folder it stands for", async () => {
   for (const [rules, is] of [
     [{ "*": "allow", "Z:/docs/*": "deny" }, "refused"],
@@ -247,4 +309,34 @@ test("an instruction file behind a link to another computer is not looked for", 
   expect(place.sources).toEqual([])
   expect(looked.length).toBeGreaterThan(0)
   expect(away()).toEqual([])
+})
+
+test("a pattern for instructions lists no folder behind a link to another computer", async () => {
+  const own = `${project}\\packages\\b\\docs\\b.md`
+  for (const [pattern, found] of [
+    ["packages/*/docs/*.md", [own]],
+    ["{packages,x}/a/docs/*.md", []],
+    ["data/*.md", []],
+    ["packages/**/*.md", [own]],
+  ] as const) {
+    looked.length = 0
+    const layer = AppNodeBuilder.build(Instruction.node, [
+      [FSUtil.node, files],
+      [
+        Config.node,
+        Layer.succeed(Config.Service, TestConfig.make({ get: () => Effect.succeed({ instructions: [pattern] }) })),
+      ],
+      [Global.node, Global.layerWith({ home: "C:\\Users\\me", config: "C:\\Users\\me\\.config" })],
+    ])
+    const paths = await Instruction.Service.use((instruction) => instruction.systemPaths()).pipe(
+      Effect.provide(layer),
+      Effect.provideService(InstanceRef, instance),
+      Effect.runPromise,
+    )
+    expect({ pattern, found: [...paths].filter((item) => item.includes("packages")), away: away() }).toEqual({
+      pattern,
+      found: [...found],
+      away: [],
+    })
+  }
 })

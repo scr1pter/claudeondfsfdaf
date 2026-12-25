@@ -19,6 +19,8 @@ type Options = {
   kind?: Kind
   /** The folders that `assertElsewhere` asked about already, before the tool looked for the path. */
   asked?: readonly string[]
+  /** The path as the caller had it, from a tool that has followed its links already: a rule may name one of them. */
+  named?: string
 }
 
 const contained = (real: string, ins: InstanceContext) => containsPath(real, realBoundary(ins))
@@ -48,7 +50,7 @@ const heldName = Effect.fnUntraced(function* (ctx: Tool.Context, name: string, l
  * Asks about a path on another computer before anything looks for it, since Windows signs in there to do so. A tool that
  * looks for its path before `assertExternalDirectoryEffect` calls this first and hands on the folders it returns, none
  * for a path on this computer. Without a kind the path counts as a file and as a folder, unless a rule allows what is in
- * it.
+ * it, or denies the folder it lies in and not itself: a file there is refused once the tool knows that it is one.
  */
 export const assertElsewhere = Effect.fn("Tool.assertElsewhere")(function* (
   ctx: Tool.Context,
@@ -62,13 +64,19 @@ export const assertElsewhere = Effect.fn("Tool.assertElsewhere")(function* (
   if (away === undefined) return []
   const folder = options?.kind === "directory" ? away : NetworkPath.parent(away)
   const itself = NetworkPath.within(away)
+  const parent = NetworkPath.within(folder)
   const allowed =
     options?.kind || !ctx.allowedResources
       ? []
       : yield* ctx.allowedResources({ permission: "external_directory", patterns: [itself] })
-  const asked = allowed.length
-    ? [itself]
-    : [...new Set([NetworkPath.within(folder), ...(options?.kind ? [] : [itself])])]
+  const denied =
+    options?.kind || !ctx.deniedResources
+      ? []
+      : yield* ctx.deniedResources({ permission: "external_directory", patterns: [parent, itself] })
+  const asked =
+    allowed.length || (denied.includes(parent) && !denied.includes(itself))
+      ? [itself]
+      : [...new Set([parent, ...(options?.kind ? [] : [itself])])]
   // The path as the caller has it, which may lead there through a link. A rule that denies that name holds as well.
   const requested = path.resolve(FSUtil.windowsPath(target))
   const linked = !NetworkPath.elsewhere(target, [ins.directory, ins.worktree])
@@ -136,7 +144,8 @@ export const assertExternalDirectoryEffect = Effect.fn("Tool.assertExternalDirec
       : []
   if (itself && denied.length === 0) return true
   // Windows spells a path with its links followed, so the name a rule may be written for is compared apart from it.
-  const named = NetworkPath.within(requestedDir)
+  const spelled = options?.named ?? requested
+  const named = NetworkPath.within(kind === "directory" ? spelled : path.dirname(spelled))
   const held = same(named, glob) ? [] : yield* heldName(ctx, named, resolvedGlob)
 
   yield* ctx.ask({
@@ -171,7 +180,7 @@ export const withoutDenied = Effect.fn("Tool.withoutDenied")(function* <T>(
   const deniedResources = ctx.deniedResources
   if (!deniedResources || contained(FSUtil.realpath(search), yield* InstanceState.context)) return entries
   const folders = new Set(entries.flatMap((entry) => target(entry).map((file) => path.dirname(file))))
-  const shut = yield* Effect.filter(
+  const found = yield* Effect.filter(
     [...folders],
     Effect.fnUntraced(function* (folder) {
       const [named, glob] = [NetworkPath.within(folder), asGlob(folder)]
@@ -180,8 +189,9 @@ export const withoutDenied = Effect.fn("Tool.withoutDenied")(function* <T>(
       return denied.length > 0
     }),
   )
-  if (shut.length === 0) return entries
-  return entries.filter((entry) => !target(entry).some((file) => shut.includes(path.dirname(file))))
+  if (found.length === 0) return entries
+  const shut = new Set(found)
+  return entries.filter((entry) => !target(entry).some((file) => shut.has(path.dirname(file))))
 })
 
 /**

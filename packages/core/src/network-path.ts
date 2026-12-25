@@ -6,6 +6,8 @@ import { FSUtil } from "./fs-util"
 
 // What `\\?\` and `\\.\` name on this computer: a drive (`\\?\C:\file`), or a device alone (`\\.\NUL`).
 const LOCAL = /^[\\/]{2}[?.][\\/]+(?:[a-z]:(?:[\\/]|$)|(?!(?:UNC|GLOBALROOT)[\\/]*$)[^\\/]+[\\/]*$)/i
+// Linux on this computer, under both names Windows has for it (`\\wsl.localhost\Ubuntu\home`).
+const LINUX = /^[\\/]{2}(?:[?.][\\/]+UNC[\\/]+)?wsl(?:\$|\.localhost)(?:[\\/]|$)/i
 // `\\host` without the name of a share.
 const HOST = /^[\\/]{2}([^\\/]+)[\\/]*$/
 
@@ -14,7 +16,7 @@ const HOST = /^[\\/]{2}([^\\/]+)[\\/]*$/
  * person's account, so nothing may before they allowed it. The share the project is on is none of these.
  */
 export function elsewhere(file: string, folders: readonly string[], platform = process.platform) {
-  if (platform !== "win32" || !/^[\\/]{2}/.test(file) || LOCAL.test(file)) return false
+  if (platform !== "win32" || !/^[\\/]{2}/.test(file) || LOCAL.test(file) || LINUX.test(file)) return false
   // A computer alone has no share, so it is in none of the folders.
   return HOST.test(file) || !folders.some((folder) => root(folder) === root(file))
 }

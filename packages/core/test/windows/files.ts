@@ -113,6 +113,17 @@ test("a folder on another computer that a rule allows opens by itself, and the o
     expect({ target, is: await session(ONLY_DOCS).open(target) }).toEqual({ target, is: "refused" })
 })
 
+test("a folder that a rule asks about is asked about by itself where the one it lies in is denied", async () => {
+  const rules: Rules = { "*": "deny", "//srv/share/docs/*": "ask" }
+  const { open, asked } = session(rules)
+  expect(await open(DOCS)).toBe("opened")
+  expect(asked).toEqual([["//srv/share/docs/*"]])
+  expect(await session(rules).open("\\\\srv\\share\\other")).toBe("refused")
+  // It turns out to be a file, in the folder that is denied.
+  const file = session({ "*": "deny", "//srv/share/other/a.txt/*": "ask" })
+  expect(await file.open("\\\\srv\\share\\other\\a.txt")).toBe("refused")
+})
+
 test('"always" for a folder on another computer is for that folder, and is asked for once', async () => {
   for (const target of [DOCS, `${DOCS}\\a.txt`]) {
     const { open, asked } = session({ "*": "ask" })

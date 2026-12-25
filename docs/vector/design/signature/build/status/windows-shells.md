@@ -2,7 +2,7 @@
 
 ## What holds
 
-- A name on another computer (`\\server\share`, `//server/share` in Git Bash, or a link that leads there) asks before anything looks for it, in every tool and in each of the four shells. The share a project itself lies on counts as this computer.
+- A name on another computer (`\\server\share`, `//server/share` in Git Bash, or a link that leads there) asks before anything looks for it, in every tool and in each of the four shells. The share a project itself lies on counts as this computer, and so does Linux on it (`\\wsl.localhost`, `\\wsl$`).
 - Such a name asks also where a line only leaves it out, looks for its name or tells it (`grep --exclude=…`, `git commit -m "…"`). A web address is none.
 - An "Always allow" there is for what the question names alone, so each single file asks once, unless its folder is allowed.
 - A rule holds for a folder under each of its names: the one Windows gives it, that of a link or drive on the way to it, and Git Bash's (`/c/work`).

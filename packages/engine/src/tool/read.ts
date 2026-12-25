@@ -313,9 +313,10 @@ export const ReadTool = Tool.define<
 
       if (stat?.type === "Directory") yield* ctx.assertReadable?.({ files: [filepath], recursive: true }) ?? Effect.void
 
-      yield* assertExternalDirectoryEffect(ctx, spelled, {
+      yield* assertExternalDirectoryEffect(ctx, filepath, {
         bypass,
         asked,
+        named: spelled,
         kind: stat?.type === "Directory" ? "directory" : "file",
       })
 

@@ -25,11 +25,14 @@ asWindows({
     `${above}\\inner\\src\\a.ts`,
     `${named}\\own.txt`,
     `${home}\\a.txt`,
+    "D:\\moved\\loose\\a.ts",
+    "C:\\work\\linux\\a.ts",
   ],
   texts: {
     [`${share}\\vector.json`]: '{ "username": "share" }',
     [`${share}\\.vector\\vector.json`]: '{ "username": "folder" }',
     [`${share}\\team\\vector.json`]: '{ "username": "team" }',
+    "\\\\wsl.localhost\\Ubuntu\\vector.json": '{ "username": "linux" }',
     [`${share}\\team\\.vector\\vector.json`]: '{ "username": "inside" }',
     [`${named}\\vector.json`]: JSON.stringify({
       username: "{file:\\\\srv\\share\\key.txt} {file:linked.txt} {file:own.txt}",
@@ -49,6 +52,9 @@ asWindows({
     "C:\\work\\deep\\.vector\\vector.local.jsonc": `${share}\\vector.json`,
     "C:\\work\\team": `${share}\\team`,
     [`${home}\\.vector`]: `${share}\\.vector`,
+    "C:\\Users\\moved": "D:\\moved",
+    "D:\\moved\\.vector\\vector.json": `${share}\\vector.json`,
+    "C:\\work\\linux\\vector.json": "\\\\wsl.localhost\\Ubuntu\\vector.json",
   },
 })
 
@@ -69,7 +75,7 @@ const config = `${home}\\.config\\vector`
 const own = `${home}\\.vector`
 const others = () => away().filter((item) => !item.includes(own))
 // The settings that are read when `directory` is opened.
-const open = (directory: string, worktree = directory) => {
+const open = (directory: string, worktree = directory, person = home) => {
   looked.length = 0
   return Effect.runPromise(
     Effect.gen(function* () {
@@ -79,7 +85,7 @@ const open = (directory: string, worktree = directory) => {
       Effect.provide(
         AppNodeBuilder.build(Config.node, [
           [LayerNodePlatform.filesystem, disk],
-          [Global.node, Global.layerWith({ config, home, state: `${home}\\state` })],
+          [Global.node, Global.layerWith({ config, home: person, state: `${home}\\state` })],
           [
             Teams.node,
             Layer.mock(Teams.Service, {
@@ -130,6 +136,16 @@ test("settings a link leads to another computer for are not looked for, and the 
     "C:\\work\\deep\\.vector\\vector.local.jsonc is a link to another computer",
   )
   expect(others()).toEqual([])
+})
+
+test("the person's own settings are read wherever they lead, also where the home folder is a link", async () => {
+  const settings = await open("D:\\moved\\loose", "D:\\", "C:\\Users\\moved")
+  expect(failure(settings)).toBe("opened")
+  expect(Exit.isSuccess(settings) && settings.value).toContain("C:\\Users\\moved\\.vector\\vector.json")
+})
+
+test("settings that a link leads to Linux on this computer for are read", async () => {
+  expect(await open("C:\\work\\linux")).toEqual(Exit.succeed([`${own}\\vector.json`, "C:\\work\\linux\\vector.json"]))
 })
 
 test("a repository's marker that a link leads to another computer for is not looked for, nor taken from further up", async () => {

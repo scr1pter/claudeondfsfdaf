@@ -43,13 +43,25 @@ const ask = Effect.fnUntraced(function* (
     names.length && permission.allowedResources
       ? yield* permission.allowedResources({ ...request, action: "external_directory", resources: names })
       : []
+  const above = targets.flatMap((target) =>
+    target.externalDirectory?.itself ? [target.externalDirectory.resource] : [],
+  )
+  const shut = names.length
+    ? yield* permission.deniedResources({
+        ...request,
+        action: "external_directory",
+        resources: [...new Set([...above, ...names])],
+      })
+    : []
   const folders = Map.groupBy(
     targets.flatMap((target): LocationMutation.ExternalDirectoryAuthorization[] => {
       const external = target.externalDirectory
       if (!external) return []
-      // A folder that a rule allows is asked for by itself, and not with the one it lies in.
-      return external.itself && allowed.includes(external.itself)
-        ? [{ ...external, resource: external.itself, itself: undefined }]
+      // A folder that a rule allows is asked for by itself, and not with the one it lies in. So is one that no rule
+      // denies in a folder that one does: a file there is refused once it is known to be one.
+      const itself = external.itself
+      return itself && (allowed.includes(itself) || (shut.includes(external.resource) && !shut.includes(itself)))
+        ? [{ ...external, resource: itself, itself: undefined }]
         : [external]
     }),
     (external) => external.resource,
