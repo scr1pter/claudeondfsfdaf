@@ -251,6 +251,10 @@ function ruleset(permission: ConfigPermissionV1.Info | undefined): Permission.Ru
 
 // Where the mistake is, for the chat. It never quotes the settings, which may hold a key.
 function explain(error: unknown) {
+  const until = "No agent works in its own workspace until they load, and nothing was sent to a model."
+  if (ConfigErrorV1.RemoteError.isInstance(error)) return `${error.data.message} ${until}`
+  if (ConfigErrorV1.RemoteAuthError.isInstance(error))
+    return `Your organization's settings could not be loaded: ${URL.parse(error.data.url)?.host ?? "their server"} asks you to sign in again. ${until}`
   const after = "No agent works in its own workspace until it is corrected, and nothing was sent to a model."
   if (ConfigErrorV1.JsonError.isInstance(error))
     return `Your settings file ${shown(error.data.path)} cannot be read: ${syntax(error.data.message)}. ${after}`

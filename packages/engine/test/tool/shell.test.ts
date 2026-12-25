@@ -2450,7 +2450,7 @@ describe("tool.shell permissions", () => {
     }),
   )
 
-  each("includes always patterns for auto-approval", (item) =>
+  each("includes always patterns for auto-approval", () =>
     Effect.gen(function* () {
       const tmp = yield* tmpdirScoped()
       yield* runIn(
@@ -2464,10 +2464,8 @@ describe("tool.shell permissions", () => {
             capture(requests),
           )
           expect(requests.length).toBe(1)
-          expect(requests[0].always.length).toBeGreaterThan(0)
-          // cmd runs a file named git in the folder before git itself, so there the command is saved as written.
-          if (item.label === "cmd") return expect(requests[0].always).toEqual(["git status --short"])
-          expect(requests[0].always.some((item) => item.endsWith("*"))).toBe(true)
+          // cmd runs a file of that name in the current folder first, so an answer there is for the line as it was written.
+          expect(requests[0].always).toEqual([sh() === "cmd" ? "git status --short" : "git status *"])
         }),
       )
     }),
@@ -2520,19 +2518,17 @@ describe("tool.shell permissions", () => {
     }),
   )
 
-  each("always pattern has space before wildcard to not include different commands", (item) =>
+  each("always pattern has space before wildcard to not include different commands", () =>
     Effect.gen(function* () {
       const tmp = yield* tmpdirScoped()
       yield* runIn(
         tmp,
         Effect.gen(function* () {
           const requests: Array<Omit<PermissionV1.Request, "id" | "sessionID" | "tool">> = []
-          // Only its own echo is saved with any arguments under cmd.
-          const name = item.label === "cmd" ? "echo" : "ls"
-          yield* run({ command: `${name} -la` }, capture(requests))
+          yield* run({ command: "ls -la" }, capture(requests))
           const bashReq = requests.find((r) => r.permission === "bash")
           expect(bashReq).toBeDefined()
-          expect(bashReq!.always[0]).toBe(`${name} *`)
+          expect(bashReq!.always[0]).toBe(sh() === "cmd" ? "ls -la" : "ls *")
         }),
       )
     }),

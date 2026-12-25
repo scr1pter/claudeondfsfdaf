@@ -23,6 +23,8 @@ export const header = {
   "vxs.header.branch.create": "Create branch",
   "vxs.header.branch.createTitle": "Create {{branch}} from the current commit and switch to it",
   "vxs.header.branch.blocked": "Wait for the agent to finish before switching branches.",
+  "vxs.header.branch.ownWorktree":
+    "This session works in a worktree of its own. To bring its work back, commit it here, then merge {{branch}} in the main checkout.",
   "vxs.header.branch.loading": "Loading branches…",
   "vxs.header.branch.none": "No branches match.",
   "vxs.header.branch.elsewhere": "in {{directory}}",

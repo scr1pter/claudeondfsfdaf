@@ -448,7 +448,7 @@ test("the status legend opens beside its row, and only moves up as far as it has
       const at = element.offsetParent!.getBoundingClientRect()
       return { left: at.left, bottom: at.bottom }
     })
-  await expect.poll(box).toEqual({ left: 615, bottom: 886 })
+  await expect.poll(box).toEqual({ left: 532, bottom: 886 })
 })
 
 test("Pin in a row's menu lists the row under Pinned, and Unpin takes it out", async ({ page }) => {

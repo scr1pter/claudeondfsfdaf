@@ -569,7 +569,7 @@ test.describe("a question that comes by itself", () => {
     })
     await starting(page).getByRole("button", { name: "Set up" }).click()
     await expect(starting(page)).toHaveCount(0)
-    const next = page.getByRole("dialog")
+    const next = page.getByRole("dialog", { name: "Set up Vector Local" })
     await expect(next).toBeVisible()
     await wait(page)
     await expect(next).toBeVisible()
