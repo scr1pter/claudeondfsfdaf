@@ -830,6 +830,11 @@ export interface Interface {
   readonly waitForDependencies: () => Effect.Effect<void>
   readonly trust: () => Effect.Effect<TrustStatus>
   /**
+   * What the folder runs on, for the work in it: whether it loaded with an approval that nobody withdrew since. `trust`
+   * is about the files as they are now, which a pull or an editor can change in the middle of that work.
+   */
+  readonly running: () => Effect.Effect<{ trusted: boolean; settings: boolean }>
+  /**
    * Whether the settings on disk are now approved, so a reload loads them trusted: settings changed since they were
    * loaded are not approved, as nobody was shown them, unless they were approved before. `asked` is the fingerprint of
    * the ones somebody was asked about, and only those are approved then.
@@ -3236,6 +3241,15 @@ const layer = Layer.effect(
       )
     })
 
+    const running = Effect.fn("Config.running")(function* () {
+      return yield* InstanceState.useEffect(state, (s) =>
+        Effect.promise(async () => ({
+          trusted: s.trusted && (await WorkspaceTrust.hasApproval(Global.Path.state, s.trust)),
+          settings: WorkspaceTrust.hasInputs(s.trust),
+        })),
+      )
+    })
+
     const trustStatus = async (s: State) => {
       const status = await WorkspaceTrust.status(Global.Path.state, s.trust)
       const approval = await WorkspaceTrust.hasApproval(Global.Path.state, s.trust)
@@ -3523,6 +3537,7 @@ const layer = Layer.effect(
       approve,
       revoke,
       inheritTrust,
+      running,
       permissionCeiling,
       companyPermission,
       researchDomains,

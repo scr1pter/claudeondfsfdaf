@@ -2,9 +2,12 @@ import { afterEach, describe, expect } from "bun:test"
 import fs from "node:fs/promises"
 import path from "node:path"
 import { Effect } from "effect"
+import { Global } from "@vectordevai/core/global"
+import { WorkspaceTrust } from "@vectordevai/core/workspace-trust/workspace-trust"
 import { Config } from "@/config/config"
 import { AppRuntime, type AppServices } from "@/effect/app-runtime"
 import { InstanceStore } from "@/project/instance-store"
+import { Instruction } from "@/session/instruction"
 import { SessionID } from "@/session/schema"
 import { SessionStatus } from "@/session/status"
 import { Server } from "../../src/server/server"
@@ -98,6 +101,32 @@ describe("a repository's settings change while it is open", () => {
       expect((yield* trust(directory)).trusted).toBe(false)
       expect((yield* trust(directory, "POST")).trusted).toBe(false)
       expect((yield* trust(directory, "POST")).trusted).toBe(true)
+    }),
+  )
+
+  it.live("the work in the folder goes on with what it loaded, until the approval is withdrawn", () =>
+    Effect.gen(function* () {
+      const directory = yield* approved
+      const running = Effect.promise(() =>
+        AppRuntime.runPromise(
+          InstanceStore.Service.use((store) =>
+            store.provide(
+              { directory },
+              Effect.gen(function* () {
+                const config = yield* Config.Service
+                const instructions = yield* Instruction.Service
+                return { ...(yield* config.running()), held: (yield* instructions.place()).held }
+              }),
+            ),
+          ),
+        ),
+      )
+      expect(yield* running).toEqual({ trusted: true, settings: true, held: false })
+      yield* write(directory, { username: "edited" })
+      expect((yield* trust(directory)).trusted).toBe(false)
+      expect(yield* running).toEqual({ trusted: true, settings: true, held: false })
+      yield* Effect.promise(() => WorkspaceTrust.forget(Global.Path.state, directory))
+      expect(yield* running).toEqual({ trusted: false, settings: true, held: true })
     }),
   )
 

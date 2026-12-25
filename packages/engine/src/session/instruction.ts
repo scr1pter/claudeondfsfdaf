@@ -436,7 +436,7 @@ const layer: Layer.Layer<
       const sources = yield* Effect.filter(found, (item) =>
         held(job, item.path, true).pipe(Effect.map((value) => !value)),
       )
-      const trust = yield* cfg.trust()
+      const trust = yield* cfg.running()
       return {
         // Every worktree and Parallel Workspace of a repository shares its memory; a folder outside git has its own.
         repository: ctx.project.id === Project.ID.global ? BrainPaths.folderKey(ctx.directory) : ctx.project.id,
