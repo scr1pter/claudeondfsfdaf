@@ -967,6 +967,26 @@ test("with two servers started the log is the page's own server's, or the one as
   await expect(rows(page)).toHaveText(/docs output/)
 })
 
+test("the arrow in the address opens what is written, and Shared takes its press while one writes", async ({
+  page,
+}) => {
+  await open(page)
+  const address = browser(page).getByRole("textbox", { name: "Browser address" })
+  const go = button(page, "Open URL")
+  const shared = browser(page).locator('[data-slot="shared"]')
+  await expect(go).toBeHidden()
+  await address.click()
+  await expect(go).toBeVisible()
+  await shared.click()
+  await expect(shared).toHaveAttribute("aria-pressed", "false")
+  await shared.click()
+  await expect(shared).toHaveAttribute("aria-pressed", "true")
+  await address.fill("http://localhost:4331/")
+  await go.click()
+  await expect(go).toBeHidden()
+  await expect(address).toHaveValue(/localhost:4331/)
+})
+
 test("a server that something else started says it only answers, and has no output", async ({ page }) => {
   await open(page)
   await drawer(page).getByRole("tab", { name: "Server log" }).click()

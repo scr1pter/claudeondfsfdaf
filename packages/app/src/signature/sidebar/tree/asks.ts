@@ -17,7 +17,8 @@ export function askLine(
     const first = ask.patterns?.[0]
     if (ask.permission === "bash" && first)
       return language.t("vxs.tree.row.wants", { command: readable(PermissionPolicy.asked(ask)[0]) })
-    if (ask.permission === "edit" && first && ask.patterns.length === 1)
+    // "prompt_source": a file that shapes the agent's own instructions.
+    if (["edit", "prompt_source"].includes(ask.permission) && first && ask.patterns.length === 1)
       return language.t("vxs.tree.row.wants.edit", { path: readable(first) })
     const site = askedSite(ask)
     return site ? language.t("vxs.tree.row.wants.site", { host: site }) : language.t("vxs.tree.row.permission")

@@ -479,7 +479,7 @@ html[data-shell="signature"] [data-vxs-part="browser-address"] [data-slot="go"] 
   background: transparent;
 }
 
-html[data-shell="signature"] [data-vxs-part="browser-address"]:focus-within [data-slot="go"] {
+html[data-shell="signature"] [data-vxs-part="browser-address"]:has(input:focus) [data-slot="go"] {
   display: grid;
 }
 

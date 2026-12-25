@@ -425,7 +425,8 @@ test("Pin in a row's menu lists the row under Pinned, and Unpin takes it out", a
   await page.getByRole("menuitem", { name: "Pin", exact: true }).click()
   await expect
     .poll(() => names(page, pinned))
-    .toEqual(["Give the packaging dry-run a Windows-sized limit, Failed", "Release 1.99.114 checklist, Done"])
+    // A new pin goes below the older ones, as on the More board.
+    .toEqual(["Release 1.99.114 checklist, Done", "Give the packaging dry-run a Windows-sized limit, Failed"])
   await row.hover()
   await row.locator("[aria-haspopup]").click()
   await page.getByRole("menuitem", { name: "Unpin", exact: true }).click()
