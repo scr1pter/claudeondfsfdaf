@@ -230,14 +230,16 @@ export const make = (dependencies: Dependencies) => {
               attempted = true
               return dependencies.llm
                 .stream(
-                  LLM.request({
-                    model: input.model,
-                    messages: [Message.user(summaryPrompt)],
-                    tools: [],
-                    generation: { maxTokens: summaryOutput },
-                    // The summary replaces this history, so nothing would read a cache write of it back.
-                    cache: "none",
-                  }),
+                  SessionRunnerModel.sent(
+                    LLM.request({
+                      model: input.model,
+                      messages: [Message.user(summaryPrompt)],
+                      tools: [],
+                      generation: { maxTokens: summaryOutput },
+                      // The summary replaces this history, so nothing would read a cache write of it back.
+                      cache: "none",
+                    }),
+                  ),
                 )
                 .pipe(
                   Stream.runForEach((event) => {

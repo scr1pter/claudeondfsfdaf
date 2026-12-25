@@ -355,6 +355,34 @@ describe("Bedrock Converse route", () => {
     }),
   )
 
+  it.effect("leaves out reasoning that has no signature", () =>
+    Effect.gen(function* () {
+      const prepared = yield* LLMClient.prepare<BedrockConverse.BedrockConverseBody>(
+        LLM.request({
+          model,
+          messages: [
+            Message.user("One"),
+            Message.assistant([
+              { type: "reasoning", text: "stopped halfway" },
+              { type: "text", text: "Half an answer" },
+            ]),
+            Message.user("Two"),
+            Message.assistant({ type: "reasoning", text: "stopped before any words" }),
+            Message.user("Three"),
+          ],
+          cache: "none",
+        }),
+      )
+
+      expect(prepared.body.messages).toEqual([
+        { role: "user", content: [{ text: "One" }] },
+        { role: "assistant", content: [{ text: "Half an answer" }] },
+        { role: "user", content: [{ text: "Two" }] },
+        { role: "user", content: [{ text: "Three" }] },
+      ])
+    }),
+  )
+
   it.effect("emits provider-error for throttlingException", () =>
     Effect.gen(function* () {
       const body = eventStreamBody(
