@@ -12,9 +12,12 @@ const SIDEBAR_KEY = "vector.global.dat:shell.sidebar"
 const OPEN_PREVIEW = "vector:open-browser-preview"
 const OPEN_SOURCES = "vector:open-research-sources"
 
+// The sidebar starts at 300, so a window of this width gives the chat and its panel the board's 1137 beside it.
+const BOARD = { width: 1437, height: 900 }
+
 async function open(page: Page, input: { on?: boolean; files?: string[]; storage?: Record<string, string> } = {}) {
   const setup = scenario()
-  await page.setViewportSize({ width: 1520, height: 900 })
+  await page.setViewportSize(BOARD)
   await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
   // The project's files, for the tests that open a file tab from the tree (the scenario's own tree is empty).
   const files = (input.files ?? []).map((name) => ({ name, path: name, absolute: `/tmp/${name}`, type: "file", ignored: false }))
@@ -99,7 +102,7 @@ test("flag on: in a window too narrow for both, a pane lies over the chat, and c
   page,
 }) => {
   await open(page)
-  await page.setViewportSize({ width: 740, height: 800 })
+  await page.setViewportSize({ width: 720, height: 800 })
   const chat = page.locator("[data-vector-session-conversation]")
   const composer = page.locator('[data-component="prompt-input"]')
   const over = async () => {
@@ -145,7 +148,7 @@ test("flag on: in a window too narrow for both, a pane lies over the chat, and c
     await over()
   }
   // Wide enough again, they stand side by side.
-  await page.setViewportSize({ width: 1520, height: 900 })
+  await page.setViewportSize(BOARD)
   await expect(composer).toContainText("still here")
   await expect.poll(() => width(page, "[data-vector-session-conversation]")).toBe(600)
   await expect(chat).not.toHaveAttribute("inert")
@@ -373,7 +376,7 @@ test("flag on: the chat column's handle works by keyboard", async ({ page }) => 
 
 test("flag on: in a wide window the keys step from the width on screen, also across 600", async ({ page }) => {
   await open(page)
-  await page.setViewportSize({ width: 1728, height: 900 })
+  await page.setViewportSize({ width: 1645, height: 900 })
   await page.locator('[data-vxs-tool="changes"]').click()
   const handle = page.getByRole("separator", { name: "Resize the chat column" })
   const chat = (expected: number) =>

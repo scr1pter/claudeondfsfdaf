@@ -663,7 +663,16 @@ export type Source = {
 /** What loading a folder settles, as the second engine is handed it (SettledSettings). */
 export type Settled = Pick<
   State,
-  "config" | "directories" | "trust" | "trusted" | "ceiling" | "company" | "research" | "sources"
+  | "config"
+  | "directories"
+  | "trust"
+  | "trustInputs"
+  | "trustInputWorkspace"
+  | "trusted"
+  | "ceiling"
+  | "company"
+  | "research"
+  | "sources"
 >
 
 /**
@@ -801,6 +810,10 @@ export const use = serviceUse(Service)
 
 // Machine-local config layer inside .vector directories (ConfigUserFiles says why they stay gitignored).
 const LOCAL_CONFIG_FILES = ConfigUserFiles.LOCAL_CONFIG_FILES
+
+/** The folder the desktop copies a repository to for an agent in a workspace of its own. */
+const AGENT_COPY = /[\\/]parallel-workspace-runs[\\/][^\\/]+[\\/]workspace$/
+
 // How many repository files the ignored budget.run notice remembers having told the user about.
 const IGNORED_BUDGETS_KEPT = 200
 
@@ -2377,6 +2390,9 @@ const layer = Layer.effect(
         const writeRoot = (dir: string) =>
           parentDirectories.includes(dir) ? path.dirname(dir) : projectContains(dir) ? trustWorkspace : dir
         const prepareProjectFile = Effect.fnUntraced(function* (filepath: string) {
+          // An agent's copy has the approval of its repository only while their settings are the same, and what is
+          // written there counts as a change of the agent.
+          if (AGENT_COPY.test(trustWorkspace)) return
           // This runs before any trust decision, and writing follows links: a project's vector.json linked, or
           // hard-linked, to ../../.codex/config.toml would turn that file into JSON. Only a plain file really inside
           // the workspace is rewritten.

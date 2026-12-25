@@ -17,6 +17,7 @@ import { chromium, type Page } from "@playwright/test"
 import { seedSignature } from "../signature/flag"
 import scenario from "./signature-scenarios/account"
 import { installScenario } from "./signature-scenarios/base"
+import { answerMemory } from "./signature-scenarios/memory"
 
 const help = async (page: Page, name: string) => {
   await page.locator("[data-vector-nav-footer]").getByRole("button", { name: "Help", exact: true }).click()
@@ -119,6 +120,7 @@ const today: Record<string, Surface> = {
   ...Object.fromEntries(
     [
       "Account",
+      "Memory",
       "Vector Local",
       "Usage & streak",
       "GitHub",
@@ -194,6 +196,8 @@ async function shoot(page: Page, url: string, surface: Surface) {
   const setup = scenario()
   await page.clock.setFixedTime(new Date("2026-11-20T12:00:00"))
   await installScenario(page, setup, url)
+  // A plain packed app asks its own address, not the development server's engine.
+  await answerMemory(page, new URL(url).port)
   await page.route(/\/experimental\/session\/usage/, (route) =>
     route.fulfill({ json: { currentStreak: 5, lifetimeTokens: 0, codiumResponses: 40, favoriteModels: [], days: [] } }),
   )

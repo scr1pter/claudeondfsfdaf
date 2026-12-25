@@ -192,7 +192,7 @@ export function BrowserGroup(props: {
           <Collapsible open={props.open} onOpenChange={toggle} variant="ghost" class="tool-collapsible">
             <Collapsible.Trigger>
               <div data-component="context-tool-group-trigger">
-                <span data-slot="vxs-tool-glyph" data-pending={running() ? "" : undefined}>
+                <span data-slot="vxs-tool-glyph" data-pending={running() && !paused() ? "" : undefined}>
                   <Show when={!paused()} fallback={<PausedGlyph />}>
                     <Show when={running()} fallback={<ToolGlyph name="globe" />}>
                       <Orbit />

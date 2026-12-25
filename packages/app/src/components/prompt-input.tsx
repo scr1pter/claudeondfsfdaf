@@ -3250,6 +3250,15 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                   <div
                     data-component="prompt-input"
                     ref={bindEditorRef}
+                    // With the Hands chip alone in the box the hint stands behind it (Commands board).
+                    data-hint={
+                      prompt.current().some((part) => part.type === "computer") &&
+                      prompt
+                        .current()
+                        .every((part) => part.type === "computer" || part.type === "image" || !part.content.trim())
+                        ? designPlaceholder()
+                        : undefined
+                    }
                     role="textbox"
                     aria-multiline="true"
                     aria-label={language.t("vxs.composer.editor")}

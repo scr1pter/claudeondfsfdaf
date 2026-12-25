@@ -210,7 +210,13 @@ const layer = Layer.effect(
         executable: () => true,
         executablePath: (_entry, input) => input,
         trust: () => Effect.promise(() => WorkspaceTrust.status(global.state, settled.trust)),
-        outdated: yield* outdated(global.state, settled.trust, settled.trusted),
+        outdated: outdated(global.state, {
+          trust: settled.trust,
+          trusted: settled.trusted,
+          workspace: settled.trustInputWorkspace,
+          inputs: settled.trustInputs,
+          directory: Flag.VECTOR_DISABLE_PROJECT_CONFIG ? undefined : location.directory,
+        }),
         approve: () => Effect.promise(() => WorkspaceTrust.approve(global.state, settled.trust)),
         ceiling: (agent) => ceiling(settled.ceiling, agent),
         company: (agent) => [...(settled.company?.every ?? []), ...(settled.company?.agents[agent] ?? [])],
@@ -348,8 +354,9 @@ const layer = Layer.effect(
       location.project.directory === path.parse(location.project.directory).root
         ? location.directory
         : location.project.directory
+    const trustInputs = [...directPaths, ...tuiPaths, ...projectDirectories]
     const trustSnapshot = yield* Effect.promise(() =>
-      WorkspaceTrust.snapshot(workspace, [...directPaths, ...tuiPaths, ...projectDirectories]).catch((cause) =>
+      WorkspaceTrust.snapshot(workspace, trustInputs).catch((cause) =>
         WorkspaceTrust.unavailableSnapshot(workspace, cause),
       ),
     )
@@ -455,7 +462,13 @@ const layer = Layer.effect(
       trust: Effect.fn("Config.trust")(function* () {
         return yield* Effect.promise(() => WorkspaceTrust.status(global.state, trustSnapshot))
       }),
-      outdated: yield* outdated(global.state, trustSnapshot, trustedSnapshot !== undefined),
+      outdated: outdated(global.state, {
+        trust: trustSnapshot,
+        trusted: trustedSnapshot !== undefined,
+        workspace,
+        inputs: trustInputs,
+        directory: Flag.VECTOR_DISABLE_PROJECT_CONFIG ? undefined : location.directory,
+      }),
       approve: Effect.fn("Config.approve")(function* () {
         yield* Effect.promise(() => WorkspaceTrust.approve(global.state, trustSnapshot))
       }),
@@ -475,12 +488,12 @@ const decodeOptions = { errors: "all", onExcessProperty: "ignore", propertyOrder
 const decodeInfo = Schema.decodeUnknownOption(Info, decodeOptions)
 const decodeV1Info = Schema.decodeUnknownOption(ConfigV1.Info, decodeOptions)
 
-const outdated = Effect.fnUntraced(function* (state: string, trust: WorkspaceTrust.Snapshot, trusted: boolean) {
+const outdated = (state: string, read: WorkspaceTrust.Reading) => {
   // No approval counts there.
   if (Flag.VECTOR_PURE) return () => Effect.succeed(false)
-  const changed = yield* Effect.promise(() => WorkspaceTrust.approvalWatch(state, trust, trusted))
+  const changed = WorkspaceTrust.approvalWatch(state, read)
   return () => Effect.promise(changed)
-})
+}
 
 // A folder whose settings cannot be used still opens, for its files and terminals. An agent that went on there without
 // them would lose the person's denies, and send their key and words to a provider's own address instead of theirs.

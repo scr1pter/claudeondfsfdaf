@@ -986,6 +986,26 @@ test("with two servers started the log is the page's own server's, or the one as
   await expect(rows(page)).toHaveText(/docs output/)
 })
 
+test("the arrow in the address opens what is written, and Shared takes its press while one writes", async ({
+  page,
+}) => {
+  await open(page)
+  const address = browser(page).getByRole("textbox", { name: "Browser address" })
+  const go = button(page, "Open URL")
+  const shared = browser(page).locator('[data-slot="shared"]')
+  await expect(go).toBeHidden()
+  await address.click()
+  await expect(go).toBeVisible()
+  await shared.click()
+  await expect(shared).toHaveAttribute("aria-pressed", "false")
+  await shared.click()
+  await expect(shared).toHaveAttribute("aria-pressed", "true")
+  await address.fill("http://localhost:4331/")
+  await go.click()
+  await expect(go).toBeHidden()
+  await expect(address).toHaveValue(/localhost:4331/)
+})
+
 test("a server that something else started says it only answers, and has no output", async ({ page }) => {
   await open(page)
   await drawer(page).getByRole("tab", { name: "Server log" }).click()
@@ -1004,6 +1024,21 @@ test("the shortcut works while the page itself has the keyboard", async ({ page 
   await page.locator("#fake-native-view[data-picking]").waitFor()
   await tell(page, { type: "shortcut" })
   await expect(button(page, "Pick an element")).toHaveAttribute("aria-pressed", "false")
+})
+
+test("a field that is never read says why the click on it added nothing, and picking goes on", async ({ page }) => {
+  await open(page)
+  await button(page, "Pick an element").click()
+  await page.locator("#fake-native-view[data-picking]").waitFor()
+  await tell(page, { type: "refused" })
+  const said = page.locator('[data-vxs="toast"]').filter({ hasText: "Can’t add password, code or card fields" })
+  await expect(said).toContainText("Pick the element around it.")
+  await tell(page, { type: "refused" })
+  await expect(said).toHaveCount(1)
+  await expect(chips(page)).toHaveCount(0)
+  await expect(button(page, "Pick an element")).toHaveAttribute("aria-pressed", "true")
+  await page.locator("#fake-native-view[data-picking] .plan-card.pro").click()
+  await expect(chips(page)).toHaveCount(1)
 })
 
 test("a pick made in shell mode goes as a message", async ({ page }) => {
