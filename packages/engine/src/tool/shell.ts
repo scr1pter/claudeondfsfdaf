@@ -420,6 +420,24 @@ function hiddenSubstitution(root: Node, zsh: boolean) {
   return false
 }
 
+// Whether the shell reads part of the line otherwise than the grammar, which knows bash. `[` is a command like any other,
+// so `[ a > b ]` writes b and `[ a || b ]` runs b. A plain sh may know neither `[[`, `((` nor `&>`, and then those do the
+// same and `a &> b c` runs c. On macOS sh is bash.
+function readsOtherwise(root: Node, shell: string) {
+  const plain = shell === "dash" || (shell === "sh" && process.platform !== "darwin")
+  const redirects = plain
+    ? root.descendantsOfType("file_redirect").flatMap((item) => (item && bashRedirect(item)) || [])
+    : []
+  if (redirects.some((item) => item.operator.startsWith("&>")) && redirects.some((item) => item.rest.length > 0))
+    return true
+  return root.descendantsOfType("binary_expression").some((node) => {
+    if (!node?.children.some((child) => child && !child.isNamed && /^[<>|&]/.test(child.text))) return false
+    let outer = node.parent
+    while (outer?.type.endsWith("_expression")) outer = outer.parent
+    return /^\[(?!\[)/.test(outer?.text ?? "") || (plain && /^(?:\[\[|\(\(|\$\[)/.test(outer?.text ?? ""))
+  })
+}
+
 function statements(node: Node) {
   return node
     .descendantsOfType(STATEMENTS)
@@ -429,7 +447,8 @@ function statements(node: Node) {
 
 // Output redirects that write a file. `>&` and `<&` only duplicate a descriptor unless their target is a file name.
 const WRITES = new Set([">", ">>", "&>", "&>>", ">|", ">&"])
-const DEVICES = new Set(["/dev/null", "/dev/stdout", "/dev/stderr", "/dev/tty", "$null", "nul"])
+const STREAMS = ["/dev/null", "/dev/stdout", "/dev/stderr", "/dev/tty"]
+const DEVICES = new Set([...STREAMS, "$null", "nul"])
 // Devices a command may read from without reading a file.
 const INPUTS = new Set(["/dev/stdin", "/dev/zero", "/dev/random", "/dev/urandom"])
 
@@ -807,7 +826,7 @@ const WRITERS = new Set(["cp", "mv", "install", "ln", "tee", "sed", "dd", "git"]
 function writes(cmd: string, words: readonly string[]): Write[] {
   const file = (target: string) => ({ target, sources: [], folder: false })
   if (cmd === "dd") return words.flatMap((word) => (word.startsWith("of=") ? [file(word.slice(3))] : []))
-  if (cmd === "tee") return words.filter((word) => !word.startsWith("-")).map(file)
+  if (cmd === "tee") return words.filter((word) => !word.startsWith("-") && !STREAMS.includes(bashWord(word))).map(file)
   if (cmd === "sed") return edited(words).map(file)
   if (cmd === "git") return gitOutput(words).map(file)
   if (!["cp", "mv", "install", "ln"].includes(cmd)) return []
@@ -2086,7 +2105,12 @@ const scanner = Effect.gen(function* () {
     // bash and zsh: a command the grammar cannot parse, or one that hides a command substitution from it, may run
     // anything the scan did not see. A statement made only of redirects runs a program too (zsh's READNULLCMD).
     if (!ps && shellKind !== "cmd") {
-      if (root.hasError || hiddenSubstitution(root, Shell.name(shell) === "zsh")) unread(scan, root.text)
+      if (
+        root.hasError ||
+        hiddenSubstitution(root, Shell.name(shell) === "zsh") ||
+        readsOtherwise(root, Shell.name(shell))
+      )
+        unread(scan, root.text)
       for (const node of root.descendantsOfType("redirected_statement")) {
         if (!node) continue
         if (node.namedChildren.every((child) => child?.type === "file_redirect" || child?.type === "heredoc_redirect"))

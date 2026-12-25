@@ -400,6 +400,13 @@ describe("PermissionV2", () => {
       yield* setRules([{ action: "read", resource: "*", effect: "deny" }])
       const denied = yield* service.assert(assertion()).pipe(Effect.flip)
       expect(denied).toBeInstanceOf(PermissionV2.DeniedError)
+      yield* setRules([
+        { action: "read", resource: "*", effect: "allow" },
+        { action: "read", resource: "b.txt", effect: "deny" },
+      ])
+      expect(
+        yield* service.assert(assertion({ resources: ["a.txt", "b.txt", "c.txt"] })).pipe(Effect.flip),
+      ).toMatchObject({ action: "read", resource: "b.txt" })
       expect(yield* service.list()).toEqual([])
     }),
   )
