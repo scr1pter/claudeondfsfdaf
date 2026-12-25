@@ -2303,12 +2303,19 @@ const scanner = Effect.gen(function* () {
   const spawner = yield* ChildProcessSpawner
   const fs = yield* FSUtil.Service
 
+  // Where Git Bash has a path of its own (`/usr/x`). Each one starts a shell, and a line names the same one often.
+  const mounted = new Map<string, string>()
   const cygpath = Effect.fn("ShellTool.cygpath")(function* (shell: string, text: string) {
+    const key = JSON.stringify([shell, text])
+    const known = mounted.get(key)
+    if (known) return FSUtil.normalizePath(known)
     const lines = yield* spawner
       .lines(ChildProcess.make(shell, ["-lc", 'cygpath -w -- "$1"', "_", text]))
       .pipe(Effect.catch(() => Effect.succeed([] as string[])))
     const file = lines[0]?.trim()
     if (!file) return
+    if (mounted.size >= 1_000) mounted.clear()
+    mounted.set(key, file)
     return FSUtil.normalizePath(file)
   })
 
