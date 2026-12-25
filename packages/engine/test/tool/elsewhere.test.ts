@@ -348,7 +348,7 @@ describe("a file on another computer", () => {
         ] as const) {
           const looked: string[] = []
           const requests: Request[] = []
-          const exit = yield* noted(looked, run(tool, `${link}\\b.txt`, context(requests, [rule("ask", "*")])))
+          const exit = yield* noted(looked, run(tool, `${link}\\b.txt`, context(requests, [allow, rule("ask", "*")])))
           const asked = requests.filter((request) => request.permission === "external_directory")
           expect({
             tool,
