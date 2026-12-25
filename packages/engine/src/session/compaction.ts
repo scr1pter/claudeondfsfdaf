@@ -24,6 +24,7 @@ import { ZdrLog } from "@/zdr/log"
 import { ProviderV2 } from "@vectordevai/core/provider"
 import { ModelV2 } from "@vectordevai/core/model"
 import { buildPrompt } from "@vectordevai/core/session/compaction"
+import { MessageOrder } from "@vectordevai/core/session/message-order"
 import { Plan } from "@vectordevai/core/session/plan"
 import { PlanHold } from "@vectordevai/core/session/plan-hold"
 import { SessionCompactionEvent } from "@vectordevai/schema/session-compaction-event"
@@ -316,8 +317,8 @@ export const select = Effect.fn("SessionCompaction.select")(function* (input: {
   const limit = input.cfg.compaction?.tail_turns ?? DEFAULT_TAIL_TURNS
   if (limit <= 0) return { head: input.messages, tail_start_id: undefined }
   const budget = preserveRecentBudget({ cfg: input.cfg, model: input.model })
-  const floor = input.floor
-  const all = turns(input.messages).filter((turn) => floor === undefined || turn.id >= floor)
+  const order = input.floor && MessageOrder.to(input.messages, input.floor)
+  const all = turns(input.messages).filter((turn) => !order || order(input.messages[turn.start]!) >= 0)
   if (!all.length) return { head: input.messages, tail_start_id: undefined }
   const recent = all.slice(-limit)
   const sizes = yield* Effect.forEach(
@@ -517,9 +518,10 @@ const layer = Layer.effect(
         | undefined
       if (input.overflow) {
         const idx = input.messages.findIndex((m) => m.info.id === input.parentID)
+        const order = input.floor && MessageOrder.to(input.messages, input.floor)
         for (let i = idx - 1; i >= 0; i--) {
           const msg = input.messages[i]
-          if (input.floor !== undefined && msg.info.id < input.floor) break
+          if (order && order(msg) < 0) break
           if (msg.info.role === "user" && !msg.parts.some((p) => p.type === "compaction")) {
             replay = { info: msg.info, parts: msg.parts }
             messages = input.messages.slice(0, i)

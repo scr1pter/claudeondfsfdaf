@@ -13,9 +13,15 @@ import { Identifier } from "@/id/id"
 import { MessageV2 } from "@/session/message-v2"
 import { MessageID, PartID, SessionID } from "@/session/schema"
 import { Session } from "@/session/session"
+import { SessionCodeReview } from "../../src/session/code-review"
+import { SessionCodiumAuto } from "../../src/session/codium-auto"
+import { SessionCompaction } from "../../src/session/compaction"
+import { PlanMessage } from "../../src/session/plan-message"
 import { SessionRevert } from "../../src/session/revert"
 import { SessionSummary } from "../../src/session/summary"
+import { SessionTaskSize } from "../../src/session/task-size"
 import { Snapshot } from "../../src/snapshot"
+import { ProviderTest } from "../fake/provider"
 import { testEffect } from "../lib/effect"
 
 // The time in an id starts over every 795 days, last on 14 August 2026 at 11:19 UTC. These conversations began before
@@ -40,6 +46,7 @@ const it = testEffect(
   ),
 )
 
+const model = ProviderTest.model()
 const ref = { providerID: ProviderV2.ID.make("lmstudio"), modelID: ModelV2.ID.make("test-model") }
 const messageID = (at: number) => MessageID.make(Identifier.create("msg", "ascending", at))
 const partID = (at: number) => PartID.make(Identifier.create("prt", "ascending", at))
@@ -207,6 +214,81 @@ describe("a stored conversation", () => {
       )
       const left = yield* SessionSummary.left(snapshot, messages, { messageID: fixture.again.info.id })
       expect(left.flat().map((diff) => diff.file)).toEqual(["parser.ts"])
+    }),
+  )
+})
+
+describe("work that goes on after that day", () => {
+  const sized = (messages: SessionV1.WithParts[]) => SessionTaskSize.size({ messages, caching: false, lifetime: 0 })
+
+  test("opens the newest request", () => {
+    expect(sized(fixture.all).map((request) => ids(request.messages))).toEqual([
+      ids(fixture.all.slice(0, 3)),
+      ids(fixture.all.slice(3)),
+    ])
+  })
+
+  test("counts the files changed after a message", () => {
+    expect(SessionTaskSize.changedFiles({ messages: fixture.all }, fixture.answered.info.id)).toEqual([
+      "/repo/printer.ts",
+    ])
+    expect(SessionTaskSize.changedFiles({ messages: fixture.all }, fixture.answeredAgain.info.id)).toEqual([])
+  })
+
+  test("is judged from the last verdict on", () => {
+    const requests = SessionTaskSize.size({ messages: fixture.all, caching: false, lifetime: 0, judge: "changes" })
+    expect(SessionTaskSize.judgeable(requests, fixture.answered.info.id)?.files).toEqual(["/repo/printer.ts"])
+    expect(SessionTaskSize.judgeable(requests, fixture.answeredAgain.info.id)).toBeUndefined()
+  })
+
+  test("is reviewed on its own once it is done", () => {
+    const eligible = (reviewedThrough?: string) =>
+      SessionCodeReview.eligible({
+        session: { parentID: undefined, internal: undefined, revert: undefined },
+        messages: fixture.all,
+        idleAt: DECEMBER + 3 * MINUTE,
+        stopped: false,
+        guest: false,
+        ...(reviewedThrough ? { previous: { reviewedThrough, running: false } } : {}),
+      })
+    expect(eligible()?.files).toEqual(["/repo/parser.ts", "/repo/printer.ts"])
+    expect(eligible(fixture.answered.info.id)?.files).toEqual(["/repo/printer.ts"])
+    expect(eligible(fixture.answeredAgain.info.id)).toBeUndefined()
+  })
+
+  test("is measured from the newest answer after a summary", () => {
+    const tokens = { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } }
+    const summary = assistant(fixture.asked, JULY + 3 * MINUTE, [words("Summary")], { summary: true, tokens })
+    const answer = assistant(fixture.again, DECEMBER + MINUTE, [words("Done")], {
+      tokens: { ...tokens, input: 20_000 },
+    })
+    expect(SessionCodiumAuto.contextTokens([summary, fixture.again, answer])).toBe(20_000)
+  })
+
+  test("a message after a ready plan is not its go-ahead when the person wrote another since", () => {
+    const plan = { version: "v1", title: "Plan", goal: "", steps: [] }
+    const view = {
+      state: "ready" as const,
+      status: {},
+      reached: {},
+      changed: [],
+      plan,
+      versions: [{ version: "v1", messageID: fixture.answered.info.id, at: JULY + 2 * MINUTE, plan }],
+    }
+    expect(PlanMessage.straightAfter(view, fixture.all.slice(0, 3))).toEqual({ op: "typed", version: "v1" })
+    expect(PlanMessage.straightAfter(view, fixture.all)).toBeUndefined()
+  })
+
+  it.effect("a fork's kept turns start at its own first message", () =>
+    Effect.gen(function* () {
+      const kept = yield* SessionCompaction.select({
+        messages: fixture.all,
+        cfg: {},
+        model,
+        floor: fixture.again.info.id,
+      })
+      expect(kept.tail_start_id).toBe(fixture.again.info.id)
+      expect(ids(kept.head)).toEqual(ids(fixture.all.slice(0, 3)))
     }),
   )
 })
