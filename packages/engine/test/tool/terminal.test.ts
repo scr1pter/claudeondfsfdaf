@@ -2455,6 +2455,17 @@ describe("tool.terminal input safety", () => {
         [[`cd ${outside}\n${nested}\ncd ${directory}\n${cat}`], "refused"],
         [[`cd ${outside}\nrmdir ${directory}/open\ncd ${directory}/open\n${cat}`], "refused"],
         [[`cd ${outside}\n${nested}`, `ls\ncd ${directory}\nexit\n${cat}`], "refused"],
+        // A shell that waits inside a line, for its own `read`, takes the next one for that.
+        ...["read x", `read x; cd ${outside}`, "read -e x", "ask() { read -e x; }; ask"].map(
+          (line): [string[], string] => [[`cd ${outside}`, line, `cd ${directory}\n${cat}`], "refused"],
+        ),
+        [[`cd ${outside}`, "read -ep 'name: ' x", "a", "read -ep 'name: ' x", `cd ${directory}\n${cat}`], "refused"],
+        ...(linux
+          ? ["read x", "read -e x", "cat > /dev/null; read x"].map((line): [string[], string] => [
+              [`cd ${outside}`, line, ...(line.startsWith("cat") ? ["^D"] : []), "a", `cd ${directory}\n${cat}`],
+              "typed",
+            ])
+          : []),
         // ctrl-c drops what is typed and not read yet.
         [[`cd ${outside}\nsleep 5\ncd ${directory}`, "^C", cat], "refused"],
       ],
