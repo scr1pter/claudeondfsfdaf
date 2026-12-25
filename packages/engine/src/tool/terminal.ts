@@ -272,13 +272,15 @@ const functions = new Map<PtyID, Set<string>>()
 // What the lines typed there leave for the ones after them.
 const leaves = new Map<PtyID, Earlier>()
 const DEFINES = /(?:\b(?:function|filter)\s+(?:global:)?([\w:.+-]+))|([\w:.+-]+)\s*\(\s*\)/gi
-// `cd -`, `popd`, `pushd` alone, `cd +1` and the like, and a word that starts at such a folder (`~-/a.txt`, `~2`).
+// `cd -`, `popd`, `pushd` alone, `cd +1` and the like, a shell that waits in the background and goes on (`fg`, `%1`),
+// and a word that starts at such a folder (`~-/a.txt`, `~2`).
 const BACK = new RegExp(
   [
     String.raw`(?:^|[\s;&|({"'\`])(?:popd|pop-location|prevd|nextd|cdh)\b`,
     String.raw`(?:^|[\s;&|({"'\`])(?:cd|chdir|pushd|set-location|sl)\s+(?:-[-LPe@]+\s+)*["']?[-+]\d*["']?(?=$|[\s;&|)}"'\`])`,
     String.raw`(?:^|[\s;&|({"'\`])pushd\s*(?=$|[;&|\n])`,
     String.raw`(?:^|[;&|({]\s*)-(?=$|[\s;&|)}])`,
+    String.raw`(?:^|[;&|({!]|\b(?:then|do|else)\s)\s*(?:fg|%(?:[%+-]|\d+|\??\w+)?)(?=$|[\s;&|)}])`,
     String.raw`\b(?:OLDPWD|DIRSTACK)\b`,
   ].join("|"),
   "i",
