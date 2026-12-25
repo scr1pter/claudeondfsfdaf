@@ -1,10 +1,16 @@
-import { describe, expect } from "bun:test"
+import fs from "fs/promises"
+import os from "os"
+import path from "path"
+import { afterAll, describe, expect } from "bun:test"
 import { Deferred, Effect, Fiber, Layer } from "effect"
+import { Config } from "@vectordevai/core/config"
 import { Database } from "@vectordevai/core/database/database"
 import { AppNodeBuilder } from "@vectordevai/core/effect/app-node-builder"
 import { LayerNode } from "@vectordevai/core/effect/layer-node"
 import { EventV2 } from "@vectordevai/core/event"
+import { Global } from "@vectordevai/core/global"
 import { Location } from "@vectordevai/core/location"
+import { LocationServiceMap } from "@vectordevai/core/location-service-map"
 import { PluginInternal } from "@vectordevai/core/plugin/internal"
 import { ProjectV2 } from "@vectordevai/core/project"
 import { AbsolutePath } from "@vectordevai/core/schema"
@@ -15,6 +21,7 @@ import { SessionProjector } from "@vectordevai/core/session/projector"
 import { SessionRunner } from "@vectordevai/core/session/runner"
 import { node } from "@vectordevai/core/session/runner/llm"
 import { SessionStore } from "@vectordevai/core/session/store"
+import { WorkspaceTrust } from "@vectordevai/core/workspace-trust/workspace-trust"
 import { Credential } from "../src/credential"
 import { ApplicationTools } from "../src/tool/application-tools"
 import { tmpdir } from "./fixture/tmpdir"
@@ -53,6 +60,10 @@ const projects = Layer.succeed(
     commit: () => Effect.void,
   }),
 )
+// The person's own folders, where an approval is stored.
+const own = await fs.mkdtemp(path.join(os.tmpdir(), "vector-session-execution-"))
+afterAll(() => fs.rm(own, { recursive: true, force: true }))
+const state = path.join(own, "state")
 const it = testEffect(
   AppNodeBuilder.build(
     LayerNode.group([
@@ -64,12 +75,14 @@ const it = testEffect(
       SessionStore.node,
       SessionV2.node,
       SessionExecution.node,
+      LocationServiceMap.node,
     ]),
     [
       [ProjectV2.node, projects],
       [SessionExecution.node, SessionExecutionLocal.node],
       [PluginInternal.node, plugins],
       [node, runner],
+      [Global.node, Global.layerWith({ state, config: path.join(own, "config"), home: path.join(own, "home") })],
     ],
   ),
 )
@@ -137,6 +150,55 @@ describe("SessionExecutionLocal", () => {
           expect(again).toEqual([
             { id: quick.id, began: false },
             { id: slow.id, began: true },
+          ])
+        }),
+      ),
+    ),
+  )
+
+  it.live("a run does not go on in a folder opened anew under an approval that was withdrawn since", () =>
+    Effect.acquireRelease(
+      Effect.promise(() => tmpdir()),
+      (dir) => Effect.promise(() => dir[Symbol.asyncDispose]()),
+    ).pipe(
+      Effect.flatMap((dir) =>
+        Effect.gen(function* () {
+          yield* Deferred.succeed(loaded, undefined)
+          yield* Effect.promise(() => fs.writeFile(path.join(dir.path, "vector.json"), `{ "model": "test/model" }`))
+          const sessions = yield* SessionV2.Service
+          const execution = yield* SessionExecution.Service
+          const locations = yield* LocationServiceMap.Service
+          const location = Location.Ref.make({ directory: AbsolutePath.make(dir.path) })
+          const [quick, slow] = [yield* sessions.create({ location }), yield* sessions.create({ location })]
+          const trusted = Config.Service.use((config) =>
+            config.entries().pipe(Effect.map((all) => all.every((entry) => config.executable?.(entry)))),
+          ).pipe(Effect.provide(locations.get(slow.location)), Effect.orDie)
+          const started = yield* Deferred.make<void>()
+          const withdrawn = yield* Deferred.make<void>()
+          const again: { id: string; trusted: boolean }[] = []
+          instead = (input) =>
+            Effect.gen(function* () {
+              if (input.reopened) return void again.push({ id: input.sessionID, trusted: yield* trusted })
+              if (input.sessionID === slow.id) {
+                yield* Deferred.succeed(started, undefined)
+                yield* Deferred.await(withdrawn)
+              }
+              return yield* new SessionRunner.OutdatedError({ began: false })
+            })
+          yield* Effect.addFinalizer(() => Effect.sync(() => (instead = undefined)))
+          const waits = yield* execution.resume(slow.id).pipe(Effect.forkScoped)
+          yield* Deferred.await(started)
+          yield* Config.Service.use((config) => config.approve?.() ?? Effect.void).pipe(
+            Effect.provide(locations.get(slow.location)),
+          )
+          yield* execution.resume(quick.id)
+          yield* Effect.promise(() => WorkspaceTrust.forget(state, dir.path))
+
+          yield* Deferred.succeed(withdrawn, undefined)
+          yield* Fiber.join(waits)
+          expect(again).toEqual([
+            { id: quick.id, trusted: true },
+            { id: slow.id, trusted: false },
           ])
         }),
       ),
