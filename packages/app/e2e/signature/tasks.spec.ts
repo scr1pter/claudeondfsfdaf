@@ -133,8 +133,13 @@ for (const width of [900, 1024, 1520])
     await expect(pane).toHaveAttribute("data-docked", "")
     const wide = Math.max(320, Math.min(width * 0.46, width - 300 - 280))
     await expect.poll(async () => Math.abs((await pane.boundingBox())!.width - wide)).toBeLessThanOrEqual(1)
-    const box = (await pane.boundingBox())!
-    expect(box.x + box.width).toBeCloseTo(width, 0)
+    // The chat glides to its new width, and the pane reaches the window's edge with it.
+    await expect
+      .poll(async () => {
+        const box = (await pane.boundingBox())!
+        return Math.abs(box.x + box.width - width)
+      })
+      .toBeLessThan(0.5)
     expect((await chat.boundingBox())!.width).toBeGreaterThanOrEqual(279.5)
     await collapse.click()
     await expect.poll(async () => (await pane.boundingBox())?.width).toBe(320)
