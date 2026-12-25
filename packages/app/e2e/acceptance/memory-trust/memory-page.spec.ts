@@ -277,6 +277,8 @@ test("a pinned entry goes with every request until it is unpinned, and an archiv
 
   const again = await openPanel(page)
   await act(memoryRow(again, name), "Unpin")
+  // Its row has left the pinned ones. A menu opened before that would go with the old row.
+  await expect(memoryRow(again, name)).not.toContainText("Pinned")
   await act(memoryRow(again, name), "Archive")
   await expect(memoryRow(again, name)).toHaveCount(0)
   await showEntries(again, "Archived")
