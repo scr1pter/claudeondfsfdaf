@@ -812,6 +812,29 @@ describe("a cloud API that counts the reply it is asked for, on a model whose re
     60_000,
   )
 
+  for (const long of [false, true])
+    it.instance(
+      long
+        ? "asks once more for a summary with the shortest reply where a long message can be sent shorter"
+        : "does not ask a second time for a summary where the second request would be the first one again",
+      () =>
+        Effect.gen(function* () {
+          const test = yield* setup({ cloud: true })
+          test.state.fixed = 4_000
+          test.state.calls = [command("printf 'the parser'")]
+          yield* test.send(work(1), "small", [PICTURE])
+          for (const index of long ? [2] : [2, 3, 4]) yield* test.send(work(index, long ? 88_000 : 30_000), "small")
+          test.state.refuses = () => true
+          const { reply, sent } = yield* test.send(work(5), "small")
+          expect(failure(reply)).toContain("too long for the model to summarize")
+          const asked = sent.filter((item) => item.summary)
+          expect(asked.map((item) => item.asked)).toEqual(long ? [4_096, 4_096] : [4_096])
+          expect(asked[0]!.text).toContain("the parser")
+        }),
+      { git: true },
+      60_000,
+    )
+
   for (const change of ["agent", "model"] as const)
     it.instance(
       `answers a message with a picture behind a change of ${change}, which nothing has been counted for yet`,
