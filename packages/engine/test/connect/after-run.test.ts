@@ -40,11 +40,12 @@ import { ModelV2 } from "@vectordevai/core/model"
 import { ProviderV2 } from "@vectordevai/core/provider"
 import { MessageID, PartID, SessionID } from "../../src/session/schema"
 import { ConnectAfterRun } from "../../src/connect/after-run"
+import { Identifier } from "../../src/id/id"
 
-function fixture(): SessionV1.WithParts[] {
+function fixture(sent = Date.now()): SessionV1.WithParts[] {
   const sessionID = SessionID.make("ses_connect_after_run")
-  const userID = MessageID.ascending()
-  const assistantID = MessageID.ascending()
+  const userID = MessageID.make(Identifier.create("msg", "ascending", sent))
+  const assistantID = MessageID.make(Identifier.create("msg", "ascending", sent + 1))
   return [
     {
       info: {
@@ -374,12 +375,12 @@ const heldRepair = Effect.fn("AfterRunTest.heldRepair")(function* (sessionID: Se
   ).toBe(false)
 })
 
-const seed = Effect.fn("AfterRunTest.seed")(function* () {
+const seed = Effect.fn("AfterRunTest.seed")(function* (sent?: number) {
   const sessions = yield* Session.Service
   const instance = yield* TestInstance
   const session = yield* sessions.create({ title: "Original request", agent: "build" })
   yield* Effect.promise(() => fs.writeFile(path.join(instance.directory, "parser.ts"), "export const parser = 1\n"))
-  const messages = fixture()
+  const messages = fixture(sent)
   const model = { providerID: ProviderV2.ID.make("lmstudio"), modelID: ModelV2.ID.make("test-model") }
   for (const message of messages) {
     yield* sessions.updateMessage(
@@ -468,6 +469,45 @@ actual.instance("a real cr_ job and durable original-request row exist before an
       ConnectAfterRun.history(messages, yield* hub.runs({ sessionID: seeded.session.id }), seeded.requestID),
     ).toMatchObject({ rounds: 1, running: false })
   }),
+)
+
+// The time in an ID started over on 2026-08-14, so the clock's IDs sort before those of an older conversation.
+actual.instance(
+  "in a conversation of July the review and its note follow the reply, and the next message is answered",
+  () =>
+    Effect.gen(function* () {
+      const seeded = yield* seed(Date.UTC(2026, 6, 20))
+      const status = yield* SessionStatus.Service
+      const sessions = yield* Session.Service
+      const prompt = yield* SessionPrompt.Service
+      const llm = yield* TestLLMServer
+      const sessionID = seeded.session.id
+      yield* status.set(sessionID, { type: "busy" })
+      yield* status.set(sessionID, { type: "idle" })
+      const noted = yield* pollWithTimeout(
+        sessions
+          .messages({ sessionID })
+          .pipe(
+            Effect.map((messages) =>
+              messages.some((message) =>
+                message.parts.some((part) => part.type === "text" && part.metadata?.connectNotification !== undefined),
+              )
+                ? messages
+                : undefined,
+            ),
+          ),
+        "The review did not write its note.",
+      )
+      const ids = noted.map((message) => message.info.id)
+      expect(ids).toEqual(ids.toSorted())
+      expect(noted[2]!.info).toMatchObject({ role: "assistant", parentID: seeded.requestID })
+      expect(noted[2]!.parts[0]).toMatchObject({ type: "tool", tool: "connect" })
+
+      yield* llm.text("Answered.")
+      const next = yield* prompt.prompt({ sessionID, agent: "build", parts: [{ type: "text", text: "Go on" }] })
+      expect(next.parts.flatMap((part) => (part.type === "text" ? [part.text] : []))).toEqual(["Answered."])
+      expect(next.info.id > ids.at(-1)!).toBe(true)
+    }),
 )
 
 actual.instance(
