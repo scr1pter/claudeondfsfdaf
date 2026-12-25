@@ -1,10 +1,12 @@
 import { PermissionV1 } from "@vectordevai/core/v1/permission"
 import { PermissionPolicy } from "@vectordevai/schema/permission-policy"
-import { describe, expect, test } from "bun:test"
+import { describe, expect, mock, spyOn, test } from "bun:test"
 import { LayerNode } from "@vectordevai/core/effect/layer-node"
 import { Cause, Deferred, Effect, Exit, Layer, Stream } from "effect"
 import { ChildProcessSpawner } from "effect/unstable/process"
 import type * as Scope from "effect/Scope"
+import childProcess from "node:child_process"
+import nodeFs from "node:fs"
 import fs from "fs/promises"
 import os from "os"
 import path from "path"
@@ -4201,6 +4203,192 @@ describe("tool.shell truncation", () => {
         expect(lines[lineCount - 1]).toBe(String(lineCount))
       }),
     ),
+  )
+})
+
+// Windows signs in to another computer with the person's account to look for a file there, so before a line is allowed
+// nothing may look for one: neither the scan nor a program it starts.
+describe("tool.shell before a line that names another computer is allowed", () => {
+  // Every name that goes to the disk or to a program in the meantime.
+  const noted = <A, E, R>(names: string[], self: Effect.Effect<A, E, R>) => {
+    const modules = [
+      ["node:fs", { ...nodeFs }],
+      ["node:fs/promises", { ...fs }],
+    ] as const
+    const note = (args: unknown[]) => names.push(...args.flat().filter((arg) => typeof arg === "string"))
+    const watched = (value: unknown): unknown =>
+      typeof value === "function"
+        ? new Proxy(value, {
+            apply: (target, self, args) => {
+              note(args)
+              return Reflect.apply(target, self, args)
+            },
+            get: (target, key) => (key === "native" ? watched(Reflect.get(target, key)) : Reflect.get(target, key)),
+          })
+        : value
+    return Effect.acquireUseRelease(
+      Effect.sync(() => {
+        for (const [name, own] of modules) {
+          const all = Object.fromEntries(Object.entries(own).map(([key, value]) => [key, watched(value)]))
+          void mock.module(name, () => ({ ...all, default: all }))
+        }
+        return spyOn(childProcess, "spawn")
+      }),
+      () => self,
+      (started) =>
+        Effect.sync(() => {
+          for (const call of started.mock.calls) note(call.slice(0, 2).flat())
+          started.mockRestore()
+          for (const [name, own] of modules) void mock.module(name, () => ({ ...own, default: own }))
+        }),
+    )
+  }
+  // What the line's first question is, and what was looked for until then.
+  const before = Effect.fnUntraced(function* (args: Tool.InferParameters<typeof ShellTool>) {
+    const names: string[] = []
+    const requests: Array<Omit<PermissionV1.Request, "id" | "sessionID" | "tool">> = []
+    const look = (files: readonly string[]) => Effect.sync(() => files.forEach((file) => FSUtil.normalizePath(file)))
+    const bash = yield* initShell()
+    yield* noted(
+      names,
+      bash
+        .execute(args, {
+          ...capture(requests, new Error("Not allowed.")),
+          assertReadable: (input) => look(input.files),
+          assertWritable: (input) => look([...input.files, ...(input.git ?? []).flatMap((item) => item.paths)]),
+          assertGitReadable: (input) =>
+            look([input.cwd, ...(input.args ?? []).map((arg) => path.resolve(input.cwd, arg))]),
+          heldRules: (permission) =>
+            Effect.succeed(
+              ["*", "//made-up-host/share/private/*"].map((pattern) => ({
+                permission,
+                pattern,
+                action: "ask" as const,
+              })),
+            ),
+        })
+        .pipe(Effect.exit),
+    )
+    return { names, asked: requests[0] }
+  })
+
+  // Lines with a web address, where `{host}` is a computer that is none.
+  const ADDRESSES = {
+    all: [
+      "curl https://{host}/a/b",
+      "curl -o out.txt https://{host}/a/b.txt",
+      "wget https://{host}/a/.env",
+      "git clone https://{host}/a/b.git",
+      "git clone ssh://git@{host}/a/b.git",
+      "git clone git@{host}:a/b.git",
+      "git ls-remote https://{host}/a/b.git",
+    ],
+    bash: ["X=https://{host}/a/b; curl $X", "echo 'https://{host}/a' > a.md", "open https://{host}/a"],
+    ps: ["Start-Process https://{host}/a", "iwr https://{host}/a/b -OutFile b.txt", "start https://{host}/a"],
+    cmd: ["start https://{host}/a", 'start "" https://{host}/a/b'],
+  }
+  // Lines with a file on a share, which is a path outside.
+  const SHARES = {
+    all: [
+      "cat //{host}/share/a.txt",
+      "cat //{host}/share/private/.env",
+      "cat //{host}/share/*.txt",
+      "cat //{host}/share/*/credentials",
+      "cp src/a.ts //{host}/share/folder",
+      "cd //{host}/share",
+      "git diff //{host}/share/a.txt src/a.ts",
+    ],
+    bash: [
+      "ls //{host}",
+      "ls -R //{host}/share/folder",
+      "grep -r x //{host}/share",
+      "find //{host}/share -name '*.pem'",
+      "cat '\\\\{host}\\share\\a.txt'",
+      "cat '\\\\?\\UNC\\{host}\\share\\a.txt'",
+      "cat < //{host}/share/a.txt",
+      "cat < //{host}/share/*.txt",
+      "echo x > //{host}/share/a.txt",
+      "echo x | tee //{host}/share/a.txt",
+      "rm -rf //{host}/share/folder",
+      "cd //{host}/share && cat *.txt credentials",
+      "cd //{host}/share && git status",
+      "X=//{host}/share; cat $X/.env",
+      "bash -c 'cat //{host}/share/.env'",
+      "tar czf a.tgz --directory=//{host}/share .",
+      "cat link/a.txt",
+      "cat link/*.txt",
+      "cd link && ls",
+      "cat lin*/a.txt",
+    ],
+    ps: [
+      "Get-Content \\\\{host}\\share\\a.txt",
+      "gc FileSystem::\\\\{host}\\share\\.env",
+      "Copy-Item src\\a.ts \\\\{host}\\share\\folder",
+      "Set-Content -Path \\\\{host}\\share\\a.txt -Value x",
+      "dir \\\\{host}\\share\\*",
+      "cd \\\\{host}\\share; cat a.txt",
+      "$a = ${\\\\{host}\\share\\a.txt}",
+      "cat link\\a.txt",
+    ],
+    cmd: [
+      "type \\\\{host}\\share\\a.txt",
+      "type \\\\?\\UNC\\{host}\\share\\a.txt",
+      "copy src\\a.ts \\\\{host}\\share\\folder",
+      "dir \\\\{host}\\share",
+      "del \\\\{host}\\share\\*.txt",
+      "type link\\a.txt",
+    ],
+  }
+  // A program the scan knows nothing of may do anything with a share, and is asked about with the folder's rules.
+  const PROGRAMS = {
+    all: [
+      "robocopy src //{host}/share/private",
+      "git -C //{host}/share/private nothing",
+      "x --to=//{host}/share/private",
+    ],
+    bash: ["//{host}/share/private/x.exe"],
+    ps: ["robocopy src \\\\{host}\\share\\private /e", "Start-Process \\\\{host}\\share\\private\\x.exe"],
+    cmd: ["robocopy src \\\\{host}\\share\\private /e", "start \\\\{host}\\share\\private"],
+  }
+
+  each("no file is looked for there", (item) =>
+    Effect.gen(function* () {
+      const kind = PS.has(item.label) ? "ps" : item.label === "cmd" ? "cmd" : "bash"
+      const tmp = yield* tmpdirScoped({ git: true })
+      yield* Effect.promise(async () => {
+        await Bun.write(path.join(tmp, "src/a.ts"), "x")
+        if (process.platform === "win32")
+          await fs.symlink("\\\\made-up-host\\share\\folder", path.join(tmp, "link"), "dir")
+      })
+      yield* runIn(
+        tmp,
+        Effect.gen(function* () {
+          // What is looked for on this computer is noted, by the scan and by the programs it starts.
+          expect((yield* before({ command: "cat src/noted.txt" })).names.join("\n")).toContain("noted.txt")
+          expect((yield* before({ command: "git diff src/noted.txt b" })).names).toContain("check-ignore")
+          if (process.platform !== "win32") return
+          const host = (line: string) => line.replaceAll("{host}", "made-up-host")
+          const there = (names: readonly string[]) => names.filter((name) => name.includes("made-up-host"))
+          for (const command of [...ADDRESSES.all, ...ADDRESSES[kind]].map(host)) {
+            const { names, asked } = yield* before({ command })
+            expect({ command, names: there(names) }).toEqual({ command, names: [] })
+            expect({ command, folder: asked?.permission === "external_directory" }).toEqual({ command, folder: false })
+          }
+          for (const command of [...SHARES.all, ...SHARES[kind], ...PROGRAMS.all, ...PROGRAMS[kind]].map(host)) {
+            const { names, asked } = yield* before({ command })
+            expect({ command, names: there(names) }).toEqual({ command, names: [] })
+            expect({ command, asked: asked?.permission, there: there(asked?.patterns ?? []).length > 0 }).toEqual({
+              command,
+              asked: "external_directory",
+              there: true,
+            })
+          }
+          const { names, asked } = yield* before({ command: "echo ok", workdir: "//made-up-host/share" })
+          expect(there(names)).toEqual([])
+          expect(asked?.patterns).toEqual(["\\\\made-up-host\\share\\*"])
+        }),
+      )
+    }),
   )
 })
 
