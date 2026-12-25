@@ -333,6 +333,8 @@ function refused(
         : done,
     new Set<number>(),
   )
+  // Beside few exceptions a long list is spelled out in each. Beside many, only a part of it is.
+  const most = Math.max(50, 5000 / [...kept].filter((at) => own[at]!.action !== "deny").length)
   const found = [...kept].flatMap((at) => {
     const item = known(own[at]!)
     if (item.action === "deny") return [own[at]!]
@@ -342,7 +344,7 @@ function refused(
         ? { ...rule, action: item.action }
         : rule
     })
-    const said = answers(item, rules, tool).map((answer) => ({ ...answer, alone: true }))
+    const said = answers(item, rules, tool, most).map((answer) => ({ ...answer, alone: true }))
     return [...(keep.answered ? [] : [own[at]!]), ...said]
   })
   return tool === "external_directory" ? spelledRight(found, own) : found
@@ -389,8 +391,9 @@ const covers = (rule: Known, other: Known) =>
   other.small.includes(rule.text) && Wildcard.covers(rule.pattern, other.pattern)
 
 // The company's rules for the part one of the person's names. A list of sites has thousands that have next to nothing in
-// common with it, such as "https://*.one.example/*" and "https://*.two.example/*": of those the strictest word counts.
-function answers(item: Known, company: Known[], tool: string): Item[] {
+// common with it, such as "https://*.one.example/*" and "https://*.two.example/*": of more than `most` the strictest word
+// counts.
+function answers(item: Known, company: Known[], tool: string, most: number): Item[] {
   const near = company.filter((rule) => {
     if (!rule.plain && !item.plain) return true
     const [text, other] = item.plain ? [item, rule] : [rule, item]

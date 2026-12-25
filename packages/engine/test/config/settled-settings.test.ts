@@ -1340,6 +1340,39 @@ describe("the settings both engines answer from", () => {
         ["bash", "ls", "ask"],
       ],
     },
+    ...[
+      { whose: "a company", settings: (rules: Settings) => ({ own: {}, company: rules }) },
+      { whose: "the person", settings: (rules: Settings) => ({ own: rules }) },
+    ].map((owner) => ({
+      name: `more kinds of files than fifty that ${owner.whose} refuses beside a folder a repository allows`,
+      ...owner.settings({
+        permission: {
+          edit: Object.fromEntries(
+            ["pem", ...Array.from({ length: 54 }, (_, i) => `kind${i}`)].map((end) => [`*.${end}`, "deny"]),
+          ),
+        },
+      }),
+      repository: { permission: { edit: { "*": "deny", "src/*": "allow" } } },
+      trusted: true,
+      asked: [
+        ["edit", "src/a.ts", "allow"],
+        ["edit", "src/a.pem", "deny"],
+        ["edit", "src/a.kind53", "deny"],
+        ["edit", "b.ts", "deny"],
+      ],
+    })),
+    {
+      name: "a name a company refuses at any depth beside a folder a repository allows at any depth",
+      own: {},
+      repository: { permission: { edit: { "*": "deny", "src/**/*": "allow" } } },
+      trusted: true,
+      company: { permission: { edit: { "**/*secret*/**": "deny" } } },
+      asked: [
+        ["edit", "src/a/b.ts", "allow"],
+        ["edit", "src/a/secrets/b.ts", "deny"],
+        ["edit", "b.ts", "deny"],
+      ],
+    },
   ] satisfies {
     name: string
     own: Settings
