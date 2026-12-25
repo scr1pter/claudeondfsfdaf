@@ -1014,7 +1014,13 @@ describe("task sizing", () => {
         yield* llm.text("Summary of the work so far.")
         yield* llm.text("Migrated the router.")
         yield* llm.text("VERDICT: PASS")
-        yield* prompt.prompt({ sessionID: chat.id, agent: "build", model: small, parts: [{ type: "text", text: LARGE }] })
+        yield* prompt.prompt({
+          sessionID: chat.id,
+          agent: "build",
+          model: small,
+          // Long enough for a summary to shorten: under 4,096 tokens none is written.
+          parts: [{ type: "text", text: `${LARGE} ${"and more ".repeat(2_500)}` }],
+        })
 
         const bodies = (yield* llm.inputs).filter((body) => !isTitle(body))
         expect(bodies).toHaveLength(4)
