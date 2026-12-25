@@ -638,6 +638,11 @@ const layer = Layer.effect(
         // The summary replaces this history, so nothing reads its prefix back from the cache.
         cache: false,
         messages: [
+          // What an earlier summary kept can start in the middle of a turn, and Bedrock and Gemini refuse a conversation
+          // that starts with a reply.
+          ...(modelMessages[0]?.role === "assistant"
+            ? [{ role: "user" as const, content: "The conversation goes on here, in the middle of a turn." }]
+            : []),
           ...modelMessages,
           {
             role: "user",
