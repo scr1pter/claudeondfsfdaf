@@ -660,7 +660,7 @@ function handed(
   const words = parts(node).flatMap((item) =>
     item.type === "process_substitution" ? [] : [marked(item.text, kind, variables)],
   )
-  const read = words.map((word) => shellWord(word, cwd, ps, shell))
+  const read = CloudCli.filled(words.map((word) => shellWord(word, cwd, ps, shell)))
   const plain = CloudCli.nested(read)
   // The shells that come with Git read their words themselves where cmd starts them.
   const unix = plain && kind === "cmd" && !["cmd", "powershell", "pwsh"].includes(plain.shell ?? "cmd")
@@ -2648,6 +2648,7 @@ const scanner = Effect.gen(function* () {
             ? { folder: before.folder, through: true }
             : { folder: isFolder ? file : parent, through }),
           all: all || before?.all === true,
+          file: state.there && !state.folder,
         })
       }
     })
@@ -2677,7 +2678,8 @@ const scanner = Effect.gen(function* () {
         .flatMap(braces)
         .flatMap((text) => {
           // `xargs -I{} cat ~/{}` opens what it is given there.
-          const read = spelled(input.read(text)).replace(/(?<=[\\/])\{\}/, "*")
+          const named = spelled(input.read(text))
+          const read = /[\\/]/.test(named) ? named.replaceAll("{}", "*") : named
           // Alone, `/` is mostly where a text is split (`cut -d/`).
           return read && !read.startsWith("-") && (read !== "/" || word.through) ? [{ ...word, text: read }] : []
         }),
@@ -3227,7 +3229,7 @@ const scanner = Effect.gen(function* () {
           item.tokens.some((word) => /^["']?(?:-\w*[ef].|--(?:expression|file|source)=)/.test(word))
         const first = attached ? -1 : item.tokens.findIndex((word, index) => index > 0 && !/^["']?-/.test(word))
         const at = { from: starts[position], through: whole || says, opens, links }
-        const words = item.tokens.flatMap((word, index) => {
+        const words = CloudCli.filled(item.tokens).flatMap((word, index) => {
           if (index === 0 || index === text) return []
           const script =
             !!program &&

@@ -1187,6 +1187,21 @@ console.log(JSON.stringify(await Effect.runPromise(read.pipe(Effect.provide(Laye
         // A rule that only asks speaks for the folder it names.
         expect(new Set(names.flatMap((name) => CommandScan.namesAsked(name, [rule])))).toEqual(new Set([rule]))
       }
+      // A rule for what lies in each folder there says nothing of a file beside them. A name that is not there yet may
+      // become a folder.
+      const each = `${slashed(root)}/*/*`
+      for (const [file, folders] of [
+        ["a.txt", []],
+        ["./a.txt", []],
+        ["kept/b.txt", [slashed(kept)]],
+        ["kept", [slashed(kept)]],
+        ["later", [each]],
+      ] as const)
+        for (const denied of [[], [each]]) {
+          const { names } = yield* line(`head ${slashed(root)}/${file}`)
+          const found = names.flatMap((name) => CommandScan.namesAsked(name, [each], denied)).map(slashed)
+          expect({ file, folders: [...new Set(found)] }).toEqual({ file, folders: [...folders] })
+        }
       // A folder that no rule names is none of theirs.
       expect(yield* asked("head ~/public/a.txt", [path.join(home, "private/*")])).toEqual([])
     }),
@@ -1222,6 +1237,23 @@ console.log(JSON.stringify(await Effect.runPromise(read.pipe(Effect.provide(Laye
       "cd {outside} && find -name b.txt",
       "cd {outside} && du -sh",
       "cd {outside} && rg x",
+      // What stands for the names that xargs is given may be any of them.
+      "ls {outside} | xargs -I{} cat {outside}/{}/b.txt",
+      "ls {outside} | xargs -I% cat {outside}/%/b.txt",
+      "ls {outside} | xargs -I % cat {outside}/%/b.txt",
+      "ls {outside} | xargs -I _ cat {outside}/_/b.txt",
+      "ls {outside} | xargs -I FILE cat {outside}/FILE/b.txt",
+      "ls {outside} | xargs -J % cat {outside}/%/b.txt",
+      "ls {outside} | xargs -i cat {outside}/{}/b.txt",
+      "ls {outside} | xargs -i% cat {outside}/%/b.txt",
+      "ls {outside} | xargs --replace cat {outside}/{}/b.txt",
+      "ls {outside} | xargs --replace=% cat {outside}/%/b.txt",
+      "ls {outside} | xargs -0I% cat {outside}/%/b.txt",
+      "ls {outside} | xargs -r0I % cat {outside}/%/b.txt",
+      "ls {outside} | xargs '-I%' cat '{outside}/%/b.txt'",
+      "ls {outside} | sudo xargs -I% cat {outside}/pri%/b.txt",
+      "ls {outside} | xargs -I% sh -c 'cat {outside}/%/b.txt'",
+      "cd {outside} && ls | xargs -I% cat %/b.txt",
       "find {outside} -name b.txt -exec cat {} +",
       "find {outside} -type f -exec rm {} \\;",
       "find {outside} -type f -exec sh -c 'cat \"$1\"' _ {} \\;",
@@ -1282,6 +1314,9 @@ console.log(JSON.stringify(await Effect.runPromise(read.pipe(Effect.provide(Laye
       "cd {outside} && ls | rg x",
       "cd {outside} && cat a.txt | less -R",
       "cd {outside} && rg x a.txt",
+      "ls {outside} | xargs -I% cat {outside}/open/%",
+      "ls {outside} | xargs -n 1 cat {outside}/%/b.txt",
+      "cd {outside} && ls | xargs -I% cat open/%",
     ],
     pwsh: [
       "Remove-Item -Force {outside}/a.txt",
@@ -1313,6 +1348,61 @@ console.log(JSON.stringify(await Effect.runPromise(read.pipe(Effect.provide(Laye
     pwsh: ["Remove-Item -Recurse -Force src", "Move-Item src lib", "ls -Recurse src", "rm -r src"],
     cmd: ["rmdir /s /q src", "del /s src", "move src lib", "dir /s", "dir /s /b src"],
   }
+
+  it.live("names the command that another one starts, whatever options that has and however they are written", () =>
+    Effect.gen(function* () {
+      const folder = yield* tmpdirScoped()
+      const scan = yield* CommandScan.Service
+      const commandsOf = (command: string) =>
+        scan
+          .read({ command, cwd: folder, shell: "/bin/bash", directory: folder, worktree: folder, git: false })
+          .pipe(Effect.map((line) => line.commands))
+      for (const command of [
+        "sudo -T 5 rm a",
+        "sudo --command-timeout 5 rm a",
+        "sudo --command-timeout=5 rm a",
+        "sudo -r staff_r rm a",
+        "sudo --role staff_r rm a",
+        "sudo -t staff_t rm a",
+        "sudo --type staff_t rm a",
+        "sudo -U bob rm a",
+        "sudo --other-user bob rm a",
+        "sudo -R /srv rm a",
+        "sudo --chroot /srv rm a",
+        "sudo -D /srv rm a",
+        "sudo --chdir /srv rm a",
+        "sudo -nu bob rm a",
+        "env -a name rm a",
+        "env --argv0 name rm a",
+        "env --argv0=name rm a",
+        "env --split-string='rm a'",
+        "env --split-string 'rm a'",
+        "env -S 'rm a'",
+        "env -S'rm a'",
+        "env -iS 'rm a'",
+        "env -iS'rm' a",
+        "sudo env -S 'rm a'",
+        '"sudo" rm a',
+        "su''do rm a",
+        'sudo "-u" bob rm a',
+        "sudo '--user' bob rm a",
+        'time "sudo" "-u" bob rm a',
+        'find . "-exec" rm a \\;',
+        "find . '-execdir' rm a ';'",
+      ]) {
+        const commands = yield* commandsOf(command)
+        expect({ command, named: commands.includes("rm a") }).toEqual({ command, named: true })
+      }
+      // The words behind its name stay as they are written.
+      for (const [command, inner] of [
+        ["sudo ls", "ls"],
+        ["find . -exec ls ';'", "ls"],
+        ['sudo "-u" bob rm "a b" $X', 'rm "a b" $X'],
+        ['find . "-exec" rm "a b" {} +', 'rm "a b" {}'],
+      ])
+        expect((yield* commandsOf(command)).filter((item) => item !== command)).toEqual([inner])
+    }),
+  )
 
   it.live("a command that takes a folder with all in it is held to the rules for what lies there", () =>
     Effect.gen(function* () {
