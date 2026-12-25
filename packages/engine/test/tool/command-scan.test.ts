@@ -97,7 +97,6 @@ const LINES: Record<"bash" | "sh" | "zsh" | "pwsh" | "cmd", Record<string, Expec
     // A file the line writes is one of the folder it surely stands in by then, or of each it may be in.
     "cd src && cp a.ts ../bun.lock": {
       commands: ["cp a.ts ../bun.lock"],
-      directories: [".."],
       writes: ["bun.lock"],
     },
     "cd src && echo x > ../bun.lock": { commands: ["echo x > ../bun.lock"], writes: ["bun.lock"] },
@@ -152,7 +151,8 @@ const LINES: Record<"bash" | "sh" | "zsh" | "pwsh" | "cmd", Record<string, Expec
       reads: ["b.txt", "~/b.txt"],
     },
     "cd src/api && cat .env": { commands: ["cat .env"], reads: [".env", "src/api/.env"] },
-    "cd src && ls && cd ..": { commands: ["ls"], directories: [".."] },
+    "cd src && ls && cd ..": { commands: ["ls"] },
+    "cd src; ls; cd ..": { commands: ["ls"], directories: [".."] },
     // What acts on a cloud account, also in a line another shell runs.
     "vercel --prod && vercel build": {
       commands: ["vercel --prod", "vercel build"],
@@ -658,6 +658,31 @@ console.log(JSON.stringify(await Effect.runPromise(read.pipe(Effect.provide(Laye
           writes: writes.map((file) => path.relative(folder, file)),
         })
       expect((yield* line("cd link && ls > a")).directories).toEqual([root])
+      // A way down and up again stays in the folder, and one step more leaves it.
+      for (const [command, directories] of [
+        ["cd src && bun run build && cd ..", []],
+        ["cd src && bun run build && cd .. && cat src/a.ts", []],
+        ["cd src && cd .. && cd src && cd ..", []],
+        ["cd link && cd .. && cat a", [root]],
+        ["cd src && cd .. && cd ..", [path.dirname(folder)]],
+        ["cd src && cd ../..", [path.dirname(folder)]],
+        // The second one runs whether the first one led anywhere or not.
+        ["cd src; cd ..", [path.dirname(folder)]],
+        ["cd src || cd ..", [path.dirname(folder)]],
+      ] as const)
+        expect({ command, directories: (yield* line(command)).directories }).toEqual({ command, directories })
+      // Not even a rule about every folder counts for a way back into the folder.
+      expect(yield* asked("cd src && bun run build && cd .. && cat src/../src/a.ts", ["*"])).toEqual([])
+      expect(yield* asked("cd link && cd ..", [`${root}/*`])).toEqual([`${root}/*`])
+      // As long as a line may be, it is read in a moment: what is too much to look up is asked about as it is written.
+      for (const [command, unread] of [
+        [Array.from({ length: 80 }, (_, i) => `cd a${i} && cat ../b${i}/c.txt`).join(" && "), undefined],
+        [Array.from({ length: 300 }, (_, i) => `cd a${i} && cat ../b${i}/c.txt`).join("\n"), EngineCommandScan.UNREAD],
+      ] as const) {
+        const start = performance.now()
+        expect((yield* line(command)).unread).toBe(unread)
+        expect(performance.now() - start).toBeLessThan(5_000)
+      }
       // A wildcard is what it opens, and nothing else.
       yield* Effect.promise(() => Bun.write(path.join(outside, "kept/b.txt"), "Nothing.\n"))
       yield* Effect.promise(() => Bun.write(path.join(outside, "open/b.txt"), "Nothing.\n"))
