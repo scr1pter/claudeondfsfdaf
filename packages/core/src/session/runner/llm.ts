@@ -41,7 +41,7 @@ import { SessionStore } from "../store"
 import { SessionMessageTable } from "../sql"
 import { internalSessionPermissions } from "../permission"
 import { PermissionV2 } from "../../permission"
-import { type RunError, Service } from "./index"
+import { OutdatedError, type RunError, Service } from "./index"
 import { SessionRunnerModel } from "./model"
 import { codiumError } from "./model-plan-route"
 import { createLLMEventPublisher } from "./publish-llm-event"
@@ -234,6 +234,7 @@ const layer = Layer.effect(
       sessionID: SessionSchema.ID,
       promotion: SessionInput.Delivery | undefined,
       step: number,
+      reopened: boolean,
       recoverOverflow?: typeof compaction.compactAfterOverflow,
     ) {
       // Compaction rebuilds recurse here without returning to the outer drain's guard check.
@@ -284,10 +285,17 @@ const layer = Layer.effect(
         initialized ?? (yield* SessionContextEpoch.prepare(db, events, loadSystemContext(agent), session.id))
       const chosen = session.model ?? agent.info?.model
       const model = yield* models.resolve(session, agent.info).pipe(
+        // The person moved a provider and saved its new key before this message: nothing of it went out yet, so it is
+        // answered with the new settings. An agent in the middle of its work stops and says so.
+        Effect.catchIf(
+          (error) => error._tag === "SessionRunnerModel.SettingsChangedError" && currentStep === 1 && !reopened,
+          () => Effect.fail(new OutdatedError()),
+        ),
         // Nobody awaits a woken drain, so the session itself says why its prompt got no answer. Without this step a
         // caller that reads the session once it is idle takes the turn for a finished one.
-        Effect.tapError((error) =>
-          createLLMEventPublisher(events, {
+        Effect.tapError((error) => {
+          if (error._tag === "SessionRunner.OutdatedError") return Effect.void
+          return createLLMEventPublisher(events, {
             sessionID: session.id,
             agent: agent.id,
             // Empty ids stand for no model, as in the classic reads of a session without one: none was chosen, or the
@@ -297,8 +305,8 @@ const layer = Layer.effect(
               ("modelID" in error
                 ? { id: error.modelID, providerID: error.providerID }
                 : { id: ModelV2.ID.make(""), providerID: ProviderV2.ID.make("") }),
-          }).failAssistant(error.message),
-        ),
+          }).failAssistant(error.message)
+        }),
       )
       const entries = yield* SessionHistory.entriesForRunner(db, session.id, system.baselineSeq)
       const context = entries.map((entry) => entry.message)
@@ -529,31 +537,32 @@ const layer = Layer.effect(
       sessionID: SessionSchema.ID,
       promotion: SessionInput.Delivery | undefined,
       step: number,
-    ) => Effect.Effect<{ readonly needsContinuation: boolean; readonly step: number }, RunError>
+      reopened: boolean,
+    ) => Effect.Effect<{ readonly needsContinuation: boolean; readonly step: number }, RunError | OutdatedError>
 
-    const runAfterOverflowCompaction: RunTurn = Effect.fnUntraced(function* (sessionID, promotion, step) {
-      return yield* runTurnAttempt(sessionID, promotion, step).pipe(
+    const runAfterOverflowCompaction: RunTurn = Effect.fnUntraced(function* (sessionID, promotion, step, reopened) {
+      return yield* runTurnAttempt(sessionID, promotion, step, reopened).pipe(
         Effect.catchDefect(
           Effect.fnUntraced(function* (defect) {
             if (!(defect instanceof TurnTransitionError)) return yield* Effect.die(defect)
             if (defect.transition._tag === "ContinueAfterOverflowCompaction")
               return yield* Effect.die("Post-compaction provider attempt cannot recover another overflow")
             yield* Effect.yieldNow
-            return yield* runAfterOverflowCompaction(sessionID, undefined, defect.transition.step)
+            return yield* runAfterOverflowCompaction(sessionID, undefined, defect.transition.step, reopened)
           }),
         ),
       )
     })
 
-    const runTurn: RunTurn = Effect.fnUntraced(function* (sessionID, promotion, step) {
-      return yield* runTurnAttempt(sessionID, promotion, step, compaction.compactAfterOverflow).pipe(
+    const runTurn: RunTurn = Effect.fnUntraced(function* (sessionID, promotion, step, reopened) {
+      return yield* runTurnAttempt(sessionID, promotion, step, reopened, compaction.compactAfterOverflow).pipe(
         Effect.catchDefect(
           Effect.fnUntraced(function* (defect) {
             if (!(defect instanceof TurnTransitionError)) return yield* Effect.die(defect)
             yield* Effect.yieldNow
             if (defect.transition._tag === "ContinueAfterOverflowCompaction")
-              return yield* runAfterOverflowCompaction(sessionID, undefined, defect.transition.step)
-            return yield* runTurn(sessionID, undefined, defect.transition.step)
+              return yield* runAfterOverflowCompaction(sessionID, undefined, defect.transition.step, reopened)
+            return yield* runTurn(sessionID, undefined, defect.transition.step, reopened)
           }),
         ),
       )
@@ -562,6 +571,7 @@ const layer = Layer.effect(
     const run = Effect.fn("SessionRunner.run")(function* (input: {
       readonly sessionID: SessionSchema.ID
       readonly force: boolean
+      readonly reopened?: boolean
     }) {
       const hasSteer = yield* SessionInput.hasPending(db, input.sessionID, "steer")
       const hasQueue = hasSteer ? false : yield* SessionInput.hasPending(db, input.sessionID, "queue")
@@ -574,14 +584,20 @@ const layer = Layer.effect(
       // Inputs left pending by a stop stay durable and drain under a fresh run, which keeps a cap the owner armed for
       // the stopped run unless a new budget was armed. That drain often starts at once: a prompt admitted during the
       // stopped turn wakes a successor drain, and a budget armed then landed on the stopped run. A cap the owner armed
-      // stays the owner's in the successor, so research's default caps do not replace it. Any other run starts under
-      // the user's budget.run as it is now, none included.
+      // stays the owner's in the successor, so research's default caps do not replace it. A run that goes on in the
+      // folder opened anew for it keeps its cap the same way. Any other run starts under the user's budget.run as it is
+      // now, none included.
       const previous = owner ? yield* guard.snapshot(input.sessionID) : undefined
       if (owner)
-        yield* guard.begin(input.sessionID, (yield* ownBudget()) ?? {}, previous?.stopped ? previous : undefined)
+        yield* guard.begin(
+          input.sessionID,
+          (yield* ownBudget()) ?? {},
+          previous?.stopped || input.reopened ? previous : undefined,
+        )
       yield* Effect.gen(function* () {
         let promotion: SessionInput.Delivery | undefined = hasSteer ? "steer" : hasQueue ? "queue" : undefined
         let shouldRun = input.force || hasSteer || hasQueue
+        let reopened = input.reopened === true
         while (shouldRun) {
           let needsContinuation = true
           let step = 1
@@ -591,7 +607,13 @@ const layer = Layer.effect(
             if (yield* guard.stopped(input.sessionID)) return
             // A planning conversation only reads, which nothing here holds a turn to. What waits stays waiting.
             if (yield* PlanHold.refusal(db, input.sessionID)) return
-            const result = yield* runTurn(input.sessionID, promotion, step)
+            // A message is answered with the settings that hold as it is taken, not with those of a repository whose
+            // approval is gone by then. The work on the one before it went on as it began.
+            const taken = step === 1 || (yield* SessionInput.hasPending(db, input.sessionID, "steer"))
+            if (taken && !reopened && (yield* config.outdated?.() ?? Effect.succeed(false)))
+              return yield* new OutdatedError()
+            const result = yield* runTurn(input.sessionID, promotion, step, reopened)
+            reopened = false
             needsContinuation = result.needsContinuation
             step = result.step + 1
             promotion = "steer"

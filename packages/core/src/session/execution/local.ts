@@ -1,6 +1,5 @@
 import { FreeModelsResume } from "../free-model-resume"
-import { Cause, Effect, Layer, Option } from "effect"
-import { Config } from "../../config"
+import { Cause, Effect, Layer } from "effect"
 import type { Location } from "../../location"
 import { LocationServiceMap } from "../../location-service-map"
 import { makeGlobalNode } from "../../effect/app-node"
@@ -39,12 +38,23 @@ const layer = Layer.effect(
       PtyHold.carry(ref)
       return locations.invalidate(ref)
     }
-    // A folder whose settings could not be used may have been opened by anything, such as the chat that shows the error.
-    // Each message reads them anew, so one sent after the mistake is corrected gets its answer.
-    const reopenUnusable = Effect.fnUntraced(function* (ref: Location.Ref) {
-      const config = yield* Effect.serviceOption(Config.Service).pipe(Effect.provide(locations.get(ref)))
-      if (Option.isSome(config) && config.value.problem) yield* reopen(ref)
-    })
+    const run = (
+      session: SessionSchema.Info,
+      input: { readonly force: boolean; readonly reopened?: boolean },
+    ): Effect.Effect<void, SessionRunner.RunError> =>
+      loaded(
+        ordinary(session.id).pipe(
+          Effect.andThen(SessionRunner.Service.use((runner) => runner.run({ sessionID: session.id, ...input }))),
+        ),
+      ).pipe(
+        Effect.provide(locations.get(session.location)),
+        // The message it was about to answer may be out of the queue already, so the run goes on even if none waits.
+        Effect.catchTag("SessionRunner.OutdatedError", () =>
+          reopen(session.location).pipe(
+            Effect.andThen(Effect.suspend(() => run(session, { force: true, reopened: true }))),
+          ),
+        ),
+      )
     const coordinator = yield* SessionRunCoordinator.make<
       SessionSchema.ID,
       SessionRunner.RunError | FreeModelsResume.Rejected
@@ -53,13 +63,7 @@ const layer = Layer.effect(
         yield* ordinary(sessionID)
         const session = yield* store.get(sessionID)
         if (!session) return yield* Effect.die(`Session not found: ${sessionID}`)
-        yield* reopenUnusable(session.location)
-        return yield* loaded(
-          ordinary(sessionID).pipe(
-            Effect.andThen(SessionRunner.Service.use((runner) => runner.run({ sessionID, force }))),
-          ),
-        ).pipe(
-          Effect.provide(locations.get(session.location)),
+        return yield* run(session, { force }).pipe(
           Effect.tapCause((cause) =>
             Cause.hasInterruptsOnly(cause)
               ? Effect.void
