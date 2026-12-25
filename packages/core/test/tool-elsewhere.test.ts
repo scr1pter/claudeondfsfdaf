@@ -217,7 +217,11 @@ describe("a file on another computer", () => {
       })
       expect(yield* byName(allowed("//server/share/open/a.txt/*"))).toMatchObject({ exit: "None" })
       const before = yield* assert("//server/share/private", held("external_directory", "//server/share/open/*"))
-      expect(before).toMatchObject({ asked: [["//server/share/open/*"]], exit: { _tag: "None" } })
+      // A rule for the folder refuses the file in it by its own name as well.
+      expect(before).toMatchObject({
+        asked: [["//server/share/open/*", "//server/share/open/a.txt"]],
+        exit: { _tag: "None" },
+      })
     }),
   )
 })
