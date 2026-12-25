@@ -18,10 +18,10 @@ import {
   createScanner,
   findNodeAtLocation,
   format,
-  getNodeValue,
   modify,
   parse,
   parseTree,
+  type Node,
 } from "jsonc-parser"
 import { InstallationLocal } from "@vectordevai/core/installation/version"
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, watch, writeFileSync } from "fs"
@@ -924,7 +924,12 @@ function patchJsonc(input: string, patch: unknown, path: string[] = []): string 
   // jsonc-parser throws instead of doing nothing.
   if (patch === undefined) {
     const root = parseTree(input)
-    if (!root || !findNodeAtLocation(root, path.slice(0, -1))) return input
+    const block = root && findNodeAtLocation(root, path.slice(0, -1))
+    if (!block) return input
+    // A comma after the only field, which JSONC allows, may not stand alone.
+    const only = block.children?.length === 1 && findNodeAtLocation(root, path)
+    const comma = only ? commaAfter(input, only.offset + only.length) : -1
+    if (input[comma] === ",") return patchJsonc(input.slice(0, comma) + input.slice(comma + 1), patch, path)
   }
   if (!isRecord(patch)) {
     const edits = modify(input, path, patch, { formattingOptions: FORMATTING })
@@ -945,18 +950,37 @@ function patchJsonc(input: string, patch: unknown, path: string[] = []): string 
   }
   if (!node && path.length > 0 && Object.keys(patch).length === 0)
     return applyEdits(input, modify(input, path, {}, { formattingOptions: FORMATTING }))
-  // Of a key written twice the last counts and an edit would change the first, so its block is written out again.
+  // Of a key written twice the last counts and an edit would change the first.
   const keys = node?.children?.map((item) => item.children?.[0]?.value) ?? []
-  if (node && Object.keys(patch).some((key) => keys.indexOf(key) !== keys.lastIndexOf(key)))
-    return patchJsonc(
-      applyEdits(input, modify(input, path, getNodeValue(node), { formattingOptions: FORMATTING })),
-      patch,
-      path,
-    )
+  const twice = Object.keys(patch).find((key) => keys.indexOf(key) !== keys.lastIndexOf(key))
+  if (node && twice !== undefined) return patchJsonc(withoutCopy(input, node, twice), patch, path)
   if (Object.keys(patch).length > 1 && Object.values(patch).every((value) => typeof value === "string"))
     return patchWords(input, patch, path)
 
   return Object.entries(patch).reduce((result, [key, value]) => patchJsonc(result, value, [...path, key]), input)
+}
+
+/** Takes one copy of a key out of its block. The last copy's value counts, in the place of the first. */
+function withoutCopy(input: string, block: Node, key: string) {
+  const items = block.children ?? []
+  const [first, second, ...more] = items.filter((item) => item.children?.[0]?.value === key)
+  const [old, value] = [first!.children![1]!, second!.children![1]!]
+  const end = (node: Node) => node.offset + node.length
+  const next = items[items.indexOf(second!) + 1]
+  const after = commaAfter(input, end(second!))
+  // The last one of its block may have no comma of its own, so the one before it goes.
+  const comma = input[after] === "," ? after : commaAfter(input, end(items.at(-2)!))
+  return applyEdits(input, [
+    ...(more.length > 0
+      ? []
+      : [{ offset: old.offset, length: old.length, content: input.slice(value.offset, end(value)) }]),
+    { offset: second!.offset, length: second!.length, content: "" },
+    {
+      offset: comma,
+      length: 1 + (next ? /^\s*/.exec(input.slice(comma + 1, next.offset))![0].length : 0),
+      content: "",
+    },
+  ])
 }
 
 /**
