@@ -158,7 +158,8 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
   const [gone, setGone] = createStore<Record<string, boolean | undefined>>({})
   // Every folder a project ever named as one of its worktrees, and those the engine says are not there. One is often
   // deleted outside the app, which is nothing to tell, and the engine lists it until it looks. A reload of the engine
-  // asks for them no more, but what a person opens does: they can be back at any time.
+  // asks for them no more. They can be back at any time, and a second clone of a repository is among them, with a drive
+  // that may be off: whoever opens one asks again, and hears of it (`open`).
   const worktrees = new Set<string>()
   const away = new Set<string>()
   const lose = (directory: string) => {
@@ -171,6 +172,33 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
       return false
     away.add(key)
     return true
+  }
+  /**
+   * A person opened a chat in the folder, or has a message waiting for it. A worktree that did not load is asked for: it
+   * is started again when it is back, and else the person hears that it is not there. Any other folder says so itself.
+   */
+  async function open(directory: string) {
+    const key = directoryKey(directory)
+    // Before the projects are read nothing tells a worktree from another folder.
+    await queryClient.ensureQueryData({ queryKey: [serverSDK.scope, "bootstrap"] }).catch(() => {})
+    if (!worktrees.has(key) || isManagedAgentWorkspacePath(directory)) return
+    if (!away.has(key) && children.children[key]?.[0].status === "complete") return
+    // Its start asks for the agents too, and the two share one request.
+    const answer = await queryClient
+      .fetchQuery(queryOptionsApi.agents(key))
+      .then(() => ({ error: undefined }))
+      .catch((error: unknown) => ({ error }))
+    if (!answer.error) return found(key)
+    if (!isFolderGoneError(answer.error) || !lose(directory)) return
+    // A chat and a message that waits can both ask, and a list read before the projects were has said it already.
+    const now = Date.now()
+    if (now - (sessionLoadToastAt.get(key) ?? 0) <= 15_000) return
+    sessionLoadToastAt.set(key, now)
+    showToast({
+      variant: "error",
+      title: language.t("toast.project.reloadFailed.title", { project: getFilename(directory) }),
+      description: formatServerError(answer.error, language.t),
+    })
   }
   /** The engine read the folder: what it was not asked for while it was away is read now, if it had started up. */
   const found = (key: DirectoryKey) => {
@@ -297,6 +325,7 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
     void fetchLatest(queryClient, queryOptionsApi.commands(directoryKey(directory)), true)
       .then((commands) => setStore("command", commands))
       .catch((err) => {
+        if (isFolderGoneError(err) && lose(directory)) return
         showToast({
           variant: "error",
           title: language.t("toast.project.reloadFailed.title", { project: getFilename(directory) }),
@@ -694,7 +723,7 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
       // It can be made where a deleted one was.
       queue.rejoin(directory)
       setGone(key, undefined)
-      away.delete(key)
+      found(key)
     }
     if (event.type === "worktree.failed")
       Worktree.failed(serverSDK.scope, directory, event.properties.message ?? language.t("common.requestFailed"))
@@ -770,6 +799,7 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
   const projectApi = {
     loadSessions,
     watch,
+    open,
     /** Whether the engine may have more of a folder's sessions than its store's `sessionCount` says. */
     uncounted: (directory: string) => uncounted[directoryKey(directory)] ?? false,
     /** Whether a folder's sessions were read, or could not be: until then its empty list says nothing. */

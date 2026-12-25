@@ -1,4 +1,4 @@
-import { afterEach, beforeAll, beforeEach, expect, mock, test } from "bun:test"
+import { afterEach, beforeAll, beforeEach, expect, mock, setSystemTime, test } from "bun:test"
 import type { Event, Project, Session } from "@vectordevai/sdk/v2/client"
 
 // The server's own context over a small engine that answers the real client, so what is counted is what would be sent.
@@ -102,9 +102,11 @@ beforeEach(() => localStorage.clear())
 afterEach(() => {
   cleanups.splice(0).forEach((cleanup) => cleanup())
   toasts.length = 0
+  setSystemTime()
 })
 
-async function mount(from: ReturnType<typeof engine>) {
+/** `first` is called before the engine has answered anything. */
+async function mount(from: ReturnType<typeof engine>, first?: (sync: Sync) => Promise<void>) {
   const made: { sync?: Sync } = {}
   const root = document.createElement("div")
   cleanups.push(
@@ -115,6 +117,7 @@ async function mount(from: ReturnType<typeof engine>) {
           get children() {
             // In a root of its own, as context/global.tsx makes it: nothing it reads may make it anew.
             made.sync = solid.untrack(() => load.sync!.createServerSyncContextInner(from.sdk))
+            void first?.(made.sync)
             return undefined
           },
         }),
@@ -368,4 +371,95 @@ test("a repository that is itself away still says so", async () => {
   from.emit("global", { type: "server.connected", properties: {} })
   await Bun.sleep(100)
   expect(sync.project.lose("/repo")).toBe(false)
+})
+
+/** Its chat is opened, as the page of a chat does it, and left again. */
+async function opened(sync: Sync, directory: string) {
+  const leave = solid.createRoot((dispose) => {
+    solid.createMemo(() => sync.child(directory, { mcp: true }))
+    void sync.project.open(directory)
+    return dispose
+  })
+  await Bun.sleep(300)
+  leave()
+}
+const said = () => toasts.splice(0).map((toast) => toast.title)
+const RELOAD_FAILED = "toast.project.reloadFailed.title"
+
+test("a worktree that was away when its chat was opened is whole when it is opened again", async () => {
+  const { from, sync, asks, save } = await worktrees(["/tree1"], ["/tree1"])
+  await opened(sync, "/tree1")
+  expect(sync.child("/tree1", { bootstrap: false })[0].status).toBe("partial")
+  from.state.gone.length = 0
+  await save()
+  from.asked.length = 0
+  await opened(sync, "/tree1")
+  expect(sync.child("/tree1", { bootstrap: false })[0].status).toBe("complete")
+  expect(asks("/tree1")).toEqual(expect.arrayContaining(["/agent", "/command", "/config", "/session"]))
+  expect(count(sync, "/tree1")).toBe(1)
+  // Whole, it is not asked again for being opened.
+  from.asked.length = 0
+  await sync.project.open("/tree1")
+  expect(asks("/tree1")).toEqual([])
+})
+
+test("a folder that is away is told of once each time a person opens it, and never by what runs in the background", async () => {
+  // A second clone of a repository stands among its worktrees, and its drive can be off.
+  const { sync, save, asks } = await worktrees(["/drive/clone"], ["/drive/clone"])
+  await save()
+  expect(said()).toEqual([])
+  await opened(sync, "/drive/clone")
+  expect(said()).toEqual([RELOAD_FAILED])
+  await save()
+  expect(asks("/drive/clone")).toEqual([])
+  expect(said()).toEqual([])
+  // Later again, where the chat and a message that waits for the folder ask at the same time.
+  setSystemTime(Date.now() + 60_000)
+  void sync.project.open("/drive/clone")
+  await opened(sync, "/drive/clone")
+  expect(said()).toEqual([RELOAD_FAILED])
+})
+
+test("a folder that goes away after it was loaded is told of when it is opened, and read anew when it is back", async () => {
+  const { from, sync, asks, save } = await worktrees(["/tree1"], [])
+  await opened(sync, "/tree1")
+  expect(sync.child("/tree1", { bootstrap: false })[0].status).toBe("complete")
+  from.state.gone.push("/tree1")
+  await save()
+  expect(said()).toEqual([])
+  await opened(sync, "/tree1")
+  expect(said()).toEqual([RELOAD_FAILED])
+  from.state.gone.length = 0
+  await save()
+  await opened(sync, "/tree1")
+  expect(asks("/tree1")).toEqual(expect.arrayContaining(["/config", "/session/status"]))
+  expect(said()).toEqual([])
+})
+
+test("a worktree made anew where one was away is started again", async () => {
+  const { from, sync, asks } = await worktrees(["/tree1"], ["/tree1"])
+  await opened(sync, "/tree1")
+  from.state.gone.length = 0
+  from.asked.length = 0
+  from.emit("/tree1", { type: "worktree.ready", properties: { name: "tree1" } })
+  await Bun.sleep(300)
+  expect(asks("/tree1")).toContain("/agent")
+  expect(sync.child("/tree1", { bootstrap: false })[0].status).toBe("complete")
+})
+
+test("a deleted agent folder is not told of when its chat is opened: its page says it", async () => {
+  const { sync } = await worktrees([AGENT], [AGENT])
+  await opened(sync, AGENT)
+  expect(sync.project.gone(AGENT)).toBe(true)
+  expect(said()).toEqual([])
+})
+
+test("a message that waits for a missing worktree as the app starts is told of, though the projects come later", async () => {
+  const from = engine([])
+  from.state.projects = [project("/repo", ["/drive/clone"])]
+  from.state.gone.push("/drive/clone")
+  const sync = await mount(from, (made) => made.project.open("/drive/clone"))
+  await Bun.sleep(100)
+  expect(sync.data.project).toHaveLength(1)
+  expect(said()).toEqual([RELOAD_FAILED])
 })

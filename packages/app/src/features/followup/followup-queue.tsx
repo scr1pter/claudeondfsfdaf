@@ -802,6 +802,7 @@ function ServerDrain() {
       {(path) => {
         // Holding the directory's sync keeps its bootstrap (agents, commands, config, statuses) loaded and current.
         const sync = serverSync().ensureDirSyncContext(path)
+        void serverSync().project.open(path)
         const key = directoryKey(path)
         directories.set(key, sync)
         setHeld((count) => count + 1)
