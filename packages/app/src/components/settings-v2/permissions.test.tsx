@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, describe, expect, mock, test } from "bun:test"
+import { afterAll, afterEach, describe, expect, mock, test } from "bun:test"
 import { createRequire } from "node:module"
 import type { Agent, PermissionRule } from "@vectordevai/sdk/v2/client"
 import type { SettingsPermissionsV2 } from "./permissions"
@@ -26,7 +26,8 @@ const engine = {
 let Permissions: typeof SettingsPermissionsV2
 const cleanups: (() => void)[] = []
 
-beforeAll(async () => {
+// At the top of the file, not in a hook: a busy machine may need longer to load the app than a hook has.
+{
   Bun.plugin({
     name: "permissions page Solid DOM fixture",
     setup(build) {
@@ -57,7 +58,7 @@ beforeAll(async () => {
   mock.module("@/context/language", () => ({ useLanguage: () => ({ t: (key: string) => key }) }))
   mock.module("@/context/server", () => ({ useServer: () => ({ current: { type: "sidecar" } }) }))
   Permissions = (await import("./permissions")).SettingsPermissionsV2
-})
+}
 afterEach(() => {
   for (const cleanup of cleanups.splice(0)) cleanup()
   document.body.replaceChildren()

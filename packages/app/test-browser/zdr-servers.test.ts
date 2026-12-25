@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, beforeEach, expect, mock, test } from "bun:test"
+import { afterAll, afterEach, beforeEach, expect, mock, test } from "bun:test"
 import { createRequire } from "node:module"
 import type { ServerConnection as Connection } from "@/context/server"
 import type { ZdrReader } from "@/features/zdr/use-zdr"
@@ -129,7 +129,8 @@ async function load() {
 
 const fetch = globalThis.fetch
 
-beforeAll(async () => {
+// At the top of the file, not in a hook: a busy machine may need longer to load the app than a hook has.
+{
   // The event stream uses the page's own fetch; no test here may reach a real server.
   Object.defineProperty(globalThis, "fetch", { value: network, configurable: true, writable: true })
   mock.module("@/context/platform", () => ({ usePlatform: () => ({ platform: "web", fetch: network }) }))
@@ -142,7 +143,7 @@ beforeAll(async () => {
   mock.module("@/context/tabs", () => ({ useTabs: () => ({ store: [] }) }))
   mock.module("@/context/language", () => ({ useLanguage: () => ({ t: (key: string) => key }) }))
   modules = await load()
-})
+}
 beforeEach(() => {
   for (const host of [here, there])
     engines[host] = { zdr: policy(false), capabilities: flags, health: json({ healthy: true, version: "9.9.9" }) }

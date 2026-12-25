@@ -120,6 +120,9 @@ const KEY_SUM = /^=[A-Za-z0-9+/]{4}$/
 /** Back to the start of the line, as npm's turning sign goes: what a return does. */
 // oxlint-disable-next-line no-control-regex
 const FIRST_COLUMN = /\x1b\[1?G/g
+/** What can take away or draw over what is on a line. */
+// oxlint-disable-next-line no-control-regex
+const DRAWS_OVER = /[\r\x1b]/
 const KEY_HEADER = /^(?:Proc-Type|DEK-Info|Version|Comment|Hash|Charset|MessageID): /
 
 /** A terminal's output from one place in it. `within` says that place is inside a line that is not wanted. */
@@ -167,6 +170,8 @@ export function createServerLines(server: string, from: OutputPoint = { cursor: 
   }
   const extend = (piece: string) => {
     now.length += piece.length
+    // A line that is full keeps what it has until it is drawn over, also by a sign that began in the piece before.
+    if (now.cut && now.text.length === LOG_TEXT_RAW && !DRAWS_OVER.test(now.text.slice(-4) + piece)) return
     const text = (now.text + piece).replace(FIRST_COLUMN, "\r")
     // Only what was drawn last on the line is kept.
     const start = text.lastIndexOf("\r", endOf(text) - 1) + 1

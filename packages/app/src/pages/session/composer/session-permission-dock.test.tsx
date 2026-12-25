@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, mock, test, vi } from "bun:test"
+import { afterAll, afterEach, beforeEach, describe, expect, mock, test, vi } from "bun:test"
 import { createRequire } from "node:module"
 import { resolveTemplate } from "@solid-primitives/i18n"
 import type { PermissionRequest, QuestionRequest, Session } from "@vectordevai/sdk/v2"
@@ -39,7 +39,8 @@ let contexts: ReturnType<typeof controllerContexts>
 const cleanups: (() => void)[] = []
 const toasts: { title?: string; description?: string }[] = []
 
-beforeAll(async () => {
+// At the top of the file, not in a hook: a busy machine may need longer to load the app than a hook has.
+{
   Bun.plugin({
     name: "permission dock Solid DOM fixture",
     setup(build) {
@@ -76,7 +77,7 @@ beforeAll(async () => {
   QuestionDock = (await import("./session-question-dock")).SessionQuestionDock
   query = await import("@tanstack/solid-query")
   createController = (await import("./session-composer-state")).createSessionComposerController
-})
+}
 
 beforeEach(() => vi.useFakeTimers())
 afterEach(() => {

@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, beforeEach, expect, mock, test } from "bun:test"
+import { afterAll, afterEach, beforeEach, expect, mock, test } from "bun:test"
 import { createVectorClient } from "@vectordevai/sdk/v2/client"
 import type { useZdrStatus, ZdrReader } from "./use-zdr"
 
@@ -44,7 +44,8 @@ const say = (type: string) => listeners.forEach((listener) => listener({ details
 const cleanups: (() => void)[] = []
 let read: typeof useZdrStatus
 
-beforeAll(async () => {
+// At the top of the file, not in a hook: a busy machine may need longer to load the app than a hook has.
+{
   const sync = {
     capabilities: engine,
     capabilitiesState: () => engine().state,
@@ -57,7 +58,7 @@ beforeAll(async () => {
   mock.module("@/context/server", () => ({ useServer: () => ({ current: {} }) }))
   mock.module("@/context/server-sync", () => ({ useServerSync: () => () => sync }))
   read = (await import("./use-zdr")).useZdrStatus
-})
+}
 beforeEach(() => {
   setEngine({ state: "answered", answered: true, zeroDataRetention: true })
 })

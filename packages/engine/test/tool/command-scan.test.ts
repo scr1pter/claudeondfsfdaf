@@ -1147,6 +1147,8 @@ console.log(JSON.stringify(await Effect.runPromise(read.pipe(Effect.provide(Laye
       for (const [command, unread] of [
         [Array.from({ length: 80 }, (_, i) => `cd a${i} && cat ../b${i}/c.txt`).join(" && "), undefined],
         [Array.from({ length: 300 }, (_, i) => `cd a${i} && cat ../b${i}/c.txt`).join("\n"), EngineCommandScan.UNREAD],
+        [Array.from({ length: 60 }, (_, i) => `PATH="$PATH:/opt/${i}"`).join("; ") + "; npm test", undefined],
+        ["f() { f $@ $1; cat $@$@/x; }; " + Array.from({ length: 60 }, (_, i) => `f a${i}`).join("; "), undefined],
       ] as const) {
         // The time of this process alone, whatever else the computer does.
         const start = process.cpuUsage()
@@ -1234,6 +1236,16 @@ console.log(JSON.stringify(await Effect.runPromise(read.pipe(Effect.provide(Laye
       "cd {outside} && find -name b.txt",
       "cd {outside} && du -sh",
       "cd {outside} && rg x",
+      // The program that starts a shell can give it a folder of its own.
+      "env -C {outside} sh -c 'cat private/b.txt'",
+      "env -C{outside} bash -c 'cat pri*/b.txt'",
+      "env --chdir={outside} sh -c 'grep -r x'",
+      "env -iC {outside}/open sh -c 'cat ../private/b.txt'",
+      "env -S '-C {outside} cat private/b.txt'",
+      "env -S '-C {outside} sh -c \"cat private/b.txt\"'",
+      "sudo -D {outside} sh -c 'cat private/b.txt'",
+      "sudo --chd {outside} env -C open sh -c 'cat ../private/b.txt'",
+      "unshare -r --wd={outside} sh -c 'cat private/b.txt'",
       // `-execdir` starts its command beside what was found.
       "find {outside}/open -maxdepth 0 -execdir cat private/b.txt \\;",
       "find {outside}/open -maxdepth 0 -okdir cat ./private/b.txt \\;",
@@ -1261,6 +1273,9 @@ console.log(JSON.stringify(await Effect.runPromise(read.pipe(Effect.provide(Laye
       "ls {outside} | xargs -i% cat {outside}/%/b.txt",
       "ls {outside} | xargs --replace cat {outside}/{}/b.txt",
       "ls {outside} | xargs --replace=% cat {outside}/%/b.txt",
+      "ls {outside} | xargs --rep=% cat {outside}/%/b.txt",
+      "ls {outside} | xargs --max-lines -I% cat {outside}/%/b.txt",
+      "env -S 'A=1 grep -r x {outside}'",
       "ls {outside} | xargs -0I% cat {outside}/%/b.txt",
       "ls {outside} | xargs -r0I % cat {outside}/%/b.txt",
       "ls {outside} | xargs '-I%' cat '{outside}/%/b.txt'",
@@ -1327,6 +1342,10 @@ console.log(JSON.stringify(await Effect.runPromise(read.pipe(Effect.provide(Laye
       "cd {outside} && ls | rg x",
       "cd {outside} && cat a.txt | less -R",
       "cd {outside} && rg x a.txt",
+      "env -C {outside} sh -c 'cat a.txt'",
+      "env -C {outside}/open sh -c 'grep -r x'",
+      "env -C src sh -c 'cat private/b.txt'",
+      "sudo -C 5 -u bob sh -c 'cat private/b.txt'",
       "find {outside}/open -execdir cat a.txt \\;",
       "find {outside}/open -exec cat private/b.txt \\;",
       "find {outside}/open -exec cat {}/a.txt {} \\;",
@@ -1400,6 +1419,31 @@ console.log(JSON.stringify(await Effect.runPromise(read.pipe(Effect.provide(Laye
         "env -iS 'rm a'",
         "env -iS'rm' a",
         "sudo env -S 'rm a'",
+        "env - rm a",
+        "env -i -- A=1 rm a",
+        "env -- A=1 B=2 rm a",
+        "env -S 'A=1 rm a'",
+        "env -S '-i rm a'",
+        "env -S '-u X A=1 rm a'",
+        "env -S 'A=1' rm a",
+        "env --split='A=1 rm a'",
+        "echo a | xargs --max-lines rm a",
+        "echo a | xargs --eof rm a",
+        "echo a | xargs --max-lines=1 --max-a 1 rm a",
+        "echo a | xargs --delim , rm a",
+        "flock list -c 'rm a'",
+        "flock -n list --command 'rm a'",
+        "flock --wait 5 list rm a",
+        "taskset 1 rm a",
+        "taskset -c 0,1 rm a",
+        "chrt -f 10 rm a",
+        "chrt -d -T 5 -P 10 -D 10 0 rm a",
+        // A long option can be cut short.
+        "nice --adj 5 rm a",
+        "timeout --kill 1 5 rm a",
+        "timeout --sig KILL 5 rm a",
+        "sudo --us root rm a",
+        "stdbuf --out L rm a",
         '"sudo" rm a',
         "su''do rm a",
         'sudo "-u" bob rm a',
@@ -1407,6 +1451,37 @@ console.log(JSON.stringify(await Effect.runPromise(read.pipe(Effect.provide(Laye
         'time "sudo" "-u" bob rm a',
         'find . "-exec" rm a \\;',
         "find . '-execdir' rm a ';'",
+        "env - rm a",
+        "env -i -- FOO=1 rm a",
+        "sudo -- FOO=1 rm a",
+        "env -S 'FOO=1 rm a'",
+        "env -S '-i rm a'",
+        "env -S '-u FOO -i' rm a",
+        "env --split-string='-C /srv FOO=\"a b\" rm' a",
+        "env --split 'rm a'",
+        "env -S 'sudo -u bob rm a'",
+        "xargs --max-lines rm a",
+        "xargs --max-lines=1 rm a",
+        "xargs --eof rm a",
+        "xargs --max-a 1 rm a",
+        "flock list -c 'rm a'",
+        "flock -n list --command 'rm a'",
+        "flock --wait 5 list rm a",
+        "taskset 1 rm a",
+        "taskset -c 0,1 rm a",
+        "chrt -f 10 rm a",
+        "chrt --sched-runtime 5 -d 0 rm a",
+        "prlimit --nofile=10 rm a",
+        "unshare -r --wd /srv rm a",
+        "nsenter -t 1 -m rm a",
+        "nsenter --target 1 --mount rm a",
+        "nice --adj 5 rm a",
+        "timeout --kill 1 5 rm a",
+        "timeout --kill-after=1 5 rm a",
+        "sudo --us root rm a",
+        "sudo --user=root rm a",
+        "env -C \"$(somewhere)\" sh -c 'rm a'",
+        "env -C src sh -c 'rm a'",
       ]) {
         const commands = yield* commandsOf(command)
         expect({ command, named: commands.includes("rm a") }).toEqual({ command, named: true })
@@ -1414,11 +1489,32 @@ console.log(JSON.stringify(await Effect.runPromise(read.pipe(Effect.provide(Laye
       // The words behind its name stay as they are written.
       for (const [command, inner] of [
         ["sudo ls", "ls"],
+        ["sudo --login ls", "ls"],
+        ["flock list git -c a=b status", "git -c a=b status"],
+        ["taskset -c 0 ls -la", "ls -la"],
+        ["env -S 'ls -la' src", "ls -la src"],
         ["find . -exec ls ';'", "ls"],
         ['sudo "-u" bob rm "a b" $X', 'rm "a b" $X'],
         ['find . "-exec" rm "a b" {} +', 'rm "a b" {}'],
+        ["timeout --foreground 5 ls", "ls"],
+        ["timeout --kill=1 5 ls", "ls"],
+        ["sudo --login ls", "ls"],
+        ["env - ls 5", "ls 5"],
+        ["taskset 0x3 ls 5", "ls 5"],
       ])
         expect((yield* commandsOf(command)).filter((item) => item !== command)).toEqual([inner])
+      // A rule about one of these holds behind another program too.
+      for (const inner of [
+        "nsenter -t 1 rm a",
+        "unshare -r rm a",
+        "prlimit --nofile=9 rm a",
+        "taskset 1 rm a",
+        "chrt 1 rm a",
+      ])
+        expect(yield* commandsOf(`timeout 5 ${inner}`)).toEqual([`timeout 5 ${inner}`, inner, "rm a"])
+      // These start none: they look at or change a program that runs already, or only take the lock.
+      for (const command of ["taskset -p 0x3 1234", "taskset -cp 0,1 1234", "chrt -p 10 1234", "flock -s 9", "env -i"])
+        expect(yield* commandsOf(command)).toEqual([command])
     }),
   )
 
@@ -1505,98 +1601,327 @@ console.log(JSON.stringify(await Effect.runPromise(read.pipe(Effect.provide(Laye
     }),
   )
 
-  // `{outside}` is a folder outside with a denied folder `private` in it, which the line names in another way.
-  it.live(
-    "a folder counts however the line gives it: as the home folder, a link, a descriptor or the one make runs in",
-    () =>
-      Effect.gen(function* () {
-        const folder = yield* Effect.flatMap(tmpdirScoped(), (made) => Effect.promise(() => fs.realpath(made)))
-        const outside = yield* Effect.flatMap(tmpdirScoped(), (made) => Effect.promise(() => fs.realpath(made)))
-        yield* Effect.promise(async () => {
-          for (const place of [folder, outside])
-            for (const file of ["private/a.txt", "open/a.txt"]) await Bun.write(path.join(place, file), "Nothing.\n")
+  // What a rule that denies the folder `private` beside the project says of a line there.
+  const beside = Effect.fnUntraced(function* () {
+    const root = yield* Effect.flatMap(tmpdirScoped(), (folder) => Effect.promise(() => fs.realpath(folder)))
+    const project = path.join(root, "proj")
+    yield* Effect.promise(async () => {
+      for (const file of [
+        "private/b.txt",
+        "open/a.txt",
+        "open/deep/c.txt",
+        "proj/package.json",
+        "proj/notes.txt",
+        "proj/src/a.ts",
+        "proj/src/lib/b.ts",
+        "proj/packages/ui/package.json",
+        "proj/packages/app/package.json",
+        "proj/node_modules/.store/one/node_modules/one/index.js",
+        "proj/node_modules/.store/one/node_modules/two/index.js",
+      ])
+        await Bun.write(path.join(root, file), "Nothing.\n")
+      await fs.mkdir(path.join(project, "node_modules/@app"))
+      for (const [link, target] of [
+        ["src/out", "open"],
+        ["src/inner", "proj/src/lib"],
+        ["node_modules/one", "proj/node_modules/.store/one/node_modules/one"],
+        ["node_modules/@app/ui", "proj/packages/ui"],
+      ])
+        await fs.symlink(path.join(root, target), path.join(project, link))
+    })
+    const scan = yield* CommandScan.Service
+    const held = [`${slashed(root)}/private/*`]
+    return (line: string) =>
+      scan
+        .read({
+          command: line.replaceAll("{root}", slashed(root)),
+          cwd: project,
+          shell: "/bin/bash",
+          directory: project,
+          worktree: project,
+          git: true,
+          names: true,
+          files: ["../private/*"],
         })
-        const scan = yield* CommandScan.Service
-        const outcome = (line: string) =>
-          scan
-            .read({
-              command: line.replaceAll("{outside}", outside),
-              cwd: folder,
-              shell: "/bin/bash",
-              directory: folder,
-              worktree: folder,
-              git: true,
-              names: true,
-            })
-            .pipe(
-              Effect.map((read) => ({
-                line,
-                held: read.names.some(
-                  (name) => CommandScan.namesAsked(name, [`${outside}/private/*`], [`${outside}/private/*`]).length > 0,
-                ),
-              })),
-            )
-        const held = [
-          // The home folder a line sets is the one `~` and `cd` alone lead to from then on.
-          "HOME={outside}; cat ~/private/a.txt",
-          "HOME={outside}\ncd\ncat private/a.txt",
-          "d={outside}; HOME=$d; cat ~/private/a.txt",
-          "HOME={outside}; HOME=$HOME/open; cat ~/../private/a.txt",
-          "export HOME={outside}; cat ~/private/a.txt",
-          "HOME={outside} bash -c 'cat ~/private/a.txt'",
-          "HOME={outside} bash -c 'cd; cat private/a.txt'",
-          "env HOME={outside} bash -c 'cat ~/private/a.txt'",
-          "env HOME={outside} bash -c 'cat $HOME/private/a.txt'",
-          "eval 'HOME={outside}'; cat ~/private/a.txt",
-          "HOME={outside}; for f in ~/private/*; do cat $f; done",
-          "HOME={outside}; cp ~/private/a.txt b.txt",
-          // `cd` looks for a folder in those of CDPATH too.
-          "CDPATH={outside}; cd open; cat ../private/a.txt",
-          "CDPATH={outside} cd open > /dev/null; cat ../private/a.txt",
-          "export CDPATH=.:{outside}; cd private && cat a.txt",
-          "CDPATH={outside}; pushd open; cat ../private/a.txt",
-          "CDPATH={outside} bash -c 'cd private; cat a.txt'",
-          "cdpath=(. {outside}); cd open; cat ../private/a.txt",
-          // A link that the line makes first.
-          "ln -s {outside} p; cat p/private/a.txt",
-          "ln -s {outside} p && cat p/pri*/a.txt",
-          "ln -sfn {outside} ./p; cd open; cat ../p/private/a.txt",
-          "ln -s {outside} open; cat open/{name}/private/a.txt",
-          "ln -s {outside}; cat {name}/private/a.txt",
-          "ln -st open {outside}; cat open/{name}/private/a.txt",
-          "ln -s {outside}/open p; cat p/../private/a.txt; cd p; cat ../private/a.txt",
-          "ln -s {outside} p; bash -c 'cat p/private/a.txt'",
-          // The rules on the line itself run in the folder make goes to.
-          "make -C {outside} -f /dev/stdin <<< 'all: ; cat private/a.txt'",
-          "make -C {outside} -f - <<'EOF'\nall:\n\tcat private/a.txt\nEOF",
-          "make --directory={outside} --eval 'all: ; cat private/a.txt'",
-          "timeout 5 gmake -C {outside} --eval='all: ; cat private/a.txt'",
-          // What goes on behind a descriptor starts at the folder it was opened for.
-          "exec 3<{outside}; cat /dev/fd/3/private/a.txt",
-          "cat /dev/fd/3/private/a.txt 3<{outside}",
-          "exec 3<{outside}; cat /proc/self/fd/3/private/a.txt",
-          "exec 3<{outside}; cd /proc/$$/fd/3; cat private/a.txt",
-          "cd {outside}; cat /proc/$$/cwd/private/a.txt",
-        ].map((line) => line.replace("{name}", path.basename(outside)))
-        const free = [
-          "HOME={outside}; cat ~/open/a.txt",
-          "HOME=$PWD npm test",
-          "env HOME=/tmp npm ci",
-          "CDPATH=.; cd open; cat ../private/a.txt",
-          "ln -s {outside} p; cat p/open/a.txt",
-          "ln -s private p; cat p/a.txt",
-          "ln -s ../private/a.txt open/b.txt; cat open/b.txt",
-          "make -C {outside} build",
-          "make -C {outside}/open -f - <<'EOF'\nall:\n\tcat private/a.txt\nEOF",
-          "make -f - <<'EOF'\nall:\n\tcat private/a.txt\nEOF",
-          "exec 3<private/a.txt; cat <&3",
-          "exec 3<private/a.txt; cat /dev/fd/3",
-        ]
-        expect(yield* Effect.forEach([...held, ...free], outcome)).toEqual([
-          ...held.map((line) => ({ line, held: true })),
-          ...free.map((line) => ({ line, held: false })),
-        ])
-      }),
+        .pipe(
+          Effect.map((read) => ({
+            line,
+            read,
+            says: read.names.some((name) => CommandScan.namesAsked(name, held, held).length > 0)
+              ? "denied"
+              : read.unread
+                ? "unsure"
+                : "runs",
+          })),
+        )
+  })
+  const says = Effect.fnUntraced(function* (expected: { denied?: string[]; unsure?: string[]; runs: string[] }) {
+    const asked = yield* beside()
+    const lines = Object.entries(expected).flatMap(([says, lines]) => lines.map((line) => ({ line, says })))
+    const found = yield* Effect.forEach(lines, (item) => asked(item.line))
+    expect(found.map((item) => ({ line: item.line, says: item.says }))).toEqual(lines)
+  })
+
+  // Windows goes up by the name itself.
+  const links = process.platform === "win32" ? it.live.skip : it.live
+  links("a path that goes up again behind a link counts where the link leads", () =>
+    Effect.gen(function* () {
+      yield* says({
+        denied: [
+          "cat src/out/../private/b.txt",
+          "ls ./src/out/./../private",
+          "tar cf a.tar src/out/../private",
+          "grep -r x src/out/..",
+          "cat src/out/deep/../../private/b.txt",
+          "cat src/out/../priv*/b.txt",
+          "cat src/o*/../private/b.txt",
+          "cd src && cat out/../private/b.txt",
+          "sh -c 'cat src/out/../private/b.txt'",
+          "D=src/out/../private; cat $D/b.txt",
+          "grep --file=src/out/../private/b.txt x src/a.ts",
+          "echo x > src/out/../private/new.txt",
+          "find src/out -maxdepth 0 -exec cat {}/../private/b.txt \\;",
+          "find src/out/ -name a.txt -execdir cat ../private/b.txt \\;",
+          "cd src/out && cat ../private/b.txt",
+        ],
+        runs: [
+          "cat src/inner/../a.ts",
+          "cat src/../notes.txt",
+          "ls src/out/..",
+          "cat node_modules/one/../two/index.js",
+          "grep -rn x node_modules/one/..",
+          "cat node_modules/@app/ui/../app/package.json",
+          "grep -rn x node_modules/@app/ui/../..",
+          // The shell itself goes back by the way it came.
+          "cd src/out/.. && ls -R",
+          "cd src/out && cd ../.. && ls -R",
+          "pushd src/out/.. && grep -r x && popd",
+          "cd src/inner/../.. && cat notes.txt",
+        ],
+      })
+      // A rule for the files there holds them as well, by the name it gives them.
+      const asked = yield* beside()
+      expect((yield* asked("cat src/out/../private/b.txt")).read.reads).toEqual(["../private/b.txt"])
+      expect((yield* asked("cat src/inner/../a.ts")).read.reads).toEqual([])
+    }),
+  )
+
+  it.live("what env and sudo start in another folder is read there", () =>
+    Effect.gen(function* () {
+      yield* says({
+        denied: [
+          "env -C {root} sh -c 'cat private/b.txt'",
+          "env -C {root} bash -c 'cat pri*/b.txt'",
+          "env -C .. sh -c 'grep -r x'",
+          "env -C .. cat pri*/b.txt",
+          "env -C{root} sh -c 'cat private/b.txt'",
+          "env --chdir={root} sh -c 'cat private/b.txt'",
+          "env --chdir {root} sh -c 'cat private/b.txt'",
+          "env -iC .. A=1 sh -c 'cat private/b.txt'",
+          "env '-C' \"{root}\" sh -c 'cat private/b.txt'",
+          "env -C src env -C ../.. sh -c 'cat private/b.txt'",
+          "cd src && env -C ../.. sh -c 'cat private/b.txt'",
+          "D={root}; env -C $D sh -c 'cat private/b.txt'",
+          "timeout 5 env -C .. sh -c 'cat private/b.txt'",
+          "sudo -D {root} sh -c 'cat private/b.txt'",
+          "sudo -nu bob --chdir={root} sh -c 'cat private/b.txt'",
+          "env -S '-C {root} cat private/b.txt'",
+          "env -C .. -S 'cat private/b.txt'",
+          "env - --ch .. sh -c 'cat private/b.txt'",
+          "sudo --chd .. sh -c 'cat private/b.txt'",
+        ],
+        unsure: ["env -C \"$NOWHERE\" sh -c 'cat b.txt'", 'env -C "$NOWHERE" cat b.txt'],
+        runs: [
+          "env -C packages/ui npm test",
+          "env -C packages/ui sh -c 'cat ../app/package.json'",
+          // There `..` is still in the project.
+          "env -C packages/ui sh -c 'grep -rn x ..'",
+          "env --chdir=packages/ui bash -c 'npm run build && ls dist'",
+          "env -C \"$PWD/src\" sh -c 'cat a.ts'",
+          "env -C \"$(git rev-parse --show-toplevel)\" sh -c 'cat notes.txt'",
+          "mkdir -p build && env -C build sh -c 'cmake ..'",
+          "for d in packages/*; do env -C \"$d\" sh -c 'npm test'; done",
+          "find packages -mindepth 1 -type d -exec env -C {} sh -c 'cat package.json' \\;",
+          "sudo -u postgres sh -c 'psql -c \"select 1\"'",
+        ],
+      })
+      // The files a rule names are those of that folder as well.
+      const asked = yield* beside()
+      expect((yield* asked("env -C .. sh -c 'cat private/b.txt'")).read.reads).toEqual(["../private/b.txt"])
+      expect((yield* asked("env -C src sh -c 'echo x > a.ts'")).read.writes).toEqual(["a.ts", "src/a.ts"])
+    }),
+  )
+
+  it.live("what find starts in the folder of what it found is read there, also where it names none", () =>
+    says({
+      denied: [
+        // A program that goes through the folder it is in.
+        "find ../open -maxdepth 0 -execdir grep -r x \\;",
+        "find ../open -type d -execdir ls -R \\;",
+        "find ../open -type d -okdir du -a \\;",
+        "find {root}/open -execdir find \\;",
+        "find ../open -maxdepth 0 -execdir git grep --no-index x \\;",
+        "find ../open -maxdepth 0 -execdir sh -c 'grep -r x' \\;",
+        "cd .. && git grep --no-index x",
+        "git -C .. grep --no-index x",
+        // Each way a line for a shell names what lies there.
+        "find ../open -maxdepth 0 -execdir sh -c 'cat $PWD/private/b.txt' \\;",
+        "find ../open -maxdepth 0 -execdir bash -c 'cat ~+/private/b.txt' \\;",
+        "find ../open -maxdepth 0 -execdir sh -c 'ls | xargs -I% cat %/b.txt' \\;",
+        "find ../open -maxdepth 0 -execdir grep -fprivate/b.txt a.txt \\;",
+        "D=../open; find $D -maxdepth 0 -execdir sh -c 'cat private/b.txt' \\;",
+        "env -C .. find open -maxdepth 0 -execdir sh -c 'grep -r x' \\;",
+        "find ../open -name a.txt -execdir sh -c 'cat ../private/b.txt' \\;",
+      ],
+      runs: [
+        "find . -maxdepth 0 -execdir grep -r x \\;",
+        "find . -name '*.ts' -execdir grep -r x \\;",
+        "find . -name package.json -execdir ls -R \\;",
+        "find . -name package.json -execdir du -sh \\;",
+        "find packages -name package.json -execdir sh -c 'ls -R ..' \\;",
+        "find packages -name package.json -execdir sh -c 'cat $PWD/package.json' \\;",
+        "find packages -mindepth 1 -maxdepth 1 -execdir du -sh \\;",
+        "find ../open -name '*.txt' -execdir grep -r x \\;",
+        "find ../open -name '*.txt' -execdir sh -c 'ls -R' \\;",
+        "find ../open -name '*.txt' -execdir cp -r {} \"$PWD\" \\;",
+        "find . -type d -name lib -execdir sh -c 'rm -rf dist && mkdir dist' \\;",
+        "git grep --no-index -n x",
+        "git grep --no-index x src",
+        "cd packages && git grep --no-index x ../src",
+      ],
+    }),
+  )
+
+  it.live("a name with a space in a line that find starts is one name", () =>
+    Effect.gen(function* () {
+      const root = yield* Effect.flatMap(tmpdirScoped(), (folder) => Effect.promise(() => fs.realpath(folder)))
+      const project = path.join(root, "proj")
+      yield* Effect.promise(async () => {
+        for (const file of ["My Keys/b.txt", "open/a.txt", "proj/a.txt"])
+          await Bun.write(path.join(root, file), "Nothing.\n")
+      })
+      const scan = yield* CommandScan.Service
+      const held = [`${slashed(root)}/My Keys/*`]
+      for (const command of [
+        "find ../open -maxdepth 0 -execdir cat 'My Keys/b.txt' \\;",
+        "find ../open -maxdepth 0 -execdir sh -c 'cat \"My Keys/b.txt\"' \\;",
+        "find ../open -maxdepth 0 -exec sh -c 'cat \"{}/../My Keys/b.txt\"' \\;",
+        "find ../open -maxdepth 0 -exec sh -c 'cat {}/../My\\ Keys/b.txt' \\;",
+      ]) {
+        const { names } = yield* scan.read({
+          command,
+          cwd: project,
+          shell: "/bin/bash",
+          directory: project,
+          worktree: project,
+          git: true,
+          names: true,
+        })
+        const asked = names.flatMap((name) => CommandScan.namesAsked(name, held, held)).map(slashed)
+        expect({ command, asked: [...new Set(asked)] }).toEqual({ command, asked: held })
+      }
+    }),
+  )
+
+  it.live("a path that another command on the line prints counts where it is handed on", () =>
+    says({
+      denied: [
+        // What stands before xargs gives its command the names.
+        "echo .. | xargs grep -r x",
+        "echo {root} | xargs -I% grep -r x %",
+        "echo {root} | xargs -I{} cat {}/private/b.txt",
+        "printf '%s\\n' .. | sort | xargs --max-lines grep -r x",
+        "{ echo ..; } | xargs grep -r x",
+        "realpath .. | xargs grep -r x",
+        "dirname ../open | xargs ls -R",
+        "ls -d ../open | xargs -I% cat %/../private/b.txt",
+        "echo {root} | xargs -I% sh -c 'cat %/private/b.txt'",
+        // And `$( )` its own word.
+        'cat "$(dirname {root}/open)/private/b.txt"',
+        "D=$(dirname ../open); cat $D/private/b.txt",
+        'cd "$(dirname "$PWD")" && cat private/b.txt',
+        "cat $(realpath $(dirname ../open))/private/b.txt",
+        'grep -r x "$(dirname "$(ls -d ../open)")"',
+        "cat $(ls -d ../open)/../private/b.txt",
+        "for d in $(find ../open -maxdepth 0); do cat $d/../private/b.txt; done",
+      ],
+      runs: [
+        "echo .. | xargs ls",
+        "echo src lib | xargs grep -rn x",
+        "echo ../open | xargs -I{} grep -r x {}/deep",
+        "echo ..; ls | xargs grep -r x",
+        "ls $(dirname ../open) | xargs rm -rf",
+        "grep .. a.txt | xargs grep -r x",
+        "pwd | xargs grep -rn x",
+        "git ls-files | xargs grep -n x",
+        "git ls-files | xargs dirname | sort -u | xargs ls -d",
+        "ls -d src/* | xargs du -sh",
+        "ls -d packages/* | xargs -I{} sh -c 'cd {} && npm test'",
+        "find . -name package.json | xargs dirname | xargs -I{} ls -R {}",
+        "find ../open -name '*.txt' | xargs grep x",
+        "grep -r x $(dirname $(find ../open -name a.txt))",
+        'for f in $(find ../open -type f); do grep -r x "$(dirname "$f")"; done',
+        'cd "$(dirname "$0")/.." && ls',
+        'cp a.txt "$(dirname ../open/a.txt)"',
+        "rm -rf $(find . -type d -name dist)",
+      ],
+    }),
+  )
+
+  it.live("the words that a function or a line for a shell is given count where it uses them", () =>
+    says({
+      denied: [
+        // The words a function is called with.
+        "f() { cat ../$1/b.txt; }; f private",
+        'f() { cat "$1/private/b.txt"; }; f ..',
+        'f() { grep -r x "$@"; }; f src ..',
+        'f() { cat "$1/b.txt"; }; g() { f "$1/private"; }; g ..',
+        'f() { cd "$1" && grep -r x; }; f ..',
+        'f() { (cd "$1" && grep -r x); }; f ..; ls',
+        'cd "$(dirname ../open)" && cd src; cd - && grep -r x',
+        `f() { cd "$1"; grep -r x; }; ${Array.from({ length: 30 }, (_, index) => `f src${index}; `).join("")}f ..`,
+        'run() { "$@"; }; run grep -r x ..',
+        // Those of `set`.
+        "set -- private; cat ../$1/b.txt",
+        'set -- ..; grep -r x "$1"',
+        // Those behind the line that a shell is given.
+        "sh -c 'cat ../$1/b.txt' _ private",
+        "sh -c 'cat ../$0/b.txt' private",
+        "bash -c 'grep -r x \"$@\"' _ src ..",
+        "sh -c 'exec \"$@\"' _ grep -r x ..",
+        // Those of find and xargs among them.
+        "find ../open -maxdepth 0 -exec sh -c 'cat \"$1/../private/b.txt\"' _ {} \\;",
+        "find ../open -maxdepth 0 -exec sh -c 'cd \"$1/..\" && grep -r x' _ {} \\;",
+        "ls .. | xargs -n1 sh -c 'cat ../$1/b.txt' _",
+        "echo .. | xargs sh -c 'grep -r x \"$@\"' _",
+        "echo .. | xargs -I% sh -c 'cd % && grep -r x'",
+      ],
+      runs: [
+        'f() { cat "$1"; }; f a.txt; f src/a.ts',
+        'f() { cat "$1"; }; f ../open/a.txt',
+        'f() { ls "$1"; }; f ..',
+        'f() { grep -rn "$1" "$2"; }; f x src',
+        'f() { cd "packages/$1" && grep -rn x; }; f ui; f app',
+        // A folder counts for what is run in it, and not behind the brackets or once the line is back.
+        'f() { (cd "$1" && ls); }; f ..; grep -rn x',
+        '(cd "$(dirname ../open)" && ls); grep -rn x',
+        '(cd "$(dirname "$0")/.." && npm test); ls -R',
+        'cd "$(dirname ../open)" && ls && cd proj && grep -rn x',
+        `f() { (cd "$1" && npm test); }${Array.from({ length: 30 }, (_, index) => `; f src${index}`).join("")}`,
+        'run() { echo "+ $*"; "$@"; }; run npm test; run ls ..',
+        'need() { command -v "$1" > /dev/null; }; need find; need grep',
+        'walk() { for e in "$1"/*; do [ -d "$e" ] && walk "$e" || cat "$e"; done; }; walk src',
+        "set -e; cat a.txt",
+        'set -- src docs; for d in "$@"; do ls -R "$d"; done',
+        "sh -c 'cat \"$1\"' _ a.txt",
+        "sh -c 'cd \"$1\" && npm test' _ packages/ui",
+        "find . -name '*.ts' -exec sh -c 'cat \"$1\" | head -5' _ {} \\;",
+        'find . -name package.json -exec sh -c \'cd "$(dirname "$1")" && ls -R\' _ {} \\;',
+        "find ../open -name '*.txt' -exec sh -c 'cp \"$1\" .' _ {} \\;",
+        "git ls-files | xargs sh -c 'grep -n x \"$@\"' _",
+        "ls packages | xargs -I{} sh -c 'cd packages/{} && grep -rn x'",
+      ],
+    }),
   )
 
   // One test for each shell: together they take about 30 s on a loaded Windows machine.

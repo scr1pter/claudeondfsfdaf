@@ -72,6 +72,7 @@ import { PlanSummary } from "./plan-summary"
 import { ReviewLifecycle } from "@/review/lifecycle"
 import { ZdrState } from "@/zdr/state"
 import { Billing } from "@vectordevai/schema/billing"
+import { isRecord } from "@/util/record"
 
 const parentTitlePrefix = "New session - "
 const childTitlePrefix = "Child session - "
@@ -80,6 +81,16 @@ export function isDefaultTitle(title: string) {
   return new RegExp(
     `^(${parentTitlePrefix}|${childTitlePrefix})\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$`,
   ).test(title)
+}
+
+/**
+ * Nobody named the session yet. One made only to launch an installed agent has that agent's name until its first
+ * message: the app writes the name into the session's mark as well, so a name given by hand is told apart.
+ */
+export function isUnnamed(session: Pick<Info, "title" | "metadata">) {
+  if (isDefaultTitle(session.title)) return true
+  const mark = session.metadata?.vector
+  return isRecord(mark) && mark.kind === "agent-launch" && mark.name === session.title
 }
 
 type SessionRow = typeof SessionTable.$inferSelect

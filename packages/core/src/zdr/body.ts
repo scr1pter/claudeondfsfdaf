@@ -425,6 +425,8 @@ const RULES: Readonly<Record<Format, Rules>> = {
       if (fields.additionalModelRequestFields === undefined) return undefined
       const extra = record(fields.additionalModelRequestFields)
       if (!extra) return "unreadable-body"
+      const reasoning = extra.reasoning === undefined ? {} : record(extra.reasoning)
+      if (!reasoning || Object.keys(reasoning).some((key) => key !== "effort")) return "unchecked-request"
       return Object.keys(extra).every((key) => BEDROCK_MODEL_FIELDS.includes(key)) ? undefined : "unchecked-request"
     },
   },
@@ -557,9 +559,10 @@ const STORED_KEYS = ["previous_response_id", "conversation"]
 // Keys and item types that refer to a file or item the provider stores, or a file it fetches itself.
 const STORED_REFERENCES = ["file_id", "file_url", "s3Location"]
 const STORED_ITEMS: readonly unknown[] = ["item_reference"]
-// The fields Bedrock passes to the model that the SDK sets from the engine's reasoning options: Claude's thinking and
-// effort, an OpenAI model's reasoning effort, and Nova's reasoning configuration.
-const BEDROCK_MODEL_FIELDS = ["thinking", "output_config", "reasoning_effort", "reasoningConfig"]
+// The fields Bedrock passes to the model that come from the engine's reasoning options: Claude's thinking and effort,
+// an OpenAI model's reasoning effort (gpt-oss reads it flat, GPT-5 and GPT-6 in `reasoning`), and Nova's reasoning
+// configuration.
+const BEDROCK_MODEL_FIELDS = ["thinking", "output_config", "reasoning_effort", "reasoning", "reasoningConfig"]
 // A Bedrock model ID or inference profile ID; an ARN, whose slashes the SDK encodes, is not one.
 const BEDROCK_MODEL = /^[A-Za-z0-9._:-]+$/
 const RESPONSES_FUNCTION_KEYS = ["type", "name", "description", "parameters", "strict"]

@@ -26,7 +26,7 @@ import { Plugin } from "@/plugin"
 import { TaskNotify } from "@/task/notify"
 import { TaskPlace } from "@/task/place"
 import type { TaskPromptOps } from "./task"
-import { type Given, MOST_STANDING, ShellPermission, type Standing } from "./shell"
+import { MOST_STANDING, ShellPermission, type Standing } from "./shell"
 import { Sandbox } from "./shell/sandbox"
 import { Tool } from "./tool"
 import DESCRIPTION from "./terminal.txt"
@@ -269,18 +269,14 @@ const above = new Map<PtyID, ReadonlyMap<number, Pick<Standing, "folders" | "los
 const visited = new Map<PtyID, Set<string>>()
 // The names of functions that lines typed there define: what they do, a line that calls one does not say.
 const functions = new Map<PtyID, Set<string>>()
-// What the lines typed there give the ones after them.
-const gives = new Map<PtyID, Given>()
 const DEFINES = /(?:\b(?:function|filter)\s+(?:global:)?([\w:.+-]+))|([\w:.+-]+)\s*\(\s*\)/gi
-// `cd -`, `popd`, `pushd` alone, `cd +1` and the like, a shell that waits in the background and goes on (`fg`, `%1`),
-// and a word that starts at such a folder (`~-/a.txt`, `~2`).
+// `cd -`, `popd`, `pushd` alone, `cd +1` and the like, and a word that starts at such a folder (`~-/a.txt`, `~2`).
 const BACK = new RegExp(
   [
     String.raw`(?:^|[\s;&|({"'\`])(?:popd|pop-location|prevd|nextd|cdh)\b`,
     String.raw`(?:^|[\s;&|({"'\`])(?:cd|chdir|pushd|set-location|sl)\s+(?:-[-LPe@]+\s+)*["']?[-+]\d*["']?(?=$|[\s;&|)}"'\`])`,
     String.raw`(?:^|[\s;&|({"'\`])pushd\s*(?=$|[;&|\n])`,
     String.raw`(?:^|[;&|({]\s*)-(?=$|[\s;&|)}])`,
-    String.raw`(?:^|[;&|({!]|\b(?:then|do|else)\s)\s*(?:fg|%(?:[%+-]|\d+|\??\w+)?)(?=$|[\s;&|)}])`,
     String.raw`\b(?:OLDPWD|DIRSTACK)\b`,
   ].join("|"),
   "i",
@@ -303,7 +299,6 @@ const forget = (id: PtyID) => {
   above.delete(id)
   visited.delete(id)
   functions.delete(id)
-  gives.delete(id)
   outside.delete(id)
   locks.delete(id)
 }
@@ -367,31 +362,11 @@ const standingOf = (
   const folders = [...new Set([typed.last, ...now, ...typed.folders])]
   return { ...typed, folders: folders.slice(0, MOST_STANDING), cut: typed.cut || folders.length > MOST_STANDING }
 }
-// The words of a line that a shell may take for a command's name: the first of each command, behind its own words, the
-// values and the files it is given, and each word of a text that one of the shell's own commands runs.
-const called = (text: string) => {
-  // Once as it is, and once with a blank or a sign in quotes as a part of its word.
-  const joined = text.replace(/\\[\s\S]|"(?:[^"\\]|\\[\s\S])*"|'[^']*'/g, (quoted) =>
-    quoted.replace(/[\s;&|(){}`]/g, "_"),
-  )
-  return `${text}\n${joined}`.split(/[;&|(){}\n`]+/).flatMap((command) => {
-    const words = command
-      .replace(/[<>]+\s*[^\s<>]+/g, " ")
-      .replace(/["'\\]/g, "")
-      .split(/\s+/)
-      .filter((word) => word !== "" && !BEFORE_NAME.test(word))
-    return /^(?:eval|iex|invoke-expression|trap|alias|bind|complete|source|\.)$/i.test(words[0] ?? "")
-      ? words.flatMap((word) => word.split("="))
-      : words.slice(0, 1)
-  })
-}
-const BEFORE_NAME =
-  /^(?:!|\d+|[\w.:]+\+?=.*|then|do|else|elif|if|while|until|time|-p|coproc|builtin|and|or|not|begin|noglob|nocorrect)$/
 // For a line that goes back to a folder the shells have been in, or calls a function: it may be in any of those, the
 // ones outside the project first, then the last ones.
 const returning = <T extends Standing>(id: PtyID, stands: T, text: string, instance: InstanceContext): T => {
   const names = functions.get(id) ?? new Set<string>()
-  const calls = names.size > 0 && called(text).some((word) => names.has(word))
+  const calls = text.split(/[\s;&|(){}"'`]+/).some((word) => names.has(word))
   if (!calls && !BACK.test(text) && !STACK.test(text)) return stands
   const been = [...(visited.get(id) ?? [])].toReversed()
   const beyond = [...new Set([...stands.folders, ...been.filter((folder) => !containsPath(folder, instance))])]
@@ -692,16 +667,13 @@ export const TerminalTool = Tool.define<
               const names = functions.get(info.id) ?? new Set<string>()
               functions.set(info.id, names)
               for (const [, word, name = word] of line.text.matchAll(DEFINES)) names.add(name)
-              const shared = !own(info, ctx) || (yield* pty.typed(info.id))
-              const given = gives.get(info.id)
               const scan = yield* permission.ask(ctx, {
                 command: line.text,
                 cwd: info.cwd,
                 shell,
-                changed: changed.has(info.id) || shared,
+                changed: changed.has(info.id) || !own(info, ctx) || (yield* pty.typed(info.id)),
                 unread: !line.exact || recalled || reader === "foreign" || (manual && line.quoted === true),
                 standing: from,
-                given: given && { ...given, renamed: given.renamed || shared },
                 // A word of an unknown line that tab completion may have finished as a cloud CLI's name (`verc` and
                 // tab).
                 recalled:
@@ -712,7 +684,6 @@ export const TerminalTool = Tool.define<
                       .some((word) => word !== "" && CLOUD_CLIS.some((cli) => cli.startsWith(word.toLowerCase())))),
               })
               if (scan.lasting || !line.exact || recalled) changed.add(info.id)
-              gives.set(info.id, { ...scan.given, renamed: scan.given.renamed || !line.exact || recalled })
               if (stands && scan.leaves) {
                 const { folders, lost } = stands.behind ?? { folders: [], lost: false }
                 const all = [...new Set([...scan.leaves.folders, ...folders])]

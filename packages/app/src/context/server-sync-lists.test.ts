@@ -1,4 +1,4 @@
-import { afterEach, beforeAll, beforeEach, expect, mock, setSystemTime, test } from "bun:test"
+import { afterEach, beforeEach, expect, mock, setSystemTime, test } from "bun:test"
 import type { Event, Project, Session } from "@vectordevai/sdk/v2/client"
 
 // The server's own context over a small engine that answers the real client, so what is counted is what would be sent.
@@ -21,14 +21,15 @@ const load: {
 } = {}
 const toasts: { title?: string }[] = []
 
-beforeAll(async () => {
+// At the top of the file, not in a hook: a busy machine may need longer to load the app than a hook has.
+{
   mock.module("@/context/language", () => ({ useLanguage: () => ({ t: (key: string) => key }) }))
   mock.module("@/context/platform", () => ({ usePlatform: () => ({ platform: "web" }) }))
   mock.module("@/utils/toast", () => ({ showToast: (toast: { title?: string }) => void toasts.push(toast) }))
   load.client = await import("@vectordevai/sdk/v2/client")
   load.query = await import("@tanstack/solid-query")
   load.sync = await import("./server-sync")
-})
+}
 
 const session = (id: string, directory: string, rest: Partial<Session["time"]> = {}) =>
   ({

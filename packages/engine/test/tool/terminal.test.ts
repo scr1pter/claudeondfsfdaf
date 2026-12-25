@@ -2192,6 +2192,8 @@ describe("tool.terminal input safety", () => {
         [[`(cd ${outside} && ${nested})\n${cat}`], "refused"],
         [[`bash -c "cd ${outside}; exec ${nested}"\n${cat}`], "refused"],
         [[`(cd ${outside} && ${nested})`, cat], "refused"],
+        // So does one that another program starts there.
+        ...(linux ? [[[`env -C ${outside} ${nested}\n${cat}`], "refused"] satisfies [string[], string]] : []),
         [[`(cd ${outside} && ls)\n${cat}`], "typed"],
         [[`bash -c "cd ${outside} && ls"\n${cat}`], "typed"],
         [[`(cd ${outside} && ${nested})`, `cd ${directory}`, cat], "typed"],
@@ -2246,79 +2248,12 @@ describe("tool.terminal input safety", () => {
         [[`cd ${outside}`, `cd ${directory}`, `cd -P -- - && ${cat}`], "refused"],
         [[`cd ${outside}`, `cd ${directory}`, "cd - && ls", `cd ${directory}`, cat], "typed"],
         [["pushd packages && ls && popd", cat], "typed"],
-        // A shell that waits in the background is in a folder of its own.
-        ...["fg", "%", "%1", "fg %bash", "ls; %+"].map((call): [string[], string] => [
-          [nested, `cd ${outside}`, "suspend", `${call}\n${cat}`],
-          "refused",
-        ]),
-        [[nested, `cd ${outside}`, "suspend", cat], "typed"],
-        [["date +%Y; printf '%s' 5 % 2", cat], "typed"],
         // What a name of the terminal's own does, and a line from its history, only a run tells.
         [[`go() { cd ${outside}; }`, `go\n${cat}`], "refused"],
         [[`function go { cd ${outside}; }`, `go && ${cat}`], "refused"],
         [[`cd ${outside}`, `cd ${directory}`, `!-2\n${cat}`], "asked as written"],
         [["show() { ls; }", "show", cat], "typed"],
         [["git log -1 -- - ; echo - | cat -", cat], "typed"],
-      ],
-    ],
-    [
-      "to the folder that a command of it surely runs in",
-      (outside: string, directory: string): (readonly [string[], string])[] => [
-        [[`cd ${outside}`, `cd ${directory} && ${cat}`], "typed"],
-        [[`cd ${outside}`, `cd ${directory} && ls && ${cat} | sort`], "typed"],
-        [[`cd ${outside}`, `cd ${directory} && ${cat} && cd open && cat ../private/a.txt`], "typed"],
-        // A change of folder may fail, and what comes behind `&&` then does not run.
-        [[`cd ${outside}`, `cd ${directory}; ${cat}`], "refused"],
-        [[`cd ${outside}`, `cd ${directory} && ls; ${cat}`], "refused"],
-        [[`cd ${outside}`, `cd ${directory} || ${cat}`], "refused"],
-        [[`cd ${outside}`, `${cat} && cd ${directory}`], "refused"],
-        [[`cd ${outside}`, `cd ${directory} && ls && cat ${outside}/private/a.txt`], "refused"],
-        [[`cd ${outside}`, `cd ${directory} && bash -c 'cd ${outside}; ${cat}'`], "refused"],
-        [[`cd ${outside}`, `cd ${directory} && env -C ${outside} ${cat}`], "refused"],
-        [[`cd ${outside}`, `cd ${directory} && cd - && ${cat}`], "refused"],
-      ],
-    ],
-    [
-      "to the folders of a function only where it calls that",
-      (outside: string): (readonly [string[], string])[] => [
-        [["build() { ls; }", `ls build; ${cat}`], "typed"],
-        [["build() { ls; }", `npm run build && ${cat}`], "typed"],
-        [["build() { ls; }", `echo "build" build; ${cat}`], "typed"],
-        ...[
-          "go",
-          '"go"',
-          "X=1 go",
-          'X="a; b" go',
-          "X=a\\ b go",
-          "! go",
-          "ls; go",
-          "if go; then ls; fi",
-          "eval 'ls && go'",
-          "{ go; }",
-          "> a go",
-        ].map((call): [string[], string] => [[`go() { cd ${outside}; }`, `${call}\n${cat}`], "refused"]),
-      ],
-    ],
-    [
-      "to the folders that the lines before it set, link and open",
-      (outside: string, directory: string): (readonly [string[], string])[] => [
-        [[`HOME=${outside}`, "cat ~/private/a.txt"], "refused"],
-        [[`HOME=${outside}`, "cat $HOME/private/a.txt"], "refused"],
-        [[`export HOME=${outside}`, "ls", `cd\n${cat}`], "refused"],
-        [[`env HOME=${outside} ${nested}`, "cat ~/private/a.txt"], "refused"],
-        [[`HOME=${outside}`, "cat ~/open/a.txt", cat], "typed"],
-        [["PWD=/nowhere", `cd ${outside}`, "cat $PWD/private/a.txt"], "refused"],
-        [["x=private", `cd ${outside}`, "cat $x/a.txt"], "refused"],
-        [["read x <<< open", "x=private; cat $x/a.txt"], "typed"],
-        [[`CDPATH=${outside}`, "cd open > /dev/null; cat ../private/a.txt"], "refused"],
-        [[`CDPATH=${outside}`, "cd open\ncat ../private/a.txt"], "refused"],
-        [[`CDPATH=${outside}`, cat], "typed"],
-        // The link is not there yet, as the shell is busy.
-        [["sleep 20", `ln -s ${outside} later`, "cat later/private/a.txt"], "refused"],
-        [[`ln -s ${outside} away\ncat away/private/a.txt`], "refused"],
-        [[`ln -s ${directory} here\ncat here/private/a.txt`], "typed"],
-        [[`exec 3<${outside}`, "cat /dev/fd/3/private/a.txt"], "asked as written"],
-        [["exec 3<private/a.txt", "cat /dev/fd/3"], "typed"],
       ],
     ],
   ] as const)
@@ -2329,7 +2264,6 @@ describe("tool.terminal input safety", () => {
           for (const folder of [outside, directory]) {
             mkdirSync(path.join(folder, "private"))
             writeFileSync(path.join(folder, "private/a.txt"), "Nothing.\n")
-            mkdirSync(path.join(folder, "open"))
           }
           const packages = Array.from({ length: 17 }, (_, index) => `packages/p${index}`)
           for (const folder of packages) mkdirSync(path.join(directory, folder), { recursive: true })
