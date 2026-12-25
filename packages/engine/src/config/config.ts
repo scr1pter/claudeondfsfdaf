@@ -3137,6 +3137,22 @@ const layer = Layer.effect(
         if (companyRules.tools) result.tools = { ...result.tools, ...companyRules.tools }
         if (Object.keys(company.permission).length > 0)
           result.permission = ConfigCompanyRules.over(result.permission ?? {}, company.permission)
+        // What a trusted repository allows one agent leaves the company's questions for every agent.
+        const theirs = trusted && projectGrants ? rulesAlone(repositoryRules, {}).agent : {}
+        result.agent = {
+          ...result.agent,
+          ...mapValues(
+            pickBy(theirs, (rules) => Object.keys(rules).length > 0),
+            (_, name) => ({
+              ...result.agent?.[name],
+              permission: ConfigCompanyRules.asked(
+                result.agent?.[name]?.permission ?? {},
+                company.permission,
+                outsideAgents[name] ?? {},
+              ),
+            }),
+          ),
+        }
         result.agent = {
           ...result.agent,
           ...mapValues(company.agent, (rules, name) => ({

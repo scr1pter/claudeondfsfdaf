@@ -1523,6 +1523,25 @@ describe("the settings both engines answer from", () => {
         ["read", "docs/a", "ask"],
       ],
     },
+    {
+      name: "a company's questions beside what a repository allows one agent",
+      own: { agent: { build: { permission: { bash: { "git log": "allow" } } } } },
+      repository: {
+        agent: { build: { permission: { bash: { "*": "allow", "git tag *": "deny" }, webfetch: "allow" } } },
+      },
+      trusted: true,
+      company: {
+        permission: { bash: { "*": "deny", "git *": "ask", "git status": "allow" }, webfetch: "ask" },
+      },
+      asked: [
+        ["bash", "git push x", "ask"],
+        ["bash", "git status", "allow"],
+        ["bash", "git log", "allow"],
+        ["bash", "git tag x", "deny"],
+        ["bash", "ls", "deny"],
+        ["webfetch", "https://example.com", "ask"],
+      ],
+    },
   ] satisfies {
     name: string
     own: Settings

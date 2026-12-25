@@ -67,6 +67,17 @@ export function ceiling(rules: Rules, company: Rules, before: Rules = {}): Rules
   )
 }
 
+/** An agent's rules with a company's questions over them, but for what the `person` says there for that agent. */
+export function asked(rules: Rules, company: Rules, person: Rules): Rules {
+  const about = (owner: Rules) => finder(itemsOf(owner).filter((item) => item.action !== "deny"))
+  const questions = about(company)
+  const answered = about(person)
+  return stricter(
+    rules,
+    object(entries([company, person], (tool) => refused(questions(tool), answered(tool), tool, { questions: true }))),
+  )
+}
+
 /** One owner's rules, those for one agent behind those for every agent, with what a `later` file excepts from them. */
 type Owner = { rules: Rules[]; later?: Rules[] }
 
