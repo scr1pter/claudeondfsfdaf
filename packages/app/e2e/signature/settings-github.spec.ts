@@ -610,6 +610,18 @@ test("the setup of a repository on the person's own key opens with its settings,
     })
 })
 
+test("Codium picked for a repository on the person's own key stays after Check again", async ({ page }) => {
+  await open(page, { step: "stale", runsOn: "own-key" })
+  const mode = root(page).getByRole("button", { name: /^Run with/ })
+  await expect(mode).toContainText("Your own key")
+  await mode.click()
+  await page.getByRole("menuitemradio", { name: /^Codium/ }).click()
+  await expect(mode).toContainText("Codium")
+  await button(page, "Check again").click()
+  await expect(button(page, "Preview workflow")).toBeEnabled()
+  await expect(mode).toContainText("Codium")
+})
+
 test("signed out, the page offers the sign-in", async ({ page }) => {
   await open(page, { step: "signin" })
   await button(page, "Sign in to GitHub").click()
