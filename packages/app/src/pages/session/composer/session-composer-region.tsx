@@ -44,7 +44,7 @@ import {
   SignatureToolAsk,
 } from "@/signature/composer/docks-session"
 import { SignatureAgentNotice, useChatAgent } from "@/signature/composer/agent-notice"
-import { askedSite } from "@/signature/composer/asked-site"
+import { actedSite, askedSite } from "@/signature/composer/asked-site"
 import { useSignature } from "@/signature/flag"
 import { SignaturePromptSourceAsk } from "@/signature/screens/brain/in-session"
 import { browserControl } from "@/signature/screens/browser/control-store"
@@ -191,6 +191,9 @@ export function SessionComposerRegion(props: {
       return computerAsk(request, { t: language.t })?.title ?? language.t("notification.permission.title")
     const site = askedSite(request)
     if (site) return `${language.t("notification.permission.title")}: ${language.t("vxs.browser.ask.site", { site })}`
+    const acted = actedSite(request)
+    if (acted)
+      return `${language.t("notification.permission.title")}: ${language.t("vxs.browser.ask.act", { site: acted })}`
     const key = `settings.permissions.tool.${request.permission}.description`
     const tool = language.t(key as Parameters<typeof language.t>[0])
     const command = [PermissionPolicy.asked(request).map(readable).join(", "), commandReason(request)]

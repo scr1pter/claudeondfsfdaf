@@ -5,7 +5,7 @@ import { PermissionPolicy } from "@vectordevai/schema/permission-policy"
 import type { useLanguage } from "@/context/language"
 import { readable } from "@/context/permission-policy"
 import { planCard, planPart } from "@/features/research/research-model"
-import { askedSite } from "../../composer/asked-site"
+import { actedSite, askedSite } from "../../composer/asked-site"
 import { deniedError } from "../../session/denied-turn"
 
 export function askLine(
@@ -22,7 +22,9 @@ export function askLine(
     if (["edit", "prompt_source"].includes(ask.permission) && first && ask.patterns.length === 1)
       return language.t("vxs.tree.row.wants.edit", { path: readable(first) })
     const site = askedSite(ask)
-    return site ? language.t("vxs.tree.row.wants.site", { host: site }) : language.t("vxs.tree.row.permission")
+    if (site) return language.t("vxs.tree.row.wants.site", { host: site })
+    const acted = actedSite(ask)
+    return acted ? language.t("vxs.tree.row.wants.act", { host: acted }) : language.t("vxs.tree.row.permission")
   }
   if (!question) return undefined
   const part = planPart(parts[question.tool?.messageID ?? ""], question.tool)
