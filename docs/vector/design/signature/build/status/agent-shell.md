@@ -19,15 +19,20 @@ Once a shell shows its prompt again, nothing of an unfinished line before it cou
 
 A line that Vector cannot read for certain is asked about as written.
 
-## Known limits
+A terminal starts with the environment that Vector gives it and nothing else.
+
+## What stays open in a terminal
+
+- On macOS, Vector cannot tell a shell that waits for a program in the background from one that waits for a line.
+- On Windows, the system does not say which folder a shell is in. A folder outside stays in force until a line only goes to another folder by its full path and nothing before it could have read that line. After ctrl-c, each folder the terminal was in counts again.
+- The folder of a shell that runs as another user is not known, so the folders from before it stay in force.
+- A function of the terminal that a line calls by a name from a variable is not recognised as one.
+- A function that changes the folder counts as one change where a loop of the same line calls it, or where it calls itself.
+
+## Known limits of every line
 
 - What a script does is not read when the line only names the script.
 - A program with code of its own on the line, such as Python or Perl, can build a path that Vector does not see as one.
-- On macOS, Vector cannot tell a shell that waits for a program in the background from one that waits for a line.
-- The folder of a shell that runs as another user is not known, so the folders from before it stay in force.
-- On Windows, a folder outside stays in force until a line only goes to another folder by its full path and nothing before it could have read that line. After ctrl-c, each folder the terminal was in counts again.
-- A function that changes the folder counts as one change where a loop of the same line calls it, or where it calls itself.
-- A function of the terminal that a line calls by a name from a variable is not recognised as one.
 
 ## Asked about, though it may be harmless
 
@@ -44,4 +49,4 @@ A line that Vector cannot read for certain is asked about as written.
 
 ## Not checked
 
-macOS, Windows, zsh and fish in a real terminal, and the packaged app. The readings for macOS ran on Linux only. For Windows a stand-in terminal showed PowerShell, and `cd /d` of cmd was not run at all.
+macOS, Windows, zsh and fish in a real terminal, and the packaged app. The readings for macOS ran on Linux only. For Windows a stand-in terminal showed PowerShell, and `cd /d` of cmd was not run at all. The environment of a terminal was read on Linux only.
