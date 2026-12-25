@@ -133,6 +133,23 @@ type TerminalCacheEntry = {
 }
 
 const caches = new Set<Map<string, TerminalCacheEntry>>()
+/** Terminals this window started away from their workspace's tabs, such as a dev server in Settings. They join them. */
+const joining = new Set<string>()
+
+/** Runs a command away from its workspace's page: its terminal is a tab there once that page is open. */
+export async function runAway(client: DirectorySDK["client"], command: TerminalCommand) {
+  const created = await client.pty
+    .create({ title: command.title, command: command.command, args: [...command.args], cwd: command.cwd })
+    .catch((error: unknown) => {
+      console.error("Failed to start terminal command", error)
+      return undefined
+    })
+  const id = created?.data?.id
+  if (!id) return undefined
+  joining.add(id)
+  for (const cache of caches) for (const entry of cache.values()) void entry.value.reconcile()
+  return id
+}
 
 const trimTerminal = (pty: LocalPTY) => {
   if (!pty.buffer && pty.cursor === undefined && pty.scrollY === undefined) return pty
@@ -235,7 +252,8 @@ export function createWorkspaceTerminalSession(
   // An agent's terminal joins the tabs without taking the active one from the user. A tab already shown only learns
   // that its process ended, which happens when it ended while the app was closed.
   const adopt = (info: typeof Pty.Info.Encoded) => {
-    if (info.owner?.kind !== "agent") return
+    const agent = info.owner?.kind === "agent" ? info.owner.sessionID : undefined
+    if (agent === undefined && !joining.has(info.id)) return
     const exitCode = info.status === "exited" ? (info.exitCode ?? 0) : undefined
     const index = store.all.findIndex((pty) => pty.id === info.id)
     if (index !== -1) {
@@ -246,7 +264,7 @@ export function createWorkspaceTerminalSession(
       id: info.id,
       title: info.title,
       titleNumber: pickNextTerminalNumber(),
-      agent: info.owner.sessionID,
+      ...(agent === undefined ? {} : { agent }),
       ...(exitCode !== undefined ? { exitCode } : {}),
     })
     if (!store.active) setStore("active", info.id)
