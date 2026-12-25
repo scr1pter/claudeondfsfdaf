@@ -57,3 +57,7 @@ These matter only for a conversation from before 14 August that got messages bet
 - `task-size.ts` 651 and 653: a request that a summary carried on is known by its id alone, because its message is no longer in view.
 
 **October 2028:** the repairs above hold then too. Desktop `computer-grants.ts` keeps the highest id it has seen while the app runs, so an app left open over that hour asks for a restart.
+
+## After the release
+
+- `ProviderTransform.defaultEffort` (engine `provider/transform.ts`) says a Claude that nobody picked a level for does not think. Opus 5, Sonnet 5, Haiku 5.5, Fable 5 and later ones think by default. So on them, with no level picked, `agent/subagent-model.ts` answers a subagent's brief that asks for low, medium or high effort with "above your own (off)"; the agent can start it again without an effort.
