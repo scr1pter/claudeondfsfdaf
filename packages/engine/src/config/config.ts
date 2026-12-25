@@ -703,7 +703,10 @@ type State = {
   trust: WorkspaceTrust.Snapshot
   trustInputs: readonly string[]
   trustInputWorkspace: string
+  /** Its own settings were loaded as trusted ones, which --pure never does. */
   trusted: boolean
+  /** The files it was loaded from had an approval, also with --pure: the person's own tools may work in it. */
+  approved: boolean
   approval: string | undefined
   trustedSnapshot: WorkspaceTrust.TrustedSnapshot | undefined
   ceiling: PermissionCeiling | undefined
@@ -2640,7 +2643,8 @@ const layer = Layer.effect(
             : yield* Effect.promise(captureTrustSnapshot)
         const storedTrust = yield* Effect.promise(() => WorkspaceTrust.status(Global.Path.state, trustSnapshot))
         const approval = yield* Effect.promise(() => WorkspaceTrust.approvalID(Global.Path.state, trustSnapshot))
-        const trusted = !Flag.VECTOR_PURE && storedTrust.trusted
+        const approved = storedTrust.trusted
+        const trusted = !Flag.VECTOR_PURE && approved
         if (!trusted && !Flag.VECTOR_PURE && WorkspaceTrust.hasInputs(trustSnapshot)) {
           yield* Effect.logWarning("ignoring project config until the workspace is trusted", {
             workspace: trustWorkspace,
@@ -3161,6 +3165,7 @@ const layer = Layer.effect(
           trustInputs,
           trustInputWorkspace: trustWorkspace,
           trusted,
+          approved,
           approval,
           trustedSnapshot,
           ceiling:
@@ -3279,7 +3284,7 @@ const layer = Layer.effect(
     const running = Effect.fn("Config.running")(function* () {
       return yield* InstanceState.useEffect(state, (s) =>
         Effect.promise(async () => ({
-          trusted: s.trusted && (await WorkspaceTrust.hasApproval(Global.Path.state, s.trust)),
+          trusted: s.approved && (await WorkspaceTrust.hasApproval(Global.Path.state, s.trust)),
           settings: WorkspaceTrust.hasInputs(s.trust),
         })),
       )

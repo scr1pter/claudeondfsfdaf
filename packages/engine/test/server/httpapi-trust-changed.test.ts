@@ -56,6 +56,21 @@ const rule = (directory: string) =>
 const write = (directory: string, config: object) =>
   Effect.promise(() => fs.writeFile(path.join(directory, "vector.json"), JSON.stringify(config)))
 const denies = { permission: { edit: { "welcome.txt": "deny" as const } } }
+const running = (directory: string) =>
+  Effect.promise(() =>
+    AppRuntime.runPromise(
+      InstanceStore.Service.use((store) =>
+        store.provide(
+          { directory },
+          Effect.gen(function* () {
+            const config = yield* Config.Service
+            const instructions = yield* Instruction.Service
+            return { ...(yield* config.running()), held: (yield* instructions.place()).held }
+          }),
+        ),
+      ),
+    ),
+  )
 const approved = Effect.gen(function* () {
   const directory = yield* folder(denies)
   yield* Effect.promise(() => trustWorkspace(directory))
@@ -107,26 +122,47 @@ describe("a repository's settings change while it is open", () => {
   it.live("the work in the folder goes on with what it loaded, until the approval is withdrawn", () =>
     Effect.gen(function* () {
       const directory = yield* approved
-      const running = Effect.promise(() =>
-        AppRuntime.runPromise(
-          InstanceStore.Service.use((store) =>
-            store.provide(
-              { directory },
-              Effect.gen(function* () {
-                const config = yield* Config.Service
-                const instructions = yield* Instruction.Service
-                return { ...(yield* config.running()), held: (yield* instructions.place()).held }
-              }),
+      expect(yield* running(directory)).toEqual({ trusted: true, settings: true, held: false })
+      yield* write(directory, { username: "edited" })
+      expect((yield* trust(directory)).trusted).toBe(false)
+      expect(yield* running(directory)).toEqual({ trusted: true, settings: true, held: false })
+      yield* Effect.promise(() => WorkspaceTrust.forget(Global.Path.state, directory))
+      expect(yield* running(directory)).toEqual({ trusted: false, settings: true, held: true })
+    }),
+  )
+
+  it.live("with --pure the person's own tools work in a repository they trusted, and none of its settings load", () =>
+    Effect.gen(function* () {
+      const [directory, other] = [yield* folder(denies), yield* folder(denies)]
+      yield* Effect.promise(() => trustWorkspace(directory))
+      yield* Effect.acquireRelease(
+        Effect.sync(() => {
+          const before = process.env.VECTOR_PURE
+          process.env.VECTOR_PURE = "1"
+          return before
+        }),
+        (before) =>
+          Effect.sync(() => {
+            if (before === undefined) delete process.env.VECTOR_PURE
+            if (before !== undefined) process.env.VECTOR_PURE = before
+          }),
+      )
+      expect(yield* running(directory)).toMatchObject({ trusted: true, held: false })
+      expect(yield* running(other)).toMatchObject({ trusted: false, held: true })
+      expect(
+        yield* Effect.promise(() =>
+          AppRuntime.runPromise(
+            InstanceStore.Service.use((store) =>
+              store.provide(
+                { directory },
+                Config.Service.use((config) => config.trustedPath(path.join(directory, "vector.json"))),
+              ),
             ),
           ),
         ),
-      )
-      expect(yield* running).toEqual({ trusted: true, settings: true, held: false })
-      yield* write(directory, { username: "edited" })
-      expect((yield* trust(directory)).trusted).toBe(false)
-      expect(yield* running).toEqual({ trusted: true, settings: true, held: false })
+      ).toBeUndefined()
       yield* Effect.promise(() => WorkspaceTrust.forget(Global.Path.state, directory))
-      expect(yield* running).toEqual({ trusted: false, settings: true, held: true })
+      expect(yield* running(directory)).toMatchObject({ trusted: false, held: true })
     }),
   )
 
