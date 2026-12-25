@@ -1413,6 +1413,27 @@ describe("PlanGuard.rules", () => {
       expect(refusals([{ permission: "*", pattern: "*", action: "deny" }, ...only])).toHaveLength(2)
     }),
   )
+
+  test("keeps a rule about commands to the ones it names", () => {
+    const answers = (bash: Record<string, "allow" | "ask" | "deny">) =>
+      (["plan", "helper"] as const).map((kind) =>
+        ["ls", "ls kept.txt", "git status", "git status --ignored", "git log -- kept.txt", "npm test"].map(
+          (command) =>
+            Permission.evaluate("bash", command, PlanGuard.rules(kind, Permission.fromConfig({ bash }))).action,
+        ),
+      )
+    const both = (...actions: PermissionV1.Rule["action"][]) => [actions, actions]
+    expect(answers({ "*": "deny", ls: "allow", "git status": "allow" })).toEqual(
+      both("allow", "deny", "allow", "deny", "deny", "deny"),
+    )
+    expect(answers({ "*": "allow", ls: "ask" })).toEqual(both("ask", "allow", "allow", "allow", "allow", "deny"))
+    expect(answers({ "*": "allow", "*kept*": "ask" })).toEqual(both("allow", "ask", "allow", "allow", "ask", "deny"))
+    expect(answers({ "*": "allow", "git *kept*": "ask", "* --ignored*": "ask" })).toEqual(
+      both("allow", "allow", "allow", "ask", "ask", "deny"),
+    )
+    expect(answers({ "*": "ask" })).toEqual(both("ask", "ask", "ask", "ask", "ask", "deny"))
+    expect(answers({ "*": "deny", "*kept*": "allow" })).toEqual(both("deny", "deny", "deny", "deny", "deny", "deny"))
+  })
 })
 
 describe("PlanShell.refusal", () => {
