@@ -639,6 +639,15 @@ describe("the settings both engines answer from", () => {
       ] as const,
     })),
     {
+      name: "a tool a company refuses with one word beside the person's patterns for it",
+      own: { permission: { webfetch: { "*": "deny", "https://docs.example.com/*": "ask" } } },
+      company: { permission: { webfetch: "deny" } },
+      asked: [
+        ["webfetch", "https://docs.example.com/a", "deny"],
+        ["webfetch", "https://example.com", "deny"],
+      ],
+    },
+    {
       name: "a tool the person refuses beside a company's rule for that tool and one for all of its kind",
       own: { permission: { "mcp_*": "allow", mcp_github_delete: { "main*": "deny" } } },
       company: { permission: { mcp_github_delete: { "release*": "deny" }, "mcp_*": { "*.internal*": "deny" } } },

@@ -15,7 +15,7 @@ type Action = ConfigPermissionV1.Action
  * same place over them. The company's answer holds for what it names, and what the others refuse stays refused.
  */
 export function over(rules: Rules, company: Rules): Rules {
-  return held(joined(apart(rules, company), company, true), company, ["ask"])
+  return held(joined(apart(rules, company), company, true), company, ["ask", "deny"])
 }
 
 /** The rules of a company's earlier file with those of a later one over them, which has the say on what both name. */
