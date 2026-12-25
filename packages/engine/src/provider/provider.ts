@@ -2827,7 +2827,11 @@ const layer = Layer.effect(
           !(model.api.npm === "@ai-sdk/google" && envs["GOOGLE_GENERATIVE_AI_API_KEY"])
         ) {
           const name = provider.env.find((name) => envs[name] && !Integration.PLACE.test(name))
+          const maker = { "@ai-sdk/openai": "openai", "@ai-sdk/anthropic": "anthropic" }[model.api.npm]
           if (name) options["apiKey"] = envs[name]
+          // An empty key says that there is none.
+          if (!name && maker && maker !== model.providerID && Object.hasOwn(s.catalogIDs, model.providerID))
+            options["apiKey"] = ""
         }
         if (model.providerID === "gitlab") {
           if (credential?.type === "oauth" && !consent && options.apiKey === credential.access)

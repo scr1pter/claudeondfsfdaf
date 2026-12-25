@@ -2150,6 +2150,31 @@ for (const [name, variables, key] of [
     }),
   )
 
+it.instance(
+  "a provider that has no key is asked without one, whoever makes its SDK",
+  () =>
+    Effect.gen(function* () {
+      yield* set("ANTHROPIC_API_KEY", "anthropic's")
+      yield* set("OPENAI_API_KEY", "openai's")
+      const provider = yield* Provider.Service
+      const headers = (providerID: string, modelID: string) =>
+        provider.getModel(ProviderV2.ID.make(providerID), ModelV2.ID.make(modelID)).pipe(
+          Effect.flatMap((model) => provider.getLanguage(model)),
+          Effect.map(languageHeaders),
+        )
+      expect((yield* headers("minimax", "MiniMax-M2"))["x-api-key"]).toBe("")
+      expect((yield* headers("perplexity-agent", "perplexity/sonar")).authorization).toBe("Bearer")
+      expect((yield* headers("anthropic", "claude-haiku-4-5"))["x-api-key"]).toBe("anthropic's")
+      expect((yield* headers("openai", "gpt-5.2-pro")).authorization).toBe("Bearer openai's")
+    }),
+  {
+    trusted: true,
+    config: {
+      provider: { minimax: { options: { timeout: 1000 } }, "perplexity-agent": { options: { timeout: 1000 } } },
+    },
+  },
+)
+
 it.instance("cloudflare-ai-gateway credentials alone do not enable an unbundled catalog SDK", () =>
   Effect.gen(function* () {
     yield* set("CLOUDFLARE_ACCOUNT_ID", "test-account")
