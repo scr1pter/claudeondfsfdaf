@@ -83,7 +83,9 @@ for (const [os, zoom] of [
   ["windows", 2],
   ["windows", 0.5],
 ] as const) {
-  test(`the new design starts at the window's top and keeps its buttons free: ${os}, zoom ${zoom}`, async ({ page }) => {
+  test(`the new design starts at the window's top and keeps its buttons free: ${os}, zoom ${zoom}`, async ({
+    page,
+  }) => {
     const layout = nativeWindowChromeLayout({ enabled: true, platform: "desktop", os, zoom, signature: true })!
     await page.setViewportSize({ width: 1600, height: 800 })
     await page.setContent(`

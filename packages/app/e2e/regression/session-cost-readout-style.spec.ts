@@ -34,7 +34,9 @@ test.describe("the old design", () => {
 test.describe("the new design", () => {
   test.use({ design: "new" })
 
-  test("the usage under the typing bar is quiet words, as the choices beside it, with no box of its own", async ({ page }) => {
+  test("the usage under the typing bar is quiet words, as the choices beside it, with no box of its own", async ({
+    page,
+  }) => {
     await openSession(page)
     const pill = page.getByRole("button", { name: "Session usage: $0.05", exact: true })
     await expect(pill).toHaveText("$0.05·4.6k")

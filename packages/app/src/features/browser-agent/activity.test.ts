@@ -1,5 +1,13 @@
 import { describe, expect, test } from "bun:test"
-import { activityLabel, applyActivity, keepClosed, OPEN_PREVIEW, previewAddress, stopBrowser, visibleActivity } from "./activity"
+import {
+  activityLabel,
+  applyActivity,
+  keepClosed,
+  OPEN_PREVIEW,
+  previewAddress,
+  stopBrowser,
+  visibleActivity,
+} from "./activity"
 import type { BrowserAgentActivity } from "./types"
 
 const event = (input: Partial<BrowserAgentActivity> & { contextId: string }): BrowserAgentActivity => ({

@@ -35,15 +35,18 @@ describe("native window chrome", () => {
     expect(windows.right * zoom).toBe(138)
   })
 
-  test.each([0.5, 1, 1.5, 2])("the new design has no strip, only the buttons' room beside its own, at zoom %s", (zoom) => {
-    const at = (os: "macos" | "windows") =>
-      nativeWindowChromeLayout({ enabled: true, platform: "desktop", os, zoom, signature: true })!
-    expect([at("macos").height, at("windows").height]).toEqual([0, 0])
-    expect(at("macos").left * zoom).toBe(78)
-    expect(at("macos").right).toBe(0)
-    expect(at("windows").left).toBe(0)
-    expect(at("windows").right * zoom).toBe(138)
-  })
+  test.each([0.5, 1, 1.5, 2])(
+    "the new design has no strip, only the buttons' room beside its own, at zoom %s",
+    (zoom) => {
+      const at = (os: "macos" | "windows") =>
+        nativeWindowChromeLayout({ enabled: true, platform: "desktop", os, zoom, signature: true })!
+      expect([at("macos").height, at("windows").height]).toEqual([0, 0])
+      expect(at("macos").left * zoom).toBe(78)
+      expect(at("macos").right).toBe(0)
+      expect(at("windows").left).toBe(0)
+      expect(at("windows").right * zoom).toBe(138)
+    },
+  )
 
   test.each([0, -1, NaN, Infinity])("invalid zoom %s cannot erase chrome", (zoom) => {
     expect(nativeWindowChromeLayout({ enabled: true, platform: "desktop", os: "windows", zoom })?.height).toBe(40)

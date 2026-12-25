@@ -9,9 +9,7 @@ import type { createEffort } from "@/components/prompt-input/chip-state"
 import { useCommand } from "@/context/command"
 import { useLanguage } from "@/context/language"
 
-export function EffortChip(props: {
-  effort: ReturnType<typeof createEffort>
-}) {
+export function EffortChip(props: { effort: ReturnType<typeof createEffort> }) {
   const language = useLanguage()
   const command = useCommand()
   let track: HTMLDivElement | undefined

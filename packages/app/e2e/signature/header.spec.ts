@@ -43,7 +43,9 @@ const box = (page: Page, selector: string) =>
 const focused = (page: Page) =>
   page.evaluate(() => document.activeElement?.getAttribute("data-vxs-part") ?? document.activeElement?.tagName)
 
-test("flag on: one row with the session's menu beside its title, and the toolbar keeps today's hooks", async ({ page }) => {
+test("flag on: one row with the session's menu beside its title, and the toolbar keeps today's hooks", async ({
+  page,
+}) => {
   await open(page)
   expect((await box(page, "[data-vxs-header]")).height).toBe(44)
   // The transcript's own row holds nothing here and takes no room.
@@ -488,7 +490,9 @@ test("flag on, hidden: Show sidebar, Back and Forward sit in row 1's room with t
   await expect(page.locator('[data-vxs-sidebar][data-mode="expanded"]')).toBeVisible()
 })
 
-test("flag on: the tools keep their words beside the sidebar until the header has no room for them", async ({ page }) => {
+test("flag on: the tools keep their words beside the sidebar until the header has no room for them", async ({
+  page,
+}) => {
   await open(page, { width: 1100 })
   const words = ["tasks", "changes", "terminal"].map((tool) =>
     page.locator(`[data-vxs-tool="${tool}"] > [data-slot="label"]`),
