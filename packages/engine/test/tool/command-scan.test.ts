@@ -1148,6 +1148,7 @@ console.log(JSON.stringify(await Effect.runPromise(read.pipe(Effect.provide(Laye
         [Array.from({ length: 80 }, (_, i) => `cd a${i} && cat ../b${i}/c.txt`).join(" && "), undefined],
         [Array.from({ length: 300 }, (_, i) => `cd a${i} && cat ../b${i}/c.txt`).join("\n"), EngineCommandScan.UNREAD],
         [Array.from({ length: 60 }, (_, i) => `PATH="$PATH:/opt/${i}"`).join("; ") + "; npm test", undefined],
+        ["f() { f $@ $1; cat $@$@/x; }; " + Array.from({ length: 60 }, (_, i) => `f a${i}`).join("; "), undefined],
       ] as const) {
         // The time of this process alone, whatever else the computer does.
         const start = process.cpuUsage()
@@ -1863,6 +1864,60 @@ console.log(JSON.stringify(await Effect.runPromise(read.pipe(Effect.provide(Laye
         'cd "$(dirname "$0")/.." && ls',
         'cp a.txt "$(dirname ../open/a.txt)"',
         "rm -rf $(find . -type d -name dist)",
+      ],
+    }),
+  )
+
+  it.live("the words that a function or a line for a shell is given count where it uses them", () =>
+    says({
+      denied: [
+        // The words a function is called with.
+        "f() { cat ../$1/b.txt; }; f private",
+        'f() { cat "$1/private/b.txt"; }; f ..',
+        'f() { grep -r x "$@"; }; f src ..',
+        'f() { cat "$1/b.txt"; }; g() { f "$1/private"; }; g ..',
+        'f() { cd "$1" && grep -r x; }; f ..',
+        'f() { (cd "$1" && grep -r x); }; f ..; ls',
+        'cd "$(dirname ../open)" && cd src; cd - && grep -r x',
+        'run() { "$@"; }; run grep -r x ..',
+        // Those of `set`.
+        "set -- private; cat ../$1/b.txt",
+        'set -- ..; grep -r x "$1"',
+        // Those behind the line that a shell is given.
+        "sh -c 'cat ../$1/b.txt' _ private",
+        "sh -c 'cat ../$0/b.txt' private",
+        "bash -c 'grep -r x \"$@\"' _ src ..",
+        "sh -c 'exec \"$@\"' _ grep -r x ..",
+        // Those of find and xargs among them.
+        "find ../open -maxdepth 0 -exec sh -c 'cat \"$1/../private/b.txt\"' _ {} \\;",
+        "find ../open -maxdepth 0 -exec sh -c 'cd \"$1/..\" && grep -r x' _ {} \\;",
+        "ls .. | xargs -n1 sh -c 'cat ../$1/b.txt' _",
+        "echo .. | xargs sh -c 'grep -r x \"$@\"' _",
+        "echo .. | xargs -I% sh -c 'cd % && grep -r x'",
+      ],
+      runs: [
+        'f() { cat "$1"; }; f a.txt; f src/a.ts',
+        'f() { cat "$1"; }; f ../open/a.txt',
+        'f() { ls "$1"; }; f ..',
+        'f() { grep -rn "$1" "$2"; }; f x src',
+        'f() { cd "packages/$1" && grep -rn x; }; f ui; f app',
+        // A folder counts for what is run in it, and not behind the brackets or once the line is back.
+        'f() { (cd "$1" && ls); }; f ..; grep -rn x',
+        '(cd "$(dirname ../open)" && ls); grep -rn x',
+        '(cd "$(dirname "$0")/.." && npm test); ls -R',
+        'cd "$(dirname ../open)" && ls && cd proj && grep -rn x',
+        'run() { echo "+ $*"; "$@"; }; run npm test; run ls ..',
+        'need() { command -v "$1" > /dev/null; }; need find; need grep',
+        'walk() { for e in "$1"/*; do [ -d "$e" ] && walk "$e" || cat "$e"; done; }; walk src',
+        "set -e; cat a.txt",
+        'set -- src docs; for d in "$@"; do ls -R "$d"; done',
+        "sh -c 'cat \"$1\"' _ a.txt",
+        "sh -c 'cd \"$1\" && npm test' _ packages/ui",
+        "find . -name '*.ts' -exec sh -c 'cat \"$1\" | head -5' _ {} \\;",
+        'find . -name package.json -exec sh -c \'cd "$(dirname "$1")" && ls -R\' _ {} \\;',
+        "find ../open -name '*.txt' -exec sh -c 'cp \"$1\" .' _ {} \\;",
+        "git ls-files | xargs sh -c 'grep -n x \"$@\"' _",
+        "ls packages | xargs -I{} sh -c 'cd packages/{} && grep -rn x'",
       ],
     }),
   )

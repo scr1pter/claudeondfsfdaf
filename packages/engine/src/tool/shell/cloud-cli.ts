@@ -119,6 +119,15 @@ export function moved(words: readonly string[]): readonly string[] {
   })
 }
 
+/** The words behind the line that a command gives to a shell, as they are written: its `$0`, `$1` and so on. */
+export function given(words: readonly string[]): readonly string[] {
+  if (!words.some((text) => /^-{1,2}\w*c/.test(word(text)))) return []
+  const command = chain(words, true).find(([first]) => SHELLS.has(program(word(first ?? "")))) ?? []
+  const read = command.map(word)
+  const script = nested(read)?.script
+  return script === undefined ? [] : command.slice(read.indexOf(script) + 1)
+}
+
 /** The words of a command, with `{}` wherever xargs puts a name for a text of its own (`xargs -I% cat ~/%`). */
 export function filled(words: readonly string[]): readonly string[] {
   const at = words.findIndex((text) => program(word(text)) === "xargs")

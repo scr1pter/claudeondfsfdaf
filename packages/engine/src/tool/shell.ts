@@ -242,6 +242,8 @@ type Scan = {
   from?: (node: Node) => Effect.Effect<readonly string[]>
   /** The folders it is in by what starts it, such as `env -C src`. None where no such program names one that is there. */
   sent?: (node: Node) => readonly string[]
+  /** What `$0`, `$1` and `$@` are in the line it gives to a shell. */
+  given?: (node: Node) => Given
   /**
    * Where the line may leave its shell. `made`: those of the folders that a command before the change may make. `reads`:
    * where a program it starts may read the lines typed next.
@@ -783,6 +785,9 @@ function madeBefore(root: Node, changes: readonly Node[]) {
     succeeded(place.last, done)
   }
   const apart = new Set(own.flatMap((item) => (item.brackets.length > 0 ? [item.node.id] : [])))
+  // Those before a command in the text and in no other brackets, whether they surely were or not.
+  const earlier = (node: Node, around = within(node.id)) =>
+    own.filter((item) => item.start < node.startIndex && item.brackets.every((place) => around.includes(place)))
   const before = (node: Node) => {
     if (changes.length === 0) return []
     const around = within(node.id)
@@ -791,11 +796,10 @@ function madeBefore(root: Node, changes: readonly Node[]) {
     const done = new Set<number>()
     for (const place of around)
       if (place.parent?.and && place.parent.first?.id !== place.id) succeeded(place.parent.first, done)
-    const start = node.startIndex
-    const earlier = own.filter((item) => item.start < start && item.brackets.every((place) => around.includes(place)))
-    return earlier.every((item) => done.has(item.node.id)) ? earlier.map((item) => item.node) : undefined
+    const found = earlier(node, around)
+    return found.every((item) => done.has(item.node.id)) ? found.map((item) => item.node) : undefined
   }
-  return { before, apart }
+  return { before, earlier: (node: Node) => earlier(node).map((item) => item.node), apart }
 }
 
 // Input redirects (`< .env`, and `<>`, which reads as well as writes).
@@ -1572,8 +1576,27 @@ function assigned(root: Node) {
   return found
 }
 
+// The words that a function or a line for a shell is given, each with all it can be, from `$0` on. `more`: what xargs puts
+// behind them. `found`: what `{}` is in the line, by xargs or find.
+type Given = {
+  readonly words: readonly (readonly string[])[]
+  readonly more?: readonly string[]
+  readonly found?: readonly string[]
+}
+
+// What `$0` to `$9` and `$@` stand for by all that is given. `shift` moves each one up.
+function numbered(all: readonly Given[], shifts: boolean) {
+  return ["@", "*", ...Array(10).keys()].flatMap((name): [string, string[]][] => {
+    const [from, to] = typeof name === "string" ? [1] : [name, shifts ? undefined : name + 1]
+    const values = all.flatMap((item) => [...item.words.slice(from, to).flat(), ...(item.more ?? [])])
+    return values.length ? [[String(name), values]] : []
+  })
+}
+
 // The words bash can make of one by its variables and `$( )`, at most so many of them.
 const MOST_WORDS = 64
+// And the folders that a line may be in by what it hands on.
+const MOST_PLACES = 16
 const COMPLETES =
   /\\[\s\S]|'[^']*'|\$\(\([^)]*\)\)|\$\((?:[^()]|\([^()]*\))*\)|`[^`]*`|\$\{(?:[^{}]|\{[^{}]*\})*\}|\$\w+|\$[@*#?$!-]/g
 type Values = {
@@ -1597,9 +1620,13 @@ function completions(text: string, input: Values, depth = 0): string[] {
     const values = input.values.get(name)
     if (values) {
       const key = `${depth} ${name}`
+      // The words of a function may be missing, and one that calls itself tells nothing new after a while.
+      const told = /^(?:\d|[@*])$/.test(name)
+        ? [...(depth < 2 ? [""] : []), ...values.filter((value) => depth < 3 || !/[$`]/.test(value))]
+        : values
       const found =
         input.known.get(key) ??
-        values.flatMap((value) => (value === UNKNOWN ? [UNKNOWN] : cooked(value))).slice(0, MOST_WORDS)
+        told.flatMap((value) => (value === UNKNOWN ? [UNKNOWN] : cooked(value))).slice(0, MOST_WORDS)
       input.known.set(key, found)
       return found
     }
@@ -2770,18 +2797,20 @@ const scanner = Effect.gen(function* () {
           // The value of an option or an assignment: `--chdir=/x`, `-C/x`, `if=/x`, `@/x`, `file:///x`.
           .replace(/^(?:-{1,2}[\w-]*|[\w-]+=|--[\w-]+=|@|file:\/\/)(?=[~/.\\]|\w:[\\/])/, ""),
       )
-    const whole = input.words.flatMap((word) =>
-      input
-        .complete(word.text)
-        .flatMap(braces)
-        .flatMap((text) => {
-          // `xargs -I{} cat ~/{}` opens what it is given there.
-          const named = spelled(input.read(text))
-          const read = /[\\/]/.test(named) ? named.replaceAll("{}", "*") : named
-          // Alone, `/` is mostly where a text is split (`cut -d/`).
-          return read && !read.startsWith("-") && (read !== "/" || word.through) ? [{ ...word, text: read }] : []
-        }),
-    )
+    // Each is looked up at least once.
+    const completed = { count: 0 }
+    const whole = input.words.flatMap((word) => {
+      if (completed.count > MOST_LOOKS) return []
+      const texts = input.complete(word.text).flatMap(braces)
+      completed.count += texts.length
+      return texts.flatMap((text) => {
+        // `xargs -I{} cat ~/{}` opens what it is given there.
+        const named = spelled(input.read(text))
+        const read = /[\\/]/.test(named) ? named.replaceAll("{}", "*") : named
+        // Alone, `/` is mostly where a text is split (`cut -d/`).
+        return read && !read.startsWith("-") && (read !== "/" || word.through) ? [{ ...word, text: read }] : []
+      })
+    })
     // A word that starts with what only a run tells, where a command opens it or it goes on as a path, may name any
     // folder. So may one in the home folder of somebody else.
     const unknown =
@@ -2824,7 +2853,7 @@ const scanner = Effect.gen(function* () {
         )
           yield* look(word.text, from, { whole: false, through: word.through, moves: word.moves })
     // A line that names more than can be looked up may name any folder.
-    return { names: [...found.values()], unknown: unknown || listed.looks > MOST_LOOKS }
+    return { names: [...found.values()], unknown: unknown || Math.max(listed.looks, completed.count) > MOST_LOOKS }
   })
 
   // Where find starts, how far below that the first of what it finds lies, and whether `-execdir` stays there for it, as it
@@ -2912,6 +2941,7 @@ const scanner = Effect.gen(function* () {
     shell: string,
     instance: ScanPlace,
     changed = false,
+    given?: Given,
   ) {
     const scan: Scan = {
       dirs: new Set<string>(),
@@ -3023,8 +3053,35 @@ const scanner = Effect.gen(function* () {
     const itself = (start: string, tests: readonly string[]) =>
       !(Number(tests[tests.indexOf("-mindepth") + 1]) > 0) &&
       [...places.all].some((at) => foundItself(start, tests, at))
-    const forRules = variables && { ...variables, known: new Map(), itself }
-    const handedOn = (text: string) => complete(text, forRules)
+    // And with the words that the functions of the line are called with, those of `set`, and those the line is given.
+    const functions = new Set(
+      root.descendantsOfType("function_definition").flatMap((node) => node?.childForFieldName("name")?.text ?? []),
+    )
+    const calls = list.flatMap((item) => {
+      const words = item.tokens.slice(1)
+      if (item.cmd !== undefined && functions.has(item.cmd)) return [words]
+      if (item.cmd !== "set" || (/^[-+]/.test(words[0]) && !words.includes("--"))) return []
+      return [words.slice(words.indexOf("--") + 1)]
+    })
+    const forRules = variables && {
+      ...variables,
+      values: new Map([
+        ...variables.values,
+        ...numbered(
+          [...(given ? [given] : []), ...calls.map((words) => ({ words: [[], ...words.map((word) => [word])] }))],
+          list.some((item) => item.cmd === "shift"),
+        ),
+      ]),
+      known: new Map(),
+      itself,
+    }
+    const handedOn = (text: string) => {
+      // An xargs in the line has a `{}` of its own.
+      const found = text.includes("{}") ? (given?.found ?? []) : []
+      return [text, ...found.map((name) => text.replaceAll("{}", () => name))].flatMap((item) =>
+        complete(item, forRules),
+      )
+    }
     const { lands, spelled, reached } = landing()
     const real = (item: string | undefined) => item && (lands(item) ?? item)
     const folder = {
@@ -3185,6 +3242,54 @@ const scanner = Effect.gen(function* () {
     const starts = yield* Effect.forEach(list, (item) =>
       stands(item.node).pipe(Effect.map((at) => at && (change(item) ? at : led(at)))),
     )
+    // The other folders a command may be in by what the line hands on. They count only for a rule.
+    const leads = new Map(
+      changes.map((item) => {
+        const words = change(item) ?? []
+        const args = words.length === 1 ? ["~"] : pathArgs(words, ps)
+        return [
+          item.node.id,
+          args.flatMap((written) => {
+            const plain = complete(written)
+            return handedOn(written).flatMap((to) =>
+              to && !to.includes(UNKNOWN) ? [{ to, told: !plain.includes(to) }] : [],
+            )
+          }),
+        ]
+      }),
+    )
+    const hands = [...leads.values()].some((words) => words.some((word) => word.told))
+    type Place = { readonly at: string; readonly told: boolean }
+    const walked = { places: new Map<string, readonly Place[]>(), more: false }
+    // `sure`: each of the changes was made. The changes before one are the same for every command behind it.
+    const walk: (nodes: readonly Node[], sure: boolean) => Effect.Effect<readonly Place[]> = Effect.fnUntraced(
+      function* (nodes, sure) {
+        const last = nodes.at(-1)
+        if (!last) return [{ at: cwd, told: false }]
+        const known = walked.places.get(`${sure} ${last.id}`)
+        if (known) return known
+        const words = leads.get(last.id) ?? []
+        // `cd -` may lead to any folder before it.
+        const moves = sure && words.length > 0
+        const before = yield* walk(nodes.slice(0, -1), moves)
+        const next = yield* Effect.forEach(
+          before.flatMap((from) => words.map((word) => ({ from, word }))),
+          ({ from, word }) =>
+            towards(word.to, from.at).pipe(Effect.map((at) => (at ? [{ at, told: from.told || word.told }] : []))),
+        )
+        const all = [...(moves ? [] : before), ...next.flat()]
+        const found = [...new Map(all.map((place) => [`${place.told} ${place.at}`, place])).values()]
+        walked.places.set(`${sure} ${last.id}`, found.slice(0, MOST_PLACES))
+        walked.more ||= found.length > MOST_PLACES
+        return found.slice(0, MOST_PLACES)
+      },
+    )
+    const told = yield* Effect.forEach(hands ? list : [], (item) => {
+      const sure = made.before(item.node)
+      return walk(sure ?? made.earlier(item.node), sure !== undefined).pipe(
+        Effect.map((all) => [...new Set(all.flatMap((place) => (place.told ? [place.at] : [])))]),
+      )
+    })
     // Where the line leaves open which of the folders a command runs in, its words are looked up from each. A line with
     // too many of both is approved as written.
     const loose = list.filter((_, index) => !starts[index])
@@ -3215,8 +3320,18 @@ const scanner = Effect.gen(function* () {
       )
     })
     // `find x -exec cat {} +` goes through x as `find x` does, and `timeout 5 grep -r a` as grep does.
-    const programsOf = list.map((item) =>
-      CloudCli.chain(item.tokens, shellKind === "bash").map((written, index) => {
+    const programsOf = list.map((item) => {
+      // A function or a line for a shell can run the words it is given (`run() { "$@"; }`).
+      const words =
+        shellKind !== "bash"
+          ? []
+          : item.cmd !== undefined && functions.has(item.cmd)
+            ? item.tokens.slice(1)
+            : CloudCli.given(item.tokens).slice(1)
+      return [
+        ...CloudCli.chain(item.tokens, shellKind === "bash"),
+        ...(words.length ? CloudCli.chain([bashWord(words[0]), ...words.slice(1)], true) : []),
+      ].map((written, index) => {
         // `git grep --no-index` goes through a folder as `grep -r` does.
         const grep = written[0] === "git" && written.includes("--no-index") ? written.indexOf("grep") : -1
         const run =
@@ -3241,8 +3356,8 @@ const scanner = Effect.gen(function* () {
               .slice(0, exec === -1 ? undefined : exec)
               .some((word) => /^(?:-\w*[LR]\w*|--follow|-follow|--dereference.*)$/.test(word)),
         }
-      }),
-    )
+      })
+    })
     // `-execdir` runs its command in the folder of what was found: the one find starts in, or the one that is in.
     const ran = yield* Effect.forEach(programsOf, (programs, position) => {
       const find = shellKind === "bash" ? programs.find((program) => program.dir) : undefined
@@ -3465,6 +3580,17 @@ const scanner = Effect.gen(function* () {
             return texts.length < MOST_WORDS ? texts.filter((text) => text && !/^\$\(|\0/.test(text)) : [UNKNOWN]
           })
         : []
+    // Those before it in its row, but for what only a `$( )` there reads.
+    const printedFor = (position: number) => {
+      const pipe = pipeline(list[position].node)
+      if (!pipe) return []
+      const aside = pipe.descendantsOfType("command_substitution")
+      return output.slice(0, position).flatMap((texts, index) => {
+        const node = list[index].node
+        const inside = aside.some((part) => part && part.startIndex < node.startIndex && node.endIndex < part.endIndex)
+        return node.startIndex < pipe.startIndex || inside ? [] : texts
+      })
+    }
     const fed = { words: 0 }
     scan.names = outside({
       line: root.text,
@@ -3514,22 +3640,11 @@ const scanner = Effect.gen(function* () {
           return besides(program, after, after.some(goes), at.from)
         })
         // What xargs gives its command, by itself or where a word names it.
-        const pipe = programs.some((program) => program.name === "xargs") ? pipeline(item.node) : undefined
-        const aside = pipe?.descendantsOfType("command_substitution") ?? []
-        const printed = pipe
-          ? output.flatMap((texts, index) => {
-              const node = list[index].node
-              const feeds =
-                index < position &&
-                node.startIndex >= pipe.startIndex &&
-                !aside.some((part) => part && part.startIndex < node.startIndex && node.endIndex < part.endIndex)
-              return feeds ? texts : []
-            })
-          : []
+        const printed = programs.some((program) => program.name === "xargs") ? printedFor(position) : []
         const slots = printed.length ? CloudCli.filled(item.tokens).flatMap(wordsIn) : []
         const open = slots.filter((word) => word.includes("{}"))
         fed.words += printed.length * Math.max(1, open.length)
-        const given =
+        const passed =
           fed.words > 2_000
             ? [UNKNOWN]
             : open.length
@@ -3541,14 +3656,14 @@ const scanner = Effect.gen(function* () {
         const rest = all.filter((_, index) => !own.has(index))
         return [
           ...all,
-          ...sent[position].flatMap((from) => rest.map((word) => ({ ...word, from }))),
+          ...[...sent[position], ...(told[position] ?? [])].flatMap((from) => rest.map((word) => ({ ...word, from }))),
           ...folders.map((text) => ({ ...at, text, opens: true, script: false })),
           ...beside.map((word) => ({ ...at, ...word, script: false, beside: true })),
-          ...given.map((text) => ({ ...at, text, opens: opens || text === UNKNOWN, script: false })),
+          ...passed.map((text) => ({ ...at, text, opens: opens || text === UNKNOWN, script: false })),
         ]
       }),
       places: [...places.all],
-      lost: places.unknown,
+      lost: places.unknown || walked.more,
       instance,
       folder,
       win,
@@ -3915,6 +4030,34 @@ const scanner = Effect.gen(function* () {
     // With any other, nothing of the line is saved. bash's `coproc` takes its input from the rest of the line.
     scan.leaves = { folders: [...places.left], last: places.end, lost: places.untold, made: places.made }
     scan.from = (node) => stands(node).pipe(Effect.map((folder) => (folder ? [folder] : [...places.all])))
+    scan.given = (node) => {
+      const position = list.findIndex((item) => item.node.id === node.id)
+      const words = position === -1 || !forRules ? [] : CloudCli.given(CloudCli.filled(list[position].tokens))
+      const programs = programsOf[position]
+      if (!forRules || !programs) return { words: [] }
+      // The names xargs is given, or what find finds.
+      const found = programs.some((program) => program.name === "xargs")
+        ? [LISTED, ...printedFor(position)]
+        : programs
+            .filter((program) => program.name === "find" && program.exec !== -1)
+            .flatMap((find) =>
+              searches(find, starts[position]).flatMap((search) => {
+                const at = find.dir ? "." : search.start
+                const own = find.dir ? `./${path.basename(search.start)}` : search.start
+                return [...(search.depth === 0 ? [own] : []), `${at}/${BELOW}`]
+              }),
+            )
+      const plain = (text: string) => `'${text.replaceAll("'", "'\\''")}'`
+      return {
+        words: words.map((word) =>
+          (word.includes("{}") && found.length ? found.map((name) => word.replaceAll("{}", () => name)) : [word])
+            .flatMap((text) => completions(text, forRules))
+            .map((text) => plain(home(bashWord(text)))),
+        ),
+        more: found[0] === LISTED && !words.some((word) => word.includes("{}")) ? found.map(plain) : [],
+        found,
+      }
+    }
     scan.sent = (node) => ran[list.findIndex((item) => item.node.id === node.id)] ?? []
     const open = (item: (typeof list)[number]) => item.cmd === "coproc" || input.fed(item.node)
     if (!list.some((item) => open(item) && !BashArity.always(item.tokens, ps))) return scan
@@ -3933,8 +4076,9 @@ const scanner = Effect.gen(function* () {
     // How many lines may still be read, so that lines in one another come to an end, and how many times 200 letters of
     // them in the folders they are sent to.
     left = { lines: 100, sent: 100 },
+    given?: Given,
   ): Effect.fn.Return<Scan, Effect.Error<ReturnType<typeof collect>>> {
-    const scan = yield* collect(root, cwd, ps, shell, instance, changed)
+    const scan = yield* collect(root, cwd, ps, shell, instance, changed, given)
     const kind = ShellID.toKind(Shell.name(shell))
     const settings = kind === "bash" ? settled(root) : new Map<string, string>()
     const input = inputs(root, ps)
@@ -3965,13 +4109,23 @@ const scanner = Effect.gen(function* () {
       if (sent.length < named.length) scan.names = both(scan.names, Effect.succeed({ names: [], unknown: true }))
       if (line.open || left.lines < 0) unread(scan, source(node))
       if (!line.text.trim() || left.lines < 0) continue
+      const words = line.stays ? given : scan.given?.(node)
       for (const [index, folder] of [...starts, ...sent].entries()) {
         const inner = yield* Effect.scoped(
           Effect.acquireRelease(parse(line.text, Shell.ps(line.shell), Shell.name(line.shell) === "cmd"), (tree) =>
             Effect.sync(() => tree.delete()),
           ).pipe(
             Effect.flatMap((tree) =>
-              read(tree.rootNode, folder, Shell.ps(line.shell), line.shell, instance, changed || renames(root), left),
+              read(
+                tree.rootNode,
+                folder,
+                Shell.ps(line.shell),
+                line.shell,
+                instance,
+                changed || renames(root),
+                left,
+                words,
+              ),
             ),
           ),
         )

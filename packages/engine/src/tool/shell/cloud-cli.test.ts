@@ -163,6 +163,24 @@ describe("cloud CLI commands in the shell", () => {
       expect({ command, folders: CloudCli.moved(command.split(" ")) }).toEqual({ command, folders: [...folders] })
   })
 
+  test("tells the words that the line for a shell is given", () => {
+    for (const [words, given] of [
+      [
+        ["sh", "-c", "'cat $1'", "_", '"$X"'],
+        ["_", '"$X"'],
+      ],
+      [["sudo", "-u", "bob", "bash", "-euc", "ls", "a"], ["a"]],
+      [
+        ["find", ".", "-exec", "sh", "-c", "ls", "_", "{}", "\\;", "-print"],
+        ["_", "{}"],
+      ],
+      [["xargs", "-n1", "sh", "-c", "ls"], []],
+      [["bash", "a.sh", "b"], []],
+      [["grep", "-c", "sh", "a.txt"], []],
+    ] as const)
+      expect({ words, given: CloudCli.given(words) }).toEqual({ words, given: [...given] })
+  })
+
   test("hands a command line run from a string back to the shell to check", () => {
     const cases: Array<[string[], string]> = [
       [["eval", "vercel", "--prod"], "vercel --prod"],
