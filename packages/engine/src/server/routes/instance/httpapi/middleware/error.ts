@@ -35,6 +35,9 @@ export const errorLayer = HttpRouter.middleware<{ handles: unknown }>()((effect)
         return Effect.succeed(HttpServerResponse.jsonUnsafe(error.toObject(), { status: 400 }))
       }
 
+      if (ConfigErrorV1.RemoteError.isInstance(error))
+        return Effect.succeed(HttpServerResponse.jsonUnsafe(error.toObject(), { status: 500 }))
+
       const ref = `err_${crypto.randomUUID().slice(0, 8)}`
       const prettyCause = Cause.pretty(cause)
       const detail = error instanceof Error ? { name: error.name, message: error.message, stack: error.stack } : error

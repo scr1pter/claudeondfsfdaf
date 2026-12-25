@@ -1,4 +1,4 @@
-import { afterAll, afterEach, describe, expect, test } from "bun:test"
+import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test"
 import type { LookupAddress } from "node:dns"
 import net from "node:net"
 import { Egress } from "../../src/local-mode/egress"
@@ -23,6 +23,8 @@ const SECRET = "research-proxy-secret-for-tests"
 const credentials = (secret: string) =>
   `Proxy-Authorization: Basic ${Buffer.from(`vector:${secret}`).toString("base64")}`
 const AUTH = credentials(SECRET)
+// Other test files share this process and its log, so it starts empty here.
+beforeAll(() => Egress.erase())
 afterEach(async () => {
   Egress.configure(LocalPolicy.OFF)
   await Egress.erase()

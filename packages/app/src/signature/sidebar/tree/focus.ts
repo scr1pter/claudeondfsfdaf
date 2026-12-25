@@ -58,8 +58,12 @@ export function followFocus(sidebar: () => HTMLElement | undefined, tree: Tree) 
   let inMenu = false
   // It gives the focus to its button by itself, if that is still there.
   let opener: HTMLElement | undefined
+  // The button has it from the menu alone: a press need not have given it the focus before. When its row goes with what
+  // was picked, the focus belongs where it was when the menu opened.
+  let given = false
   const track = (event: FocusEvent) => {
     const menu = event.target instanceof Element ? event.target.closest(MENU) : null
+    given = inMenu && !!opener && event.target === opener
     inMenu = !!menu
     opener = menuButton(menu)
   }
@@ -92,7 +96,7 @@ export function followFocus(sidebar: () => HTMLElement | undefined, tree: Tree) 
   return (event: FocusEvent) => {
     const target = event.target as Element
     const key = target.closest<HTMLElement>(ROW)?.dataset.vxsKey
-    if (!key && target.closest(MENU)) return
+    if (given || (!key && target.closest(MENU))) return
     trail = key ? tree.trail(key) : []
     part = target.closest(PART)
   }

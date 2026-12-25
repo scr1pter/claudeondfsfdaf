@@ -330,7 +330,7 @@ const withDefaults = (
   return routed.with({
     provider: model.providerID,
     endpoint: model.api.url === undefined ? undefined : { baseURL: model.api.url },
-    headers: headersOf(model),
+    headers: options.betas?.length ? AnthropicMessages.withBetas(headersOf(model), options.betas) : headersOf(model),
     generation: options.generation,
     providerOptions: options.providerOptions,
     http: { body: options.body, query: queryOf(model) },

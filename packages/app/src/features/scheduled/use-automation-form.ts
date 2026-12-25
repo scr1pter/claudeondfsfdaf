@@ -139,10 +139,11 @@ export function useAutomationForm(props: {
   })
 
   const language = useLanguage()
-  // One model for every run, chosen in the first repository. GitHub Actions takes the workflow's own.
+  // One model for every run that opens a session, chosen in the first repository of those. A run that continues a session
+  // uses the session's, and GitHub Actions takes the workflow's own.
   const model = createMemo(() => {
-    const first = drafts().find((target) => target.enabled)
-    return first && !github.enabled ? props.modelIn?.(first.directory) : undefined
+    const fresh = drafts().find((target) => target.enabled && !target.sessionId)
+    return fresh && !github.enabled ? props.modelIn?.(fresh.directory) : undefined
   })
   /** The model used last cannot run it: what it takes instead, or why it cannot be made (`stops`). */
   const modelNote = createMemo(() => {

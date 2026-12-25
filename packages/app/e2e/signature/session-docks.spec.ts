@@ -1065,19 +1065,23 @@ async function openHelp(page: Page) {
   return help
 }
 
-for (const [name, key, ask, width] of [
-  ["a command", "Enter", commandAsk, 1520],
-  ["a command", "Space", commandAsk, 1520],
-  ["a tool", "Enter", fetchAsk, 1520],
-  ["a tool", "Space", fetchAsk, 1520],
-  // Here Help covers the end of the button and not its middle.
-  ["a command half", "Enter", commandAsk, 1600],
+// `middle`: Help covers the middle of the button too, not its end alone.
+for (const [name, key, ask, width, middle] of [
+  ["a command", "Enter", commandAsk, 1476, true],
+  ["a command", "Space", commandAsk, 1476, true],
+  ["a tool", "Enter", fetchAsk, 1476, true],
+  ["a tool", "Space", fetchAsk, 1476, true],
+  ["a command half", "Enter", commandAsk, 1556, false],
 ] as const)
   test(`${key} on an answer to ${name} that Help covers shows the button and answers nothing`, async ({ page }) => {
     const app = await open(page, { ...busy, ask }, { width })
     await armed(page, ask.patterns[0]!)
     const help = await openHelp(page)
     const allow = page.getByRole("button", { name: "Allow always" })
+    const edge = (await help.boundingBox())!.x
+    const under = (await allow.boundingBox())!
+    expect(edge).toBeLessThan(under.x + under.width - 5)
+    expect(edge < under.x + under.width / 2).toBe(middle)
     await page.getByRole("button", { name: "Deny" }).focus()
     await page.keyboard.press("Tab")
     await expect(allow).toBeFocused()

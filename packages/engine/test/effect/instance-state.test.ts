@@ -1,8 +1,10 @@
 import { expect } from "bun:test"
+import { ConfigErrorV1 } from "@vectordevai/core/v1/config/error"
 import { CrossSpawnSpawner } from "@vectordevai/core/cross-spawn-spawner"
 import { LayerNode } from "@vectordevai/core/effect/layer-node"
 import { $ } from "bun"
 import { Context, Deferred, Duration, Effect, Exit, Fiber, Layer } from "effect"
+import { TestClock } from "effect/testing"
 import { InstanceState } from "@/effect/instance-state"
 import {
   disposeAllInstancesEffect,
@@ -388,6 +390,30 @@ it.live("InstanceState survives deferred resume outside ALS when InstanceRef is 
       expect(Exit.isSuccess(exit)).toBe(true)
       if (Exit.isSuccess(exit)) expect(exit.value).toBe(dir)
     }).pipe(Effect.provide(Test.layer))
+  }),
+)
+
+it.effect("InstanceState asks for an organization's settings again some seconds after they could not be had", () =>
+  Effect.gen(function* () {
+    const dir = yield* tmpdirScoped()
+    const answers = [
+      Effect.die(new ConfigErrorV1.RemoteError({ message: "it did not answer" })),
+      Effect.die(new ConfigErrorV1.RemoteAuthError({ url: "https://example.com", remote: "https://example.com" })),
+      Effect.succeed("loaded"),
+    ]
+    const state = yield* InstanceState.make(() => answers.shift()!)
+    const failed = access(state, dir).pipe(Effect.exit, Effect.map(Exit.isFailure))
+
+    expect(yield* failed).toBe(true)
+    yield* TestClock.adjust("4 seconds")
+    expect(yield* failed).toBe(true)
+    expect(answers.length).toBe(2)
+    yield* TestClock.adjust("1 second")
+    expect(yield* failed).toBe(true)
+    yield* TestClock.adjust("5 seconds")
+    expect(yield* access(state, dir)).toBe("loaded")
+    yield* TestClock.adjust("1 hour")
+    expect(yield* access(state, dir)).toBe("loaded")
   }),
 )
 
