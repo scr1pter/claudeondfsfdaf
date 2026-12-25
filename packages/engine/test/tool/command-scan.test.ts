@@ -1447,6 +1447,28 @@ describe("the scan core's bash tool gets", () => {
       },
     ],
     [
+      "a line that is put into a file",
+      {
+        asks: [
+          "echo .env > l; xargs cat < l",
+          "cat a.txt; echo .env > l; xargs cat < l",
+          "echo .env > l; cat l | xargs cat",
+          "echo .env > l; cat l | git cat-file --batch",
+          "for i in 1 2; do cat l | git cat-file --batch; echo HEAD:.env > l; done",
+          "echo .env > l; grep . l | while read f; do cat $f; done",
+          "cat .git/hooks/pre-commit; echo 'cat .env' >> .git/hooks/pre-commit; git commit -m a",
+          "cat .env; echo .env >> .gitignore",
+          "grep KEY .env || echo .env >> .gitignore",
+        ],
+        quiet: [
+          "grep -qxF '.env' .gitignore || echo '.env' >> .gitignore",
+          'grep -q "^\\.env$" .gitignore 2>/dev/null || printf ".env\\n" >> .gitignore',
+          "cat .gitignore; echo '.env' >> .gitignore",
+          'cat .gitignore && echo ".env" >> .gitignore && git add .gitignore',
+        ],
+      },
+    ],
+    [
       "a search behind another program",
       {
         asks: ["timeout 5 grep .env list | xargs cat", "sudo grep -h .env list | xargs head", "sudo -e grep .env"],

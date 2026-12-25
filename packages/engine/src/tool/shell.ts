@@ -1163,7 +1163,14 @@ function spoken(node: Node, tokens: readonly string[], root: Node, handed: boole
   if (tokens[0] === "git" && tokens[1] === "commit") return listed ? [] : messages(tokens)
   if (!["echo", "printf"].includes(tokens[0]) || /^-v/.test(tokens[1] ?? "") || handsOn(node, true, handed)) return []
   if (redirectsOf(node).length === 0) return all
-  const only = commands(root).every((item) => WRITES_ONLY.has(item.childForFieldName("name")?.text ?? ""))
+  const names = tokens.slice(1).every((word) => /^(?:\\n|[\w.*/!\n-])+$/.test(bashWord(word)))
+  const only = commands(root).every((item) => {
+    const name = item.childForFieldName("name")?.text ?? ""
+    // What shows a file, and to no other command, before names are put in one
+    // (`grep -qxF .env .gitignore || echo .env >> .gitignore`).
+    const shows = names && /^(?:cat|grep)$/.test(name) && item.startIndex < node.startIndex && !pipeline(item)
+    return shows || WRITES_ONLY.has(name)
+  })
   return only && !listed && !/[<`]|[$>]\(/.test(root.text) ? all : []
 }
 
