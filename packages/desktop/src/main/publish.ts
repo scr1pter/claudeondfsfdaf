@@ -699,7 +699,7 @@ async function runPostDeployChecks(
       deployment: browser({
         status: "skipped",
         required: false,
-        details: "Browser smoke testing is disabled in Build & runtime.",
+        details: "Browser smoke testing is off in the release settings.",
       }),
       blocked: health?.kind === "protected",
     }
