@@ -29,6 +29,8 @@ export type BrowserOptions = ScenarioOptions & {
   tabs?: boolean
   /** The docs page is drawn as wide as the stage, as the full view's board draws it. */
   stage?: boolean
+  /** With `waiting` and `stage`: what Vector asks to do on the docs page. Default "click". */
+  asks?: string
   /** The desktop has a window for the browser and keeps site data. Default true. */
   desktopParts?: boolean
   /** The Browser C board's session: the Codium page at phone width, its logs, and the desktop's element picker. */
@@ -818,7 +820,7 @@ export default function scenario(options: BrowserOptions = {}): Scenario {
                 permission: interacting ? "browser_interact" : "browser_external",
                 patterns: ["https://vectordev.ai"],
                 always: ["https://vectordev.ai"],
-                metadata: { action: interacting ? "click" : "open_tab", url: options.inspect ? "https://vectordev.ai/" : DOCS },
+                metadata: { action: interacting ? (options.asks ?? "click") : "open_tab", url: options.inspect ? "https://vectordev.ai/" : DOCS },
                 tool: { messageID: options.inspect ? "msg_3003_assistant" : "msg_3001_assistant", callID: "call_b9" },
               },
             ]

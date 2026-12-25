@@ -4008,7 +4008,7 @@ describe("the first send of a draft", () => {
           serverSync: { session: { set: () => undefined } } as unknown as SendInput["serverSync"],
           sync: {
             data: { command: [{ name: "review" }], message: {}, config: {}, agent: [{ name: "build" }] },
-            session: { optimistic: { add: () => undefined, remove: () => undefined } },
+            session: { get: () => undefined, optimistic: { add: () => undefined, remove: () => undefined } },
           } as unknown as SendInput["sync"],
           draft: {
             sessionID: "session-queue",
@@ -5049,6 +5049,7 @@ describe("follow-ups while Vector works", () => {
   test("a queued shell draft runs as a shell command when it is sent", async () => {
     const { sendFollowupDraft } = await import("./submit")
     const ran: Array<{ command: string; agent: string }> = []
+    const updated: unknown[] = []
     let prompted = false
     const sent = await sendFollowupDraft({
       scope: ServerScope.local,
@@ -5056,6 +5057,7 @@ describe("follow-ups while Vector works", () => {
       client: {
         local: { get: async () => ({ data: undefined }) },
         session: {
+          update: async (input: unknown) => void updated.push(input),
           shell: async (input: { command: string; agent: string }) => {
             ran.push(input)
             return { data: undefined }
@@ -5069,7 +5071,10 @@ describe("follow-ups while Vector works", () => {
       serverSync: { session: { set: () => undefined } } as never,
       sync: {
         data: { command: [], agent: engineAgents, message: {}, part: {}, config: {} },
-        session: { optimistic: { add: () => undefined, remove: () => undefined } },
+        session: {
+          optimistic: { add: () => undefined, remove: () => undefined },
+          get: () => ({ metadata: { vector: { kind: "agent-launch" }, kept: true } }),
+        },
       } as never,
       draft: {
         sessionID: "session-1",
@@ -5083,6 +5088,8 @@ describe("follow-ups while Vector works", () => {
     })
     expect(sent).toBe(true)
     expect(ran).toEqual([expect.objectContaining({ command: "bun test", agent: "build" })])
+    // Made for an agent's launch and left out of the lists until now: a command is something said in it.
+    expect(updated).toEqual([{ sessionID: "session-1", metadata: { kept: true } }])
     expect(prompted).toBe(false)
   })
 

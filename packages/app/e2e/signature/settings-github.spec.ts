@@ -569,6 +569,33 @@ for (const [runsOn, shown] of [
     await expect(mode).toContainText(shown)
   })
 
+for (const [provider, model] of [
+  ["amazon-bedrock", "anthropic.model-large"],
+  ["vector", "vector/codium-auto"],
+  ["company", "coder-large"],
+] as const)
+  test(`a workflow on ${provider} that names no secret can be changed without one`, async ({ page }) => {
+    await open(page, { step: "stale", runsOn: "own-key", workflow: { provider, model, keys: [] } })
+    const field = root(page).getByRole("textbox", { name: "Provider/model" })
+    const secrets = root(page).getByRole("textbox", { name: "Provider secret names, separated by commas" })
+    const preview = button(page, "Preview workflow")
+    await expect(field).toHaveValue(`${provider}/${model}`)
+    await expect(secrets).toHaveValue("")
+    await expect(preview).toBeEnabled()
+    await root(page).getByRole("checkbox", { name: "Review pull requests automatically" }).press("Space")
+    await expect(preview).toBeEnabled()
+    // Another provider needs its secret, unless it is one that never has any.
+    await field.fill("other/coder-large")
+    await expect(preview).toBeDisabled()
+    await secrets.fill("OTHER_API_KEY")
+    await expect(preview).toBeEnabled()
+    await secrets.fill("")
+    await field.fill("amazon-bedrock/anthropic.model-small")
+    await expect(preview).toBeEnabled()
+    await field.fill("vector/other")
+    await expect(preview).toBeEnabled()
+  })
+
 test("the setup of a repository on the person's own key opens with its settings, and keeps what is changed", async ({
   page,
 }) => {

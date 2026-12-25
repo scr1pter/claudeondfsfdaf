@@ -119,14 +119,15 @@ export function scopeLabel(scope: Research.Scope) {
 }
 
 /**
- * The mode a session is in, from the latest message the user sent: Deep research while it went to the research agent.
- * A greeting the quick lane answered on its own (the quick agent without the composer's Quick pick, which sends the
- * Chat size) says nothing about the mode, so the message before it decides.
+ * The latest message the user sent that says which mode the session is in. A greeting the quick lane answered on its own
+ * (the quick agent without the composer's Quick pick, which sends the Chat size) does not.
  */
+export const modeMessage = (messages: readonly Message[]) =>
+  messages.findLast((message) => message.role === "user" && !(message.agent === "quick" && message.size !== "chat"))
+
+/** The mode a session is in: Deep research while its latest message went to the research agent. */
 export function stickyMode(messages: readonly Message[]): "research" | undefined {
-  const last = messages.findLast(
-    (message) => message.role === "user" && !(message.agent === "quick" && message.size !== "chat"),
-  )
+  const last = modeMessage(messages)
   return last?.role === "user" && last.agent === AGENT ? "research" : undefined
 }
 

@@ -1,13 +1,15 @@
 import { afterEach, beforeAll, describe, expect, mock, test } from "bun:test"
 import type { Computer } from "@vectordevai/schema/computer"
+import type { VectorClient } from "@vectordevai/sdk/v2/client"
 import { Hands } from "@vectordevai/schema/hands"
 import type { FollowupDraft } from "@/components/prompt-input/submit"
 import { createFakeComputer } from "@/features/computer/fake-platform"
 import { ComputerSendGate } from "@/features/computer/send-gate"
+import { createServerSession } from "@/context/server-session"
 import { ServerScope } from "@/utils/server-scope"
 import { isLocalSessionNotFoundError, sessionNotFoundError } from "@/utils/server-errors"
 import { stopWaits } from "@/utils/stop-signal"
-import { enqueue, pause, remove, resume, type FollowupItem, type PauseReason } from "./followup-model"
+import { enqueue, lastRunEnded, pause, remove, resume, type FollowupItem, type PauseReason } from "./followup-model"
 import type { DrainEnv, FollowupDrain } from "./followup-queue"
 import { createFollowupStore, KEEP, memoryBackend, type FollowupLocks, type FollowupStore } from "./followup-store"
 
@@ -98,7 +100,13 @@ function fakeEnv(overrides: Partial<DrainEnv> = {}): DrainEnv {
 }
 
 /** A drainer for one window; `held` settles when it holds the server's drain lock. */
-function drainer(input: { store: FollowupStore; env: DrainEnv; locks?: FollowupLocks; showing?: ReadonlySet<string> }) {
+function drainer(input: {
+  store: FollowupStore
+  env: DrainEnv
+  locks?: FollowupLocks
+  showing?: ReadonlySet<string>
+  pause?: number
+}) {
   let resolve = () => {}
   const held = new Promise<void>((done) => (resolve = done))
   const drain: FollowupDrain = queue.createFollowupDrain({
@@ -108,6 +116,7 @@ function drainer(input: { store: FollowupStore; env: DrainEnv; locks?: FollowupL
     env: input.env,
     showing: () => input.showing ?? new Set(),
     onHolding: (holding) => holding && resolve(),
+    pause: input.pause,
   })
   drain.start()
   return { drain, held }
@@ -171,7 +180,7 @@ function engine(
       part: {},
       config: {},
     },
-    session: { optimistic: { add: () => undefined, remove: () => undefined } },
+    session: { get: () => undefined, optimistic: { add: () => undefined, remove: () => undefined } },
   }
   // session_status as the server sync holds it, and every write to it in order.
   const statuses: Record<string, string> = {}
@@ -681,6 +690,13 @@ describe("follow-up drainer", () => {
     drain.dispose()
   })
 
+  test("a message waits for what runs and asks in its folder; only one that may be a command waits for their names", () => {
+    const needs = ["status", "permission", "question", "agent", "config"] as const
+    expect(queue.folderNeeds(queue.queuedItem(draft("fix the header")))).toEqual([...needs])
+    expect(queue.folderNeeds(queue.queuedItem(draft("/review the diff")))).toEqual([...needs, "command"])
+    expect(queue.folderNeeds(queue.queuedItem(draft("/usr/bin/env", { shell: true })))).toEqual([...needs])
+  })
+
   test("a queued /review waits for the commands to load and is sent as a command", async () => {
     const store = createFollowupStore({ backend: memoryBackend() })
     const fake = engine()
@@ -972,5 +988,113 @@ describe("follow-up drainer", () => {
     await store.update(SERVER, SESSION, (current) => resume(current, "msg_run") ?? KEEP)
     expect(await drain.attempt(SESSION)).toBe("sent")
     expect(sent).toEqual(["item_1"])
+  })
+})
+
+describe("the queue of a conversation nobody has open, after the connection came back", () => {
+  /** The app's own session store, on an engine whose conversation a run is working in. */
+  const conversation = () => {
+    const engine = { error: undefined as { name: string } | undefined, broken: 0, reads: 0 }
+    const connection = { count: 0 }
+    const session = createServerSession({
+      session: {
+        get: async () => ({ data: { id: SESSION, directory: "/repo", time: { created: 1, updated: 1 } } }),
+        messages: async () => {
+          engine.reads++
+          if (engine.broken-- > 0) throw new Error("Internal Server Error")
+          return {
+            data: [
+              { info: { id: "msg_1", sessionID: SESSION, role: "user", time: { created: 1 } }, parts: [] },
+              {
+                info: {
+                  id: "msg_2",
+                  sessionID: SESSION,
+                  role: "assistant",
+                  parentID: "msg_1",
+                  time: { created: 2, completed: 3 },
+                  error: engine.error,
+                },
+                parts: [],
+              },
+            ],
+            response: new Response(),
+          }
+        },
+      },
+    } as unknown as VectorClient)
+    const sent: string[] = []
+    const paused: PauseReason[] = []
+    const env = fakeEnv({
+      sync: queue.readsOf({ reconnects: () => connection.count, sync: session.sync }),
+      gate: () => ({
+        busy: false,
+        blocked: false,
+        child: false,
+        lastRun: lastRunEnded(session.data.message[SESSION]),
+      }),
+      send: async (item) => !!sent.push(item.id),
+      paused: (_, reason) => paused.push(reason),
+    })
+    return { engine, connection, session, sent, paused, env }
+  }
+
+  test.each([
+    ["a spend stop", "BudgetStopError", "budget"],
+    ["an abort", "MessageAbortedError", "aborted"],
+    ["an error", "UnknownError", "error"],
+  ] as const)("pauses when the run ended in %s that no event told of", async (_, name, reason) => {
+    const from = conversation()
+    await from.session.sync(SESSION)
+    const store = createFollowupStore({ backend: memoryBackend() })
+    const { drain } = drainer({ store, showing: new Set([SESSION]), env: from.env })
+    await add(store, queue.queuedItem(draft("first"), "item_1"))
+    from.engine.error = { name }
+    from.connection.count = 1
+    expect(await drain.attempt(SESSION)).toBe("held")
+    expect(from.sent).toEqual([])
+    expect(from.paused).toEqual([reason])
+    drain.dispose()
+  })
+
+  test("reads the conversation anew once per connection, and again when the connection was lost during the read", async () => {
+    const from = conversation()
+    await from.env.sync(SESSION)
+    await from.env.sync(SESSION)
+    expect(from.engine.reads).toBe(1)
+    from.connection.count = 1
+    const reading = from.env.sync(SESSION)
+    from.connection.count = 2
+    await reading
+    expect(from.engine.reads).toBe(3)
+    await from.env.sync(SESSION)
+    expect(from.engine.reads).toBe(3)
+  })
+
+  test("does not take a read that was asked for before the connection was lost for a new one", async () => {
+    const from = conversation()
+    const early = from.session.sync(SESSION)
+    from.engine.error = { name: "BudgetStopError" }
+    from.connection.count = 1
+    await from.env.sync(SESSION)
+    await early
+    expect(from.engine.reads).toBe(2)
+  })
+
+  test("waits when the conversation cannot be read, and tries again by itself", async () => {
+    const from = conversation()
+    await from.session.sync(SESSION)
+    const store = createFollowupStore({ backend: memoryBackend() })
+    const { drain } = drainer({ store, showing: new Set([SESSION]), env: from.env, pause: 5 })
+    await add(store, queue.queuedItem(draft("first"), "item_1"))
+    from.engine.broken = 2
+    from.engine.error = { name: "BudgetStopError" }
+    from.connection.count = 1
+    expect(await drain.attempt(SESSION)).toBe("waiting")
+    expect(from.paused).toEqual([])
+    const deadline = Date.now() + 2_000
+    while (from.paused.length === 0 && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 5))
+    expect(from.paused).toEqual(["budget"])
+    expect(from.sent).toEqual([])
+    drain.dispose()
   })
 })
