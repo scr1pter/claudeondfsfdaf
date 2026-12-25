@@ -906,6 +906,74 @@ describe("tool.terminal permissions", () => {
     ),
   )
 
+  ptyTest("zsh knows no comments at its prompt unless it is set to, so what stands behind a `#` counts", () =>
+    project(({ directory }) =>
+      Effect.gen(function* () {
+        const tool = yield* init()
+        const asked: Ask[] = []
+        const typed = (id: string | undefined, text: string) =>
+          Effect.gen(function* () {
+            asked.length = 0
+            yield* tool.execute({ action: "type", id, text, enter: true }, context(asked))
+            return Object.fromEntries(
+              asked.filter((ask) => ask.permission !== "terminal_input").map((ask) => [ask.permission, ask.patterns]),
+            )
+          })
+        // A project without git names its files from the root.
+        const named = (file: string) => path.relative("/", path.join(directory, file))
+        const zsh = yield* tool.execute({ action: "open", ...shellLike(directory, RAW, "zsh") }, context())
+        expect(yield* typed(zsh.metadata.id, "ls # ; git push origin main")).toEqual({
+          bash: ["ls", "ls #", "git push origin main"],
+        })
+        expect(yield* typed(zsh.metadata.id, "ls src #a > src/a.ts #b && cat .env")).toEqual({
+          bash: ["ls src", "ls src #a > src/a.ts #b", "cat .env"],
+          edit: [named("src/a.ts")],
+          read: [named(".env")],
+        })
+        expect(yield* typed(zsh.metadata.id, "ls # ; vercel --prod")).toMatchObject({
+          vector_cloud_publish: [`vercel/${path.basename(directory)}/production/shell deploy`],
+        })
+        // What cannot be read so is asked for only as written.
+        expect(yield* typed(zsh.metadata.id, "ls # the user's")).toMatchObject({
+          bash: expect.arrayContaining(["ls", "#unread ls # the user's"]),
+        })
+        yield* tool.execute({ action: "keys", id: zsh.metadata.id, keys: ["ctrl-c"] }, context())
+        expect(yield* typed(zsh.metadata.id, "echo 'a # b; c' \"# d\" e#f")).toEqual({
+          bash: ["echo 'a # b; c' \"# d\" e#f"],
+        })
+        const sh = yield* tool.execute({ action: "open", ...shellLike(directory, RAW) }, context())
+        expect(yield* typed(sh.metadata.id, "ls # ; git push origin main")).toEqual({ bash: ["ls"] })
+      }),
+    ),
+  )
+
+  ptyTest("what stands behind a `#` in zsh counts for the lines after it too", () =>
+    project(({ directory }) =>
+      Effect.gen(function* () {
+        const outside = FSUtil.realpath(yield* tmpdirScoped())
+        const rules = [{ permission: "external_directory", pattern: `${outside}/private/*`, action: "deny" as const }]
+        const tool = yield* init()
+        const lines = [
+          `ls # ; ln -s ${outside} p\ncat p/private/a.txt`,
+          `ls # ; P=${outside}\ncat $P/private/a.txt`,
+          `ls # ; cd ${outside}\ncat private/a.txt`,
+          `ls # ; go() { cd ${outside}; }\ncd ${outside}\ncd ${directory}\ngo; cat private/a.txt`,
+        ]
+        const denied = Effect.fnUntraced(function* (name: string, text: string) {
+          const asked: Ask[] = []
+          const id = (yield* tool.execute({ action: "open", ...shellLike(directory, RAW, name) }, context())).metadata
+            .id
+          const ctx: Tool.Context = { ...context(asked), heldRules: () => Effect.succeed(rules) }
+          yield* tool.execute({ action: "type", id, text, enter: true }, ctx)
+          yield* tool.execute({ action: "close", id }, context())
+          return asked.some((ask) => ask.patterns.some((item) => item.startsWith(`${outside}/private/`)))
+        })
+        expect(yield* Effect.forEach(lines, (text) => denied("zsh", text))).toEqual(lines.map(() => true))
+        expect(yield* denied("sh", lines[0])).toBe(false)
+      }),
+    ),
+  )
+
   ptyTest("a network command asks under Vector Local, every time", () =>
     project(({ directory }) =>
       Effect.gen(function* () {

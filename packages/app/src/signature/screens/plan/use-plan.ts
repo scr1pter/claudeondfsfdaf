@@ -2,7 +2,7 @@
 import { Plan } from "@vectordevai/core/session/plan"
 import { SessionPlan } from "@vectordevai/schema/session-plan"
 import { Option } from "effect"
-import { createEffect, createMemo, createSignal, on, type Accessor } from "solid-js"
+import { createEffect, createMemo, createSignal, on, untrack, type Accessor } from "solid-js"
 import { useGlobal } from "@/context/global"
 import { usePrompt } from "@/context/prompt"
 import { ServerConnection } from "@/context/server"
@@ -98,10 +98,29 @@ export function usePlan(session: Accessor<PlanSession | undefined>, options: { f
     if (!pointer || !list || list.some((message) => message.id === pointer)) return undefined
     return pointer
   })
-  // The message that could not be reached: asking again at once would only ask forever.
+  // Messages that came as events, without the conversation they stand in: a session just made has them when its first
+  // read failed, and nothing else reads it again.
+  const partial = createMemo(() => {
+    const id = session()?.id
+    return id && messages() && !serverSync().session.whole(id) ? id : undefined
+  })
+  // The message, or the session, that could not be reached: asking again at once would only ask forever.
   const [unread, setUnread] = createSignal<string>()
   // The page's own "loading" ends a moment before its failure is known here, which is time enough to ask once more.
   const [asking, setAsking] = createSignal(false)
+  createEffect(() => {
+    const id = partial()
+    if (!id || asking() || unread() === id) return
+    setAsking(true)
+    // Joins a read that is under way.
+    void sync()
+      .session.sync(id)
+      .catch(() => {})
+      .finally(() => {
+        if (untrack(partial) === id) setUnread(id)
+        setAsking(false)
+      })
+  })
   createEffect(() => {
     const id = session()?.id
     const pointer = missing()
@@ -125,7 +144,11 @@ export function usePlan(session: Accessor<PlanSession | undefined>, options: { f
   )
   const id = createMemo(() => session()?.id)
   createEffect(on(id, () => setUnread(undefined), { defer: true }))
-  const failed = createMemo(() => !!missing() && unread() === missing())
+  // A plan the events brought is shown although the conversation around it could not be read.
+  const failed = createMemo(() => {
+    if (partial()) return unread() === partial() && view().state === "empty"
+    return !!missing() && unread() === missing()
+  })
   return {
     session,
     view,
@@ -135,7 +158,8 @@ export function usePlan(session: Accessor<PlanSession | undefined>, options: { f
       if (!id) return false
       // A message another window or a helper writes can be here before the conversation was read. The plan is not in it,
       // which says nothing about the plan yet.
-      if (!messages() || !serverSync().session.whole(id)) return true
+      if (!messages()) return true
+      if (partial()) return unread() !== partial()
       return !!missing() && !failed() && sync().session.history.more(id)
     }),
     whole: createMemo(() => {

@@ -16,7 +16,7 @@ import { NotFoundError } from "@/storage/storage"
 
 import { Effect, Layer, Context, Option } from "effect"
 import { InstanceState } from "@/effect/instance-state"
-import { isOverflow as overflow, usable } from "./overflow"
+import { HEADROOM, isOverflow as overflow, usable } from "./overflow"
 import { serviceUse } from "@vectordevai/core/effect/service-use"
 import { RuntimeFlags } from "@/effect/runtime-flags"
 import { EventV2Bridge } from "@/event-v2-bridge"
@@ -161,6 +161,121 @@ export function imageTokens(model: Provider.Model, size: ImageSize = { width: 20
   return Math.min(8192, Math.max(256, Math.ceil((size.width * size.height) / 750)))
 }
 
+type Reply = SessionV1.WithParts & { info: SessionV1.Assistant }
+
+// A reply whose request the provider counted.
+function counted(message: SessionV1.WithParts): message is Reply {
+  return (
+    message.info.role === "assistant" &&
+    !message.info.summary &&
+    !message.info.error &&
+    !!message.info.finish &&
+    sent(message.info.tokens) > 0
+  )
+}
+
+// What the request of a reply took, by that count.
+function sent(tokens: SessionV1.Assistant["tokens"]) {
+  return tokens.input + tokens.cache.read + tokens.cache.write
+}
+
+const agentOf = (info: SessionV1.Assistant) => info.agent ?? info.mode
+
+// Only counts of one agent on one model compare, since its instructions and tools are part of each.
+const comparable = (a: SessionV1.Assistant, b: SessionV1.Assistant) =>
+  agentOf(a) === agentOf(b) && a.providerID === b.providerID && a.modelID === b.modelID
+
+const summarises = (message: SessionV1.WithParts) =>
+  message.info.role === "assistant" && !!message.info.summary && !!message.info.finish && !message.info.error
+
+// What came after the newest summary. The messages it kept word for word are older than it.
+function sinceSummary(messages: SessionV1.WithParts[]) {
+  const summary = messages.findLast(summarises)
+  return summary ? messages.filter((message) => message.info.time.created > summary.info.time.created) : messages
+}
+
+/**
+ * Whether a summary would make room after `reply`: it shortens the conversation alone, never Vector's own instructions
+ * and tools, which take most of a small model's window. So there has to be something new since the last summary, and a
+ * run of steps that each stand over the limit is not summarised between any two of them. The growth is the provider's
+ * own count from the first reply of the same agent on, with our estimate for what no count covers.
+ */
+export const helps = Effect.fn("SessionCompaction.helps")(function* (input: {
+  messages: SessionV1.WithParts[]
+  reply: SessionV1.Assistant
+  model: Provider.Model
+}) {
+  const since = sinceSummary(input.messages)
+  const at = since.findIndex((message) => message.info.id === input.reply.id)
+  if (at < 0) return false
+  const first = since
+    .slice(0, at + 1)
+    .filter(counted)
+    .find((message) => comparable(message.info, input.reply))
+  if (!first) return true
+  // The first count has nothing to grow from, so what stands before it is estimated, as is what the reply adds.
+  const uncounted = [...since.slice(0, since.indexOf(first)), ...since.slice(at, at + 1)]
+  const grown = sent(input.reply.tokens) - sent(first.info.tokens)
+  return grown + (yield* estimate({ messages: uncounted, model: input.model })) >= HEADROOM
+})
+
+/**
+ * The longest reply there is room for behind `messages`, by the provider's count of the agent's last request and our
+ * estimate of what came since. Undefined while none was counted since the start or the last summary, and where the
+ * model has taken more than its listed window, which then says nothing.
+ */
+export const room = Effect.fn("SessionCompaction.room")(function* (input: {
+  messages: SessionV1.WithParts[]
+  agent: string
+  model: Provider.Model
+}) {
+  const since = sinceSummary(input.messages)
+  const last = since
+    .filter(counted)
+    .findLast(
+      (message) =>
+        agentOf(message.info) === input.agent &&
+        message.info.providerID === input.model.providerID &&
+        message.info.modelID === input.model.id,
+    )
+  if (!last || input.model.limit.context === 0) return undefined
+  const newer = yield* estimate({ messages: since.slice(since.indexOf(last)), model: input.model })
+  const left = input.model.limit.context - sent(last.info.tokens) - newer
+  return left > 0 ? Math.max(HEADROOM, left) : undefined
+})
+
+/**
+ * Whether a request that was refused as too long can fit with a short reply, and a summary would do no better: by our
+ * estimate it fits, and it is all there is (`alone`) or little has come since the last summary.
+ */
+export const brief = Effect.fn("SessionCompaction.brief")(function* (input: {
+  messages: SessionV1.WithParts[]
+  model: Provider.Model
+  alone: boolean
+}) {
+  const size = yield* estimate(input)
+  if (size + HEADROOM >= input.model.limit.context) return false
+  return input.alone || (yield* estimate({ messages: sinceSummary(input.messages), model: input.model })) < HEADROOM
+})
+
+/**
+ * What an agent's instructions and tools take of a window: the provider's count of a request, less our estimate of the
+ * conversation in it. The agent is the one that replied last, unless one is named. Undefined while nothing was counted
+ * since the start or the last summary.
+ */
+export const fixed = Effect.fn("SessionCompaction.fixed")(function* (input: {
+  messages: SessionV1.WithParts[]
+  model: Provider.Model
+  agent?: string
+}) {
+  const replies = sinceSummary(input.messages).filter(counted)
+  const newest = replies.findLast((message) => input.agent === undefined || agentOf(message.info) === input.agent)
+  const first = newest && replies.find((message) => comparable(message.info, newest.info))
+  if (!first) return undefined
+  const before = input.messages.slice(0, input.messages.indexOf(first))
+  return Math.max(0, sent(first.info.tokens) - (yield* estimate({ messages: before, model: input.model })))
+})
+
 function validSize(width: number, height: number) {
   return (
     Number.isInteger(width) &&
@@ -281,10 +396,12 @@ function completedCompactions(messages: SessionV1.WithParts[]) {
   })
 }
 
-function preserveRecentBudget(input: { cfg: ConfigV1.Info; model: Provider.Model }) {
+function preserveRecentBudget(input: { cfg: ConfigV1.Info; model: Provider.Model; fixed?: number }) {
+  // A quarter of what the conversation has for itself, beside the agent's instructions and tools.
+  const own = usable(input) - (input.fixed ?? 0)
   return (
     input.cfg.compaction?.preserve_recent_tokens ??
-    Math.min(MAX_PRESERVE_RECENT_TOKENS, Math.max(MIN_PRESERVE_RECENT_TOKENS, Math.floor(usable(input) * 0.25)))
+    Math.min(MAX_PRESERVE_RECENT_TOKENS, Math.max(MIN_PRESERVE_RECENT_TOKENS, Math.floor(own * 0.25)))
   )
 }
 
@@ -353,6 +470,8 @@ export const select = Effect.fn("SessionCompaction.select")(function* (input: {
   cfg: ConfigV1.Info
   model: Provider.Model
   floor?: MessageID
+  /** What the agent's instructions and tools take of the window, where that was counted. */
+  fixed?: number
   /** The run goes on after the summary, so the newest message is still to be answered when it has no reply. */
   waits?: boolean
 }) {
@@ -363,7 +482,7 @@ export const select = Effect.fn("SessionCompaction.select")(function* (input: {
   const waiting = input.waits && newest && newest.end - newest.start === 1 ? newest : undefined
   const limit = Math.max(input.cfg.compaction?.tail_turns ?? DEFAULT_TAIL_TURNS, waiting ? 1 : 0)
   if (limit <= 0) return { head: input.messages, tail_start_id: undefined }
-  const budget = preserveRecentBudget({ cfg: input.cfg, model: input.model })
+  const budget = preserveRecentBudget(input)
   if (!all.length) return { head: input.messages, tail_start_id: undefined }
   const recent = all.slice(-limit)
   const sizes = yield* Effect.forEach(
@@ -619,6 +738,7 @@ const layer = Layer.effect(
         cfg,
         model,
         floor: input.floor,
+        fixed: yield* fixed({ messages: input.messages, model }),
         waits: input.auto && !input.overflow,
       })
       // Allow plugins to inject context or replace compaction prompt.
@@ -750,6 +870,10 @@ const layer = Layer.effect(
         const newest = asked.at(-1)?.info ?? userMessage
         // One of the person's that did is answered next in any case, by its own agent and model.
         const waits = asked.some((message) => message.info.id > input.parentID && Plan.spoken(message.parts))
+        // One that the summary was written ahead of has no reply yet, and stands before this one word for word.
+        const unanswered =
+          newest.id < input.parentID &&
+          !stored.some((message) => message.info.role === "assistant" && message.info.parentID === newest.id)
         if (replay) {
           const original = replay.info
           // The person may have asked for a plan while the summary was written; the message put back must not end that.
@@ -796,6 +920,7 @@ const layer = Layer.effect(
         if (!replay && !waits) {
           const info = yield* provider.getProvider(newest.model.providerID)
           if (
+            unanswered ||
             (yield* plugin.trigger(
               "experimental.compaction.autocontinue",
               {
@@ -826,7 +951,9 @@ const layer = Layer.effect(
               (input.overflow
                 ? "The previous request exceeded the provider's size limit due to large media attachments. The conversation was compacted and media files were removed from context. If the user was asking about attached images or files, explain that the attachments were too large to process and suggest they try again with smaller or fewer files.\n\n"
                 : "") +
-              "Continue if you have next steps, or stop and ask for clarification if you are unsure how to proceed."
+              (unanswered
+                ? "The conversation before the last message was summarized. That message has not been answered yet: answer it now."
+                : "Continue if you have next steps, or stop and ask for clarification if you are unsure how to proceed.")
             yield* session.updatePart({
               id: PartID.ascending(),
               messageID: continueMsg.id,

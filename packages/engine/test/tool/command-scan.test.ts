@@ -331,6 +331,34 @@ const LINES: Record<"bash" | "sh" | "zsh" | "pwsh" | "cmd", Record<string, Expec
     "touch x && git push origin main": { commands: ["touch x", "git push origin main"] },
     "echo x >! bun.lock": { commands: ["echo x >! bun.lock"], writes: ["bun.lock"] },
     "echo ${(e)A}": { unread: true },
+    // A bracket behind a backslash and one in a here-document are text to zsh too.
+    "find src -type f \\( -name '*.ts' -o -name '*.tsx' \\)": {
+      commands: ["find src -type f \\( -name '*.ts' -o -name '*.tsx' \\)"],
+    },
+    "grep -n useState\\( src/a.ts": { commands: ["grep -n useState\\( src/a.ts"] },
+    "cat > src/a.ts <<EOF\nadd(a: number)\nEOF": {
+      commands: ["cat > src/a.ts <<EOF\nadd(a: number)\nEOF"],
+      writes: ["src/a.ts"],
+    },
+    // One that zsh may run something by is not, nor one in a text that the line may have read as a line once more.
+    ...Object.fromEntries(
+      [
+        "ls *(e:'rm a':)",
+        "ls a\\\\(e:'rm a':)",
+        "grep a \\*(+run)",
+        "ls \\*\\(+run\\)",
+        "ls `find a\\\\\\(+run\\)`",
+        "cat <<EOF && ls *(+run)\nadd(a)\nEOF",
+        "cat <<EOF\n${(e)A}\nEOF",
+        "cat <<EOF\nadd(a) $(ls *(+run))\nEOF",
+        "cat <<EOF\n${A:-$(ls *(+run))}\nEOF",
+        "cat <<EOF | zsh\nls *(+run)\nEOF",
+        "git apply <<EOF && ./a\nls *(+run)\nEOF",
+        "find . -name \\*\\(+run\\) | . /dev/stdin",
+        "eval find \\*\\(+run\\)",
+        "npm test # runs all(1)",
+      ].map((line) => [line, { unread: true } satisfies Expected]),
+    ),
   },
   pwsh: {
     "ls; git push origin main": { commands: ["ls", "git push origin main"] },
@@ -349,6 +377,46 @@ const LINES: Record<"bash" | "sh" | "zsh" | "pwsh" | "cmd", Record<string, Expec
     "$f = '.env'; Get-Content $f": { commands: ["Get-Content $f", "$f = '.env'"], reads: [".env"] },
     "foreach ($f in 'a', '.env') { Get-Content $f }": { commands: ["Get-Content $f"], reads: [".env"] },
     "if ($f -eq '.env') { Get-Date }": { commands: ["Get-Date"] },
+    // Each name of a list is a file of its own.
+    "Get-Content 'notes.txt','.env'": { commands: ["Get-Content 'notes.txt','.env'"], reads: [".env"] },
+    'cat ".env", "notes.txt" -TotalCount 5': {
+      commands: ['cat ".env", "notes.txt" -TotalCount 5'],
+      reads: [".env"],
+    },
+    "Get-Content 'notes.txt' , '.env'": { commands: ["Get-Content 'notes.txt' , '.env'"], reads: [".env"] },
+    "Select-String -Path 'notes.txt','src/api/.env' -Pattern KEY": {
+      commands: ["Select-String -Path 'notes.txt','src/api/.env' -Pattern KEY"],
+      reads: ["src/api/.env"],
+    },
+    "Remove-Item 'notes.txt','{out}/private/a.txt'": {
+      commands: ["Remove-Item 'notes.txt','{out}/private/a.txt'"],
+      directories: ["{out}/private"],
+    },
+    "Remove-Item -Path:'notes.txt', '{out}/private/a.txt' -Force": {
+      commands: ["Remove-Item -Path:'notes.txt', '{out}/private/a.txt' -Force"],
+      directories: ["{out}/private"],
+    },
+    "Remove-Item notes.txt ,{out}/private/a.txt": {
+      commands: ["Remove-Item notes.txt ,{out}/private/a.txt"],
+      directories: ["{out}/private"],
+    },
+    "Remove-Item ('notes.txt', $x, '{out}/private/a.txt')": {
+      commands: ["Remove-Item ('notes.txt', $x, '{out}/private/a.txt')"],
+      directories: ["{out}/private"],
+    },
+    "Get-Content @('notes.txt', (Get-Date), '{out}/private/a.txt')": {
+      commands: ["Get-Content @('notes.txt', (Get-Date), '{out}/private/a.txt')", "Get-Date"],
+      directories: ["{out}/private"],
+    },
+    "Copy-Item 'notes.txt','src/a.ts' src/api": {
+      commands: ["Copy-Item 'notes.txt','src/a.ts' src/api"],
+      writes: ["src/api/notes.txt", "src/api/a.ts"],
+    },
+    "Move-Item -Destination src/api -Path ('notes.txt', 'src/a.ts')": {
+      commands: ["Move-Item -Destination src/api -Path ('notes.txt', 'src/a.ts')"],
+      writes: ["src/api/notes.txt", "src/api/a.ts"],
+    },
+    "sudo rm 'a.txt','b.txt'": { commands: ["sudo rm 'a.txt','b.txt'", "rm 'a.txt','b.txt'"] },
     // Text for another shell, or for this one, is a line of its own.
     "bash -c \"cat '.env'\"": { commands: ["bash -c \"cat '.env'\"", "cat '.env'"], reads: [".env"] },
     'cmd /c "type .env & del notes.txt"': {
@@ -829,6 +897,110 @@ describe("the scan core's bash tool gets", () => {
           git: false,
         }),
       ).toMatchObject({ reads: [] })
+    }),
+  )
+
+  it.live("holds a rule of the person's own for each file of a list in PowerShell", () =>
+    Effect.gen(function* () {
+      const folder = yield* tmpdirScoped()
+      yield* Effect.promise(() =>
+        Promise.all(["a.txt", "private/plan.txt"].map((file) => Bun.write(path.join(folder, file), "Nothing.\n"))),
+      )
+      const scan = yield* CommandScan.Service
+      const shell = yield* standIn("pwsh")
+      const held = ["private/*"]
+      const read = (command: string) =>
+        scan.read({ command, cwd: folder, shell, directory: folder, worktree: folder, git: false, files: held })
+      for (const names of [
+        "'a.txt','private/plan.txt'",
+        "'private/plan.txt', 'a.txt'",
+        '"a.txt" , "private/plan.txt"',
+        "('a.txt', 'private/plan.txt')",
+        "@('private/plan.txt', $more)",
+      ])
+        expect((yield* read(`Get-Content ${names}`)).reads.map(slashed)).toEqual(["private/plan.txt"])
+      expect((yield* read("Get-Content 'a.txt','b.txt'")).reads).toEqual([])
+      // One the scan cannot place is asked for as written, beside the ones it can.
+      expect((yield* read("Copy-Item 'a.txt',$more private")).writes.map(slashed)).toContain("private/a.txt")
+    }),
+  )
+
+  // On macOS `/tmp/app` is `/private/tmp/app`.
+  it.live("names a file of the project as the project does, whichever name of its folder a line uses", () =>
+    Effect.gen(function* () {
+      const root = yield* tmpdirScoped()
+      const real = path.join(root, "app")
+      const alias = path.join(root, "way", "app")
+      yield* Effect.promise(async () => {
+        await Promise.all(
+          ["app/src/locked/a.ts", "app/.env", "app/notes.txt", "other/b.txt"].map((file) =>
+            Bun.write(path.join(root, file), "Nothing.\n"),
+          ),
+        )
+        await fs.symlink(root, path.join(root, "way"), "junction")
+        await fs.symlink(path.join(root, "other"), path.join(real, "out"), "junction")
+        await fs.symlink(path.join(real, "src", "locked"), path.join(real, "kept"), "junction")
+      })
+      const scan = yield* CommandScan.Service
+      for (const [project, name] of [
+        [real, slashed(alias)],
+        [alias, slashed(real)],
+      ])
+        for (const [shell, lines] of Object.entries({
+          bash: {
+            [`echo x > ${name}/src/locked/a.ts`]: { writes: ["src/locked/a.ts"] },
+            [`cd ${name} && echo x > src/locked/a.ts`]: { writes: ["src/locked/a.ts"] },
+            [`cd ${name}/src && cp ../notes.txt locked`]: { writes: ["src/locked/notes.txt"] },
+            [`bash -c 'cd ${name}; tee src/locked/new.ts'`]: { writes: ["src/locked/new.ts"] },
+            [`cat ${name}/.env < ${name}/src/locked/a.ts`]: { reads: [".env", "src/locked/a.ts"] },
+            [`ls ${name} ${name}/src/`]: {},
+            // What a link in the project leads to is held by the names of both.
+            [`echo x > ${name}/kept/a.ts`]: { writes: ["kept/a.ts", "src/locked/a.ts"] },
+            // Beside the project and behind a link out of it nothing is the project's.
+            [`cd ${name} && cat ../other/b.txt`]: { directories: [`${path.posix.dirname(name)}/other`] },
+            [`cat ${name}/../other/b.txt`]: { directories: [`${path.posix.dirname(name)}/other`] },
+            [`echo x > ${name}/out/b.txt`]: { directories: [`${name}/out`] },
+          },
+          pwsh: {
+            [`Copy-Item notes.txt ${name}/src/locked`]: { writes: ["src/locked/notes.txt"] },
+            [`Get-Content '${name}/.env','${name}/notes.txt'`]: { reads: [".env"] },
+            [`Set-Location ${name}; Get-Date > src/locked/a.ts`]: { writes: ["src/locked/a.ts"] },
+          },
+        }))
+          for (const [command, expected] of Object.entries(lines)) {
+            const line = yield* scan.read({
+              command,
+              cwd: project,
+              shell: yield* standIn(shell),
+              directory: project,
+              worktree: project,
+              git: false,
+              files: ["src/locked/*"],
+            })
+            const writes = line.writes.map(slashed)
+            expect({
+              command,
+              directories: line.directories.map(slashed),
+              // The file behind the link out of the project keeps the name the line gives it.
+              writes: "directories" in expected ? [] : writes,
+              reads: line.reads.map(slashed),
+            }).toEqual({ command, directories: [], writes: [], reads: [], ...expected })
+          }
+      // The folder a command starts in counts as well, and a rule that names the other name holds.
+      const started = yield* scan.read({
+        command: "echo x > src/locked/a.ts",
+        cwd: alias,
+        shell: yield* standIn("bash"),
+        directory: real,
+        worktree: real,
+        git: false,
+        names: true,
+      })
+      expect(started).toMatchObject({ directories: [], writes: [path.normalize("src/locked/a.ts")] })
+      const rule = `${slashed(path.dirname(alias))}/*`
+      expect(
+        new Set(started.names.flatMap((name) => CommandScan.namesAsked(name, [rule], [rule])).map(slashed)),
+      ).toEqual(new Set([`${slashed(alias)}/*`, `${slashed(alias)}/src/locked/*`]))
     }),
   )
 
