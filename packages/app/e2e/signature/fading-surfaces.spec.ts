@@ -205,6 +205,56 @@ test("right after a menu closes, keys and clicks are the page's", async ({ page 
   await expect(place(page, "settings")).toHaveCount(1)
 })
 
+test("right after a dialog closes, its button has the focus and a second Enter or click saves nothing", async ({
+  page,
+}) => {
+  await start(page)
+  const saves: unknown[] = []
+  await page.route(/\/project\/[^/?]+(?:\?|$)/, (route) => {
+    if (route.request().method() !== "PATCH") return route.fallback()
+    saves.push(route.request().postDataJSON())
+    return route.fulfill({ json: {}, headers: { "access-control-allow-origin": "*" } })
+  })
+  const repository = page.locator('[data-vxs-part="tree-project"]').first()
+  const more = repository.locator("[aria-haspopup]")
+  const dialog = page.getByRole("dialog", { name: "Edit repository" })
+  const edit = async () => {
+    await repository.hover()
+    await more.click()
+    await page.getByRole("menuitem", { name: "Edit repository…" }).click()
+    await expect(dialog.getByRole("textbox").first()).toBeFocused()
+    await finish(page, "menu")
+  }
+  await edit()
+  await page.keyboard.type("Renamed")
+  await page.keyboard.press("Enter")
+  await expect(fading(page, "dialog")).toHaveCount(1)
+  await expect(more).toBeFocused()
+  expect(saves).toHaveLength(1)
+  // The second Enter is the page's: it opens the menu of the button that has the focus.
+  await page.keyboard.press("Enter")
+  await expect(shown(page, "menu").locator(":focus")).toHaveCount(1)
+  expect(saves).toHaveLength(1)
+  await page.keyboard.press("Escape")
+  await finish(page, "scrim")
+  await finish(page, "dialog")
+  await finish(page, "menu")
+  // A double click on Save: the second click hits neither the form nor what lies under the dialog.
+  await edit()
+  const at = (await dialog.getByRole("button", { name: "Save", exact: true }).boundingBox())!
+  const url = page.url()
+  await page.mouse.click(at.x + at.width / 2, at.y + at.height / 2)
+  await expect(fading(page, "dialog")).toHaveCount(1)
+  await page.mouse.click(at.x + at.width / 2, at.y + at.height / 2)
+  await expect(fading(page, "dialog")).toHaveCount(1)
+  await expect(more).toBeFocused()
+  expect(saves).toHaveLength(2)
+  expect(page.url()).toBe(url)
+  await finish(page, "scrim")
+  await finish(page, "dialog")
+  await expect(more).toBeFocused()
+})
+
 test("right after a popover closes, keys and clicks are the page's", async ({ page }) => {
   await automations(page)
   const live = place(page, "automations").getByRole("button", { name: /^Live: / })
