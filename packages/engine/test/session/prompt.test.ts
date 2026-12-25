@@ -3273,50 +3273,56 @@ it.instance("a stop during a compaction also ends a message that was sent just b
 
 // Message IDs hold 36 bits of the time and started over on 2026-08-14, so every new one sorts before those of a
 // conversation from before that day.
+const julyConversation = Effect.fn("PromptTest.julyConversation")(function* () {
+  const sessions = yield* Session.Service
+  const chat = yield* sessions.create({ title: "Pinned" })
+  const july = Date.UTC(2026, 6, 20)
+  const user = yield* sessions.updateMessage({
+    id: MessageID.make(Identifier.create("msg", "ascending", july)),
+    role: "user",
+    sessionID: chat.id,
+    agent: "build",
+    model: ref,
+    time: { created: july },
+  })
+  yield* sessions.updatePart({
+    id: PartID.ascending(),
+    messageID: user.id,
+    sessionID: chat.id,
+    type: "text",
+    text: "first",
+  })
+  const reply = yield* sessions.updateMessage({
+    id: MessageID.make(Identifier.create("msg", "ascending", july + 1)),
+    role: "assistant",
+    parentID: user.id,
+    sessionID: chat.id,
+    mode: "build",
+    agent: "build",
+    path: { cwd: "/", root: "/" },
+    cost: 0,
+    tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+    modelID: ref.modelID,
+    providerID: ref.providerID,
+    time: { created: july + 1, completed: july + 2 },
+    finish: "stop",
+  })
+  yield* sessions.updatePart({
+    id: PartID.ascending(),
+    messageID: reply.id,
+    sessionID: chat.id,
+    type: "text",
+    text: "one",
+  })
+  return { chat, user, reply }
+})
+
 it.instance("a conversation from before message IDs started over is answered, message after message", () =>
   Effect.gen(function* () {
     const { llm } = yield* useServerConfig(providerCfg)
     const prompt = yield* SessionPrompt.Service
     const sessions = yield* Session.Service
-    const chat = yield* sessions.create({ title: "Pinned" })
-    const july = Date.UTC(2026, 6, 20)
-    const user = yield* sessions.updateMessage({
-      id: MessageID.make(Identifier.create("msg", "ascending", july)),
-      role: "user",
-      sessionID: chat.id,
-      agent: "build",
-      model: ref,
-      time: { created: july },
-    })
-    yield* sessions.updatePart({
-      id: PartID.ascending(),
-      messageID: user.id,
-      sessionID: chat.id,
-      type: "text",
-      text: "first",
-    })
-    const reply = yield* sessions.updateMessage({
-      id: MessageID.make(Identifier.create("msg", "ascending", july + 1)),
-      role: "assistant",
-      parentID: user.id,
-      sessionID: chat.id,
-      mode: "build",
-      agent: "build",
-      path: { cwd: "/", root: "/" },
-      cost: 0,
-      tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
-      modelID: ref.modelID,
-      providerID: ref.providerID,
-      time: { created: july + 1, completed: july + 2 },
-      finish: "stop",
-    })
-    yield* sessions.updatePart({
-      id: PartID.ascending(),
-      messageID: reply.id,
-      sessionID: chat.id,
-      type: "text",
-      text: "one",
-    })
+    const { chat, user, reply } = yield* julyConversation()
     expect(MessageID.ascending() < user.id).toBe(true)
     const send = (text: string, messageID?: MessageID) =>
       prompt
@@ -3348,6 +3354,88 @@ it.instance("a conversation from before message IDs started over is answered, me
     ])
     expect(stored.map((message) => message.info.id).toSorted()).toEqual(stored.map((message) => message.info.id))
     expect(JSON.stringify((yield* llm.inputs).at(-1))).toMatch(/first.*one.*second.*two.*third/)
+  }),
+)
+
+it.instance("Undo and Fork in a conversation from before message IDs started over take what was said last", () =>
+  Effect.gen(function* () {
+    const { llm } = yield* useServerConfig(providerCfg)
+    const prompt = yield* SessionPrompt.Service
+    const sessions = yield* Session.Service
+    const revert = yield* SessionRevert.Service
+    const { chat } = yield* julyConversation()
+    const texts = (messages: SessionV1.WithParts[]) =>
+      messages.flatMap((message) => message.parts.flatMap((part) => (part.type === "text" ? [part.text] : [])))
+    const send = (text: string) =>
+      prompt.prompt({ sessionID: chat.id, agent: "build", model: ref, parts: [{ type: "text", text }] })
+    yield* llm.text("two")
+    yield* send("second")
+    yield* llm.text("three")
+    yield* send("third")
+    const stored = yield* sessions.messages({ sessionID: chat.id })
+    expect(texts(stored)).toEqual(["first", "one", "second", "two", "third", "three"])
+
+    const third = stored[4]!.info.id
+    const fork = yield* sessions.fork({ sessionID: chat.id, messageID: third })
+    expect(texts(yield* sessions.messages({ sessionID: fork.id }))).toEqual(["first", "one", "second", "two"])
+
+    // The next message completes the undo: what was undone goes for good, and only that.
+    yield* revert.revert({ sessionID: chat.id, messageID: third })
+    yield* llm.text("four")
+    yield* send("fourth")
+    expect(texts(yield* sessions.messages({ sessionID: chat.id }))).toEqual([
+      "first",
+      "one",
+      "second",
+      "two",
+      "fourth",
+      "four",
+    ])
+    expect(JSON.stringify((yield* llm.inputs).at(-1))).not.toContain("third")
+  }),
+)
+
+// Messages sent between that day and the repair were stored under IDs that sort before July's, and never answered.
+it.instance("a conversation with messages that were lost after message IDs started over goes on", () =>
+  Effect.gen(function* () {
+    const { llm } = yield* useServerConfig(providerCfg)
+    const prompt = yield* SessionPrompt.Service
+    const sessions = yield* Session.Service
+    const revert = yield* SessionRevert.Service
+    const { chat } = yield* julyConversation()
+    const lost = Date.UTC(2026, 9, 1)
+    const unanswered = yield* sessions.updateMessage({
+      id: MessageID.make(Identifier.create("msg", "ascending", lost)),
+      role: "user",
+      sessionID: chat.id,
+      agent: "build",
+      model: ref,
+      time: { created: lost },
+    })
+    yield* sessions.updatePart({
+      id: PartID.ascending(),
+      messageID: unanswered.id,
+      sessionID: chat.id,
+      type: "text",
+      text: "lost",
+    })
+    const texts = Effect.map(sessions.messages({ sessionID: chat.id }), (messages) =>
+      messages.flatMap((message) => message.parts.flatMap((part) => (part.type === "text" ? [part.text] : []))),
+    )
+    const send = (text: string) =>
+      prompt.prompt({ sessionID: chat.id, agent: "build", model: ref, parts: [{ type: "text", text }] })
+    yield* llm.text("two")
+    const answer = yield* send("second")
+    expect(answer.parts.flatMap((part) => (part.type === "text" ? [part.text] : []))).toEqual(["two"])
+    expect(yield* llm.calls).toBe(1)
+
+    const second = (yield* sessions.messages({ sessionID: chat.id })).findLast(
+      (message) => message.info.role === "user",
+    )!
+    yield* revert.revert({ sessionID: chat.id, messageID: second.info.id })
+    yield* llm.text("three")
+    yield* send("third")
+    expect((yield* texts).toSorted()).toEqual(["first", "lost", "one", "third", "three"])
   }),
 )
 
