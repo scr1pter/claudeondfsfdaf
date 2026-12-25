@@ -105,10 +105,15 @@ const PS_ALIASES = new Map([
   ["sl", "set-location"],
   ["type", "get-content"],
 ])
-// Programs that go through all that lies in a folder they are given, however deep.
+// Those that go through the folder they are in when they are given none: always, or with an option for it.
+const HERE = new Set(["ack", "ag", "du", "fd", "find", "get-childitem", "rg", "tree"])
+const DEEPER = /^(?:-\w*[rR]\w*|--(?:dereference-)?recursive|\/s)$/i
+// Their first word is the text to look for.
+const TEXT_FIRST = new Set(["ack", "ag", "egrep", "fd", "fgrep", "findstr", "grep", "rg", "select-string"])
 // Commands whose words are only printed, and those that take a text saying what to do.
 const PRINTS = new Set(["echo", "printf", "tr"])
 const SCRIPTS = new Set(["awk", "gawk", "jq", "mawk", "nawk", "perl", "sed", "yq"])
+// Programs that go through all that lies in a folder they are given, however deep.
 const THROUGH = new Set([
   "ack",
   "ag",
@@ -160,6 +165,10 @@ type Part = {
 }
 
 type OutsideName = CommandScan.Line["names"][number]
+/**
+ * The folders a shell may be in, `last` the likeliest. `lost`: a change of folder led where only a run of it tells.
+ */
+export type Standing = { readonly folders: readonly string[]; readonly last: string; readonly lost: boolean }
 /** `unknown`: a word may name any folder, as only a run of the line tells what it is. */
 type OutsideNames = { readonly names: readonly OutsideName[]; readonly unknown: boolean }
 
@@ -195,6 +204,8 @@ type Scan = {
   reaches?: boolean
   /** The folders the line may be in by the time a command of it runs. */
   from?: (node: Node) => Effect.Effect<readonly string[]>
+  /** Where the line may leave its shell. */
+  leaves?: Standing
   /** The whole line, where "always" is saved and answered only by that, with the folder (ShellPermission.ask). */
   exact?: string
   /** Vercel and Supabase CLI calls that act on a cloud account, by permission pattern. */
@@ -1865,6 +1876,9 @@ const described = (scan: Scan, cwd: string, directory: string) => {
   }
 }
 
+const both = (one: Scan["names"], other: Scan["names"]): Scan["names"] =>
+  Effect.zipWith(one, other, (a, b) => ({ names: [...a.names, ...b.names], unknown: a.unknown || b.unknown }))
+
 // What the rules that hold a folder say of all that the line names outside.
 const heldOutside = Effect.fnUntraced(function* (ctx: Tool.Context, names: Scan["names"]) {
   const rules = ctx.heldRules ? yield* ctx.heldRules("external_directory") : []
@@ -2480,7 +2494,7 @@ const scanner = Effect.gen(function* () {
     // `c:id_rsa` is a file in the folder drive C: stands in.
     const known = (file: string) => asked(win ? fold(file).replace(/^[a-z]:/, "$&/") : file)
     // Where a plain word is looked for: the command's folder and each one it changes to, from there and from the last.
-    const places = { all: new Set([cwd]), last: cwd, lost: false, unknown: false }
+    const places = { all: new Set([cwd]), last: cwd, lost: false, unknown: false, untold: false }
     // fish changes to a folder whose name stands alone, and so do zsh and bash where they are set to, unless a program
     // has that name.
     const enters = Effect.fnUntraced(function* (tokens: readonly string[]) {
@@ -2619,6 +2633,7 @@ const scanner = Effect.gen(function* () {
         for (const arg of complete(written)) {
           if (arg.startsWith(UNKNOWN)) places.unknown = true
           if (arg.includes(UNKNOWN)) places.lost = true
+          if (arg.includes(UNKNOWN)) places.untold = true
           if (arg.includes(UNKNOWN)) continue
           // An empty variable leaves `cd` on its own.
           const to = arg || (written.startsWith('"') ? "." : "~")
@@ -2826,7 +2841,19 @@ const scanner = Effect.gen(function* () {
           return [{ ...at, text: word, script }]
         })
         const named = words.filter((word) => !word.text.startsWith("-")).length - (text === undefined ? 1 : 0)
-        return links && named < 1 ? [...words, { ...at, text: ".", script: false }] : words
+        // Without a folder a search goes through the one it is in, and a word after an option may be that one's value.
+        const paths = item.tokens.filter(
+          (word, index) =>
+            index > 0 &&
+            index !== text &&
+            !word.startsWith("-") &&
+            (program === "du" || !item.tokens[index - 1].startsWith("-")),
+        ).length
+        const here =
+          !!program &&
+          paths < (text === undefined && TEXT_FIRST.has(program) ? 2 : 1) &&
+          (HERE.has(program) ? !input.fed(item.node) : item.tokens.some((word) => DEEPER.test(word)))
+        return (links && named < 1) || (through && here) ? [...words, { ...at, text: ".", script: false }] : words
       }),
       places: [...places.all],
       lost: places.unknown,
@@ -3158,6 +3185,7 @@ const scanner = Effect.gen(function* () {
 
     // What a command does with input that is not part of its text is known only for those that print whatever they get.
     // With any other, nothing of the line is saved. bash's `coproc` takes its input from the rest of the line.
+    scan.leaves = { folders: [...places.all], last: places.last, lost: places.untold }
     scan.from = (node) => stands(node).pipe(Effect.map((folder) => (folder ? [folder] : [...places.all])))
     const open = (item: (typeof list)[number]) => item.cmd === "coproc" || input.fed(item.node)
     if (!list.some((item) => open(item) && !BashArity.always(item.tokens, ps))) return scan
@@ -3202,6 +3230,7 @@ const scanner = Effect.gen(function* () {
         scan.git.push(...inner.git)
         scan.gitReads.push(...inner.gitReads)
         scan.fed ||= inner.fed
+        scan.names = both(scan.names, inner.names)
       }
     }
     return scan
@@ -3285,6 +3314,9 @@ export const ShellPermission = Effect.gen(function* () {
         // An earlier line may have changed the shell that reads this one (Scan.lasting): every "always" was for the
         // shell as it started.
         readonly changed?: boolean
+        // Where the shell that reads the line may be by now, if not in `cwd`: what the line names there counts for the
+        // rules that hold a folder.
+        readonly standing?: Standing
         // The caller's own ask, made after every refusal (the guest guards above and the ownership check) and before
         // the shell's asks, so a refused line asks nothing: the terminal's ask to run outside the shell sandbox.
         readonly first?: Omit<PermissionV1.Request, "id" | "sessionID" | "tool">
@@ -3321,6 +3353,33 @@ export const ShellPermission = Effect.gen(function* () {
           yield* checkComputer
           const scan = yield* lines.read(tree.rootNode, input.cwd, ps, input.shell, instance, input.changed)
           if (!containsPath(input.cwd, instance)) scan.dirs.add(input.cwd)
+          if (input.standing) {
+            const { standing } = input
+            const reads = yield* Effect.forEach(standing.folders, (folder) =>
+              folder === input.cwd
+                ? Effect.succeed(scan)
+                : lines.read(tree.rootNode, folder, ps, input.shell, instance, input.changed),
+            )
+            const opened = reads.flatMap((read) =>
+              read === scan
+                ? []
+                : [...read.dirs].map((dir) => ({ path: dir, folder: dir, through: false, all: false })),
+            )
+            const names = reads.map((read) =>
+              read === scan
+                ? read.names
+                : read.names.pipe(
+                    Effect.map((found) => ({ ...found, names: found.names.map((name) => ({ ...name, all: false })) })),
+                  ),
+            )
+            scan.names = names.reduce(both, Effect.succeed({ names: opened, unknown: standing.lost }))
+            const left = reads.flatMap((read) => read.leaves ?? [])
+            scan.leaves = {
+              folders: [...new Set(left.flatMap((item) => item.folders))],
+              last: reads[standing.folders.indexOf(standing.last)]?.leaves?.last ?? standing.last,
+              lost: standing.lost || left.some((item) => item.lost),
+            }
+          }
           const line = PermissionPolicy.trimmed(input.command)
           // `cd` to the folder the line starts in changes nothing.
           const words =

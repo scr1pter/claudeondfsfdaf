@@ -4386,6 +4386,40 @@ unix(
   30_000,
 )
 
+it.instance(
+  "a command's ! snippet is held to the rules about folders, and the person reads which one refused it",
+  () =>
+    withSh(() =>
+      Effect.gen(function* () {
+        const outside = yield* tmpdirScoped()
+        yield* writeText(path.join(outside, "private", "a.txt"), "not-for-the-model")
+        yield* writeText(path.join(outside, "public", "b.txt"), "for-the-model")
+        const { llm } = yield* useServerConfig((url) => ({
+          ...providerCfg(url),
+          permission: { external_directory: { [path.join(outside, "private")]: "deny" as const } },
+          command: {
+            kept: { template: `Said: !\`head ${outside}/private/a.txt\`` },
+            open: { template: `Said: !\`head ${outside}/public/b.txt\`` },
+          },
+        }))
+        const { prompt, chat } = yield* boot()
+        yield* llm.text("done")
+        const send = (command: string) => prompt.command({ sessionID: chat.id, command, arguments: "" })
+
+        const refused = yield* send("kept").pipe(Effect.flip)
+        expect(NamedError.Unknown.isInstance(refused) && refused.data.message).toStartWith(
+          `/kept was not sent. It runs \`head ${outside}/private/a.txt\`, and a rule in your settings denies that`,
+        )
+        expect(yield* llm.calls).toBe(0)
+        yield* send("open")
+        const inputs = JSON.stringify(yield* llm.inputs)
+        expect(inputs).toContain("for-the-model")
+        expect(inputs).not.toContain("not-for-the-model")
+      }),
+    ),
+  30_000,
+)
+
 unixNoLLMServer(
   "cancel interrupts shell and resolves cleanly",
   () =>
