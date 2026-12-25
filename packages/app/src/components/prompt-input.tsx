@@ -310,6 +310,8 @@ export interface PromptInputProps {
   queueWhileBlocked?: () => boolean
   onQueue?: (draft: FollowupDraft) => boolean | void
   onAbort?: () => void
+  /** Keeps the messages a stopped run had not read. */
+  unread?: (sessionID: string) => (drafts: FollowupDraft[]) => Promise<boolean>
   onSubmit?: () => void
   toolbar?: JSX.Element
   /** Signature: the chips row's where group (host, project, branch). Left out, the composer shows its own. */
@@ -2508,6 +2510,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       },
       plan,
       onAbort: props.onAbort,
+      unread: (sessionID) => props.unread?.(sessionID) ?? (() => Promise.resolve(false)),
       onSubmit: () => {
         tellHands()
         props.onSubmit?.()
