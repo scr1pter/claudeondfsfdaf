@@ -110,7 +110,7 @@ const provider = (wire: Wire) =>
     Effect.sync(() => {
       const signed = new Map<string, string>()
       const seen: Seen[] = []
-      const state = { steps: 0, refuse: undefined as string | undefined }
+      const state = { steps: 0, refuse: undefined as string | undefined, inStream: false }
       const refusal = (message: string) =>
         Response.json(
           wire === "anthropic"
@@ -148,6 +148,13 @@ const provider = (wire: Wire) =>
           const summary = JSON.stringify(messages.at(-1)).includes("anchored summary")
           const refused = state.refuse ?? (moved ? REFUSAL : undefined)
           seen.push({ thoughts: thoughts.length, refused: refused !== undefined, summary })
+          if (refused && state.inStream)
+            return new Response(
+              wire === "anthropic"
+                ? `event: error\ndata: ${JSON.stringify({ type: "error", error: { type: "invalid_request_error", message: refused } })}\n\n`
+                : `data: ${JSON.stringify({ error: { code: 400, message: refused } })}\n\n`,
+              { headers: { "content-type": "text/event-stream" } },
+            )
           if (refused) return refusal(refused)
           const signature = `signature-${seen.length}`
           signed.set(signature, before(messages.length))
@@ -307,10 +314,18 @@ const thoughts = (sessionID: SessionID) =>
     )
   })
 
+const reword = (sessionID: SessionID) =>
+  Effect.gen(function* () {
+    const sessions = yield* Session.Service
+    const part = (yield* sessions.messages({ sessionID }))[0]?.parts.find((item) => item.type === "text")
+    if (!part) throw new Error("the first message has no text")
+    yield* sessions.updatePart({ ...part, text: "Say 3 numbers" })
+  })
+
 const said = (message: SessionV1.WithParts) => message.parts.find((part) => part.type === "text")?.text
 
 test("which models bind a thought to what stands before it", () => {
-  const binds = (id: string) => ProviderTransform.bindsThoughts({ api: { id, url: "", npm: "" } })
+  const binds = (id: string) => ProviderTransform.bindsThoughts({ api: { id } })
   expect(
     [
       "claude-opus-5-5",
@@ -348,10 +363,11 @@ for (const wire of ["anthropic", "openrouter"] as const)
           expect(seen.map((item) => item.thoughts)).toEqual([0, 1, 2, 3])
           expect(seen.some((item) => item.refused)).toBe(false)
 
-          // Another agent has other instructions and other tools, so every thought stands behind something else.
-          const planned = yield* send("Plan the next number", { agent: "plan", steps: 2 })
-          expect(planned.info.role === "assistant" && planned.info.error).toBeFalsy()
-          expect(said(planned)).toStartWith("Answer")
+          // Anything that changes in front of the thoughts will do: here the message they were written for.
+          yield* reword(chat.id)
+          const next = yield* send("Say the next number", { steps: 2 })
+          expect(next.info.role === "assistant" && next.info.error).toBeFalsy()
+          expect(said(next)).toStartWith("Answer")
           // Refused once with the four thoughts, then sent without. The steps after it bring back the new ones.
           expect(seen.slice(4).map((item) => [item.thoughts, item.refused])).toEqual([
             [4, true],
@@ -359,13 +375,31 @@ for (const wire of ["anthropic", "openrouter"] as const)
             [1, false],
             [2, false],
           ])
-          yield* send("And the one after", { agent: "plan" })
+          yield* send("And the one after")
           expect(seen.slice(8)).toEqual([{ thoughts: 3, refused: false, summary: false }])
 
           // The person still reads every thought.
           expect((yield* thoughts(chat.id)).map((part) => part.text)).toEqual(
             [1, 2, 3, 4, 6, 7, 8, 9].map((index) => `Thought signature-${index}`),
           )
+        }),
+      { git: true },
+      60_000,
+    )
+
+    it.instance(
+      "a refusal that comes inside the stream is handled the same way",
+      () =>
+        Effect.gen(function* () {
+          const { seen, state, chat, send } = yield* setup(wire)
+          yield* send("Say two numbers", { steps: 2 })
+          yield* reword(chat.id)
+          state.inStream = true
+          expect(said(yield* send("Say the next number"))).toStartWith("Answer")
+          expect(seen.slice(3).map((item) => [item.thoughts, item.refused])).toEqual([
+            [3, true],
+            [0, false],
+          ])
         }),
       { git: true },
       60_000,
@@ -396,6 +430,22 @@ for (const wire of ["anthropic", "openrouter"] as const)
           expect(seen.some((item) => item.refused)).toBe(false)
           // Nothing stored was changed for it.
           expect((yield* thoughts(chat.id)).filter((part) => part.metadata).length).toBe(10)
+        }),
+      { git: true },
+      60_000,
+    )
+
+    it.instance(
+      "agents that take turns get their own thoughts back and are not refused",
+      () =>
+        Effect.gen(function* () {
+          const { seen, send } = yield* setup(wire)
+          yield* send("Say two numbers", { steps: 2 })
+          yield* send("Plan the next one", { agent: "plan", steps: 1 })
+          yield* send("Say it", { steps: 1 })
+          yield* send("Plan another", { agent: "plan" })
+          expect(seen.map((item) => item.refused)).toEqual(seen.map(() => false))
+          expect(seen.map((item) => item.thoughts)).toEqual([0, 1, 2, 0, 1, 3, 4, 2])
         }),
       { git: true },
       60_000,

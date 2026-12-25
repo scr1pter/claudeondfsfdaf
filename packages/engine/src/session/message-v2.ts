@@ -224,14 +224,18 @@ export function asRead(messages: WithParts[]) {
 }
 
 // The messages with no signature on a thought that stands behind something else than when it was written: behind a
-// summary in place of what was there, or behind an output that was cleared since. A summary was itself written under
-// instructions of its own. Read from the messages at each sending, so an undo past the change brings them back.
-function withoutMovedThoughts(messages: WithParts[]) {
+// summary in place of what was there, or behind an output that was cleared since. A summary, and a reply of another
+// agent, was itself written under other instructions and tools; an agent's own thoughts stay valid beside those, since
+// it never got them back. Read from the messages at each sending, so an undo past a change brings them back.
+function withoutMovedThoughts(messages: WithParts[], agent?: string) {
   let changed = 0
   return messages.map((message) => {
     const info = message.info
     if (info.role !== "assistant") return message
-    const moved = info.summary === true || info.time.created < changed
+    const moved =
+      info.summary === true ||
+      info.time.created < changed ||
+      (agent !== undefined && (info.agent ?? info.mode) !== agent)
     changed = Math.max(
       changed,
       info.summary === true ? info.time.created : 0,
@@ -252,13 +256,15 @@ export const toModelMessagesEffect = Effect.fnUntraced(function* (
     dropMedia?: ReadonlySet<string>
     /** The request has other instructions or tools than the ones these messages were written under. */
     foreign?: boolean
+    /** The agent the request is for. */
+    agent?: string
   },
 ) {
   const input = !ProviderTransform.bindsThoughts(model)
     ? history
     : options?.foreign
       ? history.map((message) => ({ ...message, parts: message.parts.map(unsigned) }))
-      : withoutMovedThoughts(history)
+      : withoutMovedThoughts(history, options?.agent)
   const result: UIMessage[] = []
   const toolNames = new Set<string>()
   const nativeResults = new Map<string, Record<string, Record<string, unknown>>>()

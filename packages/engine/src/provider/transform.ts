@@ -207,7 +207,7 @@ const SIGNED_THOUGHTS: Readonly<Record<string, string>> = {
  * from 5.5 on, Fable and Mythos from 5.1 on. Any other model that refuses one is handled when it does
  * (`ProviderError.refusesThoughts`).
  */
-export function bindsThoughts(model: Pick<Provider.Model, "api">) {
+export function bindsThoughts(model: { api: { id: string } }) {
   const name = /(opus|sonnet|haiku|fable|mythos)-(\d{1,2})(?:[.-](\d{1,2}))?(?!\d)/i.exec(model.api.id)
   const inverted = /claude-(\d{1,2})(?:[.-](\d{1,2}))?-(opus|sonnet|haiku|fable|mythos)/i.exec(model.api.id)
   const family = name?.[1] ?? inverted?.[3]
