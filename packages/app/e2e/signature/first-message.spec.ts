@@ -44,6 +44,16 @@ const held = [
   },
 ]
 
+const session = () => ({
+  id: "ses_new",
+  slug: "new",
+  projectID: "proj_vector",
+  directory: scenario({}).directory,
+  title: "New session",
+  version: "dev",
+  time: { created: Date.now(), updated: Date.now() },
+})
+
 /** The page's own reads name the folder; the sidebar's, which stands outside the page, names none. */
 const ofPage = (url: string) => new URL(url).searchParams.has("directory")
 
@@ -97,17 +107,7 @@ async function open(
       await read.started.promise
     }
     if (input.hold) await made.promise
-    await route.fulfill(
-      json({
-        id: "ses_new",
-        slug: "new",
-        projectID: "proj_vector",
-        directory: setup.directory,
-        title: "New session",
-        version: "dev",
-        time: { created: Date.now(), updated: Date.now() },
-      }),
-    )
+    await route.fulfill(json(session()))
   })
   await page.route(/\/session\/ses_new\/message(?:\?|$)/, async (route) => {
     // The session's page is being made: only now may the late read end, and the messages come after it.
@@ -241,6 +241,34 @@ for (const on of [true, false]) {
     await expect.poll(() => box(page).innerText()).toBe(`${TEXT}\nThen name the file`)
   })
 }
+
+// Its session is made by then and the draft is gone from storage. Today's design still shows the draft's box.
+for (const on of [true, false])
+  test(`${on ? "the new design" : "today's design"}: a first message that waits is in its session's box when the page is loaded again`, async ({
+    page,
+  }) => {
+    const { made, messages } = await open(page, { on, hold: true, retention: true })
+    const asked = Promise.withResolvers<void>()
+    const sent: string[] = []
+    page.on("request", (request) => {
+      if (/\/session\/[^/]+\/(?:prompt|message|command)/.test(request.url()) && request.method() === "POST")
+        sent.push(request.url())
+    })
+    await page.route(/\/session\/ses_new(?:\?|$)/, (route) =>
+      route.request().isNavigationRequest() ? route.fallback() : route.fulfill(json(session())),
+    )
+    const unanswered = () => asked.resolve()
+    await page.route(/\/zdr(?:\?|$)/, unanswered)
+    await send(page)
+    made.resolve()
+    await asked.promise
+    await page.waitForTimeout(500)
+    await page.unroute(/\/zdr(?:\?|$)/, unanswered)
+    messages.resolve()
+    await page.goto(sessionHref("ses_new"))
+    await expect(box(page)).toHaveText(TEXT, { timeout: 30_000 })
+    expect(sent).toEqual([])
+  })
 
 test("a new session whose messages cannot be read yet keeps the first message on screen", async ({ page }) => {
   await open(page, { on: true, unread: true })

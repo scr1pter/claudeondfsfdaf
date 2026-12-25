@@ -1,3 +1,5 @@
+import type { Locator } from "@playwright/test"
+import { modelPicker, modelRow, modelSearch, signature } from "../../utils/app"
 import type { Hit } from "../helpers"
 import {
   expect,
@@ -46,6 +48,20 @@ test.beforeAll(() =>
 )
 test.afterAll(() => restartEngine())
 
+/** Names a lane's model: typed as provider/model in the old design, picked from the list of models in the new one. */
+async function pickLane(dialog: Locator, lane: string, model: string) {
+  const page = dialog.page()
+  if (!(await signature(page))) return dialog.getByLabel(lane).fill(`scripted/${model}`)
+  const trigger = dialog.getByRole("button", { name: new RegExp(`^${lane}: `) })
+  await trigger.click()
+  // The list takes the keyboard a moment after it opens.
+  await expect(modelSearch(page)).toBeFocused()
+  await page.keyboard.type(model)
+  await modelRow(page, new RegExp(`^${model}`)).click()
+  await expect(trigger).toHaveAccessibleName(`${lane}: ${model}`)
+  await expect(modelPicker(page)).toHaveCount(0)
+}
+
 const JUDGE = "Compare these independent implementations"
 
 test("a race runs two labs in separate worktrees and a third lab judges them", async ({ page, model }) => {
@@ -83,24 +99,26 @@ test("a race runs two labs in separate worktrees and a third lab judges them", a
   const dialog = page.getByRole("dialog", { name: "Race models" })
   await dialog.getByLabel("Request").fill(`Add a greeting file ${request}`)
   // Two lanes from one lab are refused before anything runs.
-  await dialog.getByLabel("First lane").fill("scripted/claude-race")
-  await dialog.getByLabel("Second lane").fill("scripted/claude-race")
-  await dialog.getByLabel("Judge from a third lab").fill("scripted/gemini-race")
+  await pickLane(dialog, "First lane", "claude-race")
+  await pickLane(dialog, "Second lane", "claude-race")
+  await pickLane(dialog, "Judge from a third lab", "gemini-race")
   await dialog.getByRole("button", { name: "Preview race", exact: true }).click()
   await expect(dialog.getByRole("alert")).toContainText("Every lane needs a different lab")
   await expect(dialog.getByRole("button", { name: "Run race", exact: true })).toBeDisabled()
 
-  await dialog.getByLabel("Second lane").fill("scripted/gpt-race")
+  await pickLane(dialog, "Second lane", "gpt-race")
   await dialog.getByRole("button", { name: "Preview race", exact: true }).click()
   const plan = dialog.locator('[data-component="workflow-plan"]')
-  await expect(plan).toContainText("Model race")
+  // The new design's form says its own name once, at its top; the plan goes on with what will run.
+  const race = (await signature(page)) ? "Compare both reports" : "Model race"
+  await expect(plan).toContainText(race)
   await expect(plan.locator("li")).toHaveCount(3)
   // Editing a field after the preview takes the plan away until it is checked again.
   await dialog.getByLabel("Request").fill(`Add a greeting file ${request} `)
   await expect(plan).toHaveCount(0)
   await expect(dialog.getByRole("button", { name: "Run race", exact: true })).toBeDisabled()
   await dialog.getByRole("button", { name: "Preview race", exact: true }).click()
-  await expect(plan).toContainText("Model race")
+  await expect(plan).toContainText(race)
   await dialog.getByRole("button", { name: "Run race", exact: true }).click()
   await expect(dialog).toBeHidden()
 

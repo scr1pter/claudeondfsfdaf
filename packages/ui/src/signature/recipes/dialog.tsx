@@ -30,11 +30,13 @@ export type VxsDialogProps = ParentProps<
      * `onOpenChange(false)`, which must be the safe answer too. The header needs no close button.
      */
     alert?: boolean
+    /** Closing would lose what was typed: Escape and a press outside leave it open. Its own buttons still close it. */
+    held?: boolean
   }
 >
 
 export function VxsDialog(props: VxsDialogProps) {
-  const [local, root] = splitProps(props, ["width", "portal", "class", "children", "alert"])
+  const [local, root] = splitProps(props, ["width", "portal", "class", "children", "alert", "held"])
   let content: HTMLElement | undefined
   let before: Element | null = null
   const trigger = (event: FocusEvent) => {
@@ -80,6 +82,7 @@ export function VxsDialog(props: VxsDialogProps) {
       if (before instanceof HTMLElement && before.isConnected) before.focus({ preventScroll: true })
     },
   }
+  const stay = (event: Event) => local.held && event.preventDefault()
   // Functions, so they run inside <Dialog> and find its context.
   const body = () => {
     before = document.activeElement
@@ -95,6 +98,8 @@ export function VxsDialog(props: VxsDialogProps) {
           data-vxs="dialog"
           class={local.class}
           style={{ width: `${local.width ?? 560}px` }}
+          onEscapeKeyDown={stay}
+          onInteractOutside={stay}
           {...focus}
           {...dismissWhile(useDialogContext().isOpen)}
           {...(local.alert ? { role: "alertdialog" as const } : {})}

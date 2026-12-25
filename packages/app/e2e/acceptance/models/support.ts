@@ -3,8 +3,8 @@ import { readFile, rm, writeFile } from "node:fs/promises"
 import http from "node:http"
 import path from "node:path"
 import type { Locator, Page } from "@playwright/test"
-import { composer, expect, harness, openSettings, settingsPanel } from "../helpers"
-import { modelPicker, modelSearch } from "../../utils/app"
+import { composer, expect, flip, harness, openSettings, settingsPanel } from "../helpers"
+import { modelPicker, modelSearch, signature } from "../../utils/app"
 
 // Steps and stand-ins the models specs share. Playwright's workers run under Node, so every server here is node:http.
 
@@ -211,7 +211,7 @@ export function modelButton(page: Page) {
 }
 
 /** A row of the open picker: a menu item in the old design; a radio of the short menu or a row of the list in the new. */
-const ROW = '[data-component="menu-v2-item"], [role="menuitemradio"], [data-slot="row"][data-place]'
+export const ROW = '[data-component="menu-v2-item"], [role="menuitemradio"], [data-slot="row"][data-place]'
 
 /** Opens the model picker from the composer's model button. */
 export async function openModelPicker(page: Page) {
@@ -252,6 +252,29 @@ export async function settingsTab(page: Page, tab: string): Promise<Locator> {
   return settingsPanel(settings, tab)
 }
 
+/** Closes Settings with Escape from a search with words in it, which the new design clears first. */
+export async function leaveSearch(page: Page, settings: Locator) {
+  await page.keyboard.press("Escape")
+  if (await signature(page)) {
+    await expect(settings.getByPlaceholder("Search models")).toHaveValue("")
+    await page.keyboard.press("Escape")
+  }
+  await expect(settings).toBeHidden()
+}
+
+/** Opens the Help panel from the menu of the sidebar's Help button. */
+export async function openHelp(page: Page) {
+  await page.getByRole("button", { name: "Help", exact: true }).click()
+  // In a browser this row opens the Help panel; the desktop's saves its log instead.
+  await page
+    .getByRole("button", { name: "Diagnostics" })
+    .or(page.getByRole("menuitem", { name: "Diagnostics", exact: true }))
+    .click()
+  const help = page.getByRole("complementary", { name: /^(Vector Help AI Assistant|Help)$/ })
+  await expect(help).toBeVisible()
+  return help
+}
+
 /** Types a prompt into the composer and sends it with Enter. Unlike sendPrompt it does not wait for the transcript. */
 export async function typeAndSend(page: Page, text: string) {
   await composer(page).click()
@@ -259,21 +282,23 @@ export async function typeAndSend(page: Page, text: string) {
   await page.keyboard.press("Enter")
 }
 
+/** What a model's switch on Settings > Default models is called. */
+export async function modelSwitchName(page: Page, name: string) {
+  return (await signature(page)) ? `Show ${name} in the model picker` : name
+}
+
 /**
  * Settings > Default models: searches for the model, switches it on or off and closes Settings. The page lists every
- * connected model with a switch labelled with its name.
+ * connected model with a switch of its own.
  */
 export async function setModelShown(page: Page, search: string, name: string, on: boolean) {
   const settings = await openSettings(page, "Default models")
   const panel = settingsPanel(settings, "Default models")
   await panel.getByPlaceholder("Search models").fill(search)
-  const input = panel.getByRole("switch", { name, exact: true })
+  const own = await modelSwitchName(page, name)
+  const input = panel.getByRole("switch", { name: own, exact: true })
   await expect(input).toHaveCount(1)
-  // `has` looks inside each switch, so its locator starts from the page, not from the panel around them.
-  const row = panel.locator('[data-component="switch"]').filter({ has: page.getByRole("switch", { name, exact: true }) })
-  if ((await input.isChecked()) !== on) await row.locator('[data-slot="switch-control"]').click()
-  if (on) await expect(input).toBeChecked()
-  else await expect(input).not.toBeChecked()
+  if ((await input.isChecked()) !== on) await flip(panel, own, on)
   await page.keyboard.press("Escape")
   await expect(settings).toBeHidden()
   return panel

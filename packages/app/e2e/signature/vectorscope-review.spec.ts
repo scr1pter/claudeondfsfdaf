@@ -248,6 +248,75 @@ test("the page says where a finding went only when the task shows the message", 
   await expect(crash(page).getByText("Sent to the agent in")).toHaveCount(0)
 })
 
+test("an old message with the same words is not the one that was sent, and the line follows the task's name", async ({
+  page,
+}) => {
+  const events: unknown[] = []
+  const tasks: { id: string; directory: string; title: string }[] = []
+  await openReview(page, {}, undefined, {
+    change: (setup) => {
+      tasks.push(...(setup.mock.sessions as typeof tasks))
+      Object.assign(setup.mock, { events: () => events.splice(0), eventRetry: 200 })
+    },
+  })
+  const task = tasks.find((item) => item.id === "ses_warn")!
+  const tell = (type: string, properties: object) =>
+    events.push({ directory: task.directory, payload: { type, properties } })
+  const vectorscope = () =>
+    page
+      .locator('[data-vxs-part="sidebar-verbs"]')
+      .getByRole("button", { name: /^Vectorscope/ })
+      .click()
+  const ask = async () => {
+    await crash(page).getByRole("button", { name: "Ask the agent" }).click()
+    await page.getByRole("region", { name: "Ask the agent" }).getByRole("textbox").fill("Is this one real?")
+    await page.keyboard.press("Enter")
+  }
+  const box = page.locator('[data-component="prompt-input"]')
+  const line = crash(page).locator('[data-vxs-part="vr-went"]')
+
+  // This one is refused, so its words go back into the message box.
+  await page.route(/\/session\/[^/]+\/prompt_async(?:\?|$)/, (route) => route.fulfill({ status: 500, json: {} }), {
+    times: 1,
+  })
+  await ask()
+  await expect(box).toContainText("Is this one real?")
+  await box.click()
+  await page.keyboard.press("ControlOrMeta+a")
+  await page.keyboard.press("Backspace")
+  await expect(box).toHaveText("")
+  // The one of last week, with the same words, is read in only now.
+  const old = { sessionID: task.id, messageID: "msg_0000_last_week" }
+  tell("message.updated", {
+    info: {
+      id: old.messageID,
+      sessionID: old.sessionID,
+      role: "user",
+      time: { created: 1 },
+      agent: "build",
+      model: { providerID: "vector-plan", modelID: "vector/codium-auto" },
+    },
+  })
+  tell("message.part.updated", {
+    part: { id: "prt_0000_last_week", ...old, type: "text", text: "Is this one real?" },
+  })
+  await expect(page.locator("#main-content, main").first().getByText("Is this one real?")).toBeAttached()
+  await vectorscope()
+  await expect(crash(page)).toBeVisible()
+  await expect(line).toHaveCount(0)
+
+  // This one arrives.
+  const arrived = page.waitForResponse((response) => response.url().includes("/prompt_async") && response.ok())
+  await ask()
+  await arrived
+  await expect(screen(page)).toHaveCount(0)
+  await vectorscope()
+  await expect(line).toContainText(task.title)
+  tell("session.updated", { info: { ...task, title: "Count the evidence once" } })
+  await expect(line).toContainText("Count the evidence once")
+  await expect(line).not.toContainText(task.title)
+})
+
 test("another task that is opened meanwhile does not get the finding: a new one starts, and it is said", async ({
   page,
 }) => {

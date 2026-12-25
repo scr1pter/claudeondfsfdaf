@@ -1109,6 +1109,16 @@ test("with a model and a project the card offers the safe first task and puts it
   await expect(editor(page)).toHaveText(task)
 })
 
+test("the safe first task is for the agent, also in a box that waits for a terminal command", async ({ page }) => {
+  await open(page, { setup: true })
+  await editor(page).click()
+  await page.keyboard.type("!")
+  await expect(editor(page)).toHaveClass(/font-mono/)
+  await step(page, 3).getByRole("button", { name: "Try it" }).click()
+  await expect(editor(page)).not.toHaveText("")
+  await expect(editor(page)).not.toHaveClass(/font-mono/)
+})
+
 test("the engine offline: the notice says so, Reconnect asks again, and nothing is sent", async ({ page }) => {
   const sent = await open(page, { offline: true })
   const notice = page.locator('[data-vxs-part="new-offline"]')

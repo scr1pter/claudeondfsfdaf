@@ -605,6 +605,60 @@ describe("tool.shell permissions", () => {
     }),
   )
 
+  it.live("asks for a cloud CLI behind the ways each shell starts a program from another", () =>
+    Effect.gen(function* () {
+      const cases = {
+        bash: ["flock deploy.lock vercel --prod", "busybox sh -c 'vercel --prod'", "coproc vercel --prod"],
+        pwsh: [
+          "cmd /c vercel --prod",
+          "cmd.exe /d /c 'vercel --prod'",
+          "iex 'vercel --prod'",
+          "Invoke-Expression -Command 'vercel --prod'",
+          "saps vercel '--prod'",
+          "Start-Process -Wait -FilePath vercel -ArgumentList '--prod'",
+          "ver`cel --prod",
+        ],
+        cmd: ["cmd /c vercel --prod", "call vercel --prod", 'start "" /b vercel --prod', "ver^cel --prod"],
+      }
+      for (const name of ["bash", "pwsh", "cmd"] as const) {
+        for (const item of yield* scanShells(name)) {
+          yield* withShell(
+            item,
+            Effect.gen(function* () {
+              const tmp = yield* tmpdirScoped()
+              yield* runIn(
+                tmp,
+                Effect.gen(function* () {
+                  const asked = yield* Effect.forEach(cases[name], (command) =>
+                    Effect.gen(function* () {
+                      const requests: Array<Omit<PermissionV1.Request, "id" | "sessionID" | "tool">> = []
+                      yield* run(
+                        { command },
+                        {
+                          ...ctx,
+                          ask: (req: Omit<PermissionV1.Request, "id" | "sessionID" | "tool">) =>
+                            Effect.sync(() => {
+                              requests.push(req)
+                              // Stops the command, so no real CLI runs.
+                              if (req.permission !== "bash") throw new Error("cloud prompt rejected")
+                            }),
+                        },
+                      ).pipe(Effect.exit)
+                      return { command, asked: requests.map((req) => req.permission) }
+                    }),
+                  )
+                  expect(asked).toEqual(
+                    cases[name].map((command) => ({ command, asked: ["bash", "vector_cloud_publish"] })),
+                  )
+                }),
+              )
+            }),
+          )
+        }
+      }
+    }),
+  )
+
   each("asks under read, as the read tool does, before a command reads an environment file", () =>
     Effect.gen(function* () {
       const tmp = yield* tmpdirScoped({ git: true })
@@ -2044,6 +2098,85 @@ describe("tool.shell permissions", () => {
     }),
   )
 
+  // PowerShell has functions named `cd..` and `cd\`, and cmd ends the name of its own commands at such a character.
+  it.live("asks for external_directory permission where a command's name and its folder are one word", () =>
+    Effect.gen(function* () {
+      for (const [name, commands] of [
+        ["pwsh", ["cd ..; Get-Content notes.txt", "cd..; Get-Content notes.txt", "CD..; Get-Content notes.txt"]],
+        [
+          "cmd",
+          [
+            "cd .. && type notes.txt",
+            "cd.. && type notes.txt",
+            "chdir..&&type notes.txt",
+            "cd/d .. && type notes.txt",
+            "pushd.. && type notes.txt",
+            "rd/s/q ../sub",
+          ],
+        ],
+      ] as const)
+        for (const item of yield* scanShells(name))
+          for (const command of commands)
+            yield* withShell(
+              item,
+              Effect.gen(function* () {
+                const tmp = yield* tmpdirScoped({ git: true })
+                yield* runIn(
+                  tmp,
+                  Effect.gen(function* () {
+                    const requests: Array<Omit<PermissionV1.Request, "id" | "sessionID" | "tool">> = []
+                    const ask = (request: (typeof requests)[number]) =>
+                      Effect.sync(() => {
+                        requests.push(request)
+                        if (request.permission === "bash") throw new Error("stop after permission")
+                      })
+                    yield* fail({ command }, { ...ctx, ask })
+                    expect([
+                      name,
+                      command,
+                      requests.find((request) => request.permission === "external_directory")?.patterns,
+                    ]).toEqual([name, command, [glob(path.join(path.dirname(tmp), "*"))]])
+                    // One word names a program where a file of that name is there, so its own question stays.
+                    if (!/^cd /.test(command))
+                      expect([command, requests.at(-1)?.patterns]).toEqual([
+                        command,
+                        expect.arrayContaining([command.split(/;| ?&&/)[0]]),
+                      ])
+                  }),
+                )
+              }),
+            )
+    }),
+  )
+
+  // zsh and bash may be set to change to a folder whose name stands alone, and fish does.
+  it.live("asks for external_directory permission where a folder's name alone is the command", () =>
+    Effect.gen(function* () {
+      for (const item of yield* scanShells("zsh"))
+        yield* withShell(
+          item,
+          Effect.gen(function* () {
+            const tmp = yield* tmpdirScoped({ git: true })
+            yield* runIn(
+              tmp,
+              Effect.gen(function* () {
+                const requests: Array<Omit<PermissionV1.Request, "id" | "sessionID" | "tool">> = []
+                const ask = (request: (typeof requests)[number]) =>
+                  Effect.sync(() => {
+                    requests.push(request)
+                    if (request.permission === "bash") throw new Error("stop after permission")
+                  })
+                yield* fail({ command: "..; cat notes.txt" }, { ...ctx, ask })
+                expect(requests.find((request) => request.permission === "external_directory")?.patterns).toEqual([
+                  glob(path.join(path.dirname(tmp), "*")),
+                ])
+              }),
+            )
+          }),
+        )
+    }),
+  )
+
   each("a question names the folder a command runs in, where it is not the conversation's own", () =>
     Effect.gen(function* () {
       const tmp = yield* tmpdirScoped()
@@ -2526,6 +2659,58 @@ describe("tool.shell read-only allowlist", () => {
     }),
   )
 
+  // cmd has no `#` comment, no single quotes, no backtick or `$(` and no backslash escape, so none of them ends or hides
+  // the command after it.
+  it.live("asks for every command cmd would run on a line, whatever bash would make of it", () =>
+    Effect.gen(function* () {
+      for (const item of yield* scanShells("cmd")) {
+        yield* withShell(
+          item,
+          Effect.gen(function* () {
+            const tmp = yield* tmpdirScoped({ git: true })
+            const outside = yield* tmpdirScoped()
+            yield* runIn(
+              tmp,
+              Effect.gen(function* () {
+                const asked = Effect.fnUntraced(function* (command: string) {
+                  const requests: Array<Omit<PermissionV1.Request, "id" | "sessionID" | "tool">> = []
+                  yield* run({ command }, capture(requests)).pipe(Effect.exit)
+                  return (permission: string) => requests.find((r) => r.permission === permission)?.patterns ?? []
+                })
+                for (const [line, first] of [
+                  ["echo step # 1 & del /q notes.txt", "echo step # 1"],
+                  ["echo it's done & del /q notes.txt & echo that's all", "echo it's done"],
+                  ["echo it`s done & del /q notes.txt & echo that`s all", "echo it`s done"],
+                  ["echo step \\& del /q notes.txt", "echo step \\"],
+                  ['echo "C:\\" & del /q notes.txt & echo "done"', 'echo "C:\\"'],
+                  ['echo ^" & del /q notes.txt & echo ^"', 'echo ^"'],
+                  ['echo "step\ndel /q notes.txt\necho "done', 'echo "step'],
+                  ["echo <<step\ndel /q notes.txt\nstep", "echo <<step"],
+                  ["echo $'step & del /q notes.txt & echo '", "echo $'step"],
+                  ["[[ step || del /q notes.txt ]]", undefined],
+                ] as const) {
+                  const patterns = (yield* asked(line))("bash")
+                  expect({ line, deletes: patterns.some((pattern) => /^del \/q notes\.txt/.test(pattern)) }).toEqual({
+                    line,
+                    deletes: true,
+                  })
+                  // Each command is asked for as it is written.
+                  if (first) expect(patterns).toContain(first)
+                }
+                expect((yield* asked("echo step # 1 & type .env"))("read")).toEqual([".env"])
+                expect((yield* asked("type # .env"))("read")).toEqual([".env"])
+                expect((yield* asked("echo step # 1 & vercel --prod"))("vector_cloud_publish")).toHaveLength(1)
+                expect(
+                  (yield* asked(`echo step # 1 & type ../${path.basename(outside)}/notes.txt`))("external_directory"),
+                ).toEqual([glob(path.join(outside, "*"))])
+              }),
+            )
+          }),
+        )
+      }
+    }),
+  )
+
   // PowerShell parses these as different statements.
   for (const item of shells.filter((item) => !PS.has(item.label))) {
     for (const [command, pattern] of denied) {
@@ -2969,6 +3154,23 @@ describe("tool.shell what always-allow saves", () => {
         }),
       ),
     60_000,
+  )
+
+  // cmd looks for a program in the current folder before it looks anywhere else, and `echo` is its own.
+  it.live("under cmd only its own echo is saved with any arguments, and answered so", () =>
+    inEach(["cmd"], () =>
+      Effect.gen(function* () {
+        const saved = [...BashArity.ANY].map((name) => `${name} *`)
+        for (const command of ["ls src", "cat a.txt", "grep x a.txt", "git status --short", "echo x && ls src"]) {
+          const requests = yield* asks(command)
+          expect([command, requests.at(-1)!.always]).toEqual([command, [command]])
+          expect([command, stops(requests, saved), stops(requests, [command])]).toEqual([command, true, false])
+        }
+        const echo = yield* asks("echo x")
+        expect(echo.at(-1)!.always).toEqual(["echo *"])
+        expect(stops(echo, saved)).toBe(false)
+      }),
+    ),
   )
 
   // For every command that is saved with any arguments: what can follow it and do more than print is asked for.
@@ -3484,6 +3686,44 @@ describe("tool.shell statements the scan cannot read", () => {
                   expect(
                     requests.some((r) => r.permission === "bash" && r.patterns.some((p) => p.startsWith(UNREAD))),
                   ).toBe(true)
+                }
+              }),
+            )
+          }),
+        )
+      }
+    }),
+  )
+
+  // zsh writes over a file with `>!` as it does with `>|`; to bash the `!` is the file's name.
+  it.live("asks edit, and for its folder, for the file zsh's >! writes", () =>
+    Effect.gen(function* () {
+      for (const item of yield* standIns()) {
+        yield* withShell(
+          item,
+          Effect.gen(function* () {
+            const tmp = yield* tmpdirScoped({ git: true })
+            const outside = yield* tmpdirScoped()
+            const file = path.join(outside, "x").replaceAll("\\", "/")
+            yield* runIn(
+              tmp,
+              Effect.gen(function* () {
+                const zsh = item.label === "zsh"
+                for (const [command, written] of [
+                  ["echo a >! .env", ".env"],
+                  ["echo a >>! .env", ".env"],
+                  ["echo a &>! .env", ".env"],
+                  ["echo a >!.env", ".env"],
+                  [`echo a >! ${file}`, file],
+                ] as const) {
+                  const requests: Request[] = []
+                  yield* run({ command }, record(requests))
+                  const edits = requests.filter((r) => r.permission === "edit").flatMap((r) => r.patterns)
+                  expect({
+                    command,
+                    edits: edits.some((name) => path.resolve(tmp, name) === path.resolve(tmp, written)),
+                    folder: requests.some((r) => r.permission === "external_directory"),
+                  }).toEqual({ command, edits: zsh, folder: zsh && written === file })
                 }
               }),
             )

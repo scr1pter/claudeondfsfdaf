@@ -69,7 +69,7 @@ export function useArtifactActions(input: {
   const sdk = useSDK()
   const data = useFolderData()
   const session = useSessionLink()
-  // Below this a session has no side panel (session-side-panel.tsx), so nothing there could finish these.
+  // Below this the side panel lies over the chat (panel-host.css), and what these bring to the session would be behind it.
   const wide = createMediaQuery("(min-width: 768px)")
   const t = input.ctx.t
 

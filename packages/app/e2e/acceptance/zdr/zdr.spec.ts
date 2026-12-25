@@ -17,6 +17,9 @@ import {
   waitForIdle,
   waitForReply,
 } from "../helpers"
+import { signature } from "../../utils/app"
+import { reviewTranscript, shareDialog } from "../chat-more/support"
+import { openModelPicker, pickModel } from "../models/support"
 import { forgetZdr } from "./support"
 
 // Zero data retention on the real app and engine, as its owner meets it: Settings › Zero data retention with an
@@ -63,7 +66,7 @@ test("with zero data retention off, a model that keeps data answers like any oth
   await model.text("The archive holds three reports.")
   await openProject(page)
   await newSession(page)
-  await chooseModel(page, "Archive", "Mythos Preview")
+  await chooseModel(page, "Mythos Preview")
   await sendPrompt(page, "Summarize the archive")
   await waitForReply(page, "The archive holds three reports.")
 
@@ -143,29 +146,45 @@ test("turning zero data retention on in Settings, after adding an agreement", as
   await page.keyboard.press("Escape")
   await expect(settings).toBeHidden()
   await expect(page.getByRole("button", { name: CHIP })).toBeVisible()
-  await expect(page.getByRole("button", { name: CHIP })).toHaveText("ZDR")
+  // A shield alone in the new design, with the same name.
+  await expect(page.getByRole("button", { name: CHIP })).toHaveText((await signature(page)) ? "" : "ZDR")
 })
 
 test("the model picker keeps Ready models and withholds the rest, each with why", async ({ page }) => {
   await openProject(page)
   await newSession(page)
-  await page.locator('[data-action="prompt-model"]').first().click()
-  const picker = page.getByRole("dialog", { name: "Select model" })
-  await expect(picker).toBeVisible()
-  // The Ready models keep their providers' sections; the rest are not among them.
-  await expect(picker.getByRole("button", { name: /^Scripted, / })).toBeVisible()
-  await expect(picker.getByRole("button", { name: /^Anthropic, / })).toBeVisible()
-  await expect(picker.getByRole("button", { name: /^Archive, / })).toHaveCount(0)
-  await expect(picker.getByRole("button", { name: /^Office server, / })).toHaveCount(0)
-  await picker.getByRole("button", { name: /^Anthropic, / }).click()
-  await expect(picker.getByRole("button", { name: /^Claude Sonnet 4\.5/ })).toBeVisible()
+  const picker = await openModelPicker(page)
+  const redesigned = await signature(page)
+  if (!redesigned) {
+    // The Ready models keep their providers' sections; the rest are not among them.
+    await expect(picker.getByRole("button", { name: /^Scripted, / })).toBeVisible()
+    await expect(picker.getByRole("button", { name: /^Anthropic, / })).toBeVisible()
+    await expect(picker.getByRole("button", { name: /^Archive, / })).toHaveCount(0)
+    await expect(picker.getByRole("button", { name: /^Office server, / })).toHaveCount(0)
+    await picker.getByRole("button", { name: /^Anthropic, / }).click()
+    await expect(picker.getByRole("button", { name: /^Claude Sonnet 4\.5/ })).toBeVisible()
+  }
+  if (redesigned) {
+    // The new design has the models on this computer under Vector Local. The Ready ones keep their sections, and the rest
+    // are in none of them.
+    for (const section of ["Anthropic", "Vector Local"]) {
+      const head = picker.getByRole("button", { name: new RegExp(`^${section}`) })
+      if ((await head.getAttribute("aria-expanded")) === "false") await head.click()
+      await expect(head).toHaveAttribute("aria-expanded", "true")
+    }
+    const models = picker.locator('[data-slot="row"][data-place]')
+    await expect(models.filter({ hasText: "Test Model" }).first()).toBeVisible()
+    await expect(models.filter({ hasText: "Claude Sonnet 4.5" }).first()).toBeVisible()
+    await expect(models.filter({ hasText: /Mythos Preview|Office Model/ })).toHaveCount(0)
+  }
 
-  const group = picker.locator('[data-component="model-not-zdr"]')
-  const toggle = group.getByRole("button", { name: "Not zero data retention (2)" })
+  const toggle = picker.getByRole("button", { name: "Not zero data retention (2)" })
   await expect(toggle).toHaveAttribute("aria-expanded", "false")
   await toggle.click()
   await expect(toggle).toHaveAttribute("aria-expanded", "true")
-  const rows = group.locator('[data-slot="model-not-zdr-row"]')
+  const rows = picker.locator(
+    '[data-component="model-not-zdr"] [data-slot="model-not-zdr-row"], [data-slot="row"][data-off]',
+  )
   await expect(rows).toHaveCount(2)
   await expect(rows.filter({ hasText: "Office Model" })).toContainText("Needs your agreement")
   await expect(rows.filter({ hasText: "Mythos Preview" })).toContainText("Requires retention")
@@ -303,15 +322,17 @@ test.describe("sharing", () => {
     await page.keyboard.type("/share")
     await expect(composer(page)).toHaveText("/share")
     await page.locator('[data-slash-id="session.share"]').click()
-    const dialog = page.getByRole("dialog", { name: "Share session publicly" })
-    await expect(dialog).toBeVisible()
+    const dialog = shareDialog(page)
+    await expect(page.getByRole("dialog").getByText("Share session publicly", { exact: true })).toBeVisible()
+    // The new design has the review as a step before publishing.
+    if (await signature(page)) await reviewTranscript(dialog)
     const acknowledge = dialog.getByRole("checkbox", {
       name: "I have reviewed the included content and want to make it public",
     })
     await expect(acknowledge).toBeEnabled()
     await acknowledge.check({ force: true })
-    await dialog.getByRole("button", { name: "Publish public copy" }).click()
-    await expect(dialog.getByRole("alert")).toHaveText(SHARE_REFUSAL)
+    await dialog.getByRole("button", { name: /^(Publish|Create) public copy$/ }).click()
+    await expect(page.getByRole("dialog").getByRole("alert")).toHaveText(SHARE_REFUSAL)
 
     const session = await (await fetch(`${harness().engine}/session/${ready.session}`)).json()
     expect(session.share).toBeUndefined()
@@ -379,7 +400,7 @@ test("a conversation started under zero data retention stays under it once it is
   await waitForIdle(page)
   const badge = page.getByRole("button", { name: STICKY })
   await expect(badge).toBeVisible()
-  await expect(badge).toHaveText("Zero data retention")
+  await expect(badge).toHaveText((await signature(page)) ? "" : "Zero data retention")
   await expect(page.getByRole("button", { name: CHIP })).toHaveCount(0)
   // Its share link stays refused.
   const share = await fetch(`${harness().engine}/session/${ready.session}/share`, {
@@ -421,14 +442,9 @@ function openAICompatible(name: string, baseURL: string, id: string, model: stri
   }
 }
 
-/** From the composer's model button, a model in the picker, under its provider's section. */
-async function chooseModel(page: Page, provider: string, name: string) {
-  await page.locator('[data-action="prompt-model"]').first().click()
-  const picker = page.getByRole("dialog", { name: "Select model" })
-  await expect(picker).toBeVisible()
-  await picker.getByRole("button", { name: new RegExp(`^${provider}, `) }).click()
-  await picker.getByRole("button", { name: new RegExp(`^${name}, `) }).click()
-  await expect(picker).toBeHidden()
+/** From the composer's model button, a model in the picker. */
+async function chooseModel(page: Page, name: string) {
+  await pickModel(page, name, name)
   await expect(page.locator('[data-action="prompt-model"]').first()).toContainText(name)
 }
 
@@ -454,8 +470,8 @@ async function userMessages(session: string) {
 /** A provider's row on the Zero data retention tab. */
 function row(pane: Locator, name: string) {
   return pane
-    .locator('[data-component="settings-zdr-provider"]')
-    .filter({ has: pane.page().locator("strong", { hasText: new RegExp(`^${name}$`) }) })
+    .locator('[data-component="settings-zdr-provider"], [data-vxs-setting^="zdr.provider."]')
+    .filter({ has: pane.page().getByText(name, { exact: true }) })
 }
 
 type Status = {

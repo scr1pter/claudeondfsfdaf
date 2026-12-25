@@ -4,7 +4,6 @@ import path from "node:path"
 import {
   answerPermission,
   expect,
-  failedTool,
   harness,
   newProject,
   newSession,
@@ -59,7 +58,7 @@ test.describe("a shell command that asks permission", () => {
     await expect(
       (await signature(page))
         ? transcript(page).getByText("Not run: you denied it")
-        : await failedTool(transcript(page), "Shell", "you denied it"),
+        : transcript(page).getByRole("button", { name: "Shell Failed" }),
     ).toBeVisible()
     await waitForIdle(page)
     expect(existsSync(path.join(project, "denied.txt"))).toBe(false)

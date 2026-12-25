@@ -1,5 +1,6 @@
 import { writeFile } from "node:fs/promises"
 import path from "node:path"
+import { signature } from "../../utils/app"
 import {
   expect,
   newProject,
@@ -69,11 +70,22 @@ test("glob and grep find files in hidden folders and leave .git out", async ({ p
   // label is the name, once.
   const title = (row: number, name: string) =>
     rows.nth(row).locator('[data-slot="basic-tool-tool-title"]').getByLabel(name, { exact: true })
-  await expect(title(0, "Glob")).toBeVisible()
-  await expect(rows.nth(0).locator('[data-slot="basic-tool-tool-arg"]')).toHaveText(["pattern=**/*.yml"])
-  await expect(title(1, "Grep")).toBeVisible()
-  await expect(rows.nth(1).locator('[data-slot="basic-tool-tool-arg"]')).toHaveText(["pattern=needle"])
-  await expect(rows.nth(2).locator('[data-slot="basic-tool-tool-arg"]')).toHaveText(["pattern=needle", "include=*.md"])
+  if (await signature(page)) {
+    // The new design names no tool: what was looked for, where, and how many it found.
+    const slots = (name: string) => rows.locator(`[data-slot="${name}"]`)
+    await expect(title(0, "Searched")).toBeVisible()
+    await expect(slots("basic-tool-tool-subtitle")).toHaveText(["**/*.yml", "needle", "needle"])
+    await expect(rows.nth(2).locator('[data-slot="basic-tool-tool-arg"]')).toHaveText(["*.md"])
+    await expect(slots("basic-tool-tool-arg")).toHaveCount(1)
+    await expect(slots("vxs-tool-result")).toHaveText(["2 results", "4 results", "1 result"])
+  }
+  if (!(await signature(page))) {
+    await expect(title(0, "Glob")).toBeVisible()
+    await expect(rows.nth(0).locator('[data-slot="basic-tool-tool-arg"]')).toHaveText(["pattern=**/*.yml"])
+    await expect(title(1, "Grep")).toBeVisible()
+    await expect(rows.nth(1).locator('[data-slot="basic-tool-tool-arg"]')).toHaveText(["pattern=needle"])
+    await expect(rows.nth(2).locator('[data-slot="basic-tool-tool-arg"]')).toHaveText(["pattern=needle", "include=*.md"])
+  }
 
   // The engine kept the three searches as completed.
   const parts = await toolParts(await openSessionID(page))

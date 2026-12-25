@@ -86,6 +86,8 @@ export type RunActions = {
   discard(id: string): Promise<void>
   /** As `workspaces.branch`: where the run's merge goes. */
   branch(id: string): Promise<string | undefined>
+  /** The branch the run's work started from; undefined when the desktop has none. Rejects when it cannot be read. */
+  startBranch(id: string): Promise<string | undefined>
 }
 
 /** The agent launcher's form. `error` and `busy` are the workspaces' own. */
@@ -275,6 +277,7 @@ const empty: ShellBridge = {
     select: noop,
     stopping: () => false,
     branch: async () => undefined,
+    startBranch: async () => undefined,
     stop: idle,
     resume: idle,
     merge: idle,

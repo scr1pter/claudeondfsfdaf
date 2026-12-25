@@ -1,4 +1,3 @@
-import { createMediaQuery } from "@solid-primitives/media"
 import { createEffect } from "solid-js"
 import { useNavigate, useParams } from "@solidjs/router"
 import { onCleanup } from "solid-js"
@@ -20,7 +19,7 @@ import { showToast } from "@/utils/toast"
 import { useSignature } from "@/signature/flag"
 import { findLast } from "@vectordevai/core/util/array"
 import { createSessionTabs } from "@/pages/session/helpers"
-import { putBack } from "@/components/prompt-input/submit"
+import { putBack, stillWaits } from "@/components/prompt-input/submit"
 import { takenBack } from "@/utils/prompt"
 import { UserMessage } from "@vectordevai/sdk/v2"
 import { useSessionLayout } from "@/pages/session/session-layout"
@@ -28,7 +27,7 @@ import { useTabs } from "@/context/tabs"
 import { openDoor } from "@/signature/frame/doors"
 import { editorFiles, registerSessionFiles } from "@/signature/screens/palette/session-files"
 import { requireServerKey } from "@/utils/session-route"
-import { stopWaits } from "@/utils/stop-signal"
+import { stopSignal, stopWaits } from "@/utils/stop-signal"
 import { announceWorkspaceMode } from "@/utils/workspace-mode"
 import { createSessionOwnership } from "./session-ownership"
 import { undoDescriptionKey } from "./undo-scope"
@@ -78,8 +77,6 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
   const prompt = usePrompt()
   const sdk = useSDK()
   const platform = usePlatform()
-  const serverSDK = useServerSDK()
-  const followups = useFollowups()
   const settings = useSettings()
   const sync = useSync()
   const serverSync = useServerSync()
@@ -265,11 +262,10 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
 
   // Each session remembers whether its Editor is open. In the redesign the sidebar's Agent and Editor switch says what
   // the session on screen shows, also when it was reached by Back or a reload.
-  const wide = createMediaQuery("(min-width: 768px)")
   createEffect(() => {
     if (!settings.shell.signature()) return
     sessionKey()
-    announceWorkspaceMode(wide() && view().reviewPanel.opened() && tabs().active() === "codespace" ? "editor" : "agent")
+    announceWorkspaceMode(view().reviewPanel.opened() && tabs().active() === "codespace" ? "editor" : "agent")
   })
 
   const closeCodespace = () => {
@@ -366,33 +362,41 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
 
   /** The messages as an undo writes them into the box: one of them can stand there. */
   const takenBefore = (messages: UserMessage[]) =>
-    messages.map((item) => takenBack(sync().data.part[item.id] ?? [], { directory: sdk().directory }))
+    messages
+      .filter((item) => !stillWaits(item.id))
+      .map((item) => takenBack(sync().data.part[item.id] ?? [], { directory: sdk().directory }))
+
+  /** Ends what works or waits in this conversation, as Stop does: a message sent now would make an undo final. */
+  const halting = (sessionID: string) => {
+    const data = sync().data
+    const client = sdk().client
+    return async () => {
+      stopWaits(sessionID)
+      if (!data.session_working(sessionID)) return
+      stopComputer(platform, sessionID)
+      await client.session.abort({ sessionID }).catch(() => {})
+    }
+  }
 
   const undo = async () => {
     const sessionID = params.id
     if (!sessionID) return
+    const halt = halting(sessionID)
     const owner = sessionOwnership.capture()
     const client = sdk().client
     const directory = sdk().directory
     const promptSession = prompt.capture()
     const revert = info()?.revert?.messageID
     const messages = userMessages()
+    // The last one has not left yet: stopped, it goes back into its box by itself.
+    if (messages.some((item) => stillWaits(item.id))) return stopWaits(sessionID)
     const message = findLast(messages, (x) => !revert || x.id < revert)
     if (!message) return
     const parts = sync().data.part[message.id]
     const held = revert ? takenBefore(messages) : []
-    const working = sync().data.session_working(sessionID)
-    const server = ServerConnection.key(serverSDK().server)
     const files = await askUndoFiles({ client, sessionID, messageID: message.id, pending: !!revert, undo: true })
     if (!files) return
-
-    // As Stop does: a message sent now, one that waits or a queued one, would make the undo final.
-    stopWaits(sessionID)
-    if (working || followups.sending(server, sessionID)) void followups.pause(server, sessionID, "aborted", working)
-    if (working) {
-      stopComputer(platform, sessionID)
-      await client.session.abort({ sessionID }).catch(() => {})
-    }
+    await halt()
 
     await runCommand({
       owner,
@@ -409,6 +413,7 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
   const redo = async () => {
     const sessionID = params.id
     if (!sessionID) return
+    const halt = halting(sessionID)
     const owner = sessionOwnership.capture()
     const client = sdk().client
     const messages = userMessages()
@@ -421,7 +426,7 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
     const held = next ? [] : takenBefore(messages)
     const files = await askUndoFiles({ client, sessionID, messageID: next?.id, pending: true, undo: false })
     if (!files) return
-    stopWaits(sessionID)
+    await halt()
     if (!next) {
       await runCommand({
         owner,
@@ -462,8 +467,11 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
     if (compactWaits) return
     compactWaits = true
     const client = sdk().client
+    const ended = stopSignal(sessionID)
     const known = await local.zdr.confirm(ZDR_CONFIRM_MS)
     compactWaits = false
+    // Stopped or undone while it waited: a summary would make the undo final.
+    if (ended.aborted) return
     if (!known) {
       showToast({ title: language.t("command.session.compact"), description: ZDR_UNKNOWN, variant: "error" })
       return

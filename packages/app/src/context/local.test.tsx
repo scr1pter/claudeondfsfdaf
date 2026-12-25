@@ -22,13 +22,25 @@ mock.module("solid-js/store", () => store)
 const listed = { id: "test-model", name: "Test Model", variants: {}, provider: { id: "scripted" } }
 /** The one a conversation ran on before, which is not the app's default. */
 const ran = { ...listed, id: "chat-model", name: "Chat Model", variants: { low: {}, medium: {}, max: {} } }
+const free = { ...listed, id: "acme/coder:free", name: "Free Model", provider: { id: "openrouter" } }
 const scripted = { id: "scripted", models: { [listed.id]: listed, [ran.id]: ran } }
 const saved = { providerID: "archive", modelID: "mythos-preview" }
 const refused = (enabled: boolean) => ({ enabled, models: [{ ...saved, status: "not-available" }] })
 const [zdr, setZdr] = solid.createSignal<{ settled: boolean; status?: unknown }>({ settled: false })
 const toasts: { description?: string }[] = []
 const cleanups: (() => void)[] = []
-const route = { id: "ses_saved" }
+const [routeID, setRouteID] = solid.createSignal("ses_saved")
+const route = {
+  get id() {
+    return routeID()
+  },
+  set id(id) {
+    setRouteID(id)
+  },
+}
+/** The messages that were read, by conversation, and the models used last. */
+const read: Record<string, object[]> = {}
+const recent: { providerID: string; modelID: string }[] = []
 let Local: { LocalProvider: typeof LocalProvider; useLocal: typeof useLocal }
 
 beforeAll(async () => {
@@ -58,6 +70,7 @@ beforeAll(async () => {
         { name: "docs", mode: "primary" },
       ],
       config: {},
+      message: read,
       provider_ready: true,
       provider_loaded: true,
     },
@@ -79,9 +92,9 @@ beforeAll(async () => {
   mock.module("@/context/models", () => ({
     useModels: () => ({
       ready: () => true,
-      list: () => [listed, ran],
-      find: (key: { modelID: string }) => [listed, ran].find((item) => item.id === key.modelID),
-      recent: { list: () => [], push: () => undefined },
+      list: () => [listed, ran, free],
+      find: (key: { modelID: string }) => [listed, ran, free].find((item) => item.id === key.modelID),
+      recent: { list: () => recent, push: () => undefined },
       variant: { get: () => undefined, set: () => undefined },
       setVisibility: () => undefined,
     }),
@@ -96,6 +109,7 @@ afterEach(() => {
   for (const cleanup of cleanups.splice(0)) cleanup()
   localStorage.clear()
   toasts.length = 0
+  recent.length = 0
 })
 afterAll(() => {
   Bun.plugin.clearAll()
@@ -202,3 +216,37 @@ for (const pick of [
     await Bun.sleep(0)
     expect(shown()).toEqual(pick.now as ReturnType<typeof shown>)
   })
+
+test("an agent chosen before the conversation was read does not move it to a free model it never ran on", async () => {
+  setZdr({ settled: true })
+  route.id = "ses_free_elsewhere"
+  recent.push({ providerID: free.provider.id, modelID: free.id })
+  const local = mount()
+  expect(local.model.current()?.id).toBe(free.id)
+  local.agent.set("build")
+  await Bun.sleep(0)
+  local.session.restore({ ...last, sessionID: route.id })
+  await Bun.sleep(0)
+  expect(local.agent.current()?.name).toBe("build")
+  expect(local.model.current()?.id).toBe(ran.id)
+  // One that is read and runs on a free model stays on it.
+  local.model.set({ providerID: free.provider.id, modelID: free.id })
+  local.agent.set("docs")
+  await Bun.sleep(0)
+  expect(local.model.current()?.id).toBe(free.id)
+})
+
+test("a conversation without messages keeps its agent when only its effort was chosen", async () => {
+  setZdr({ settled: true })
+  route.id = "ses_empty"
+  read[route.id] = []
+  const local = mount()
+  local.model.variant.set("medium")
+  await Bun.sleep(0)
+  expect(local.agent.current()?.name).toBe("build")
+  route.id = "ses_another"
+  local.agent.set("docs")
+  route.id = "ses_empty"
+  await Bun.sleep(0)
+  expect(local.agent.current()?.name).toBe("build")
+})

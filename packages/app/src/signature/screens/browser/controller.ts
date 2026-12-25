@@ -46,7 +46,7 @@ import {
 } from "@/pages/session/preview-panel"
 import { resolveBrowserAddress, selectUnambiguousPreviewUrl } from "@/utils/browser-address"
 import { formatServerError } from "@/utils/server-errors"
-import { stopWaits } from "@/utils/stop-signal"
+import { stopSignal, stopWaits } from "@/utils/stop-signal"
 import { showToast } from "@/utils/toast"
 import { uuid } from "@/utils/uuid"
 import type { VxsKey } from "../../i18n"
@@ -470,6 +470,14 @@ export function createBrowserController(input: {
   // Vector acts on the desktop's front tab, so a tab or an address the user picks while it drives would pull it along.
   // An engine that does not answer must not swallow what the user asked for: it is said, and the next try asks again.
   const mine = async (quietly = false) => {
+    // Whether Vector drives is in the conversation, which can still be on its way.
+    if (sessionID && working() && !sync().session.whole(sessionID))
+      await Promise.race([
+        sync()
+          .session.sync(sessionID)
+          .catch(() => undefined),
+        new Promise<void>((resolve) => setTimeout(resolve, LINK_WAITS)),
+      ])
     if (!pending.stop && phase() !== "driving") return true
     const stop = takeOver()
     const free = await Promise.race([
@@ -522,24 +530,28 @@ export function createBrowserController(input: {
     const question = handoff()
     const user = turn().user
     const client = sdk().client
+    const ended = sessionID ? stopSignal(sessionID) : undefined
     // An answer goes to a run that has its mode; without a question a new one starts.
     if (!question && sessionID && user && !(await settle(sessionID))) return setGiving(false)
     const answer = question
       ? client.question.reply({ requestID: question.id, answers: [[CONTINUE]] })
       : sessionID && user
-        ? askEngine(client, () =>
-            client.session.promptAsync({
-              sessionID,
-              agent: user.agent,
-              model: { providerID: user.model.providerID, modelID: user.model.modelID },
-              ...(user.model.variant ? { variant: user.model.variant } : {}),
-              parts: [{ type: "text", text: t("vxs.browser.giveBack.message") }],
-            }),
+        ? askEngine(client, async () =>
+            // Stopped or undone while it waited: the page stays the user's.
+            ended?.aborted
+              ? undefined
+              : client.session.promptAsync({
+                  sessionID,
+                  agent: user.agent,
+                  model: { providerID: user.model.providerID, modelID: user.model.modelID },
+                  ...(user.model.variant ? { variant: user.model.variant } : {}),
+                  parts: [{ type: "text", text: t("vxs.browser.giveBack.message") }],
+                }),
           )
         : undefined
     await answer?.then(
       (result) => {
-        if (result.error) failed("vxs.browser.giveBack.failed", result.error)
+        if (result?.error) failed("vxs.browser.giveBack.failed", result.error)
       },
       (error: unknown) => failed("vxs.browser.giveBack.failed", error),
     )
@@ -547,7 +559,11 @@ export function createBrowserController(input: {
   }
 
   const stop = () => {
-    if (takenOver() && !working()) return setTakenOver(input.sessionKey, undefined)
+    if (takenOver() && !working()) {
+      // A page on its way back to Vector is not given back after all.
+      if (sessionID) stopWaits(sessionID)
+      return setTakenOver(input.sessionKey, undefined)
+    }
     void abort()
   }
 

@@ -5,6 +5,7 @@ import type { Connect } from "@vectordevai/schema/connect"
 import { useDialog } from "@vectordevai/ui/context/dialog"
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import { createScrolledHairline } from "@vectordevai/ui/signature/recipes/route-header"
+import { showVxsToast } from "@vectordevai/ui/signature/recipes/toast"
 import { getFilename } from "@vectordevai/core/util/path"
 import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, type JSX } from "solid-js"
 import { useRunningWork } from "@/components/settings-v2/use-running-work"
@@ -16,7 +17,6 @@ import { DialogHostedJobs } from "@/features/cloud/hosted/hosted-composer"
 import { hostedErrorText } from "@/features/cloud/hosted/hosted-model"
 import { DialogAllowSource } from "@/features/local/allow-dialog"
 import { offInLocal } from "@/features/local/local-model"
-import { sessionPermissionRequest, sessionQuestionRequest } from "@/pages/session/composer/session-request-tree"
 import { sessionHref } from "@/utils/session-route"
 import { showToast } from "@/utils/toast"
 import { openDoor } from "../../frame/doors"
@@ -179,9 +179,25 @@ function Screen(props: { rest: string; repository?: RepositoryTools }) {
   createEffect(
     on(open, (id) => {
       if (!id || props.repository) return
-      showToast({
+      showVxsToast({
         title: ctx.t("vxs.connections.openRepository.title"),
         description: ctx.t(`vxs.connections.openRepository.${id}`),
+        icon: (
+          <svg
+            width="14"
+            height="14"
+            viewBox="0 0 16 16"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.25"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <circle cx="8" cy="8" r="6.1" />
+            <path d="M8 7.2v3.6" />
+            <circle cx="8" cy="5.1" r="0.7" fill="currentColor" stroke="none" />
+          </svg>
+        ),
       })
       closeDialog()
     }),
@@ -282,15 +298,6 @@ function Screen(props: { rest: string; repository?: RepositoryTools }) {
       client,
       signal: left.signal,
       current,
-      waits: () => {
-        const data = serverSync().session.data
-        const sessions = Object.values(data.info).flatMap((session) => session ?? [])
-        const id = run.request.requester.sessionID
-        return (
-          !!sessionPermissionRequest(sessions, data.permission, id) ||
-          !!sessionQuestionRequest(sessions, data.question, id)
-        )
-      },
     })
       .catch(fail)
       .finally(() => current() && reader.setState("acting", ""))

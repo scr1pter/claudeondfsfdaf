@@ -420,31 +420,55 @@ export async function waitForReply(page: Page, text: string | RegExp, status?: "
   await waitForIdle(page, status)
 }
 
-/** The closed row of a tool call that failed: the old design says "Failed", the new one what went wrong. */
-export async function failedTool(within: Locator, tool: string, error: string) {
-  return within.getByRole("button", { name: `${tool} ${(await signature(within.page())) ? error : "Failed"}` })
-}
-
 /**
  * Waits for the open session's header to read Ready: no turn running, nothing waiting on an answer. In the new design
  * it reads "Waiting for you" while a plan waits for the person, and only once no turn runs: `waiting`.
  */
 export async function waitForIdle(page: Page, status: "ready" | "waiting" = "ready") {
-  await expect(page.locator('[data-vector-session-status], [data-vxs-part="header-status"]').first()).toHaveAttribute(
-    "data-status",
-    status,
-  )
+  await expect(sessionStatus(page)).toHaveAttribute("data-status", status)
+}
+
+/** The open session's status in its header, with the word for it in `data-status`. */
+export function sessionStatus(page: Page) {
+  return page.locator('[data-vector-session-status], [data-vxs-part="header-status"]').first()
 }
 
 /** Waits until the question on screen takes an answer: in both designs it takes none in its first moment. */
 export const questionTakesAnswer = readPermission
+
+/** The permission the session is waiting on, above the composer. The new design has a dock of its own for a command. */
+export function permissionDock(page: Page) {
+  return page.locator('[data-component="dock-prompt"][data-kind="permission"], [data-vxs-composer="permission"]')
+}
+
+/**
+ * Allows once the question that says `what`, and waits until it left. Another may take its place at once, so the dock
+ * never empties between them (`answerPermission` waits for it to).
+ */
+export async function allowOnce(page: Page, what: string | RegExp) {
+  const dock = permissionDock(page).filter({ hasText: what })
+  await expect(dock).toBeVisible()
+  await questionTakesAnswer(page)
+  await dock.getByRole("button", { name: "Allow once", exact: true }).click()
+  await expect(dock).toHaveCount(0)
+}
+
+/**
+ * Allows a command that writes a file through a redirect. A new conversation is in Manual, which asks before every
+ * change to a file and every command: here for the file first, then for the command.
+ */
+export async function allowWritingCommand(page: Page) {
+  await allowOnce(page, "Modify files, including edits, writes, and patches")
+  await answerPermission(page, "once")
+}
 
 /**
  * Answers the permission the session is waiting on, from the dock above the composer. The engine remembers `always`
  * for the project's folder until it restarts, so a spec that answers it works in a project of its own (`newProject`).
  */
 export async function answerPermission(page: Page, answer: "once" | "always" | "deny") {
-  const dock = page.locator('[data-component="dock-prompt"][data-kind="permission"], [data-vxs-composer="permission"]')
+  const dock = permissionDock(page)
+  await expect(dock).toBeVisible()
   const label = { once: "Allow once", always: "Allow always", deny: "Deny" }[answer]
   await questionTakesAnswer(page)
   await dock.getByRole("button", { name: label, exact: true }).click()
@@ -589,6 +613,8 @@ export async function pickOption(scope: Locator, title: string, option: string) 
   await expect(item, `the "${title}" list shows "${option}"`).toBeVisible()
   await item.click()
   await expect(row.getByRole("button")).toContainText(option)
+  // On its way out the new design's list takes no keys, so an Escape meant for Settings waits until it is gone.
+  await expect(list.getByRole("menu")).toHaveCount(0)
 }
 
 /** The value a Settings select row shows. */

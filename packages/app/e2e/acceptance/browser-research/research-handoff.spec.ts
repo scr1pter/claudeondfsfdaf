@@ -1,4 +1,5 @@
 import type { Page } from "@playwright/test"
+import { signature } from "../../utils/app"
 import {
   expect,
   messagesOf,
@@ -120,6 +121,11 @@ test("the build agent's research tool runs a research lead and gets its cited an
 test("the build session offers the Sources tab for the research it delegated", async ({ page, model }) => {
   await delegate(page, model)
   await page.getByRole("button", { name: "Toggle review" }).filter({ visible: true }).first().click()
-  await expect(page.getByRole("button", { name: "Close review panel" })).toBeVisible()
+  await expect(page.getByRole("button", { name: /^Close (review )?panel$/ })).toBeVisible()
+  // The new design's side panel shows the tabs that are open; the header's Panels menu offers the others.
+  if (await signature(page)) {
+    await page.locator('[data-vxs-tool="panels"]').click()
+    await page.getByRole("menuitemradio", { name: "Sources" }).click()
+  }
   await expect(page.getByRole("tab", { name: /Sources/ })).toBeVisible()
 })

@@ -36,6 +36,7 @@ import {
   runtimeArguments,
   shimmedCommand,
   windowsTaskkillArguments,
+  type ZeroDataRetentionReader,
 } from "./external-agents"
 import { agentTurnFinished, createAgentChat, sessionFromAgentLine } from "./external-agent-events"
 import { temporary } from "./git.fixture"
@@ -95,6 +96,7 @@ describe("zero data retention", () => {
   // executables are installed here, so the refusal is the gate's, not a missing program's.
   const refusals = [
     { read: async () => true, reason: externalAgentOffInZdr.on },
+    { read: async () => "started" as const, reason: externalAgentOffInZdr.started },
     { read: () => Promise.reject(new Error("engine unreachable")), reason: externalAgentOffInZdr.unread },
   ]
 
@@ -110,7 +112,7 @@ printf '%s\n' '{"type":"result","is_error":false,"result":"OK","session_id":"s"}
 `,
     )
     await chmod(join(directory, "claude"), 0o755)
-    const run = (zeroDataRetention: () => Promise<boolean>, resumeSessionId?: string) =>
+    const run = (zeroDataRetention: ZeroDataRetentionReader, resumeSessionId?: string) =>
       runExternalCodingAgent({
         runtime: "claude-code",
         cwd: directory,
@@ -161,7 +163,7 @@ echo yes > "${started}"
     const directory = join(root, "zdr-terminal")
     await installFakeCli(directory, "gemini")
     const prepared: string[] = []
-    const launch = (zeroDataRetention: () => Promise<boolean>) =>
+    const launch = (zeroDataRetention: ZeroDataRetentionReader) =>
       launchAgentTerminal(
         { id: "gemini", projectPath: "/repo" },
         {
@@ -196,7 +198,7 @@ echo yes > "${started}"
     for (const agent of [...interactive, ExternalAgent.find("claude-code")!]) {
       const directory = join(root, "zdr-sign-in", agent.id)
       const path = await installFakeCli(directory, agent.binaries[0]!.name)
-      const commands = (zeroDataRetention: () => Promise<boolean>) =>
+      const commands = (zeroDataRetention: ZeroDataRetentionReader) =>
         agentCommands(agent.id, {
           zeroDataRetention,
           env: { HOME: root, PATH: `${directory}:/usr/bin:/bin` },

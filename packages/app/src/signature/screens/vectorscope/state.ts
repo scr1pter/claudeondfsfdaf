@@ -54,8 +54,7 @@ export const PLACE = "vectorscope"
 const RUNNING = "running"
 const RULES_PATH = ".vector/RULES.md"
 
-/** Waits for something the next turns bring, and goes on without it after two seconds. */
-/** True once `done` holds, false when it does not in time. */
+/** Waits for something the next turns bring: true once `done` holds, false when it does not within two seconds. */
 async function until(done: () => boolean) {
   const end = Date.now() + 2_000
   while (!done()) {

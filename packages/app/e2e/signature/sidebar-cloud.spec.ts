@@ -3,7 +3,14 @@
 // Run: bunx playwright test e2e/signature/sidebar-cloud.spec.ts (CI only).
 import { expect, test, type Page } from "@playwright/test"
 import { installScenario } from "../tools/signature-scenarios/base"
-import scenario, { RUN, type CloudOptions, type FakeCloud } from "../tools/signature-scenarios/cloud"
+import scenario, {
+  CLOUD_ID,
+  CLOUD_TITLE,
+  OTHER_RUN,
+  RUN,
+  type CloudOptions,
+  type FakeCloud,
+} from "../tools/signature-scenarios/cloud"
 import { seedSignature } from "./flag"
 
 async function open(page: Page, options: CloudOptions, servers: string[] = []) {
@@ -109,4 +116,109 @@ test("without a cloud computer there is no such host", async ({ page }) => {
   await open(page, { account: "signed-out" })
   await page.waitForTimeout(2_000)
   await expect(cloud(page)).toHaveCount(0)
+})
+
+const strip = (page: Page) => page.locator('[data-vxs-part="live"]')
+const inLive = (page: Page, title: string) =>
+  strip(page).locator('[data-vxs-part="tree-row"]').filter({ hasText: title })
+const jobs = (page: Page) => page.getByRole("dialog", { name: "Done by Morning" })
+/** The runs whose own window was opened, to watch only. */
+const watched = (page: Page) =>
+  page.evaluate(() =>
+    (window as unknown as { __cloud: FakeCloud }).__cloud.calls.flatMap((call) =>
+      call.kind === "window" && call.mode === "view" ? [call.id] : [],
+    ),
+  )
+const OTHER = "Nightly dependency update"
+
+test("Live has the run of a known conversation on that conversation's row, once, and it opens it", async ({ page }) => {
+  await open(page, { runs: [{ id: RUN, state: "running", title: "The run's own title" }] })
+  await expect(inLive(page, CLOUD_TITLE)).toHaveCount(1)
+  await expect(strip(page)).not.toContainText("The run's own title")
+  await page.locator("[data-vxs-sidebar]").getByRole("button", { name: "New session" }).first().click()
+  await expect(page).not.toHaveURL(new RegExp(CLOUD_ID))
+  await inLive(page, CLOUD_TITLE).getByRole("button").first().click()
+  await expect(page).toHaveURL(new RegExp(CLOUD_ID))
+  await expect(jobs(page)).toHaveCount(0)
+})
+
+test("Live has only runs at work, and a job for the morning opens the jobs", async ({ page }) => {
+  await open(page, {
+    linked: [],
+    morning: [RUN],
+    runs: [
+      { id: RUN, state: "running", title: OTHER },
+      { id: OTHER_RUN, state: "starting", title: "A run that starts" },
+      { id: `hs_${"d".repeat(26)}`, state: "running", mode: "download", title: "Files that are packed" },
+    ],
+  })
+  const row = inLive(page, OTHER).getByRole("button").first()
+  await expect(row).toBeVisible()
+  await expect(strip(page)).not.toContainText("A run that starts")
+  await expect(strip(page)).not.toContainText("Files that are packed")
+  await row.focus()
+  await page.keyboard.press("Enter")
+  await expect(jobs(page)).toBeVisible()
+  await expect(jobs(page).locator('[data-slot="job"]')).toContainText(OTHER)
+  expect(await watched(page)).toEqual([])
+  await page.keyboard.press("Escape")
+  await expect(jobs(page)).toHaveCount(0)
+  await expect(row).toBeFocused()
+})
+
+test("a run that waits for the person is before those that work, with Review", async ({ page }) => {
+  await open(page, {
+    linked: [],
+    runs: [
+      { id: OTHER_RUN, state: "running", title: "Another run" },
+      { id: RUN, state: "running", title: OTHER, handoff: { reason: "captcha", since: Date.now() } },
+    ],
+  })
+  const titles = () => strip(page).locator('[data-vxs-part="tree-row"]').allTextContents()
+  const at = async (title: string) => (await titles()).findIndex((text) => text.includes(title))
+  await expect(inLive(page, "Another run")).toBeVisible()
+  expect(await at(OTHER)).toBeLessThan(await at("Another run"))
+  await strip(page)
+    .getByRole("button", { name: new RegExp(`Review.*${OTHER}`) })
+    .click()
+  await expect.poll(() => watched(page)).toEqual([RUN])
+})
+
+for (const refuse of [undefined, { jobs: { status: 500, message: "No answer" } }])
+  test(`a run started on another computer opens its own screen, jobs ${refuse ? "unread" : "read"}`, async ({
+    page,
+  }) => {
+    await open(page, { linked: [], refuse, runs: [{ id: RUN, state: "running", title: OTHER }] })
+    await inLive(page, OTHER).getByRole("button").first().click()
+    await expect.poll(() => watched(page)).toEqual([RUN])
+    await expect(jobs(page)).toHaveCount(0)
+  })
+
+test("the jobs open from Live over Settings too, and the focus comes back to the Live pill", async ({ page }) => {
+  await open(page, { linked: [], morning: [RUN], runs: [{ id: RUN, state: "running", title: OTHER }] })
+  await expect(inLive(page, OTHER)).toHaveCount(1)
+  await page.keyboard.press("Meta+,")
+  await expect(page).toHaveURL(/place\/settings/)
+  const pill = page.locator('[data-vxs-part="live-pill"]')
+  await pill.click()
+  await page.locator('[data-vxs-part="live-row"]').filter({ hasText: OTHER }).click()
+  await expect(jobs(page)).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(jobs(page)).toHaveCount(0)
+  await expect(page).toHaveURL(/place\/settings/)
+  await expect(pill).toBeFocused()
+})
+
+test("Find lists the run among Live's and opens it", async ({ page }) => {
+  await open(page, {
+    linked: [],
+    runs: ["a", "b", "c", "d", "e"].map((id, index) => ({
+      id: `hs_${id.repeat(26)}`,
+      state: "running" as const,
+      title: `Run number ${index + 1}`,
+    })),
+  })
+  await strip(page).locator('[data-component="vxs-live-more"]').last().click()
+  await page.getByRole("option", { name: /Run number 5/ }).click()
+  await expect.poll(() => watched(page)).toEqual([`hs_${"e".repeat(26)}`])
 })
