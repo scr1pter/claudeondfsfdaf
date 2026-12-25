@@ -433,13 +433,15 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       payload?: typeof ForkPayload.Type
     }) {
       const until = ctx.payload?.messageID
-      const missing = yield* V2Transcript.ids(yield* requireSession(ctx.params.sessionID))
-      if (missing.some((id) => until === undefined || id < until))
-        return yield* new InvalidRequestError({ message: V2_FORK })
+      const source = yield* requireSession(ctx.params.sessionID)
+      const missing = until
+        ? (yield* V2Transcript.around(source, until)).some((place) => place < 0)
+        : (yield* V2Transcript.ids(source)).length > 0
+      if (missing) return yield* new InvalidRequestError({ message: V2_FORK })
       const forked = yield* SessionError.mapStorageNotFound(
         session.fork({
           sessionID: ctx.params.sessionID,
-          messageID: ctx.payload?.messageID,
+          messageID: until,
         }),
       )
       // A fork copies the history, a guest's messages included, so it keeps the source's guest mark (FreeModelGuests).
@@ -805,8 +807,8 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       payload: typeof RevertPayload.Type
     }) {
       // Undo takes back the message and all that follow it.
-      const kept = yield* V2Transcript.ids(yield* requireSession(ctx.params.sessionID))
-      if (kept.some((id) => id >= ctx.payload.messageID)) return yield* new InvalidRequestError({ message: V2_UNDO })
+      const kept = yield* V2Transcript.around(yield* requireSession(ctx.params.sessionID), ctx.payload.messageID)
+      if (kept.some((place) => place >= 0)) return yield* new InvalidRequestError({ message: V2_UNDO })
       return yield* SessionError.mapRevert(revertSvc.revert({ sessionID: ctx.params.sessionID, ...ctx.payload }))
     })
 

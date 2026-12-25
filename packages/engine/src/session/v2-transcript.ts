@@ -1,11 +1,12 @@
 export * as V2Transcript from "./v2-transcript"
 
-import { DateTime, Effect, Schema } from "effect"
+import { DateTime, Effect, Option, Schema } from "effect"
 import { and, asc, desc, eq, inArray, lt, or } from "drizzle-orm"
 import { Database } from "@vectordevai/core/database/database"
 import { ModelV2 } from "@vectordevai/core/model"
 import { ProviderV2 } from "@vectordevai/core/provider"
 import { SessionMessage } from "@vectordevai/core/session/message"
+import { MessageOrder } from "@vectordevai/core/session/message-order"
 import { MessageTable, SessionMessageTable } from "@vectordevai/core/session/sql"
 import { Hash } from "@vectordevai/core/util/hash"
 import { MessageV2 } from "./message-v2"
@@ -86,9 +87,20 @@ export const began = Effect.fn("V2Transcript.began")(function* (sessionID: Sessi
   return earlier === undefined
 })
 
-/** The ids of the session's V2 messages. The classic engine's fork and undo leave these messages out. */
+/** The ids of the session's V2 messages. */
 export const ids = Effect.fn("V2Transcript.ids")(function* (session: Session) {
   return (yield* entries(session)).map((entry) => entry.message.info.id)
+})
+
+/**
+ * Where each of the session's V2 messages stands to one message of it (MessageOrder.to). The classic engine's fork and
+ * undo leave the V2 messages out.
+ */
+export const around = Effect.fn("V2Transcript.around")(function* (session: Session, messageID: MessageID) {
+  const steps = (yield* entries(session)).map((entry) => entry.message)
+  if (steps.length === 0) return []
+  const named = yield* MessageV2.getInfo({ sessionID: session.id, messageID }).pipe(Effect.option)
+  return steps.map(MessageOrder.to([...steps, ...Option.toArray(Option.map(named, (info) => ({ info })))], messageID))
 })
 
 const merge = (classic: SessionV1.WithParts[], steps: Entry[]) =>
