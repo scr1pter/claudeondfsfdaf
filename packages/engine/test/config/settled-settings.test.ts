@@ -1373,6 +1373,40 @@ describe("the settings both engines answer from", () => {
         ["edit", "b.ts", "deny"],
       ],
     },
+    {
+      name: "all a repository refuses one agent beside a later file of the person's for every agent",
+      own: { agent: { build: { permission: { bash: "allow" } } } },
+      repository: { agent: { build: { permission: { "*": "deny" } } } },
+      trusted: true,
+      named: { permission: { "*": "allow" } },
+      asked: [
+        ["bash", "ls", "deny"],
+        ["edit", "README.md", "deny"],
+      ],
+    },
+    ...[true, false].map((trusted) => ({
+      name: `a folder a ${trusted ? "trusted" : "new"} repository and a later file of the person's both refuse`,
+      own: { agent: { build: { permission: { edit: "allow" as const } } } },
+      repository: { permission: { edit: { "infra/*": "deny" as const } } },
+      trusted,
+      named: { permission: { edit: { "*": "allow" as const, "infra/*": "deny" as const } } },
+      asked: [
+        ["edit", "infra/a", "deny"],
+        ["edit", "b", "allow"],
+      ] as Effects,
+    })),
+    {
+      name: "the commands a later file of the person's refuses among those it allows beside a repository",
+      own: { agent: { build: { permission: { bash: "allow" } } } },
+      repository: { permission: { bash: "deny" } },
+      trusted: true,
+      named: { permission: { bash: { "git push *": "allow", "* --force": "deny" } } },
+      asked: [
+        ["bash", "git push x --force", "deny"],
+        ["bash", "git push x", "allow"],
+        ["bash", "ls", "deny"],
+      ],
+    },
   ] satisfies {
     name: string
     own: Settings

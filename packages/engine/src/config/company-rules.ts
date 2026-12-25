@@ -88,11 +88,16 @@ export function held(rules: Rules[], owners: Owner[], named?: Rules): Rules {
       (tool) => {
         const earlier = lists.slice(0, -1).flatMap((list) => list.about(tool))
         return others.reduce((done, owner) => {
-          const own = owner.rules.flatMap((list) => list.about(tool))
-          if (own.every((item) => item.action !== "deny")) return done
-          const except = owner.later.flatMap((list) => list.about(tool)).filter((item) => item.action !== "deny")
+          const denies = owner.rules.flatMap((list) => list.about(tool)).filter((item) => item.action === "deny")
+          if (denies.length === 0) return done
+          const both = shared(denies, tool)
+          // A later file excepts something from the rules for as many agents, but for what it refuses there itself.
+          const own = owner.rules.flatMap((list, at) => [
+            ...list.about(tool),
+            ...(owner.later[at]?.about(tool) ?? []).flatMap((item) => (item.action === "deny" ? both(item) : [item])),
+          ])
           const before = lasting([...earlier, ...done], tool)
-          const again = refused([...own, ...except], before, tool, { answered: true })
+          const again = refused(own, before, tool, { answered: true })
           // A question about files means them in any case, so what is refused of them with capitals stands behind it.
           const asked = tool === "read" ? again.filter((item) => item.action === "ask") : []
           const hidden = asked.length === 0 ? [] : [...unlifted(before, tool)]
@@ -108,6 +113,20 @@ export function held(rules: Rules[], owners: Owner[], named?: Rules): Rules {
       [[...Object.keys(rules.at(-1)!), ...refuses], ...(named ? [Object.keys(named)] : [])],
     ),
   )
+}
+
+// Finds what some refusals and another one both name. Where that would be a long list, the other one stands for it.
+function shared(denies: Item[], tool: string) {
+  const reached = denies.flatMap((item) => reach(item, tool))
+  const near = Wildcard.sharing(reached)
+  return (item: Item) =>
+    reach(item, tool).flatMap((pattern) => {
+      const places = near(pattern)
+      if (places.length > 50) return [{ ...item, pattern }]
+      return places.flatMap((place) =>
+        (Wildcard.overlap(reached[place]!, pattern) ?? [pattern]).map((part) => ({ ...item, pattern: part })),
+      )
+    })
 }
 
 type List = { about: (tool: string) => Item[]; refuses: string[] }
@@ -400,7 +419,7 @@ function answers(item: Known, company: Known[], tool: string, most: number): Ite
     // Beyond plain letters, folding can join two of them, and the text of a rule that fits is not found then.
     return (text.small.includes(other.text) || /[^ -~]/.test(text.small)) && part(rule, item, tool).length > 0
   })
-  if (near.length <= 50)
+  if (near.length <= most)
     return near.flatMap((rule) =>
       part(rule, item, tool).map((pattern) => ({
         tool: rule.tool,
