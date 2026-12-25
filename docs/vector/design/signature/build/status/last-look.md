@@ -24,7 +24,9 @@ Once more on 2026-12-25, after the top strip, the sidebar of 300 px and the purp
 board at 1520 x 900 and at 900 x 700, with the strip drawn as in the desktop app (the web build has none). A script looked for
 words and buttons outside the window, under the strip, under something else or cut off, and found none; by eye, two things
 were wrong (the last two rows of "Repaired here"). At 900 px the floating Tasks pane covers "Submit" of a question until it is
-closed.
+closed. Codium at 900 x 700 was photographed by hand and without the strip, with the cloud computer's panel still closed: the
+script could not press the message box once that panel was open. Outline buttons that are off were looked for on six boards,
+and most of those walks broke off early; only Vectorscope-Review showed any.
 
 ## Repaired here
 
