@@ -75,7 +75,7 @@ import { NO_HELPERS, stopSession, type HelperTargets, type StopScope } from "@/f
 import { backgroundTasksPane } from "@/features/background-tasks/background-tasks-state"
 import { beforeStop, forgetSent, noteSent, type UnreadQueue } from "@/features/followup/unread"
 import { WORKFLOW_EVENT, workflowOpen, type WorkflowOpenDetail } from "@/features/background-tasks/workflow-model"
-import { sentHere } from "./chip-state"
+import { sendsHere } from "./chip-state"
 import { readSignatureMirror } from "@/signature/flag"
 import { messageSent } from "@/signature/frame/sent"
 import { fromToast, MESSAGE_BOX, TASKS_PANE } from "@/signature/frame/toast-focus"
@@ -277,7 +277,7 @@ function draftEcho(input: {
   text: string
   messageID: string
 }): DraftEcho {
-  sentHere.add(input.messageID)
+  sendsHere(input.messageID)
   const parts = withPasted(
     withPlan(
       withResearchOptions(
@@ -334,7 +334,7 @@ const removeEcho = (sync: DirectorySync, echo: DraftEcho) => {
 
 /** Resolves false when `before` held it back or it was stopped: nothing went out, and its echo is gone. */
 export async function sendFollowupDraft(input: FollowupSendInput) {
-  if (input.messageID) sentHere.add(input.messageID)
+  if (input.messageID) sendsHere(input.messageID)
   requireResearch(input.draft.agent === RESEARCH, input.sync.data.agent)
   await requireLocalEngine(input.client)
   const text = draftText(input.draft.prompt)
@@ -2642,7 +2642,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
         if (!seen) tellLeftOut(reader ?? named ?? routed.model)
         // A command can run on an agent of its own, which says nothing about the speed picked here.
         const messageID = input.signature?.() ? conversation.nextID(session.id) : undefined
-        if (messageID) sentHere.add(messageID)
+        if (messageID) sendsHere(messageID)
         inTurn(() =>
           client.session.command({
             sessionID: session.id,

@@ -226,13 +226,19 @@ export function chosenSpeed(input: {
 }
 
 /**
- * A speed picked here. `after`: when the engine had written the last message of the conversation by then, if they had
+ * A speed picked here, at `at` on this computer's clock. `after`: when the engine had written the last message of the conversation by then, if they had
  * been read. The time and not the ID: older ones are read later, the last can be undone, and an ID need not sort by time.
  */
-export type SpeedPick = { speed: Mode; after?: number }
+export type SpeedPick = { speed: Mode; at: number; after?: number }
 
-/** The messages this window sends, noted before they are on screen: a queued one can leave after another pick. */
-export const sentHere = new Set<string>()
+/**
+ * When the person said a message that this window sends, or that left the queue all windows of this computer share: it
+ * can leave after another pick. 0 for one said in this window, which never undoes a pick made in it.
+ */
+export const saidAt = new Map<string, number>()
+
+/** Notes a message this window sends, before it is on screen. What was queued in another window is noted already. */
+export const sendsHere = (messageID: string) => void (saidAt.has(messageID) || saidAt.set(messageID, 0))
 
 /** A message the engine wrote to go on with a run, and a command line, say nothing about the speed. */
 const asks = (parts: readonly Part[] | undefined) =>
@@ -279,7 +285,8 @@ export function createSpeed(input: {
     // Its parts come after a message: until then nothing says who wrote it.
     const newer = modeMessage(
       input.messages(sessionID) ?? [],
-      (message) => message.time.created > after && !sentHere.has(message.id) && asks(left.parts(message.id)),
+      (message) =>
+        message.time.created > after && (saidAt.get(message.id) ?? Infinity) > pick.at && asks(left.parts(message.id)),
     )
     if (!newer) return pick.speed
     return (pick.speed === "research") === (newer.agent === AGENT) ? pick.speed : undefined
@@ -321,16 +328,17 @@ export function createSpeed(input: {
     /** Whether it holds before the session's messages are read, which can say that it is in Deep research. */
     known: () => chosen() !== undefined,
     /** The first message has made its session: the speed it goes out with stays. */
-    begin: (sessionID: string) => void begun.set(sessionID, { speed: picked[key()]?.speed ?? value(), after: 0 }),
+    begin: (sessionID: string) =>
+      void begun.set(sessionID, { speed: picked[key()]?.speed ?? value(), at: Date.now(), after: 0 }),
     set(mode: Mode) {
       const sessionID = input.sessionID()
       const messages = sessionID ? input.messages(sessionID) : []
       // One of this window's own can still have the time of its clock, which need not be the engine's.
       const after = messages?.reduce(
-        (last, message) => (sentHere.has(message.id) ? last : Math.max(last, message.time.created)),
+        (last, message) => (saidAt.has(message.id) ? last : Math.max(last, message.time.created)),
         0,
       )
-      const pick = { speed: mode, after }
+      const pick = { speed: mode, at: Date.now(), after }
       begun.delete(key())
       setPicked(key(), pick)
       input.left?.set(pick)

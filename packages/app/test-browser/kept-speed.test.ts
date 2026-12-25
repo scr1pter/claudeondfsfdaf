@@ -2,7 +2,7 @@ import { expect, test } from "bun:test"
 import { createRoot } from "solid-js"
 import { createStore } from "solid-js/store"
 import type { Message, Part } from "@vectordevai/sdk/v2/client"
-import { createSpeed, sentHere, type SpeedPick } from "@/components/prompt-input/chip-state"
+import { createSpeed, sendsHere, type SpeedPick } from "@/components/prompt-input/chip-state"
 
 const user = (at: number, agent: string) =>
   ({ id: `msg_${at}`, role: "user", agent, time: { created: at } }) as unknown as Message
@@ -40,7 +40,7 @@ test("a pick that a newer message replaced does not come back when only the end 
   expect(page.speed.value()).toBe("research")
   list.read([user(1, "build"), user(2, "build")])
   expect(page.speed.value()).toBe("normal")
-  sentHere.add("msg_3")
+  sendsHere("msg_3")
   list.read([user(1, "build"), user(2, "build"), user(3, "build")])
   list.read(undefined)
   list.read([user(3, "build")])

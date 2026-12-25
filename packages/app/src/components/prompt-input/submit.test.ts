@@ -4301,7 +4301,7 @@ describe("pasted text", () => {
   })
 
   test("a slash command of the new design goes out under an id this window knows, today's as before", async () => {
-    const { sentHere } = await import("./chip-state")
+    const { saidAt } = await import("./chip-state")
     params = { id: "session-1" }
     commands = [{ name: "review" }]
     const send = async (signature: boolean) => {
@@ -4326,7 +4326,7 @@ describe("pasted text", () => {
       }).handleSubmit({ preventDefault: () => undefined } as unknown as Event)
       return sentCommands.at(-1)!
     }
-    expect(sentHere.has(String((await send(true)).messageID))).toBe(true)
+    expect(saidAt.has(String((await send(true)).messageID))).toBe(true)
     expect(await send(false)).not.toHaveProperty("messageID")
   })
 
@@ -4830,10 +4830,10 @@ describe("computer mention send gate", () => {
   for (const kind of ["prompt", "command", "shell"] as const)
     test(`a queued ${kind} is known as this window's before it is echoed or asked for`, async () => {
       const { sendFollowupDraft } = await import("./submit")
-      const { sentHere } = await import("./chip-state")
+      const { saidAt } = await import("./chip-state")
       const id = `msg_own_${kind}`
       const known: [string, boolean][] = []
-      const note = (name: string) => async () => void known.push([name, sentHere.has(id)])
+      const note = (name: string) => async () => void known.push([name, saidAt.has(id)])
       await sendFollowupDraft({
         scope: ServerScope.local,
         client: {
@@ -4844,7 +4844,7 @@ describe("computer mention send gate", () => {
           data: { agent: [{ name: "build" }], command: [{ name: "review" }], message: {}, config: {} },
           session: {
             get: () => undefined,
-            optimistic: { add: () => void known.push(["echo", sentHere.has(id)]), remove: () => undefined },
+            optimistic: { add: () => void known.push(["echo", saidAt.has(id)]), remove: () => undefined },
           },
         } as unknown as SendInput["sync"],
         computer: undefined,
