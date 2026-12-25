@@ -42,7 +42,6 @@ import {
 } from "./browser-model"
 import { useAskedSave, useBrowserCheck } from "./browser-check"
 import { LocalServers } from "./browser-servers"
-import { useStopWorkQuestion } from "./stop-work"
 
 function BrowserPage() {
   const ctx = useFrameContext()
