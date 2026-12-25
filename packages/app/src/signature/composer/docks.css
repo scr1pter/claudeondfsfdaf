@@ -79,6 +79,13 @@ html[data-shell="signature"] [data-vxs-composer="work"] > :not([data-slot="orbit
   text-overflow: ellipsis;
 }
 
+/* The line stays as high as it is without the button. */
+html[data-shell="signature"] [data-vxs-composer="work"] > [data-slot="watch"] {
+  flex: none;
+  margin: -2px 0 -2px auto;
+  overflow: visible;
+}
+
 /* ---- The permission dock ---- */
 
 html[data-shell="signature"] [data-vxs-composer="permission"] {

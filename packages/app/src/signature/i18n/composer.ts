@@ -51,6 +51,8 @@ export const composer = {
   "vxs.composer.ring.used.title": "Codium · this month’s Codium is used · renews {{date}}",
   "vxs.composer.ring.used.aria": "Codium: this month’s Codium is used, renews {{date}}",
   "vxs.composer.send.run": "Run command",
+  "vxs.composer.watch": "Watch",
+  "vxs.composer.watch.said": "{{agent}} is editing {{file}}",
   "vxs.composer.send.runTip": "Run",
   "vxs.composer.key.esc": "esc",
   "vxs.composer.stop.helpers": "Stop including helpers",
