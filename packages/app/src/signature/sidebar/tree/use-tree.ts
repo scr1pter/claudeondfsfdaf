@@ -31,7 +31,7 @@ import { signatureSample } from "../../data/sample"
 import { pinNames } from "../../frame/pinned-store"
 import { sent } from "../../frame/sent"
 import { useShellPinned, useShellTree } from "../../frame/stores"
-import { askLine, failLine } from "./asks"
+import { askLine, failedLine } from "./asks"
 import { createHold } from "./hold"
 import { onServer, useServerHosts } from "./server-hosts"
 import { drawLive, liveIDs, liveMore, liveRows, sameDrawn, type LiveDrawn } from "./live"
@@ -230,7 +230,6 @@ export function useTree(options: { archived?: () => boolean; cloud?: CloudHost; 
     // Looking at a failure does not undo it: the row says so until a later turn went well (Chat 015).
     const last = sync.session.data.message[session.id]?.findLast((message) => message.role === "assistant")
     const ended = last?.role === "assistant" && last.error?.name !== "MessageAbortedError" ? last.error : undefined
-    const failure = unseen.find((item) => item.type === "error")?.error ?? ended
     return {
       id: session.id,
       title: shownTitle(session.title, language.t("vxs.frame.newSession")),
@@ -244,7 +243,7 @@ export function useTree(options: { archived?: () => boolean; cloud?: CloudHost; 
       files: session.summary?.files,
       working: sync.session.data.session_working(session.id),
       asks: askLine(language, ask, sync.session.data.question[session.id]?.[0], sync.session.data.part),
-      failed: failLine(language, failure),
+      failed: failedLine(language, unseen, ended),
       // A failure shows as the row's status; the unread dot is for a turn that finished unseen.
       unread: unseen.some((item) => item.type !== "error") || state.unread.includes(session.id),
       marked: state.unread.includes(session.id),
