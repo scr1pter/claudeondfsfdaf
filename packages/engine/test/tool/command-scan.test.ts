@@ -1526,12 +1526,13 @@ console.log(JSON.stringify(await Effect.runPromise(read.pipe(Effect.provide(Laye
       // A rule can name the folder with what is in it or without.
       for (const kind of ["bash", "pwsh", "cmd"] as const)
         for (const held of [[path.join(root, "private/*")], [path.join(root, "private")]]) {
+          const named = kind === "bash" ? slashed(outside) : outside
           for (const line of TAKES[kind]) {
-            const command = line.replaceAll("{outside}", outside)
+            const command = line.replaceAll("{outside}", named)
             expect({ kind, command, asked: yield* asked(kind, command, held) }).toEqual({ kind, command, asked: true })
           }
           for (const line of LEAVES[kind]) {
-            const command = line.replaceAll("{outside}", outside)
+            const command = line.replaceAll("{outside}", named)
             expect({ kind, command, asked: yield* asked(kind, command, held) }).toEqual({ kind, command, asked: false })
           }
           for (const command of WITHIN[kind])

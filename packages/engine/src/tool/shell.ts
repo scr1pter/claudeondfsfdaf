@@ -2157,7 +2157,11 @@ const ask = Effect.fn("ShellTool.ask")(function* (
         ? new Set(yield* ctx.deniedResources({ permission: "external_directory", patterns: spread.map(pattern) }))
         : undefined
     const directories = [...scan.dirs, ...spread.filter((dir) => !denied || denied.has(pattern(dir)))]
-    const globs = [...new Set([...directories.map(pattern), ...held.patterns])]
+    // A folder is named once, though Windows has two ways to write it.
+    const named = (glob: string) => (process.platform === "win32" ? glob.replaceAll("\\", "/") : glob)
+    const globs = [...directories.map(pattern), ...held.patterns].filter(
+      (glob, index, all) => all.findIndex((other) => named(other) === named(glob)) === index,
+    )
     yield* ctx.ask({
       permission: "external_directory",
       patterns: globs,
