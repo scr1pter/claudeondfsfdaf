@@ -156,6 +156,41 @@ test("Close leads back past every Settings page when a session's tab went meanwh
   await expect(page).not.toHaveURL(/\/place\/settings/)
 })
 
+test("the browser's Back after Settings was closed does not open Settings again", async ({ page }) => {
+  await open(page)
+  await page.keyboard.press("Escape")
+  await expect(root(page)).toHaveCount(0)
+  const first = page.url()
+  await sidebar(page).getByText("Shorten Windows installer progress copy").click()
+  await expect(page).not.toHaveURL(first)
+  const second = page.url()
+
+  await page.keyboard.press("F9")
+  await row(page, "Notifications").click()
+  await expect(page).toHaveURL(/notifications$/)
+  await row(page, "Appearance").click()
+  await expect(page).toHaveURL(/appearance$/)
+  await root(page).getByRole("button", { name: "Back to Vector" }).click()
+  await expect(root(page)).toHaveCount(0)
+  await expect(page).toHaveURL(second)
+
+  // From Settings itself the browser's Back leads to the session as well.
+  await page.keyboard.press("F9")
+  await row(page, "Notifications").click()
+  await expect(page).toHaveURL(/notifications$/)
+  await page.goBack()
+  await expect(page).toHaveURL(second)
+  await expect(root(page)).toHaveCount(0)
+  const seen: string[] = []
+  while (page.url() !== first && seen.length < 6) {
+    await page.evaluate(() => window.history.back())
+    await page.waitForTimeout(300)
+    seen.push(new URL(page.url()).pathname)
+  }
+  expect(page.url()).toBe(first)
+  expect(seen.filter((path) => path.startsWith("/place/settings"))).toEqual([])
+})
+
 test("Escape on a row clears the search before it leaves Settings, in a wide and a narrow window", async ({ page }) => {
   await open(page)
   await search(page).fill("short")

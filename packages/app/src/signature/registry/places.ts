@@ -46,6 +46,13 @@ export function parsePlacePath(pathname: string): PlaceProps | undefined {
   return { id: decodeRouteSegment(id), rest: rest.join("/") }
 }
 
+/**
+ * Settings is one page of the browser's history: its own pages take each other's place there and the way out takes
+ * theirs, so the browser's Back never opens Settings that was closed. Without `to`: a step back or forward.
+ */
+export const leavesNoSettings = (from: string, to = "/") =>
+  parsePlacePath(from)?.id === "settings" && (to === "/" || parsePlacePath(to)?.id === "settings")
+
 export type PlaceRegistry = ReturnType<typeof createPlaceRegistry>
 
 export function createPlaceRegistry(defs: readonly PlaceDefinition[]) {
