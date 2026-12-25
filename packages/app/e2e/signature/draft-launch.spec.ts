@@ -196,6 +196,10 @@ const trusted = async (page: Page) => {
   )
   await look(page)
   await expect.poll(() => state.reads).toBeGreaterThan(0)
+  // The app keeps the answer. Changed before that, the settings would be new to it.
+  await expect
+    .poll(() => page.evaluate(() => localStorage.getItem("vector.global.dat:project-trust") ?? ""))
+    .toContain("trusted")
   return state
 }
 
