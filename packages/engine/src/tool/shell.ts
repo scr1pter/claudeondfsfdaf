@@ -1707,7 +1707,7 @@ function completions(written: string, input: Values, depth = 0): string[] {
     input.known.set(key, found)
     if (own) return found
     if (name === "PWD" || name === "OLDPWD") return [...found, input.cwd]
-    if (/^\d+$|^\W$/.test(name)) return [""]
+    if (/^\d+$|^\W$/.test(name)) return [...found, ""]
     // A profile the shell reads may set one that is not known here.
     return [...found, process.env[name] ?? UNKNOWN]
   }
@@ -3149,19 +3149,15 @@ const scanner = Effect.gen(function* () {
     )
     const calls = list.flatMap((item) => {
       const words = item.tokens.slice(1)
-      if (item.cmd !== undefined && functions.has(item.cmd)) return [words]
+      if (item.cmd !== undefined && functions.has(item.cmd)) return [{ words, stay: false }]
       if (item.cmd !== "set" || (/^[-+]/.test(words[0]) && !words.includes("--"))) return []
-      return [words.slice(words.indexOf("--") + 1)]
+      return [{ words: words.slice(words.indexOf("--") + 1), stay: true }]
     })
+    const named = (all: typeof calls) => all.map(({ words }) => ({ words: [[], ...words.map((word) => [word])] }))
+    const shifts = list.some((item) => item.cmd === "shift")
     const forRules = variables && {
       ...variables,
-      values: new Map([
-        ...variables.values,
-        ...numbered(
-          [...(given ? [given] : []), ...calls.map((words) => ({ words: [[], ...words.map((word) => [word])] }))],
-          list.some((item) => item.cmd === "shift"),
-        ),
-      ]),
+      values: new Map([...variables.values, ...numbered([...(given ? [given] : []), ...named(calls)], shifts)]),
       known: new Map(),
       itself,
     }
@@ -4194,7 +4190,8 @@ const scanner = Effect.gen(function* () {
     // What a command does with input that is not part of its text is known only for those that print whatever they get.
     // With any other, nothing of the line is saved. bash's `coproc` takes its input from the rest of the line.
     scan.leaves = { folders: [...places.left], last: places.end, lost: places.untold, made: places.made }
-    scan.earlier = passedOn(earlier, own, links, !meant)
+    const kept = numbered(named(calls.filter((call) => call.stay)), shifts)
+    scan.earlier = passedOn(earlier, new Map([...own, ...kept]), links, !meant)
     scan.from = (node) => stands(node).pipe(Effect.map((folder) => (folder ? [folder] : [...places.all])))
     scan.given = (node) => {
       const position = list.findIndex((item) => item.node.id === node.id)

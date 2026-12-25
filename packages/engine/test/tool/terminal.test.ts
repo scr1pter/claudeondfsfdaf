@@ -2313,6 +2313,8 @@ describe("tool.terminal input safety", () => {
         [["PWD=/nowhere", `cd ${outside}`, "cat $PWD/private/a.txt"], "refused"],
         [["x=private", `cd ${outside}`, "cat $x/a.txt"], "refused"],
         [["read x <<< open", "x=private; cat $x/a.txt"], "typed"],
+        [[`set -- ${outside}`, "cat $1/private/a.txt"], "refused"],
+        [["set -- open x", "cat $1/a.txt; cat private/$2.txt"], "typed"],
         [[`CDPATH=${outside}`, "cd open > /dev/null; cat ../private/a.txt"], "refused"],
         [[`CDPATH=${outside}`, "cd open\ncat ../private/a.txt"], "refused"],
         [[`CDPATH=${outside}`, cat], "typed"],
