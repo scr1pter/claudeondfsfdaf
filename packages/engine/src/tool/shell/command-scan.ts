@@ -45,11 +45,12 @@ export const node = makeGlobalNode({
 })
 
 const found = (
-  scan: Pick<Effect.Success<ReturnType<Effect.Success<typeof ShellScan>>>, "dirs" | "writes" | "reads">,
+  scan: Pick<Effect.Success<ReturnType<Effect.Success<typeof ShellScan>>>, "dirs" | "writes" | "reads" | "cloud">,
 ) => ({
   directories: [...scan.dirs],
   writes: [...scan.writes],
   reads: [...scan.reads],
+  asks: [...scan.cloud].map(([resource, item]) => ({ action: item.permission, resource })),
 })
 
 export * as EngineCommandScan from "./command-scan"

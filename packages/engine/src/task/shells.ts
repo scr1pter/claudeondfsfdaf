@@ -603,6 +603,9 @@ const layer = Layer.effect(
                   : Effect.fail(new Error("Vector could not save the background command's process identity.")),
               ),
             )
+        // The caller goes on within this step, and may stop the command at once. That stop waits for the step to end:
+        // one that cut into it would hand the cleanup's steps each other's answers.
+        const started = Effect.uninterruptible(Deferred.succeed(ready, undefined))
         const run = Effect.gen(function* () {
           const completion =
             process.platform === "win32"
@@ -618,7 +621,7 @@ const layer = Layer.effect(
                     catch: (cause) =>
                       cause instanceof Error ? cause : new Error("Windows shell startup failed", { cause }),
                   })
-                  yield* Deferred.succeed(ready, undefined)
+                  yield* started
                   return Effect.tryPromise({
                     try: () => handle.completion,
                     catch: (cause) =>
@@ -638,7 +641,7 @@ const layer = Layer.effect(
                       new Error("The process spawner did not provide background command ownership."),
                     )
                   yield* persist(spawned.pid)
-                  yield* Deferred.succeed(ready, undefined)
+                  yield* started
                   const lifetime = owned
                   return Effect.all([Effect.promise(() => lifetime.done), Stream.runForEach(spawned.all, write)], {
                     concurrency: 2,

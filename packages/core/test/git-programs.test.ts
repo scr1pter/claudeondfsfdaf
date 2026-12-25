@@ -165,6 +165,8 @@ describe.skipIf(process.platform === "win32")("the engine's git runs what the pe
     git(root, "add", ".gitattributes")
     git(root, "commit", "-qm", "attributes")
     await writeFile(path.join(root, "f"), "the large file\n")
+    // git then knows no size of the file, as it does once Git LFS stored it, so it looks at what is in it.
+    git(root, "read-tree", "HEAD")
     return { root, ran, PATH: `${bin}${path.delimiter}${process.env.PATH}` }
   }
 
@@ -390,6 +392,31 @@ ${extra}
     expect(performance.now() - stopped).toBeLessThan(1_500)
     expect((await other).text).toBe("initial\n")
   }, 20_000)
+
+  test("runs the git of a cleanup that no Stop may cut off", async () => {
+    await using tmp = await place()
+    const root = await repository(path.join(tmp.folder, "repository"))
+    const command = ChildProcess.make("git", ["log", "--format=%s"], { cwd: root, env: tmp.env, extendEnv: true })
+    const started = Promise.withResolvers<void>()
+    const cleaned = Promise.withResolvers<string>()
+    const running = Effect.runFork(
+      AppProcess.Service.use((service) =>
+        Effect.sync(started.resolve).pipe(
+          Effect.andThen(Effect.never),
+          Effect.onInterrupt(() =>
+            service.run(command).pipe(
+              Effect.map((result) => cleaned.resolve(result.stdout.toString("utf8"))),
+              Effect.ignore,
+            ),
+          ),
+        ),
+      ).pipe(Effect.provide(LayerNode.compile(AppProcess.node))),
+    )
+    await started.promise
+    await Effect.runPromise(Fiber.interrupt(running))
+    cleaned.resolve("the cleanup's git did not run")
+    expect(await cleaned.promise).toBe("initial\n")
+  })
 
   test("leaves the rest of Vector running in a repository with many repositories inside", async () => {
     await using tmp = await place()

@@ -40,6 +40,8 @@ export default function BrainPage() {
     return 0
   }
   const buttons: HTMLButtonElement[] = []
+  // Pressing the lit "Documents" leads from a document back to the list, as the board does.
+  const [again, setAgain] = createSignal(0)
 
   return (
     <BrainContext.Provider value={brain}>
@@ -58,7 +60,7 @@ export default function BrainPage() {
                   aria-selected={tab() === item.value}
                   tabIndex={tab() === item.value ? 0 : -1}
                   data-tab={item.value}
-                  onClick={() => setTab(item.value)}
+                  onClick={() => (tab() === item.value ? setAgain((count) => count + 1) : setTab(item.value))}
                   onKeyDown={(event) => {
                     const next = tabStep(event.key, index(), BRAIN_TABS.length)
                     if (next === undefined) return
@@ -95,7 +97,7 @@ export default function BrainPage() {
                 <InsightsTab />
               </Match>
               <Match when={tab() === "documents"}>
-                <DocumentsTab />
+                <DocumentsTab again={again()} />
               </Match>
               <Match when={tab() === "backup"}>
                 <BackupTab />

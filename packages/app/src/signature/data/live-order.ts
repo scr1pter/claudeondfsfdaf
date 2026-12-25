@@ -57,13 +57,15 @@ export function orderLive(sources: readonly LiveSource[], now: number): LiveItem
     }))
 }
 
-export function summarizeLive(items: readonly LiveItem[]) {
+/** `open`: the session on the screen. It is always among the rows, so that the strip shows where the person is. */
+export function summarizeLive(items: readonly LiveItem[], open?: string) {
+  const at = open ? items.findIndex((item) => item.session === open) : -1
   const needs = items.filter((item) => item.state === "needs").length
   return {
     count: items.length,
     needs,
     running: items.length - needs,
-    shown: items.slice(0, LIVE_VISIBLE),
+    shown: at < LIVE_VISIBLE ? items.slice(0, LIVE_VISIBLE) : [...items.slice(0, LIVE_VISIBLE - 1), items[at]!],
     more: Math.max(0, items.length - LIVE_VISIBLE),
   }
 }

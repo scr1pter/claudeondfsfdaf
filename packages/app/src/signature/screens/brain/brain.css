@@ -172,7 +172,7 @@ html[data-shell="signature"] [data-brain="quiet"] {
 }
 
 html[data-shell="signature"] [data-vxs-brain] [data-brain="quiet"][data-first] {
-  padding: 20px 0;
+  padding: 24px 0 0;
 }
 
 html[data-shell="signature"] [data-brain="failed"] {
@@ -393,7 +393,7 @@ html[data-shell="signature"] [data-vxs-brain] [data-brain="more"] {
 html[data-shell="signature"]
   [data-vxs-brain]
   [data-brain="more"]:is([data-always], [aria-expanded="true"], :focus-visible),
-html[data-shell="signature"] [data-brain="item"]:is(:hover, :focus-within) [data-brain="more"] {
+html[data-shell="signature"] [data-brain="item"]:is(:hover, :focus-visible, :has(:focus-visible)) [data-brain="more"] {
   opacity: 1;
 }
 
@@ -620,7 +620,8 @@ html[data-shell="signature"] [data-brain="choice-menu"] [data-part="note"] {
 @layer base {
   /* The box's own violet border is its focus mark, as the board draws it. */
   html[data-shell="signature"] [data-vxs-brain] [data-brain="editor"] textarea:focus-visible,
-  html[data-shell="signature"] [data-vxs-brain] [data-brain="search"] input:focus-visible {
+  html[data-shell="signature"] [data-vxs-brain] [data-brain="search"] input:focus-visible,
+  html[data-shell="signature"] [data-vxs-brain] [data-brain="field"]:focus-visible {
     outline: none !important;
   }
 
@@ -1138,7 +1139,7 @@ html[data-shell="signature"] [data-vxs-brain] [data-brain="model"] > [data-part=
   margin-top: 6px;
 }
 
-html[data-shell="signature"] [data-brain="model"] > [data-download] {
+html[data-shell="signature"] [data-brain="model"] > [data-component][data-download] {
   margin-top: 10px;
   gap: 5px;
   padding: 0 12px 0 10px;
@@ -1373,6 +1374,10 @@ html[data-shell="signature"] [data-vxs-brain] [data-brain="record"] > [data-part
   font: var(--vxs-type-row);
   color: var(--vxs-text);
   overflow-wrap: anywhere;
+}
+
+html[data-shell="signature"] [data-vxs-brain] [data-brain="record"][data-away] > [data-part="words"] {
+  color: var(--vxs-text-row);
 }
 
 html[data-shell="signature"] [data-brain="record"] > [data-brain="editor"] {

@@ -357,6 +357,8 @@ export namespace MessageComment {
   export type MessageComment = {
     path: string
     comment: string
+    /** On a step of the plan, not on a file. */
+    plan?: true
     selection?: {
       startLine: number
       endLine: number
@@ -370,6 +372,7 @@ export namespace MessageComment {
     return {
       path: next.path,
       comment: next.comment,
+      ...("plan" in next && next.plan ? { plan: true as const } : {}),
       selection: next.selection
         ? {
             startLine: next.selection.startLine,

@@ -108,24 +108,23 @@ export const Plugin = define({
     )
 
     // With VECTOR_AGENT_CONFIG_DIR set the user has two global folders, and the later one's rules win in an agent's
-    // permissions. Each folder is held on its own too, so a deny in one is never loosened by the other. The plugin API
-    // has no way to say so, so this runs on the agents themselves.
+    // permissions. Each folder is held on its own too, so a deny in one is never loosened by the other. The company's
+    // rules are held the same way. The plugin API has no way to say so, so this runs on the agents themselves.
     yield* agents.transform(
       Effect.fn(function* (draft) {
         const documents = (yield* load()).filter((item) => item.scope === "global" && item.folder !== undefined)
         const folders = [...new Set(documents.map((item) => item.folder))]
-        if (folders.length < 2) return
         for (const current of draft.list())
-          draft.hold(
-            current.id,
-            folders.map((folder) => {
+          draft.hold(current.id, [
+            ...(config.company ? [config.company(current.id)] : []),
+            ...(folders.length < 2 ? [] : folders).map((folder) => {
               const own = documents.filter((item) => item.folder === folder)
               return [
                 ...own.flatMap((item) => item.document.info.permissions ?? []),
                 ...own.flatMap((item) => item.document.info.agents?.[current.id]?.permissions ?? []),
               ]
             }),
-          )
+          ])
       }),
     )
   }),

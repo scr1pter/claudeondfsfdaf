@@ -602,9 +602,18 @@ test("the launcher names what an agent in a new workspace goes without", async (
   await page.reload()
   await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
   await page.keyboard.press("ControlOrMeta+Shift+W")
-  await expect(page.getByRole("dialog", { name: "New isolated agent" })).toContainText(
-    "Agents in a new workspace can’t use your MCP servers yet: house. Plugins made for normal sessions don’t run in a new workspace, so what they check or refuse does not apply there.",
-  )
+  const launcher = page.getByRole("dialog", { name: "New isolated agent" })
+  const without =
+    "Plugins made for normal sessions don’t run in a new workspace, so what they check or refuse does not apply there. Agents in a new workspace can’t use your MCP servers yet: house."
+  await expect(launcher).toContainText(without)
+  // A comparison starts a Vector agent too. An installed runtime alone has its own plugins.
+  await launcher.getByRole("button", { name: "Change the installed runtime" }).click()
+  await launcher.getByRole("switch", { name: "Compare ready runtimes" }).click()
+  await expect(launcher.getByRole("button", { name: "Launch 2 comparisons" })).toBeVisible()
+  await expect(launcher).toContainText(without)
+  await launcher.getByRole("radio", { name: `${READY_AGENT.name}, Ready · your installed command line` }).click()
+  await expect(launcher.getByRole("button", { name: "Launch agent" })).toBeVisible()
+  await expect(launcher).not.toContainText("in a new workspace")
 })
 
 test("one agent alone launches with its name and instructions", async ({ page }) => {

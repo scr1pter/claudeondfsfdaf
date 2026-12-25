@@ -25,6 +25,7 @@ export const browser = {
   "vxs.browser.reload": "Reload page",
   "vxs.browser.address": "Browser address",
   "vxs.browser.address.placeholder": "Type a URL",
+  "vxs.browser.address.open": "Open URL",
   "vxs.browser.address.secure": "Secure connection",
   "vxs.browser.address.local": "Local server on this computer",
   "vxs.browser.shared": "Shared",

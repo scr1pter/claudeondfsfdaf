@@ -642,6 +642,7 @@ type State = {
   trusted: boolean
   trustedSnapshot: WorkspaceTrust.TrustedSnapshot | undefined
   ceiling: PermissionCeiling | undefined
+  company: PermissionCeiling
   research: ResearchDomains
   ownMcp: NonNullable<Info["mcp"]>
   repositoryCommands: ReadonlySet<string>
@@ -660,7 +661,19 @@ export type Source = {
 }
 
 /** What loading a folder settles, as the second engine is handed it (SettledSettings). */
-export type Settled = Pick<State, "config" | "directories" | "trust" | "trusted" | "ceiling" | "sources">
+export type Settled = Pick<
+  State,
+  | "config"
+  | "directories"
+  | "trust"
+  | "trustInputs"
+  | "trustInputWorkspace"
+  | "trusted"
+  | "ceiling"
+  | "company"
+  | "research"
+  | "sources"
+>
 
 /**
  * The sites research prefers and avoids by the user's own config and the company's, without any a repository added. A
@@ -773,6 +786,8 @@ export interface Interface {
   readonly revoke: () => Effect.Effect<boolean>
   readonly inheritTrust: (directory: string) => Effect.Effect<boolean>
   readonly permissionCeiling: () => Effect.Effect<PermissionCeiling | undefined>
+  /** The company's own rules alone (managed settings): what they deny holds over every other rule, for every agent. */
+  readonly companyPermission: () => Effect.Effect<PermissionCeiling>
   readonly researchDomains: () => Effect.Effect<ResearchDomains>
   /** The names of the commands whose template a trusted repository wrote, not the user or their company. */
   readonly repositoryCommands: () => Effect.Effect<ReadonlySet<string>>
@@ -795,6 +810,10 @@ export const use = serviceUse(Service)
 
 // Machine-local config layer inside .vector directories (ConfigUserFiles says why they stay gitignored).
 const LOCAL_CONFIG_FILES = ConfigUserFiles.LOCAL_CONFIG_FILES
+
+/** The folder the desktop copies a repository to for an agent in a workspace of its own. */
+const AGENT_COPY = /[\\/]parallel-workspace-runs[\\/][^\\/]+[\\/]workspace$/
+
 // How many repository files the ignored budget.run notice remembers having told the user about.
 const IGNORED_BUDGETS_KEPT = 200
 
@@ -2371,6 +2390,9 @@ const layer = Layer.effect(
         const writeRoot = (dir: string) =>
           parentDirectories.includes(dir) ? path.dirname(dir) : projectContains(dir) ? trustWorkspace : dir
         const prepareProjectFile = Effect.fnUntraced(function* (filepath: string) {
+          // An agent's copy has the approval of its repository only while their settings are the same, and what is
+          // written there counts as a change of the agent.
+          if (AGENT_COPY.test(trustWorkspace)) return
           // This runs before any trust decision, and writing follows links: a project's vector.json linked, or
           // hard-linked, to ../../.codex/config.toml would turn that file into JSON. Only a plain file really inside
           // the workspace is rewritten.
@@ -2510,6 +2532,8 @@ const layer = Layer.effect(
         let userPermissions: Info = {}
         // The rules in the person's own files alone, without an organization's or the company's.
         let personRules: Info = {}
+        // The company's rules alone.
+        let companyRules: Info = {}
         // The user's own and the company's research block merged alone: a repository's avoid list joins the merged
         // config, never this one.
         let userResearch: Pick<Info, "research"> = {}
@@ -2547,6 +2571,7 @@ const layer = Layer.effect(
         const addRules = (config: Info, owner: Source["owner"]) => {
           userPermissions = mergeSource(userPermissions, rulesOf(config), owner, userPermissions)
           if (owner === "user") personRules = mergeSource(personRules, rulesOf(config), owner, personRules)
+          if (owner === "company") companyRules = mergeSource(companyRules, rulesOf(config), owner, companyRules)
         }
 
         const merge = (source: string, input: Info, kind?: ConfigPlugin.Scope) => {
@@ -2934,6 +2959,10 @@ const layer = Layer.effect(
                   agent: pickBy(outsideAgents, (rules) => Object.keys(rules).length > 0),
                 }
               : undefined,
+          company: {
+            permission: permissionWithTools(companyRules, {}, companyRules),
+            agent: mapValues(agentsWithModes(companyRules, {}, companyRules), (agent) => agent?.permission ?? {}),
+          },
           research: {
             prefer: userResearch.research?.domains?.prefer ?? [],
             avoid: userResearch.research?.domains?.avoid ?? [],
@@ -2977,6 +3006,10 @@ const layer = Layer.effect(
 
     const permissionCeiling = Effect.fn("Config.permissionCeiling")(function* () {
       return yield* InstanceState.use(state, (s) => s.ceiling)
+    })
+
+    const companyPermission = Effect.fn("Config.companyPermission")(function* () {
+      return yield* InstanceState.use(state, (s) => s.company)
     })
 
     const repositoryCommandNames = Effect.fn("Config.repositoryCommands")(function* () {
@@ -3256,6 +3289,7 @@ const layer = Layer.effect(
       revoke,
       inheritTrust,
       permissionCeiling,
+      companyPermission,
       researchDomains,
       repositoryCommands: repositoryCommandNames,
       localPolicy,

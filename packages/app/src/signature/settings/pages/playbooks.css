@@ -41,6 +41,16 @@ html[data-shell="signature"] [data-vxs-playbooks] [data-part="fields"] input {
   transition: border-color 120ms;
 }
 
+/* The field's border shows its focus, as in the text field recipe; index.css outlines every input with !important. */
+@layer base {
+  html[data-shell="signature"]:not([data-vector-high-contrast="true"])
+    [data-vxs-playbooks]
+    [data-part="fields"]
+    input:focus-visible {
+    outline: none !important;
+  }
+}
+
 html[data-shell="signature"] [data-vxs-playbooks] [data-part="fields"] input::placeholder {
   color: var(--vxs-text-3);
 }
@@ -152,7 +162,7 @@ html[data-shell="signature"] [data-vxs-playbooks] [data-part="line"] {
 }
 
 html[data-shell="signature"] [data-vxs-playbooks] [data-part="error"] {
-  margin: 8px 0;
+  margin: 10px 0 0;
   font: var(--vxs-type-line2);
   color: var(--vxs-diff-del);
 }

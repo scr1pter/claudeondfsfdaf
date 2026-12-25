@@ -60,7 +60,7 @@ import { toaster } from "@kobalte/core/toast"
 import { setV2Toast, showToast, ToastRegion } from "@/utils/toast"
 import { connectedProviders, useProviders } from "@/hooks/use-providers"
 import { agentProviders, withheldProviders } from "@/features/agents/agent-models"
-import { unusedByAgents } from "@/features/agents/agent-settings"
+import { NAMED, unusedByAgents } from "@/features/agents/agent-settings"
 import { hostedServer, lacksSize, modelReady } from "@/features/local/local-model"
 import { listedModels, useModels } from "@/context/models"
 import { ModelSelectorPopoverV2, type ModelSelectorModelState } from "@/components/dialog-select-model"
@@ -2221,6 +2221,13 @@ export default function NewLayout(props: ParentProps) {
 
   const externalReady = (runtime: ParallelAgentRuntime) =>
     !externalOffInLocal() && !externalOffInZdr() && externalRuntimeReady(externalRuntimeStatus(runtime))
+
+  // What a Vector agent in a new workspace of the open repository goes without.
+  const launcherUnused = () => {
+    const folder = activeWorkspaceScope().sourcePath
+    const sync = agentEngine().sync
+    return unusedByAgents(sync.data.config, folder ? sync.child(folder, { bootstrap: false })[0].config : undefined)
+  }
 
   const parallelRuntimeReady = () =>
     parallelRuntime() === "vector" ? parallelModelOptions().length > 0 : externalReady(parallelRuntime())
@@ -5498,11 +5505,7 @@ export default function NewLayout(props: ParentProps) {
       checkHosts: async () => void (await detectExternalRuntimes({ refresh: true })),
       openHosts: openHostLocally,
       providerReady: () => parallelModelOptions().length > 0,
-      unused: () => {
-        const folder = activeWorkspaceScope().sourcePath
-        const sync = agentEngine().sync
-        return unusedByAgents(sync.data.config, folder ? sync.child(folder, { bootstrap: false })[0].config : undefined)
-      },
+      unused: launcherUnused,
       model: parallelModelState,
       hostModel: launchModelState,
       compare: { get: parallelCompareRuntimes, set: setParallelCompareRuntimes },
@@ -6528,6 +6531,35 @@ export default function NewLayout(props: ParentProps) {
                   {why()}
                 </p>
               )}
+            </Show>
+            {/* Outside the part that scrolls, beside the button it is about. */}
+            <Show
+              when={
+                (parallelLaunchMode() === "swarm" ||
+                  (parallelCompareRuntimes()
+                    ? readyComparisonRuntimes().includes("vector")
+                    : parallelRuntime() === "vector")) &&
+                (launcherUnused().servers.length > 0 || launcherUnused().plugins)
+              }
+            >
+              <p
+                data-vector-launcher-unused
+                class="px-6 py-2.5 text-[11px] leading-4 text-[color:var(--vx-text-muted)]"
+                title={launcherUnused().servers.join(", ")}
+              >
+                {[
+                  ...(launcherUnused().plugins
+                    ? [
+                        "Plugins made for normal sessions don’t run in a new workspace, so what they check or refuse does not apply there.",
+                      ]
+                    : []),
+                  ...(launcherUnused().servers.length > 0
+                    ? [
+                        `Agents in a new workspace can’t use your MCP servers yet: ${launcherUnused().servers.slice(0, NAMED).join(", ")}${launcherUnused().servers.length > NAMED ? ` and ${launcherUnused().servers.length - NAMED} more` : ""}.`,
+                      ]
+                    : []),
+                ].join(" ")}
+              </p>
             </Show>
             <footer class="vx-launcher__footer flex items-center justify-between px-6 py-4">
               <span class="text-[11px] text-white/38">

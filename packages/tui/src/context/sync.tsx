@@ -497,8 +497,10 @@ export const {
             produce((draft) => {
               const part = draft[result.index]
               const field = event.properties.field as keyof typeof part
-              const existing = part[field] as string | undefined
-              ;(part[field] as string) = (existing ?? "") + event.properties.delta
+              const existing = (part[field] as string | undefined) ?? ""
+              // The messages just loaded may hold the first of these words already.
+              const held = Math.max(0, existing.length - (event.properties.at ?? existing.length))
+              ;(part[field] as string) = existing + event.properties.delta.slice(held)
             }),
           )
           break
