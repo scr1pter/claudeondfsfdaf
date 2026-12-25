@@ -225,7 +225,10 @@ function PickChip(props: { chip: Chip; onOpen(picture: ImageAttachmentPart): voi
 
 type ContextChip = ContextItem & { key: string }
 
-/** The file comments sent with the message: the file and its lines, the comment under it, and Remove. */
+/**
+ * The comments sent with the message: the file and its lines, the comment under it, and Remove. Those on the plan come
+ * in the order of its steps.
+ */
 export function SignatureContextChips(props: {
   items: ContextChip[]
   /** The comment open in the review or the file view. */
@@ -237,7 +240,7 @@ export function SignatureContextChips(props: {
   return (
     <Show when={props.items.length > 0}>
       <div data-slot="context">
-        <For each={props.items}>
+        <For each={props.items.toSorted((a, b) => (a.plan?.number ?? 0) - (b.plan?.number ?? 0))}>
           {(item) => {
             const label = () => (
               <>

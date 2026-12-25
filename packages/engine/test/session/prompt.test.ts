@@ -3115,6 +3115,50 @@ unix(
   30_000,
 )
 
+it.instance("a stop ends each message its run had not read yet, so none is left without an answer", () =>
+  Effect.gen(function* () {
+    const { llm } = yield* useServerConfig(providerCfg)
+    const run = yield* SessionRunState.Service
+    const prompt = yield* SessionPrompt.Service
+    const sessions = yield* Session.Service
+    const chat = yield* sessions.create({ title: "Pinned" })
+    yield* llm.hang
+    const running = yield* prompt
+      .prompt({ sessionID: chat.id, agent: "build", model: ref, parts: [{ type: "text", text: "count" }] })
+      .pipe(Effect.forkChild)
+    yield* llm.wait(1)
+    yield* waitForBusy(chat.id)
+    const joined = [yield* joinRun(chat.id, "and then this"), yield* joinRun(chat.id, "and that")]
+
+    // Once the stop has returned, the conversation says how each of them ended.
+    yield* prompt.cancel(chat.id)
+    // The app takes what was not read back into its queue now, which a conversation that works would refuse.
+    yield* run.assertNotBusy(chat.id)
+    const stored = yield* sessions.messages({ sessionID: chat.id })
+    const asked = stored.filter((message) => message.info.role === "user")
+    expect(asked).toHaveLength(3)
+    asked.forEach((message) =>
+      expect(
+        stored.filter((item) => item.info.role === "assistant" && item.info.parentID === message.info.id),
+      ).toMatchObject([{ info: { error: { name: "MessageAbortedError" } } }]),
+    )
+    yield* Effect.all([Fiber.await(running), ...joined.map(Fiber.await)])
+    expect((yield* sessions.messages({ sessionID: chat.id })).length).toBe(6)
+    expect(yield* llm.calls).toBe(1)
+
+    // The next message is answered, and the agent sees what it had not read.
+    yield* llm.text("answered")
+    const next = yield* prompt.prompt({
+      sessionID: chat.id,
+      agent: "build",
+      model: ref,
+      parts: [{ type: "text", text: "now" }],
+    })
+    expect(next.parts).toContainEqual(expect.objectContaining({ type: "text", text: "answered" }))
+    expect(JSON.stringify((yield* llm.hits).at(-1)?.body)).toContain("and then this")
+  }),
+)
+
 it.instance("cancel records MessageAbortedError on interrupted process", () =>
   Effect.gen(function* () {
     const { llm } = yield* useServerConfig(providerCfg)

@@ -308,8 +308,21 @@ test("Host locally lists every coding agent with its badge and its status on thi
   await search.fill("no agent is called this")
   await expect(rows).toHaveCount(0)
   await expect(host).toContainText('No coding agents match "no agent is called this".')
+  await expect(search).not.toHaveAttribute("aria-activedescendant")
   await search.fill("")
   await expect(rows).toHaveCount(15)
+
+  // The keyboard stays in the field, which names the row that the arrow keys light and Enter opens.
+  const lit = async () => {
+    const id = (await search.getAttribute("aria-activedescendant")) ?? ""
+    await expect(host.locator("[data-active]")).toHaveAttribute("id", id)
+    return id
+  }
+  await search.press("ArrowDown")
+  const first = await lit()
+  await search.press("ArrowDown")
+  await expect(search).not.toHaveAttribute("aria-activedescendant", first)
+  await lit()
 
   // Refresh detects past desktop's cache.
   await host.getByRole("button", { name: "Check this computer again" }).click()

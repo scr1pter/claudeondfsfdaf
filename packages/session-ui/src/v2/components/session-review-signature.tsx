@@ -64,7 +64,6 @@ export const signatureDiffOptions = {
   // A gap that would hide one or two lines is shown instead of a bar.
   collapsedContextThreshold: 2,
   expansionLineCount: STEP,
-  onPostRender: markBlockRows,
   unsafeCSS:
     reviewDiffOptions.unsafeCSS +
     `
@@ -158,6 +157,11 @@ export const signatureDiffOptions = {
   width: calc(100% + 53px);
 }
 
+[data-diff] [data-column-number]:focus-visible {
+  outline: 2px solid var(--v2-border-border-focus);
+  outline-offset: -2px;
+}
+
 [data-diff] [data-separator='custom'] {
   background: #191721;
   box-shadow:
@@ -169,7 +173,7 @@ export const signatureDiffOptions = {
 
 /** Tells the row that only holds a block's buttons from a comment's, which marks the line above it. The rows are drawn
  * anew on every fold, and what is slotted into them cannot be read from the diff's own styles. */
-function markBlockRows(node: HTMLElement) {
+export function markBlockRows(node: HTMLElement) {
   node.shadowRoot?.querySelectorAll<HTMLElement>("[data-line-annotation]").forEach((row) => {
     const slotted = [...row.querySelectorAll("slot")].flatMap((slot) => slot.assignedElements())
     if (slotted.length === 0 || !slotted.every((item) => item.querySelector(":scope > [data-review-block]"))) return

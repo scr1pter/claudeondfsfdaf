@@ -37,7 +37,7 @@ export function RecordCard(props: {
         // Read again, the record is drawn anew: it is found by its id. Gone from the kind shown, the kinds take the focus.
         const places = [`[data-record="${id}"] button`, '[data-kinds] [aria-pressed="true"]', "[data-kinds] button"]
         if (changed)
-          restoreFocus(brain.settled(), () =>
+          restoreFocus(brain.arrived(), () =>
             places.map((place) => document.querySelector<HTMLElement>(place)).find((found) => !!found),
           )
         return changed

@@ -297,6 +297,15 @@ export function agentRows(scope: Locator) {
   return scope.getByRole("row").filter({ has: scope.page().getByRole("button", { name: /^Open / }) })
 }
 
+/** Presses a worktree's Merge or Discard and, once it could be read, what it asks: a quicker press does not count. */
+export async function confirm(worktree: Locator, name: "Merge" | "Discard") {
+  await worktree.getByRole("button", { name, exact: true }).click()
+  const asks = worktree.getByRole("button", { name: `Confirm ${name.toLowerCase()}`, exact: true })
+  await expect(asks).toBeVisible()
+  await worktree.page().waitForTimeout(500)
+  await asks.click()
+}
+
 /** Opens a finished card and its first phase, so its agents' details show. */
 export async function openFinished(panel: Locator, title: string) {
   const finished = panel.getByRole("button", { name: /^Finished \d+$/ })

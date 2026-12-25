@@ -57,14 +57,14 @@ export function projectTrustSummary(status: ProjectTrustStatus | undefined, name
       } language servers and formatters stay off in it, and your MCP servers start outside it.`,
       canTrust: false,
     }
-  // An invited guest reads the host's status, but the server refuses a guest's approval.
+  // Who is not the owner reads the status, but the server refuses the approval.
   if (status.ignored && !status.approvable)
     return {
       state: "untrusted",
       title: "Not trusted",
       description: status.settings
-        ? `${name} has its own Vector settings, like agents, commands, plugins or MCP servers, which can run code on the host's computer. Vector ignores them until the person who invited you trusts it, which only they can do.`
-        : `${name} has no Vector settings of its own. Language servers and formatters stay off in it until the person who invited you trusts it, which only they can do.`,
+        ? `${name} has its own Vector settings, like agents, commands, plugins or MCP servers, which can run code on the owner's computer. Vector ignores them until the owner trusts it, which only they can do.`
+        : `${name} has no Vector settings of its own. Language servers and formatters stay off in it until the owner of this Vector trusts it, which only they can do.`,
       canTrust: false,
     }
   if (status.ignored)

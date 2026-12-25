@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "../utils/test"
+import { expect, test, type Locator, type Page } from "../utils/test"
 import { base64Encode } from "@vectordevai/core/util/encode"
 import { mockVectorServer } from "../utils/mock-server"
 import { expectSessionTitle } from "../utils/waits"
@@ -8,6 +8,9 @@ const sessionID = "ses_composer_handoff"
 const otherID = "ses_composer_other"
 const title = "Tidy the review panel"
 const ask = "Fix the finding in src/review.ts"
+/** The box asks for a terminal command: in its placeholder in the new design, in its name in the old one. */
+const terminal = (composer: Locator) =>
+  composer.and(composer.page().locator('[aria-placeholder^="Run a terminal"], [aria-label^="Run a terminal"]'))
 
 test("the task on screen takes a handed-over prompt and sends it, but never over an unsent draft", async ({ page }) => {
   const prompts = await setup(page)
@@ -41,7 +44,7 @@ test("a prompt handed to a box that waits for a terminal command goes to the age
   const composer = page.locator('[data-component="prompt-input"]').filter({ visible: true }).first()
   await composer.click()
   await page.keyboard.type("!")
-  await expect(terminal(page)).toHaveCount(1)
+  await expect(terminal(composer)).toBeVisible()
 
   expect(await handOff(page, { text: ask, send: true })).toBe(true)
   await expect.poll(() => prompts.length).toBe(1)
@@ -51,9 +54,9 @@ test("a prompt handed to a box that waits for a terminal command goes to the age
   // Also when it is only put there, to be read and sent.
   await composer.click()
   await page.keyboard.type("!")
-  await expect(terminal(page)).toHaveCount(1)
+  await expect(terminal(composer)).toBeVisible()
   expect(await handOff(page, { text: ask, send: false })).toBe(true)
-  await expect(terminal(page)).toHaveCount(0)
+  await expect(terminal(composer)).toHaveCount(0)
   await expect(composer).toContainText(ask)
   await page.keyboard.press("Enter")
   await expect.poll(() => prompts.length).toBe(2)
@@ -70,10 +73,10 @@ test("the new-task composer takes a handed-over prompt", async ({ page }) => {
   // Also when it waits for a terminal command: the words are the agent's.
   await composer.click()
   await page.keyboard.type("!")
-  await expect(terminal(page)).toHaveCount(1)
+  await expect(terminal(composer)).toBeVisible()
   expect(await handOff(page, { text: ask, send: false })).toBe(true)
   await expect(composer).toContainText(ask)
-  await expect(terminal(page)).toHaveCount(0)
+  await expect(terminal(composer)).toHaveCount(0)
 })
 
 // The app keeps the panes, tabs and scroll of fifty sessions and clears the rest at a start.
@@ -92,9 +95,9 @@ test("clearing the panes of older sessions keeps their unsent words, and a folde
   const session = (id: string) => `local\0${base64Encode(directory)}/${id}`
   const older = (name: string) => Array.from({ length: 60 }, (_, index) => session(`ses_${name}_${index}`))
   await page.evaluate(async (dir) => {
-    type Module = { Persist: { workspace: (dir: string, key: string) => { storage: string; key: string } } }
-    const built = (globalThis as { __appModules?: { persist: Module } }).__appModules?.persist
-    const persist: Module = built ?? (await import("/src/utils/persist.ts" as string))
+    const module = "/src/utils/persist.ts"
+    const persist: { Persist: { workspace: (dir: string, key: string) => { storage: string; key: string } } } =
+      await import(module)
     const target = persist.Persist.workspace(dir, "terminal")
     localStorage.setItem(
       `${target.storage}:${target.key}`,
@@ -128,22 +131,17 @@ test("clearing the panes of older sessions keeps their unsent words, and a folde
   await expect(composer).toContainText("half-written")
 })
 
-// Calls the app's own hand-off module, so the request is exactly what a caller sends. The test build has it by name
-// (e2e/vite.config.ts), the dev server as a file.
+// Calls the app's own hand-off module, served by the dev server, so the request is exactly what a caller sends.
 function handOff(page: Page, request: { text: string; send: boolean }) {
-  return page.evaluate(async (request) => {
-    type Module = { requestComposerPrompt: (request: { text: string; send: boolean }) => boolean }
-    const built = (globalThis as { __appModules?: { handoff: Module } }).__appModules?.handoff
-    const handoff: Module = built ?? (await import("/src/utils/composer-handoff.ts" as string))
-    return handoff.requestComposerPrompt(request)
-  }, request)
-}
-
-/** The box on screen waits for a terminal command. Each design marks that in its own way. */
-function terminal(page: Page) {
-  return page
-    .locator('[data-vxs-composer="box"][data-terminal], [data-component="prompt-input"].font-mono\\!')
-    .filter({ visible: true })
+  return page.evaluate(
+    async (input) => {
+      const handoff: { requestComposerPrompt: (request: { text: string; send: boolean }) => boolean } = await import(
+        input.module
+      )
+      return handoff.requestComposerPrompt(input.request)
+    },
+    { module: "/src/utils/composer-handoff.ts", request },
+  )
 }
 
 async function setup(page: Page) {

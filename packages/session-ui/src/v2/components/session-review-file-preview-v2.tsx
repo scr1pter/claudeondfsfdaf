@@ -25,7 +25,7 @@ import type {
 } from "../../components/session-review"
 import { reviewDiffOptions, reviewVirtualMetrics } from "../../pierre"
 import { mediaKindFromPath } from "../../pierre/media"
-import { cloneSelectedLineRange, previewSelectedLines } from "../../pierre/selection-bridge"
+import { cloneSelectedLineRange, formatSelectedLineLabel, previewSelectedLines } from "../../pierre/selection-bridge"
 import { createLineCommentControllerV2 } from "./line-comment-annotations-v2"
 import { createReviewBlocksV2, type SessionReviewBlockActions } from "./session-review-blocks-v2"
 import {
@@ -35,7 +35,14 @@ import {
   scrollToReviewChange,
   type SessionReviewExpandMode,
 } from "./session-review-v2"
-import { ReviewGlyph, signatureDiffOptions, signatureFileDiff, signatureFoldBar } from "./session-review-signature"
+import { createReviewLineKeys } from "./session-review-line-keys"
+import {
+  markBlockRows,
+  ReviewGlyph,
+  signatureDiffOptions,
+  signatureFileDiff,
+  signatureFoldBar,
+} from "./session-review-signature"
 import { ReviewDirectory } from "./session-review-directory"
 import "./session-review-v2.css"
 
@@ -172,6 +179,24 @@ export function SessionReviewFilePreviewV2(props: SessionReviewFilePreviewV2Prop
     if (value === "added" || value === "deleted") return value
   }
 
+  const lineKeys = createReviewLineKeys({
+    enabled: () => props.signature === true && lineCommentsEnabled(),
+    label: (line) =>
+      i18n.t("ui.lineComment.label.prefix") +
+      formatSelectedLineLabel({ start: line, end: line }, i18n.t) +
+      i18n.t("ui.lineComment.label.suffix"),
+    onComment: (range) => {
+      written = range
+      commentsUi.onLineNumberSelectionEnd(range)
+    },
+  })
+  // The line whose comment the keyboard started, which has it again afterwards.
+  let written: SelectedLineRange | undefined
+  const onPostRender = (node: HTMLElement) => {
+    markBlockRows(node)
+    lineKeys.mark(node)
+  }
+
   const commentsUi = createLineCommentControllerV2<SessionReviewComment>({
     comments,
     label: i18n.t("ui.lineComment.submit"),
@@ -212,8 +237,11 @@ export function SessionReviewFilePreviewV2(props: SessionReviewFilePreviewV2Prop
     // reader's keys still work but mod+F would search the chat: hand it to the diff.
     onEditorClose: () =>
       requestAnimationFrame(() => {
+        const line = written
+        written = undefined
         const active = document.activeElement
         if (active && active !== document.body) return
+        if (line && lineKeys.focus(line)) return
         scrollRef?.querySelector<HTMLElement>('[data-component="file"]')?.focus({ preventScroll: true })
       }),
     editSubmitLabel: props.lineCommentActions?.saveLabel,
@@ -268,6 +296,7 @@ export function SessionReviewFilePreviewV2(props: SessionReviewFilePreviewV2Prop
       headerRef.toggleAttribute("data-scrolled", scrollRef.scrollTop > 0)
       headerRef.style.setProperty("--vcx-progress", `${max > 0 ? Math.min(scrollRef.scrollTop / max, 1) : 0}`)
       blocksUi.onScroll()
+      lineKeys.onScroll(scrollRef)
     })
   }
 
@@ -361,7 +390,7 @@ export function SessionReviewFilePreviewV2(props: SessionReviewFilePreviewV2Prop
       component={fileComponent}
       mode="diff"
       {...reviewDiffOptions}
-      {...(props.signature ? signatureDiffOptions : {})}
+      {...(props.signature ? { ...signatureDiffOptions, onPostRender } : {})}
       class="vector-review-diff"
       classList={{ "vector-review-deleted": view().status === "deleted" }}
       virtualMetrics={reviewVirtualMetrics}

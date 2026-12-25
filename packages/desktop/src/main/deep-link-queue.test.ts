@@ -171,6 +171,6 @@ describe("deep link queue", () => {
     expect(ipc).toMatch(/\n {2}on\("deep-links-handled",[^}]*deps\.deepLinksHandled\(/)
     expect(ipc).not.toMatch(/ipcMain\.on\(\s*"deep-links-handled"/)
     expect(main).toContain("deepLinksHandled: (urls) => deepLinks.handled(urls)")
-    expect(main).toContain("app.relaunch(relaunchOptions(process.argv, deepLinks.unhandled(), appImage))")
+    expect(main).toContain("app.relaunch(relaunchOptions(process.argv, deepLinks.unhandled(), appImage()))")
   })
 })

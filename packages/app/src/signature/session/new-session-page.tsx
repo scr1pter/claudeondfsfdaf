@@ -26,12 +26,12 @@ import { ONBOARDING_UPDATED_EVENT, readOnboardingFlags } from "@/features/onboar
 import { displayName } from "@/pages/layout/helpers"
 import { composerTakes, handoffPrompt } from "@/utils/composer-handoff"
 import { showToast } from "@/utils/toast"
+import { openSignatureOverlay } from "../frame/overlays"
 import { BranchChip, HostChip, ProjectPickerChip, StartFromRows, useHomes, useHostName } from "../composer/where-chips"
 import { homePath } from "../composer/home-path"
 import type { KeptSettings } from "../composer/kept-settings"
 import { withFirstEffort } from "./first-effort"
 import { lacksSize, modelReady, modelsKeptOff } from "@/features/local/local-model"
-import { useLocalStatus } from "@/features/local/use-local"
 import { SignatureNewSession } from "./new-session"
 import { missing, setupSteps, showsSetup } from "./new-session-model"
 import { createOffline } from "./offline"
@@ -196,14 +196,8 @@ export function SignatureNewSessionPage(props: {
     const { DialogConnectModel } = await import("../screens/onboarding/dialog-connect")
     void dialog.show(() => <DialogConnectModel directory={() => directory} />)
   }
-  const hostModels = async () => {
-    const { DialogLocalSetup } = await import("@/features/local/setup-wizard")
-    // This page's own server, which need not be the one selected in the app.
-    void dialog.show(() => {
-      const reader = useLocalStatus({ sdk: serverSDK })
-      return <DialogLocalSetup reader={reader} />
-    })
-  }
+  // This page's own server, which need not be the one selected in the app.
+  const hostModels = () => openSignatureOverlay("local-setup", { sdk: serverSDK })
 
   // The repository's agents and models are still being read: Send waits for them. What was read once stays good when a
   // later reading fails. An agent is in the composer's list a moment before it can be chosen.
@@ -363,7 +357,7 @@ export function SignatureNewSessionPage(props: {
           project={folder()}
           host={host()}
           onOwnKey={() => void connect()}
-          onHost={() => void hostModels()}
+          onHost={hostModels}
           onFolder={() => fresh.add()}
           onClone={() => fresh.clone()}
           onTry={tryTask}

@@ -406,15 +406,7 @@ describe("the engine's parser enforces the limits", () => {
 })
 
 describe("the config routes", () => {
-  const ENVIRONMENT = [
-    "VECTOR_SERVER_USERNAME",
-    "VECTOR_SERVER_PASSWORD",
-    "VECTOR_SERVER_GUEST_USERNAME",
-    "VECTOR_SERVER_GUEST_PASSWORD",
-    "VECTOR_SERVER_GUEST_WORKSPACES",
-    "VECTOR_SERVER_GUEST_WORKSPACE_DIRECTORIES",
-    "VECTOR_DISABLE_DEFAULT_PLUGINS",
-  ] as const
+  const ENVIRONMENT = ["VECTOR_SERVER_USERNAME", "VECTOR_SERVER_PASSWORD", "VECTOR_DISABLE_DEFAULT_PLUGINS"] as const
   const basic = (username: string, password: string) => ServerAuth.header({ username, password }) ?? ""
 
   afterEach(async () => {
@@ -429,10 +421,6 @@ describe("the config routes", () => {
     Object.assign(process.env, {
       VECTOR_SERVER_USERNAME: "vector",
       VECTOR_SERVER_PASSWORD: "owner-secret",
-      VECTOR_SERVER_GUEST_USERNAME: "guest",
-      VECTOR_SERVER_GUEST_PASSWORD: "guest-secret",
-      VECTOR_SERVER_GUEST_WORKSPACES: "wrk_allowed",
-      VECTOR_SERVER_GUEST_WORKSPACE_DIRECTORIES: JSON.stringify({ wrk_allowed: tmp.path }),
       VECTOR_DISABLE_DEFAULT_PLUGINS: "1",
     })
     const files = ["vector.jsonc", "vector.json", "config.json"].map((name) => path.join(Global.Path.config, name))
@@ -443,7 +431,7 @@ describe("the config routes", () => {
     const repositoryBefore = await Bun.file(repositoryFile).text()
     const listener = await Server.listen({ hostname: "127.0.0.1", port: 0 })
     const owner = { authorization: basic("vector", "owner-secret"), "content-type": "application/json" }
-    const guest = { authorization: basic("guest", "guest-secret"), "content-type": "application/json" }
+    const guest = { ...owner, "x-vector-guest-request": "1" }
     const call = (route: string, init: RequestInit = {}) =>
       fetch(new URL(route, listener.url), { ...init, keepalive: false })
     const instance = (route: string) => `${route}?directory=${encodeURIComponent(tmp.path)}`

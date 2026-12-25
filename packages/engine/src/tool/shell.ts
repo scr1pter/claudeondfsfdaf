@@ -163,6 +163,11 @@ type Scan = {
   beforeRun?: Effect.Effect<void>
 }
 
+/** The folders a line is read against, and whether git keeps them. */
+type ScanPlace = Pick<InstanceContext, "directory" | "worktree"> & {
+  readonly project: Pick<InstanceContext["project"], "vcs">
+}
+
 type Chunk = {
   text: string
   size: number
@@ -243,6 +248,18 @@ const ASSIGNMENTS = new Set(["variable_assignment", "variable_assignments"])
 // An assignment inside one of these (`A=1 git diff`, `export A=1`) is already
 // part of that statement's pattern.
 const OWNERS = new Set(["command", "declaration_command", "variable_assignments"])
+
+// What bash reads as a statement of its own and cmd as something else.
+const BASH_ONLY = [
+  "while_statement",
+  "for_statement",
+  "c_style_for_statement",
+  "if_statement",
+  "case_statement",
+  "compound_statement",
+  "negated_command",
+  "function_definition",
+]
 
 // The shell's own words that change what the rest of a line does: its keywords, and commands that change the folder, a
 // variable, a name or an option, or go on in another PowerShell. `...` and `-` are names people give to a folder change.
@@ -561,6 +578,12 @@ function cmdWord(text: string) {
     /"([^"]*)"?|\^([\s\S]?)/g,
     (_, quoted: string | undefined, escaped: string | undefined) => quoted ?? escaped ?? "",
   )
+}
+
+// The words a Unix program on Windows, such as the `sh` and `cat` that come with Git, makes of what cmd passes it. It
+// gets one line, not words, and splits that nearly as bash does: a single quote quotes, and an open quote runs to the end.
+function unixWords(text: string) {
+  return (text.match(/(?:'[^']*'?|"(?:[^"\\]|\\[\s\S])*"?|[^\s'"])+/g) ?? []).map(bashWord)
 }
 
 // The word a program gets from bash once bash removes quotes and escapes: `.e""nv`, `.e\nv`, `$'.env'` and
@@ -1542,15 +1565,12 @@ const psParser = grammar(
 )
 
 /**
- * The shell tool's permission scan, asks and admission, for a command line another tool hands to a shell (the terminal
- * tool's submitted lines). It reads with the child process spawner (git check-ignore, cygpath) and FSUtil, as the shell
- * does.
+ * The permission scan of a command line. It reads with the child process spawner (git check-ignore, cygpath) and FSUtil,
+ * as the shell does, and asks nothing.
  */
-export const ShellPermission = Effect.gen(function* () {
+const scanner = Effect.gen(function* () {
   const spawner = yield* ChildProcessSpawner
   const fs = yield* FSUtil.Service
-  const computer = yield* ComputerSession.Service
-  const sessions = yield* Session.Service
 
   const cygpath = Effect.fn("ShellTool.cygpath")(function* (shell: string, text: string) {
     const lines = yield* spawner
@@ -1620,7 +1640,7 @@ export const ShellPermission = Effect.gen(function* () {
     cwd: string,
     ps: boolean,
     shell: string,
-    instance: InstanceContext,
+    instance: ScanPlace,
   ) {
     const scan: Scan = {
       dirs: new Set<string>(),
@@ -1637,7 +1657,7 @@ export const ShellPermission = Effect.gen(function* () {
     }
     const shellKind = ShellID.toKind(Shell.name(shell))
     const win = ps || shellKind === "cmd"
-    const list = commands(root).map((node) => {
+    const read = commands(root).map((node) => {
       const words = parts(node)
       const tokens = words.map((item) => item.text)
       const joined = tokens[0] === undefined ? undefined : glued(tokens[0], shellKind)
@@ -1662,6 +1682,22 @@ export const ShellPermission = Effect.gen(function* () {
                 ? cmdWord(unquote(name)).toLowerCase()
                 : bashWord(name)),
       }
+    })
+    // Which program a name starts is not known, so a command of cmd with a single quote is read a second time, as Git's
+    // own Unix programs read it. cmd's own commands never do.
+    const list = read.flatMap((item) => {
+      if (shellKind !== "cmd" || !item.cmd || CWD.has(item.cmd) || CMD_FILES.has(item.cmd)) return [item]
+      const rest = item.tokens.slice(1).join(" ")
+      if (!rest.includes("'")) return [item]
+      const words = unixWords(rest)
+      return [
+        item,
+        {
+          ...item,
+          command: [...item.command.slice(0, 1), ...words.map((text) => ({ type: "word", text }))],
+          tokens: [...item.tokens.slice(0, 1), ...words],
+        },
+      ]
     })
     // `cat .env`, `ssh -i server.pem` or `source .env` name the same files the read tool asks for, so they ask under
     // read too, whatever the command does with them. A name the scan cannot resolve (`"$HOME/.env"`,
@@ -1710,9 +1746,9 @@ export const ShellPermission = Effect.gen(function* () {
       // only an expansion (`$file`) may be anything, as `cat $file` may be in bash.
       // bash's brace expansion (`.e{n,}v`) and zsh's glob syntax (`.e(n|x)v`, `.env(N)`) open names a plain wildcard
       // would, so each group counts as one.
-      const grouped = win
-        ? file.name
-        : file.name.replace(/\{[^{}]*(?:,|\.\.)[^{}]*\}/g, "*").replace(/\([^()]*\)/g, "*")
+      // Git's own Unix programs open bash's braces themselves where cmd starts them.
+      const braces = ps ? file.name : file.name.replace(/\{[^{}]*(?:,|\.\.)[^{}]*\}/g, "*")
+      const grouped = win ? braces : braces.replace(/\([^()]*\)/g, "*")
       const glob = grouped.replace(expansion, "*")
       if (!file.name.replace(expansion, "") || !/[*?[]/.test(glob)) return yield* openedRead(words)
       const folder = /[*?[]/.test(file.dir) ? undefined : yield* wordPath(file.dir || ".", cwd, ps, shell)
@@ -2099,7 +2135,8 @@ export const ShellPermission = Effect.gen(function* () {
       for (const node of root.descendantsOfType(["word", "string", "raw_string", "concatenation"])) {
         if (node) yield* askedRead(node.text)
       }
-      if (root.hasError) unread(scan, root.text)
+      // Nor does cmd know bash's loops and groups: it takes `while`, `case`, `{` or `!` for the name of a program.
+      if (root.hasError || root.descendantsOfType(BASH_ONLY).length > 0) unread(scan, root.text)
     }
 
     // What a command does with input that is not part of its text is known only for those that print whatever they get.
@@ -2109,6 +2146,40 @@ export const ShellPermission = Effect.gen(function* () {
     scan.always.clear()
     return { ...scan, fed: true }
   })
+
+  return { resolvePath, collect }
+})
+
+/**
+ * What a line does, for core's bash tool (shell/command-scan.ts): the scan the shell tool itself asks by. `unread`: the
+ * scan could not read all of the line.
+ */
+export const ShellScan = Effect.gen(function* () {
+  const lines = yield* scanner
+  return Effect.fn("ShellScan.read")(function* (input: {
+    readonly command: string
+    readonly cwd: string
+    readonly shell: string
+    readonly instance: ScanPlace
+  }) {
+    const ps = Shell.ps(input.shell)
+    const scan = yield* Effect.scoped(
+      Effect.acquireRelease(parse(input.command, ps, Shell.name(input.shell) === "cmd"), (tree) =>
+        Effect.sync(() => tree.delete()),
+      ).pipe(Effect.flatMap((tree) => lines.collect(tree.rootNode, input.cwd, ps, input.shell, input.instance))),
+    )
+    return { ...scan, unread: [...scan.patterns].some((pattern) => pattern.startsWith(UNREAD)) }
+  })
+})
+
+/**
+ * The shell tool's permission scan, asks and admission, for a command line another tool hands to a shell (the terminal
+ * tool's submitted lines).
+ */
+export const ShellPermission = Effect.gen(function* () {
+  const lines = yield* scanner
+  const computer = yield* ComputerSession.Service
+  const sessions = yield* Session.Service
 
   // The command's conversation ancestry, read once per command: its root, whose history and computer the gate checks,
   // and whether it or a session above it carries the unattended shell mark (UnattendedShell.marked over the same
@@ -2137,7 +2208,7 @@ export const ShellPermission = Effect.gen(function* () {
   })
 
   return {
-    resolvePath,
+    resolvePath: lines.resolvePath,
     lineage,
     ask: Effect.fn("ShellPermission.ask")(function* (
       ctx: Tool.Context,
@@ -2188,7 +2259,7 @@ export const ShellPermission = Effect.gen(function* () {
               )
           })
           yield* checkComputer
-          const scan = yield* collect(tree.rootNode, input.cwd, ps, input.shell, instance)
+          const scan = yield* lines.collect(tree.rootNode, input.cwd, ps, input.shell, instance)
           if (!containsPath(input.cwd, instance)) scan.dirs.add(input.cwd)
           const line = PermissionPolicy.trimmed(input.command)
           // `cd` to the folder the line starts in changes nothing.

@@ -405,8 +405,8 @@ test("flag on, hidden: Show sidebar, Back and Forward sit in row 1's room with t
       const { x, y, width, height } = node.getBoundingClientRect()
       return { x, y, width, height }
     })
-  expect(await rect('[data-vxs-part="hidden-chrome"]')).toEqual({ x: 78, y: 8, width: 84, height: 28 })
-  expect(await rect('[data-vxs-part="header-sidebar-room"]')).toEqual({ x: 78, y: 8, width: 84, height: 28 })
+  expect(await rect('[data-vxs-part="hidden-chrome"]')).toEqual({ x: 12, y: 8, width: 84, height: 28 })
+  expect(await rect('[data-vxs-part="header-sidebar-room"]')).toEqual({ x: 12, y: 8, width: 84, height: 28 })
   const button = (name: string) => group.getByRole("button", { name })
   expect(
     await group
@@ -482,7 +482,7 @@ for (const on of [true, false])
     const banner = page.locator('[data-component="presence-banner"]')
     if (!on) {
       await expect(banner.getByRole("status")).toHaveText("vector joined")
-      await expect(banner.getByText("You + 1 teammate", { exact: true })).toBeVisible()
+      await expect(banner.getByText("You + 1 other", { exact: true })).toBeVisible()
       expect(mark).toBeUndefined()
       return
     }

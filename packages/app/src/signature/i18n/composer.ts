@@ -69,6 +69,8 @@ export const composer = {
   "vxs.composer.badge.mcp": "MCP",
   "vxs.composer.badge.custom": "Custom",
   "vxs.composer.permission.command": "Vector wants to run a command in {{project}}.",
+  "vxs.composer.permission.edit.one": "Vector wants to change {{file}} in {{project}}.",
+  "vxs.composer.permission.edit.other": "Vector wants to change {{count}} files in {{project}}.",
   "vxs.composer.child.talk": "Open Background tasks to talk to this subagent",
   "vxs.composer.child.back": "Open the main session",
   "vxs.composer.question.title": "Question from Vector",

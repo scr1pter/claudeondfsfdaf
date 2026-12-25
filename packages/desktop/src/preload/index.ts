@@ -13,6 +13,12 @@ const updaterHandler = (_: unknown, state: UpdaterState) => {
   updaterCallbacks.forEach((callback) => callback(state))
 }
 
+// Many parts of the window follow the account, more than Electron takes for one channel without a warning of a leak.
+const accountCallbacks = new Set<{ run: Parameters<ElectronAPI["vectorAccount"]["onChange"]>[0] }>()
+const accountHandler = (_: unknown, status: Parameters<Parameters<ElectronAPI["vectorAccount"]["onChange"]>[0]>[0]) =>
+  // A copy: a part that is drawn anew by the change it is told of follows again, and must not be told twice.
+  [...accountCallbacks].forEach((callback) => callback.run(status))
+
 let taskBoardSubscribers = 0
 let researchWatchers = 0
 const api: ElectronAPI = {
@@ -511,9 +517,13 @@ const api: ElectronAPI = {
     deleteAccount: (email) => ipcRenderer.invoke("vector-account-delete", email),
     roadmap: (request) => ipcRenderer.invoke("vector-account-roadmap", request),
     onChange: (callback) => {
-      const handler = (_event: unknown, status: Parameters<typeof callback>[0]) => callback(status)
-      ipcRenderer.on("vector-account-changed", handler)
-      return () => ipcRenderer.removeListener("vector-account-changed", handler)
+      const entry = { run: callback }
+      if (accountCallbacks.size === 0) ipcRenderer.on("vector-account-changed", accountHandler)
+      accountCallbacks.add(entry)
+      return () => {
+        if (!accountCallbacks.delete(entry) || accountCallbacks.size > 0) return
+        ipcRenderer.removeListener("vector-account-changed", accountHandler)
+      }
     },
   },
   github: {

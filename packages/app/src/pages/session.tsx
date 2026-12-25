@@ -1,7 +1,7 @@
 import type { Project, UserMessage } from "@vectordevai/sdk/v2"
 import { useDialogContext } from "@kobalte/core/dialog"
 import { useDialog } from "@vectordevai/ui/context/dialog"
-import { createQuery, skipToken, useMutation, useQueryClient } from "@tanstack/solid-query"
+import { skipToken, useMutation, useQueryClient } from "@tanstack/solid-query"
 import {
   batch,
   ErrorBoundary,
@@ -37,6 +37,7 @@ import { Button } from "@vectordevai/ui/button"
 import { Dialog } from "@vectordevai/ui/dialog"
 import { TextField } from "@vectordevai/ui/text-field"
 import { showToast } from "@/utils/toast"
+import { createObservedQuery } from "@/utils/observed-query"
 import { base64Encode, checksum } from "@vectordevai/core/util/encode"
 import { Navigate, useLocation, useNavigate, useParams, useSearchParams } from "@solidjs/router"
 import { NewSessionView, SessionHeader } from "@/components/session"
@@ -147,7 +148,7 @@ import { useSessionHashScroll } from "@/pages/session/use-session-hash-scroll"
 import { diffs as list } from "@/utils/diffs"
 import { Persist, persisted } from "@/utils/persist"
 import { WORKSPACE_FILE_SAVED_EVENT, workspaceFileSavedMatchesDirectory } from "@/utils/workspace-file-saved"
-import { extractPromptFromParts, takenBack } from "@/utils/prompt"
+import { extractPromptFromParts, ranCommand, takenBack } from "@/utils/prompt"
 import { formatServerError, isLocalSessionNotFoundError, isSessionNotFoundError } from "@/utils/server-errors"
 import { legacySessionHref, requireServerKey, sessionHref } from "@/utils/session-route"
 import { stopWaits } from "@/utils/stop-signal"
@@ -984,7 +985,8 @@ export default function Page() {
     if (store.changes === "git" || store.changes === "branch") return store.changes
   })
   const checkout = createMemo(() => vcsKey(sdk().directory, sync().data.vcs))
-  const vcsQuery = createQuery(() => {
+  // Observed: read through a resource, the answer would take the whole page out for an instant, and the chat lose its place.
+  const vcsQuery = createObservedQuery(() => {
     const mode = vcsMode()
     const enabled = wantsReview() && sync().project?.vcs === "git"
 
@@ -998,16 +1000,14 @@ export default function Page() {
   })
   const refreshVcs = debounce(() => void queryClient.invalidateQueries({ queryKey: checkout() }), 100)
   const reviewDiffs = () => {
-    if (store.changes === "git" || store.changes === "branch")
-      // avoids suspense
-      return vcsQuery.isFetched ? (vcsQuery.data?.files ?? []) : []
+    if (store.changes === "git" || store.changes === "branch") return vcsQuery().data?.files ?? []
     return turnDiffs()
   }
-  const reviewProblem = () => (vcsMode() && vcsQuery.isFetched ? vcsQuery.data?.problem : undefined)
+  const reviewProblem = () => (vcsMode() ? vcsQuery().data?.problem : undefined)
   const reviewCount = () => reviewDiffs().length
   const hasReview = () => reviewCount() > 0
   const reviewReady = () => {
-    if (store.changes === "git" || store.changes === "branch") return !vcsQuery.isPending
+    if (store.changes === "git" || store.changes === "branch") return !vcsQuery().isPending
     return true
   }
 
@@ -1601,9 +1601,11 @@ export default function Page() {
 
   // Changes that are read now take the button's place, and the keyboard goes on in them.
   const retryChanges = () =>
-    void vcsQuery.refetch().then((read) => {
-      if (read.data && !read.data.problem) setTree("asked", {})
-    })
+    void vcsQuery()
+      .refetch()
+      .then((read) => {
+        if (read.data && !read.data.problem) setTree("asked", {})
+      })
 
   const reviewEmptyV2 = () => {
     // The list styles its empty slot; the loading text needs no classes of its own.
@@ -1622,7 +1624,7 @@ export default function Page() {
           problem={problem}
           action={
             <Show when={signature()}>
-              <VxsButton kind="secondary" size={24} aria-busy={vcsQuery.isFetching} onClick={retryChanges}>
+              <VxsButton kind="secondary" size={24} aria-busy={vcsQuery().isFetching} onClick={retryChanges}>
                 {language.t("vxs.review.tryAgain")}
               </VxsButton>
             </Show>
@@ -1710,7 +1712,7 @@ export default function Page() {
     },
     diffs: reviewDiffs,
     // A list still being read again may not have the file that "Open diff" was pressed on.
-    diffsReady: () => reviewReady() && !(signature() && vcsQuery.isFetching),
+    diffsReady: () => reviewReady() && !(signature() && vcsQuery().isFetching),
     get activeFile() {
       return tree.activeDiff
     },
@@ -1829,6 +1831,8 @@ export default function Page() {
 
   // Counts the files and lists asked for in Changes, so that a read which ends late does not undo a newer choice.
   let reviewPick = 0
+  // What was pressed in the chat's card. The list takes the focus from it once it is read.
+  let reviewAsker: Element | undefined
   const focusReviewDiff = (path: string) => {
     reviewPick += 1
     openReviewPanel()
@@ -1841,6 +1845,8 @@ export default function Page() {
   const reviewFromChat = (path?: string) => {
     if (!signature()) return openReviewPanel()
     if (surface() === "chat") return askCopies(sessionKey(), { do: "pane", pane: "review", file: path })
+    const pressed = document.activeElement
+    reviewAsker = pressed?.closest('[data-component="vxs-edited-card"]') ? pressed : undefined
     const shown = desktopReviewOpen()
     openReviewPanel()
     tabs().setActive("review")
@@ -1879,7 +1885,7 @@ export default function Page() {
     // The pane was closed or left before its changes were read.
     if (!desktopReviewOpen() || activeTab() !== "review") return setTree("asked", undefined)
     // A list read before is out of date until it has been read again.
-    if (!reviewReady() || (vcsMode() && vcsQuery.isFetching)) return
+    if (!reviewReady() || (vcsMode() && vcsQuery().isFetching)) return
     const file = asked.file
     const listed = (diffs: { file?: string }[]) => diffs.some((diff) => diff.file === file)
     if (file && !listed(reviewDiffs())) {
@@ -1897,10 +1903,9 @@ export default function Page() {
     requestAnimationFrame(() => {
       const panel = document.getElementById("review-panel")
       if (file) panel?.querySelector('[data-slot="session-review-v2-diff-scroll"]')?.scrollTo({ top: 0 })
-      // Not from someone who went on, to the message box for one.
+      // Not from someone who went on meanwhile, to the message box or to the card's next button.
       const active = document.activeElement
-      if (active && active !== document.body && !active.closest('#review-panel, [data-component="vxs-edited-card"]'))
-        return
+      if (active && active !== document.body && active !== reviewAsker && !active.closest("#review-panel")) return
       const target = [
         '[data-slot="session-review-v2-back"]',
         '[data-slot="session-review-v2-file-row"][data-opened]',
@@ -2209,6 +2214,9 @@ export default function Page() {
       .replace(/\s+/g, " ")
       .trim()
     if (text) return text
+    // A command that ran in the terminal has no words of its own: the row says the command.
+    const ran = params.id && ranCommand(id, sync().data.message[params.id] ?? [], sync().data.part)
+    if (ran) return ran.replace(/\s+/g, " ").trim()
     return `[${language.t("common.attachment")}]`
   }
 
@@ -2364,12 +2372,18 @@ export default function Page() {
     const parts = message === undefined ? undefined : target.data.part[message]
     // The messages an undo before this one can have put into the box.
     const held = again ? userMessages().flatMap((item) => (stillWaits(item.id) ? [] : [back(item.id)])) : []
+    // A message that ran a command in the terminal has no words; its command comes back for the terminal.
+    const answers = params.id ? (target.data.message[params.id] ?? []) : []
+    const ran = {
+      command: message === undefined ? undefined : ranCommand(message, answers, target.data.part),
+      before: again ? userMessages().flatMap((item) => ranCommand(item.id, answers, target.data.part) ?? []) : [],
+    }
     return {
       client: sdk().client,
       target,
       box: prompt.capture(),
       server: followupServer(),
-      put: (box: Parameters<typeof putBack>[0]) => putBack(box, value, held, parts),
+      put: (box: Parameters<typeof putBack>[0]) => putBack(box, value, held, parts, ran),
     }
   }
   // Handed to a mutation behind a function: a mutation keeps its input in a store, which would swap the live state in
@@ -2649,6 +2663,10 @@ export default function Page() {
               if (!id) return
               // Stop pauses the session's queue until Resume or a message sent from it (I7).
               void followups.pause(followupServer(), id, "aborted", sync().data.session_working(id))
+            }}
+            unread={(id) => {
+              const server = followupServer()
+              return (drafts) => followups.putBack(server, id, drafts)
             }}
           />
         }

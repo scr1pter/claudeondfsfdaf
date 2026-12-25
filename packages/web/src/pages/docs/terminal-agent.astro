@@ -141,7 +141,7 @@ vector tasks merge &lt;taskID&gt; --attach http://localhost:4096 --session &lt;i
 vector export &lt;id&gt; --sanitize &gt; session.json
 vector import session.json</code><button class="doc-cmd-copy" type="button" aria-label="Copy this command">Copy</button></p>
           <p>
-            <code>vector export</code> writes a session's transcript and metadata as JSON, and <code>--sanitize</code> redacts the sensitive parts — transcript text, file contents, subtask commands — so it can be attached to a bug report. <code>vector import</code> reads a local JSON file back. Public session sharing and import from share URLs are no longer supported. <code>vector invite</code> remains available for live workspace access; see <a href="/docs/multiplayer">Multiplayer</a>.
+            <code>vector export</code> writes a session's transcript and metadata as JSON, and <code>--sanitize</code> redacts the sensitive parts — transcript text, file contents, subtask commands — so it can be attached to a bug report. <code>vector import</code> reads a local JSON file back. For public links, see <a href="#public-transcripts-and-teams">Public transcripts and teams</a>.
           </p>
 
           <h2 id="cli-server">Server, web and editors</h2>
@@ -196,10 +196,9 @@ vector attach http://localhost:4096 --dir ~/code/myapp</code><button class="doc-
           <h3 id="public-transcripts-and-teams">Public transcripts and teams</h3>
           <p>
             Vector can share public transcripts on Vector's own service; sharing stays off until Vector completes its
-            setup. Preview the content, explicitly choose
-            publication and future updates, and set an expiry before sharing. Public links can expose visible prompts,
-            code and tool output; importing creates passive local history. Removing a new Vector share does not remove a
-            historical copy on another service. <code>vector invite</code> remains the separate live-workspace feature.
+            setup. Preview the content, explicitly choose publication and future updates, and set an expiry before
+            sharing. Public links can expose visible prompts, code and tool output; importing creates passive local
+            history. Removing a new Vector share does not remove a historical copy on another service.
           </p>
           <p>
             Vector Teams offers <code>vector org list</code>, <code>vector org switch &lt;orgID&gt;</code> and

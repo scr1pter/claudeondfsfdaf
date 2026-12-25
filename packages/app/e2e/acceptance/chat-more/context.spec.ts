@@ -503,8 +503,10 @@ test("the ring and /context open and close it, and it never opens the side panel
     await insideWindow(page)
     await popup(page).getByRole("button", { name: "Compact now" }).scrollIntoViewIfNeeded()
     await expect(popup(page).getByRole("button", { name: "Compact now" })).toBeInViewport({ ratio: 1 })
-    // The ledger's side panel has no place in a narrow window.
-    await expect(popup(page).getByRole("button", { name: "Session details" })).toHaveCount(size.width < 768 ? 0 : 1)
+    // Today the ledger's side panel has no place in a narrow window. The new design opens it over the chat.
+    await expect(popup(page).getByRole("button", { name: "Session details" })).toHaveCount(
+      size.width < 768 && !(await signature(page)) ? 0 : 1,
+    )
     await page.keyboard.press("Escape")
     await expect(popup(page)).toBeHidden()
   }

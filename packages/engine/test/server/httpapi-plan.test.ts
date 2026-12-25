@@ -1,20 +1,13 @@
 import { expect, test } from "bun:test"
 import { Flag } from "@vectordevai/core/flag/flag"
+import { GUEST_REQUEST_HEADER } from "@vectordevai/core/free-model-guests"
 import { SessionPlan } from "@vectordevai/schema/session-plan"
 import { ServerAuth } from "../../src/server/auth"
 import { Server } from "../../src/server/server"
 import { tmpdir } from "../fixture/fixture"
 import { testProviderConfig } from "../lib/test-provider"
 
-const keys = [
-  "VECTOR_SERVER_USERNAME",
-  "VECTOR_SERVER_PASSWORD",
-  "VECTOR_SERVER_GUEST_USERNAME",
-  "VECTOR_SERVER_GUEST_PASSWORD",
-  "VECTOR_SERVER_GUEST_WORKSPACES",
-  "VECTOR_SERVER_GUEST_WORKSPACE_DIRECTORIES",
-  "VECTOR_DISABLE_DEFAULT_PLUGINS",
-] as const
+const keys = ["VECTOR_SERVER_USERNAME", "VECTOR_SERVER_PASSWORD", "VECTOR_DISABLE_DEFAULT_PLUGINS"] as const
 
 type Part = {
   id: string
@@ -77,20 +70,17 @@ test("only the owner changes, approves, continues or discards a plan, over every
   Object.assign(process.env, {
     VECTOR_SERVER_USERNAME: "vector",
     VECTOR_SERVER_PASSWORD: "owner-secret",
-    VECTOR_SERVER_GUEST_USERNAME: "guest",
-    VECTOR_SERVER_GUEST_PASSWORD: "guest-secret",
-    VECTOR_SERVER_GUEST_WORKSPACES: "wrk_allowed",
-    VECTOR_SERVER_GUEST_WORKSPACE_DIRECTORIES: JSON.stringify({ wrk_allowed: tmp.path }),
     VECTOR_DISABLE_DEFAULT_PLUGINS: "1",
   })
   Flag.VECTOR_WORKSPACE_ID = "wrk_allowed"
   const listener = await Server.listen({ hostname: "127.0.0.1", port: 0 })
-  const owner = ServerAuth.header({ username: "vector", password: "owner-secret" }) ?? ""
-  const guest = ServerAuth.header({ username: "guest", password: "guest-secret" }) ?? ""
-  const send = (method: string, route: string, who: string, input?: unknown) =>
+  const owner = { authorization: ServerAuth.header({ username: "vector", password: "owner-secret" }) ?? "" }
+  // Owner credentials with the mark of a guest, which only ever narrows what they may do.
+  const guest = { ...owner, [GUEST_REQUEST_HEADER]: "1" }
+  const send = (method: string, route: string, who: Record<string, string>, input?: unknown) =>
     fetch(new URL(`${route}?directory=${encodeURIComponent(tmp.path)}`, listener.url), {
       method,
-      headers: { authorization: who, "content-type": "application/json" },
+      headers: { ...who, "content-type": "application/json" },
       ...(input === undefined ? {} : { body: JSON.stringify(input) }),
       keepalive: false,
     })
@@ -143,7 +133,7 @@ test("only the owner changes, approves, continues or discards a plan, over every
     // Nothing on the part and message routes makes, changes or takes away a part of the plan.
     const text = asked.parts.find((part) => part.type === "text")
     if (!text) throw new Error("The request has no text")
-    const patch = (who: string, part: Part) =>
+    const patch = (who: Record<string, string>, part: Part) =>
       send("PATCH", `${at}/message/${part.messageID}/part/${part.id}`, who, part)
     for (const who of [owner, guest]) {
       expect((await patch(who, { ...text, metadata: { [SessionPlan.KEY]: ops.approve } })).status).toBe(400)

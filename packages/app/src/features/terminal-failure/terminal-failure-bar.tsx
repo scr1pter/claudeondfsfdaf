@@ -143,11 +143,11 @@ export function TerminalFailureBar() {
       return
     }
     target.set([...target.current(), failureAttachment(result.data)], target.cursor())
+    // Shell mode runs a line and carries no attachments, so the message box goes back to writing a message.
+    target.setShell(false)
     void dismiss(item)
     // The box on screen now can be another session's.
     if (params.id !== sessionID || prompt.capture() !== target) return
-    // Shell mode runs a line and carries no attachments, so the message box goes back to writing a message.
-    command.trigger("prompt.mode.normal")
     command.trigger("input.focus")
     // A second Enter was meant for the button. In the message box it would send what is half written there. After a click
     // of the mouse the first Enter is for the message.
