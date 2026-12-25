@@ -2377,6 +2377,27 @@ test("the full view has the board's own menus, screenshots over the page, and a 
   await expect(card(page).getByRole("note")).toHaveText("Waiting for you · Click and type on vectordev.ai")
 })
 
+for (const [asks, sentence, row] of [
+  ["read", "Read vectordev.ai", "Wants to read vectordev.ai"],
+  ["screenshot", "Read vectordev.ai", "Wants to read vectordev.ai"],
+  ["click", "Click and type on vectordev.ai", "Wants to click and type on vectordev.ai"],
+] as const)
+  test(`an ask to ${asks} on a page says what Vector wants there, wherever it is told`, async ({ page }) => {
+    await open(page, { browser: "waiting", tabs: false, stage: true, asks })
+    await expect(page.locator('[data-slot="permission-open"]').first()).toHaveText(sentence)
+    const hint = page.locator('[data-vxs-composer="ask"] [data-slot="permission-hint"]').first()
+    const covers = expect(hint)
+    if (asks === "click") await covers.not.toContainText("clicking")
+    if (asks !== "click") await covers.toContainText("Allow always also covers clicking and typing there")
+    await expect(page.locator("[data-vxs-sidebar]").getByText(row).first()).toBeVisible()
+    await browser(page).getByRole("button", { name: "Expand to full view" }).click()
+    await expect(
+      page.getByText(asks === "click" ? "to allow clicking and typing" : "to allow reading").first(),
+    ).toBeVisible()
+    await header(page).getByText("Steps").click()
+    await expect(card(page).getByRole("note")).toHaveText(`Waiting for you · ${sentence}`)
+  })
+
 test("in the full view the keyboard goes along to all the steps, and with a picture into the message", async ({
   page,
 }) => {
