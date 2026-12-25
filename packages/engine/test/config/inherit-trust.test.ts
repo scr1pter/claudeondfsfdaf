@@ -1,6 +1,7 @@
 import { expect } from "bun:test"
 import fs from "node:fs/promises"
 import path from "node:path"
+import { $ } from "bun"
 import { Effect, Layer } from "effect"
 import { HttpClient } from "effect/unstable/http"
 import { LayerNode } from "@vectordevai/core/effect/layer-node"
@@ -375,3 +376,132 @@ it.instance(
     }),
   { git: true, trusted: true, config: { model: "fixture/model" } },
 )
+
+// A repository as Vector leaves it: its own .vector/.gitignore keeps some of the approved files out of git, so the
+// worktree git makes for an agent lacks them.
+const repository = Effect.gen(function* () {
+  const directory = yield* tmpdirScoped()
+  const parent = yield* InstanceRef
+  if (!parent) return yield* Effect.die(new Error("Missing parent instance"))
+  const store = yield* InstanceStore.Service
+  const own = path.join(directory, ".vector")
+  const copy = path.join(yield* tmpdirScoped(), "workspace")
+  yield* Effect.promise(async () => {
+    await fs.mkdir(path.join(own, "tool"), { recursive: true })
+    await fs.writeFile(path.join(directory, "vector.json"), JSON.stringify({ permission: { edit: "ask" } }))
+    await fs.writeFile(path.join(own, "tool", "helper.txt"), "tracked")
+    await $`git init -q && git add . && git -c user.name=t -c user.email=t@example.com -c commit.gpgsign=false commit -qm base`
+      .cwd(directory)
+      .quiet()
+    await fs.writeFile(
+      path.join(own, ".gitignore"),
+      ["node_modules", "package.json", ".gitignore", "vector.local.json", "run.sh"].join("\n"),
+    )
+    await fs.writeFile(path.join(own, "vector.local.json"), JSON.stringify({ permission: { bash: "deny" } }))
+    await fs.writeFile(path.join(own, "package.json"), "{}")
+    await fs.writeFile(path.join(own, "run.sh"), "true", { mode: 0o755 })
+  })
+  const approve = Effect.gen(function* () {
+    yield* Effect.promise(async () =>
+      WorkspaceTrust.approve(
+        Global.Path.state,
+        await WorkspaceTrust.snapshot(directory, [path.join(directory, "vector.json"), own]),
+      ),
+    )
+    const context = yield* store.load({ directory, worktree: directory, project: parent.project })
+    yield* Effect.addFinalizer(() => store.dispose(context))
+    expect((yield* Config.use.trust().pipe(Effect.provideService(InstanceRef, context))).trusted).toBe(true)
+    yield* Effect.promise(() => $`git worktree add -q --detach ${copy} HEAD`.cwd(directory).quiet())
+    return context
+  })
+  return {
+    directory,
+    copy,
+    approve,
+    own: path.join(copy, ".vector"),
+    changes: Effect.promise(() => $`git status --porcelain --untracked-files=all`.cwd(copy).text()),
+  }
+})
+
+it.instance("an agent's worktree gets the approved files git keeps out of it, and shows no change", () =>
+  Effect.gen(function* () {
+    const source = yield* repository
+    const context = yield* source.approve
+    // What is approved goes along, not what stands there by now.
+    yield* Effect.promise(() => fs.writeFile(path.join(source.directory, ".vector", "package.json"), '{"later":true}'))
+    expect(yield* Config.use.inheritTrust(source.copy).pipe(Effect.provideService(InstanceRef, context))).toBe(true)
+    expect(yield* source.changes).toBe("")
+    const file = (name: string) => path.join(source.own, name)
+    yield* Effect.promise(async () => {
+      expect(await Bun.file(file("vector.local.json")).json()).toEqual({ permission: { bash: "deny" } })
+      expect(await Bun.file(file("package.json")).text()).toBe("{}")
+      if (process.platform === "win32") return
+      expect((await fs.stat(file("vector.local.json"))).mode & 0o777).toBe(0o600)
+      expect((await fs.stat(file("run.sh"))).mode & 0o111).not.toBe(0)
+    })
+    const store = yield* InstanceStore.Service
+    const child = yield* store.load({ directory: source.copy, worktree: source.copy, project: context.project })
+    yield* Effect.addFinalizer(() => store.dispose(child))
+    expect((yield* Config.use.trust().pipe(Effect.provideService(InstanceRef, child))).trusted).toBe(true)
+    expect((yield* Config.use.get().pipe(Effect.provideService(InstanceRef, child))).permission).toMatchObject({
+      edit: "ask",
+      bash: "deny",
+    })
+  }),
+)
+
+it.instance("nothing is written into a worktree whose other settings are not the approved ones", () =>
+  Effect.gen(function* () {
+    const source = yield* repository
+    const context = yield* source.approve
+    const inherits = Config.use.inheritTrust(source.copy).pipe(Effect.provideService(InstanceRef, context))
+    const settings = path.join(source.copy, "vector.json")
+    const written = yield* Effect.promise(() => Bun.file(settings).text())
+    const listed = Effect.promise(() => fs.readdir(source.own))
+    yield* Effect.promise(() => fs.writeFile(settings, "{}"))
+    expect(yield* inherits).toBe(false)
+    expect(yield* listed).toEqual(["tool"])
+    yield* Effect.promise(async () => {
+      await fs.writeFile(settings, written)
+      await fs.writeFile(path.join(source.own, "package.json"), '{"other":true}')
+    })
+    expect(yield* inherits).toBe(false)
+    expect((yield* listed).toSorted()).toEqual(["package.json", "tool"])
+  }),
+)
+
+it.instance("a worktree that lacks an approved file git does not ignore takes no approval over", () =>
+  Effect.gen(function* () {
+    const source = yield* repository
+    yield* Effect.promise(() => fs.writeFile(path.join(source.directory, ".vector", "tool", "new.txt"), "untracked"))
+    const context = yield* source.approve
+    expect(yield* Config.use.inheritTrust(source.copy).pipe(Effect.provideService(InstanceRef, context))).toBe(false)
+    expect(yield* Effect.promise(() => fs.readdir(source.own))).toEqual(["tool"])
+  }),
+)
+
+it.instance("a withdrawn approval writes nothing into a worktree", () =>
+  Effect.gen(function* () {
+    const source = yield* repository
+    const context = yield* source.approve
+    yield* Effect.promise(() => WorkspaceTrust.forget(Global.Path.state, source.directory))
+    expect(yield* Config.use.inheritTrust(source.copy).pipe(Effect.provideService(InstanceRef, context))).toBe(false)
+    expect(yield* Effect.promise(() => fs.readdir(source.own))).toEqual(["tool"])
+  }),
+)
+
+if (process.platform !== "win32")
+  it.instance("a link in the worktree leads no approved file out of it", () =>
+    Effect.gen(function* () {
+      const source = yield* repository
+      const context = yield* source.approve
+      const outside = yield* tmpdirScoped()
+      yield* Effect.promise(async () => {
+        await fs.cp(source.own, outside, { recursive: true })
+        await fs.rm(source.own, { recursive: true })
+        await fs.symlink(outside, source.own)
+      })
+      expect(yield* Config.use.inheritTrust(source.copy).pipe(Effect.provideService(InstanceRef, context))).toBe(false)
+      expect(yield* Effect.promise(() => fs.readdir(outside))).toEqual(["tool"])
+    }),
+  )
