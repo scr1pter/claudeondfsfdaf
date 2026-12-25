@@ -4,6 +4,7 @@
 import { expect, test, type Locator, type Page } from "@playwright/test"
 import { installScenario, projects, WARN_ID } from "../tools/signature-scenarios/base"
 import scenario, { permissionsServer, type PermissionsServer } from "../tools/signature-scenarios/settings-permissions"
+import { agentWorkspace, isolated, repository, setWorkspaces, workspaceRoute } from "./agent-workspace"
 import { seedSignature } from "./flag"
 
 async function open(
@@ -52,68 +53,6 @@ function gate() {
   const open = { release: () => {} }
   return { wait: new Promise<void>((resolve) => (open.release = resolve)), release: () => open.release() }
 }
-
-const repository = projects[0]!.directory
-const isolated = `${repository}/isolated`
-
-/** A repository with one agent workspace. What its list does can be changed later (`setWorkspaces`). */
-async function agentWorkspace(page: Page, start: "answer" | "hold" | "fail", parent = WARN_ID) {
-  await page.addInitScript(
-    ({ workspace, start }) => {
-      const read = async () => {
-        const mode = () => (window as { workspaces?: string }).workspaces ?? start
-        while (mode() === "hold") await new Promise((resolve) => setTimeout(resolve, 50))
-        if (mode() === "fail") throw new Error("The workspaces could not be read")
-        return structuredClone(workspace)
-      }
-      const api = {
-        list: async () => {
-          const counted = window as { workspaceLists?: number }
-          counted.workspaceLists = (counted.workspaceLists ?? 0) + 1
-          return [await read()]
-        },
-        // The workspace's own view reads it by itself too.
-        refresh: read,
-        stop: async () => structuredClone(workspace),
-      }
-      Object.defineProperty(window, "api", { configurable: true, value: { parallelWorkspaces: api } })
-    },
-    {
-      start,
-      workspace: {
-        id: "workspace-one",
-        name: "Fix the search types",
-        taskPrompt: "Fix the search types",
-        runtime: "claude-code",
-        provider: "External agent",
-        model: "Runtime default",
-        sourcePath: repository,
-        parentSessionId: parent,
-        isolatedPath: isolated,
-        isolation: "git-worktree",
-        gitBranch: "vector-parallel/one",
-        status: "needs review",
-        progress: 100,
-        lastAction: "",
-        createdAt: "2026-10-23T10:00:00.000Z",
-        lastActivityAt: "2026-10-23T10:01:00.000Z",
-        changedFilesCount: 0,
-        riskLevel: "low",
-        estimatedCost: "",
-        mergeState: "none",
-        logs: [],
-        terminalOutput: [],
-        browserResults: [],
-        changedFiles: [],
-        diff: "",
-        turns: [],
-      },
-    },
-  )
-}
-const setWorkspaces = (page: Page, mode: "answer" | "fail") =>
-  page.evaluate((value) => void ((window as { workspaces?: string }).workspaces = value), mode)
-const workspaceRoute = `/parallel-workspaces/workspace-one?${new URLSearchParams({ project: repository, parentSession: WARN_ID })}`
 
 test("lists the folder's answers and each tool's rule, in the recipe's sizes", async ({ page }) => {
   const server = permissionsServer()

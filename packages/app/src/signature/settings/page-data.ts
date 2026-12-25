@@ -5,7 +5,7 @@ import { useServer } from "@/context/server"
 import { useFrameContext } from "../frame/frame-context"
 
 /**
- * The repository a page's own settings are about (Memory, Repository trust, GitHub): the one of the task Settings was
+ * The repository a page's own settings are about (Repository trust, GitHub): the one of the task Settings was
  * opened from; with no task, the one used last. None while an open task's repository is not known: never another one.
  */
 export function useSettingsRepository() {
@@ -31,7 +31,7 @@ export function useTaskDirectory() {
 }
 
 /**
- * The folder that task runs in, which may be an agent's own workspace; else the repository (Permissions). While the
+ * The folder that task runs in, which may be an agent's own workspace; else the repository (Permissions, Memory). While the
  * folder of such a workspace is not known there is none, and `state` says why: never another folder in its place.
  */
 export function useSettingsFolder() {

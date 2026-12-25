@@ -91,7 +91,9 @@ beforeAll(() => {
     clearOutcomes: async (...input: unknown[]) => void cleared.push(input),
   }))
   mock.module("@/signature/frame/frame-context", () => ({ useFrameContext: () => ({ t }) }))
-  mock.module("@/signature/settings/page-data", () => ({ useSettingsRepository: () => directory }))
+  mock.module("@/signature/settings/page-data", () => ({
+    useSettingsFolder: () => ({ folder: directory, state: () => "known" }),
+  }))
 })
 beforeEach(() => {
   calls.length = 0

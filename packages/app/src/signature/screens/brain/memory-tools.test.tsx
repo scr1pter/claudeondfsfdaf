@@ -58,7 +58,9 @@ beforeAll(async () => {
   }))
   mock.module("@/context/platform", () => ({ usePlatform: () => ({ platform: "desktop" }) }))
   mock.module("../../frame/frame-context", () => ({ useFrameContext: () => ({ t: words }) }))
-  mock.module("../../settings/page-data", () => ({ useSettingsRepository: () => () => "/work/shop" }))
+  mock.module("../../settings/page-data", () => ({
+    useSettingsFolder: () => ({ folder: () => "/work/shop", state: () => "known" }),
+  }))
   mock.module("../../registry/load.glob", () => ({ places: {}, commands: {}, panels: {}, settingsPages: {} }))
   mock.module("@vectordevai/session-ui/markdown", () => ({ Markdown: () => null }))
   loaded.brain = await import("./brain")
