@@ -45,6 +45,20 @@ export function planWaits(metadata: Record<string, unknown> | undefined, working
   return !working && (plan?.state === "ready" || (plan?.state === "drafting" && !!plan.version))
 }
 
+/** The plan as the conversation has it now, also for one whose pane was closed meanwhile. */
+export function readPlan(sync: ReturnType<ReturnType<typeof useSync>>, session: PlanSession) {
+  const revert = sync.session.get(session.id)?.revert
+  return Plan.fold({
+    messages: (sync.data.message[session.id] ?? []).map((message) => ({
+      info: message,
+      parts: sync.data.part[message.id] ?? [],
+    })),
+    working: (sync.data.session_status[session.id]?.type ?? "idle") !== "idle",
+    root: session.directory,
+    ...(revert ? { revert: { messageID: revert.messageID, partID: revert.partID } } : {}),
+  })
+}
+
 /** `finished`: read a finished plan's older messages too. The pane does; every visit to its session need not. */
 export function usePlan(session: Accessor<PlanSession | undefined>, options: { finished: boolean }): UsePlan {
   const sync = useSync()
@@ -78,16 +92,9 @@ export function usePlan(session: Accessor<PlanSession | undefined>, options: { f
     ),
   )
   const view = createMemo(() => {
-    const list = messages()
+    const at = session()
     // Sessions without a plan, nearly all of them, are not folded on every streamed word.
-    if (!list || !marked()) return EMPTY
-    const revert = info()?.revert
-    return Plan.fold({
-      messages: list.map((message) => ({ info: message, parts: sync().data.part[message.id] ?? [] })),
-      working: working(),
-      root: session()?.directory,
-      ...(revert ? { revert: { messageID: revert.messageID, partID: revert.partID } } : {}),
-    })
+    return at && marked() ? readPlan(sync(), at) : EMPTY
   })
   // A long session loads its newest messages first. The plan and every step after it are needed, so older pages are
   // read until the message that holds the plan is here.

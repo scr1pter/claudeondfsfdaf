@@ -325,7 +325,8 @@ export function createBackgroundTasks(input: BackgroundTasksInput): BackgroundTa
   // With a subagent open, the task parts live in the parent's history.
   createEffect(
     on(rootID, (root) => {
-      if (!root || root === input.sessionID() || input.sync().data.message[root]) return
+      // One that was read is not read again. A message that an event brought says nothing of those before it.
+      if (!root || root === input.sessionID()) return
       void input
         .sync()
         .session.sync(root)
@@ -801,7 +802,7 @@ export function createBackgroundTasks(input: BackgroundTasksInput): BackgroundTa
       for (const agent of agents()) {
         const id = agent.sessionID
         if (!id || isLive(agent.status) || agent.tokens !== undefined || attempted.has(id)) continue
-        if (input.sync().data.message[id]) continue
+        if (input.sync().session.whole(id)) continue
         attempted.add(id)
         void input
           .sync()
