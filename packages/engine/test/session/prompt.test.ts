@@ -3316,6 +3316,77 @@ it.instance("a stop during a compaction also ends a message that was sent just b
   }),
 )
 
+for (const when of ["while its summary is written", "during the reply it waits for"] as const)
+  it.instance(`a compaction stopped ${when} is over, and the next message is answered from the whole conversation`, () =>
+    Effect.gen(function* () {
+      const { llm } = yield* useServerConfig(providerCfg)
+      const prompt = yield* SessionPrompt.Service
+      const sessions = yield* Session.Service
+      const compaction = yield* SessionCompaction.Service
+      const chat = yield* sessions.create({ title: "Pinned" })
+      const send = (text: string) =>
+        prompt.prompt({ sessionID: chat.id, agent: "build", model: ref, parts: [{ type: "text", text }] })
+      for (const text of ["zero", "one", "two"]) {
+        yield* llm.text(`reply ${text}`)
+        yield* send(text)
+      }
+      yield* llm.push(reply().text("cut off").hang())
+      const compact = compaction.create({ sessionID: chat.id, agent: "build", model: ref, auto: false })
+      const running =
+        when === "while its summary is written"
+          ? yield* compact.pipe(Effect.andThen(prompt.loop({ sessionID: chat.id })), Effect.forkChild)
+          : yield* send("count").pipe(Effect.forkChild)
+      yield* llm.wait(4)
+      if (when === "during the reply it waits for") yield* compact
+      yield* prompt.cancel(chat.id)
+      yield* Fiber.await(running)
+      // Once the stop has returned, the conversation says how it ended.
+      const stopped = yield* sessions.messages({ sessionID: chat.id })
+      const asked = stopped.find((message) => message.parts.some((part) => part.type === "compaction"))!.info.id
+      expect(
+        stopped.filter((message) => message.info.role === "assistant" && message.info.parentID === asked),
+      ).toMatchObject([{ info: { summary: true, error: { name: "MessageAbortedError" } } }])
+
+      yield* llm.text("answered")
+      expect((yield* send("now")).parts).toContainEqual(expect.objectContaining({ type: "text", text: "answered" }))
+      const inputs = yield* llm.inputs
+      expect(inputs).toHaveLength(5)
+      const wire = JSON.stringify(inputs[4]!.messages)
+      expect(wire).toContain("reply zero")
+      expect(wire).not.toContain("What did we do so far?")
+    }),
+  )
+
+finishingSnapshots.instance(
+  "a compaction asked for right after a stop is not ended with the run that still closes",
+  () =>
+    Effect.gen(function* () {
+      Object.assign(closingSnapshot, { entered: defer<void>(), release: defer<void>(), tracks: 0 })
+      const { llm } = yield* useServerConfig(providerCfg)
+      const prompt = yield* SessionPrompt.Service
+      const sessions = yield* Session.Service
+      const compaction = yield* SessionCompaction.Service
+      const chat = yield* sessions.create({ title: "Pinned" })
+      yield* llm.text("done")
+      yield* llm.text("the summary")
+      const run = yield* prompt
+        .prompt({ sessionID: chat.id, agent: "build", model: ref, parts: [{ type: "text", text: "hello" }] })
+        .pipe(Effect.forkChild)
+      yield* Effect.promise(() => closingSnapshot.entered.promise)
+      const stopping = yield* prompt.cancel(chat.id).pipe(Effect.forkChild)
+      yield* Effect.sleep("20 millis")
+      yield* compaction.create({ sessionID: chat.id, agent: "build", model: ref, auto: false })
+      expect(stopping.pollUnsafe()).toBeUndefined()
+      closingSnapshot.release.resolve()
+      yield* Fiber.join(stopping)
+      yield* Fiber.await(run)
+      const summary = yield* prompt.loop({ sessionID: chat.id })
+      expect(summary.info).toMatchObject({ summary: true, finish: "stop" })
+      expect(summary.info).not.toHaveProperty("error")
+    }).pipe(Effect.ensuring(Effect.sync(() => closingSnapshot.release.resolve()))),
+  30_000,
+)
+
 it.instance("a message stored while a reply was being prepared is asked behind that reply, as the model read it", () =>
   Effect.gen(function* () {
     const { llm } = yield* useServerConfig(providerCfg)

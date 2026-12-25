@@ -643,6 +643,8 @@ const layer = Layer.effect(
     // How often each conversation was stopped. A message still being taken in has no run yet that a Stop could end, so it
     // notes the count as it arrives and compares it once its run would begin.
     const stops = new Map<SessionID, number>()
+    // When each conversation was stopped, until the compactions that waited then are ended.
+    const halts = new Map<SessionID, number>()
     // The person's messages whose prompt has not returned yet, by conversation, with the count of stops they came at: a
     // Stop ends those no run has read.
     const waiting = new Map<SessionID, Map<MessageID, { info: SessionV1.User; stopsBefore: number | undefined }>>()
@@ -814,11 +816,13 @@ const layer = Layer.effect(
     const cancelHere = Effect.fn("SessionPrompt.cancel")(function* (sessionID: SessionID) {
       yield* Effect.logInfo("cancel", { "session.id": sessionID })
       stops.set(sessionID, (stops.get(sessionID) ?? 0) + 1)
+      halts.set(sessionID, Date.now())
       yield* computerSessions.halt(sessionID)
       // The run can take a moment to end, and a message sent meanwhile starts the next one, under its own budget.
       yield* guard.leave(sessionID)
       yield* state.cancel(sessionID)
       yield* endUnread(sessionID)
+      yield* endCompactions(sessionID)
       // A tool waiting on the user runs outside the stopped loop, so its request is answered here: rejecting it ends
       // the wait, stops the tool from running if approved later, and tells every client to drop the prompt.
       const asked = (yield* permission.list().pipe(TaskPlace.atHome(sessionID))).find(
@@ -3203,6 +3207,8 @@ const layer = Layer.effect(
       resumed?: ResumeFreeModelsInput & { parentID: MessageID },
     ) {
       const session = yield* sessions.get(sessionID).pipe(Effect.orDie)
+      // A run can begin while the Stop before it still closes.
+      yield* endCompactions(sessionID)
       // A new prompt cancels the model learner and the skill drafter still reading the run before it.
       const learning = learners.get(sessionID)
       if (learning) yield* Fiber.interrupt(learning)
@@ -3324,18 +3330,23 @@ const layer = Layer.effect(
       yield* endUnanswered(input.user, error)
     })
 
-    /** Ends the turn of a user message no step answered, with an assistant message that carries only why. */
+    /**
+     * Ends the turn of a user message no step answered, with an assistant message that carries only why: for a
+     * compaction, a summary that does.
+     */
     const endUnanswered = Effect.fnUntraced(function* (
       user: SessionV1.User,
       error: NonNullable<SessionV1.Assistant["error"]>,
+      summary = false,
     ): Effect.fn.Return<SessionV1.WithParts> {
       const ctx = yield* InstanceState.context
       const info = yield* sessions.updateMessage({
         id: yield* nextMessageID(user.sessionID),
         parentID: user.id,
         role: "assistant" as const,
-        mode: user.agent,
-        agent: user.agent,
+        mode: summary ? "compaction" : user.agent,
+        agent: summary ? "compaction" : user.agent,
+        ...(summary ? { summary } : {}),
         variant: user.model.variant,
         path: { cwd: ctx.directory, root: ctx.worktree },
         cost: 0,
@@ -3385,6 +3396,34 @@ const layer = Layer.effect(
                 ),
             { discard: true },
           )
+        }),
+      )
+
+    /**
+     * After a Stop, ends each compaction that has no summary yet, or the next message would begin with it. One asked for
+     * after the Stop is left alone.
+     */
+    const endCompactions = (sessionID: SessionID) =>
+      ending.withLock(sessionID)(
+        Effect.gen(function* () {
+          const stopped = halts.get(sessionID)
+          if (stopped === undefined) return
+          const msgs = yield* MessageV2.filterCompactedEffect(sessionID).pipe(
+            Effect.provideService(Database.Service, database),
+          )
+          const open = new Set(
+            MessageV2.latest(msgs).tasks.flatMap((task) => (task.type === "compaction" ? [task.messageID] : [])),
+          )
+          yield* Effect.forEach(
+            msgs.flatMap((message) =>
+              message.info.role === "user" && open.has(message.info.id) && message.info.time.created <= stopped
+                ? [message.info]
+                : [],
+            ),
+            (user) => endUnanswered(user, new SessionV1.AbortedError({ message: "Aborted" }).toObject(), true),
+            { discard: true },
+          )
+          if (halts.get(sessionID) === stopped) halts.delete(sessionID)
         }),
       )
 
