@@ -90,6 +90,10 @@ export function createRefreshQueue(input: QueueInput) {
       gone.add(key(directory))
       queued.delete(key(directory))
     },
+    /** Whether the directory is being deleted, or is gone. */
+    left(directory: string) {
+      return gone.has(key(directory))
+    },
     /** Refreshes the directory again: it was not deleted after all, or it was made anew. */
     rejoin(directory: string) {
       gone.delete(key(directory))

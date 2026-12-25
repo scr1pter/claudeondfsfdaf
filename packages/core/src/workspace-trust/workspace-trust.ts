@@ -247,8 +247,17 @@ export function approvalWatch(stateDirectory: string, read: Reading) {
   }
 }
 
+/** The settings as they are by now, with those that came since, and where they were looked for. */
+export async function reread(read: Pick<Reading, "workspace" | "inputs" | "directory">) {
+  const inputs = [...read.inputs, ...(await newInputs(read))]
+  return snapshot(read.workspace, inputs).then(
+    (trust) => ({ trust, inputs }),
+    () => undefined,
+  )
+}
+
 // Settings that are in the workspace's folders by now, and were not when these were read, as after a pull.
-async function newInputs(read: Reading) {
+async function newInputs(read: Pick<Reading, "workspace" | "inputs" | "directory">) {
   if (!read.directory) return []
   const top = path.resolve(read.workspace)
   const relative = path.relative(top, path.resolve(read.directory))

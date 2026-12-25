@@ -2115,6 +2115,36 @@ describe("ProviderTransform.message - anthropic empty content filtering", () => 
     expect(result[1].content).toBe("World")
   })
 
+  test.each([
+    ["@ai-sdk/anthropic", "anthropic"],
+    ["@ai-sdk/google-vertex/anthropic", "anthropic"],
+    ["@ai-sdk/amazon-bedrock", "bedrock"],
+  ])("leaves out a message of thoughts alone that the API takes none of back (%s)", (npm, namespace) => {
+    const model = { ...anthropicModel, api: { ...anthropicModel.api, npm } }
+    const thought = (options?: Record<string, unknown>) => ({
+      type: "reasoning",
+      text: "I should",
+      ...(options ? { providerOptions: { [namespace]: options } } : {}),
+    })
+    const kept = (...content: unknown[]) =>
+      ProviderTransform.message(
+        [
+          { role: "user", content: "Hello" },
+          { role: "assistant", content },
+          { role: "user", content: "World" },
+        ] as any[],
+        model,
+        {},
+      ).length === 3
+
+    expect(kept(thought())).toBe(false)
+    expect(kept(thought(), thought({}), { type: "text", text: "" })).toBe(false)
+    expect(kept(thought({ signature: "s" }))).toBe(true)
+    expect(kept(thought({ redactedData: "d" }))).toBe(true)
+    expect(kept(thought(), { type: "text", text: "Answer" })).toBe(true)
+    expect(kept(thought(), { type: "tool-call", toolCallId: "1", toolName: "bash", input: {} })).toBe(true)
+  })
+
   test("keeps non-text/reasoning parts even if text parts are empty", () => {
     const msgs = [
       {
