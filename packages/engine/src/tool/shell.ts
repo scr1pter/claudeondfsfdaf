@@ -550,7 +550,7 @@ function marked(word: string, kind: ShellID.Kind) {
 
 // The line a command hands to a shell as text (`sh -c "..."`, `eval ...`, `bash <<'EOF'`), and the shell that reads it.
 // `open`: what the text holds is known only once the line runs. `word`: which word of the command it is, if one alone.
-function handed(node: Node, cwd: string, ps: boolean, shell: string) {
+function handed(node: Node, cwd: string, ps: boolean, shell: string, behind: (node: Node) => boolean) {
   const kind = ShellID.toKind(Shell.name(shell))
   const words = parts(node).map((item) => marked(item.text, kind))
   const read = words.map((word) => shellWord(word, cwd, ps, shell))
@@ -578,13 +578,8 @@ function handed(node: Node, cwd: string, ps: boolean, shell: string) {
     return line(/['"\\]/.test(start) ? body : bashWord(marked(`"${body.replaceAll('"', '\\"')}"`, kind)))
   }
   // What another command prints (`curl ... | sh`, `sh <(curl ...)`).
-  const printed =
-    inputs(rootOf(node), false).behind(node) || node.children.some((child) => child?.type === "process_substitution")
+  const printed = behind(node) || node.children.some((child) => child?.type === "process_substitution")
   return printed ? { ...line(""), open: true } : undefined
-}
-
-function rootOf(node: Node): Node {
-  return node.parent ? rootOf(node.parent) : node
 }
 
 // The text a line gives a command as its input, found as redirectsOf finds the command's redirects.
@@ -2754,7 +2749,7 @@ const scanner = Effect.gen(function* () {
       // Neither the text a search looks for nor a line for a shell, which is read on its own, names a file.
       const texts = [
         renamed ? undefined : searched(item.command.map((arg) => arg.text)),
-        handed(item.node, cwd, ps, shell)?.word,
+        handed(item.node, cwd, ps, shell, input.behind)?.word,
       ]
       for (const [index, arg] of item.command.entries())
         if (index > 0 && !texts.includes(index)) yield* askedRead(arg.text, item.node)
@@ -3032,8 +3027,9 @@ const scanner = Effect.gen(function* () {
     left = { lines: 100 },
   ): Effect.fn.Return<Scan, Effect.Error<ReturnType<typeof collect>>> {
     const scan = yield* collect(root, cwd, ps, shell, instance, changed)
+    const input = inputs(root, ps)
     for (const node of commands(root)) {
-      const line = handed(node, cwd, ps, shell)
+      const line = handed(node, cwd, ps, shell, input.behind)
       if (!line) continue
       scan.reaches = true
       const folders = scan.from ? yield* scan.from(node) : [cwd]
