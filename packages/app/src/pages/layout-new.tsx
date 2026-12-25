@@ -70,9 +70,7 @@ import { useDialog } from "@vectordevai/ui/context/dialog"
 import { installActivityEventBridge } from "@/services/activity-service"
 import { SDKProvider } from "@/context/sdk"
 import { useServerSync } from "@/context/server-sync"
-import { useProjectTrust } from "@/context/project-trust"
-import { projectTrustMissing, projectTrustStatus } from "@/context/project-trust-policy"
-import { useProjectTrustBeforeLaunch } from "@/components/project-trust-prompt"
+import { useProjectTrustBeforeLaunch, useProjectTrustMissing } from "@/components/project-trust-prompt"
 import { useServerSDK } from "@/context/server-sdk"
 import { DialogReportBug } from "@/components/dialog-report-bug"
 import { isSettingsTab } from "@/components/settings-v2/settings-registry"
@@ -678,7 +676,6 @@ export default function NewLayout(props: ParentProps) {
   const planMode = usePlanMode()
   const command = useCommand()
   const dialog = useDialog()
-  const trust = useProjectTrust()
   const askTrust = useProjectTrustBeforeLaunch()
   const serverSync = useServerSync()
   const serverSDK = useServerSDK()
@@ -2247,7 +2244,7 @@ export default function NewLayout(props: ParentProps) {
     const sync = agentEngine().sync
     return {
       ...unusedByAgents(sync.data.config, folder ? sync.child(folder, { bootstrap: false })[0].config : undefined),
-      settings: projectTrustMissing(launchTrust.latest),
+      settings: untrusted(),
     }
   }
   const launchFolder = () => {
@@ -2255,18 +2252,7 @@ export default function NewLayout(props: ParentProps) {
     const sdk = agentEngine().sdk
     return folder ? { client: sdk.createClient({ directory: folder }), scope: sdk.scope } : undefined
   }
-  // Read as the launcher opens, and again after an answer or a look at another window.
-  const [launchTrust] = createResource(
-    () => {
-      const target = surfaces.launcher.open() && launchFolder()
-      return target && { ...target, version: trust.version() }
-    },
-    (input) =>
-      input.client.config.trust
-        .get()
-        .then((result) => projectTrustStatus(result.data))
-        .catch(() => undefined),
-  )
+  const untrusted = useProjectTrustMissing(() => (surfaces.launcher.open() && launchFolder()) || undefined)
 
   const parallelRuntimeReady = () =>
     parallelRuntime() === "vector" ? parallelModelOptions().length > 0 : externalReady(parallelRuntime())

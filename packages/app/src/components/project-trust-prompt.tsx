@@ -4,7 +4,16 @@ import { useDialog } from "@vectordevai/ui/context/dialog"
 import { ButtonV2 } from "@vectordevai/ui/v2/button-v2"
 import { DialogBody, DialogFooter, DialogHeader, DialogTitleGroup, DialogV2 } from "@vectordevai/ui/v2/dialog-v2"
 import { MenuV2 } from "@vectordevai/ui/v2/menu-v2"
-import { createEffect, createMemo, createResource, createSignal, onCleanup, Show, untrack } from "solid-js"
+import {
+  type Accessor,
+  createEffect,
+  createMemo,
+  createResource,
+  createSignal,
+  onCleanup,
+  Show,
+  untrack,
+} from "solid-js"
 import { useGlobal } from "@/context/global"
 import { useLanguage } from "@/context/language"
 import { useProjectTrust } from "@/context/project-trust"
@@ -12,6 +21,7 @@ import { makeEventListener } from "@solid-primitives/event-listener"
 import {
   projectTrustHostDecides,
   projectTrustJobCheckout,
+  projectTrustMissing,
   projectTrustParent,
   projectTrustPrompt,
   projectTrustQuestion,
@@ -140,6 +150,26 @@ export function ProjectTrustMenuItem(props: { server: ServerConnection.Any; dire
       )}
     </Show>
   )
+}
+
+/**
+ * Whether agents started now go without the repository's own settings, for the launcher: read as it opens, and again
+ * after an answer or a look at another window.
+ */
+export function useProjectTrustMissing(target: Accessor<{ client: VectorClient; scope: ServerScope } | undefined>) {
+  const trust = useProjectTrust()
+  const [status] = createResource(
+    () => {
+      const input = target()
+      return input && { client: input.client, version: trust.version() }
+    },
+    (input) =>
+      input.client.config.trust
+        .get()
+        .then((result) => projectTrustStatus(result.data))
+        .catch(() => undefined),
+  )
+  return () => projectTrustMissing(status.latest)
 }
 
 /**
