@@ -20,6 +20,7 @@ import { pathKey } from "@/utils/path-key"
 import { sessionHref } from "@/utils/session-route"
 import { placeHref } from "../registry/places"
 import { orderLive, summarizeLive, type LiveSource, type LiveState } from "./live-order"
+import { agentFolders } from "./agent-folders"
 import { shownTitle } from "./session-title"
 import { signatureSample } from "./sample"
 
@@ -38,13 +39,17 @@ export function provideLiveSource(read: () => LiveSource[]) {
  * The folders whose sessions are a repository's: its own, then its worktrees. The engine lists each on its own. On
  * Windows one folder can be there twice, with backslashes and without.
  */
-export const projectFolders = (project: Pick<LocalProject, "worktree" | "sandboxes">) => {
+export const serverFolders = (project: Pick<LocalProject, "worktree" | "sandboxes">) => {
   const seen = new Set<string>()
   return [project.worktree, ...(project.sandboxes ?? [])].filter((directory) => {
     const key = pathKey(directory)
     return !seen.has(key) && seen.add(key)
   })
 }
+
+/** The same with the copies agents of this computer work in, which the engine does not know as the repository's. */
+export const projectFolders = (project: Pick<LocalProject, "worktree" | "sandboxes">) =>
+  serverFolders({ ...project, sandboxes: [...(project.sandboxes ?? []), ...agentFolders(project.worktree)] })
 
 export function useLiveItems() {
   const global = useGlobal()
