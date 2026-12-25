@@ -1424,7 +1424,11 @@ const accounts = (page: Page, input: { unreadable?: boolean } = {}) =>
         return { revoked: provider === "vercel" && !unreadable, detail: "" }
       },
     }
-    Object.assign(window, { __accounts: { state, left }, api: { cloud: { connections } } })
+    const onChange = (listener: () => void) => {
+      window.addEventListener("cloud-changed", listener)
+      return () => window.removeEventListener("cloud-changed", listener)
+    }
+    Object.assign(window, { __accounts: { state, left }, api: { cloud: { connections, onChange } } })
   }, input.unreadable)
 type Accounts = {
   state: { asked: string[]; hold: boolean; answer?: () => void }
@@ -1492,10 +1496,10 @@ test("an account being disconnected still says so when the page is left and open
   await expect(page.getByText("Vercel is disconnected")).toBeVisible()
   expect(await asked(page)).toEqual(["vercel"])
 
-  // Another window disconnected the other one meanwhile.
+  // Another window disconnected the other one meanwhile, and the desktop says so.
   await page.evaluate(() => {
     ;(window as unknown as { __accounts: Accounts }).__accounts.left.clear()
-    window.dispatchEvent(new Event("focus"))
+    window.dispatchEvent(new Event("cloud-changed"))
   })
   await expect(tool(page, "account:supabase")).toHaveCount(0)
 })
