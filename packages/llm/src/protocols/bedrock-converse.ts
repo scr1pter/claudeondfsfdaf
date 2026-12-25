@@ -304,18 +304,15 @@ const lowerMessages = Effect.fn("BedrockConverse.lowerMessages")(function* (
   breakpoints: BedrockCache.Breakpoints,
 ) {
   const messages: BedrockMessage[] = []
-  // Converse wants the two sides to take turns, so what follows a user message or a tool result joins it.
-  const pushUser = (content: BedrockUserBlock[]) => {
-    const previous = messages.at(-1)
-    if (previous?.role === "user")
-      messages[messages.length - 1] = { role: "user", content: [...previous.content, ...content] }
-    else messages.push({ role: "user", content })
-  }
 
   for (const message of ProviderShared.withSignedReasoning(request.messages, reasoningSignature)) {
     if (message.role === "system") {
       const part = yield* ProviderShared.wrappedSystemUpdate("Bedrock Converse", message)
-      pushUser(textWithCache(breakpoints, part.text, part.cache))
+      const content = textWithCache(breakpoints, part.text, part.cache)
+      const previous = messages.at(-1)
+      if (previous?.role === "user")
+        messages[messages.length - 1] = { role: "user", content: [...previous.content, ...content] }
+      else messages.push({ role: "user", content })
       continue
     }
 
@@ -333,7 +330,11 @@ const lowerMessages = Effect.fn("BedrockConverse.lowerMessages")(function* (
           continue
         }
       }
-      pushUser(content)
+      // Converse wants the two sides to take turns, and a tool result is the user's side already.
+      const previous = messages.at(-1)
+      if (previous?.role === "user" && previous.content.some((block) => "toolResult" in block))
+        messages[messages.length - 1] = { role: "user", content: [...previous.content, ...content] }
+      else messages.push({ role: "user", content })
       continue
     }
 
@@ -375,7 +376,7 @@ const lowerMessages = Effect.fn("BedrockConverse.lowerMessages")(function* (
       const cachePoint = BedrockCache.block(breakpoints, part.cache)
       if (cachePoint) content.push(cachePoint)
     }
-    pushUser(content)
+    messages.push({ role: "user", content })
   }
 
   return messages

@@ -4547,7 +4547,7 @@ describe("SessionRunnerLLM", () => {
         { type: "function_call_output", call_id: "call-terminal" },
         { role: "user", content: [{ type: "input_text", text: words }] },
       ])
-      // Converse wants the two sides to take turns.
+      // Converse wants the two sides to take turns, and a tool result is the user's side.
       expect(bedrock.body.messages.map((message) => message.role)).toEqual(["user", "assistant", "user"])
       expect(JSON.stringify(bedrock.body.messages.at(-1))).toContain("MAXIMUM STEPS REACHED")
       expect(executions).toEqual(["done"])
