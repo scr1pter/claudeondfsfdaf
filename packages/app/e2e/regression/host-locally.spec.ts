@@ -1,8 +1,11 @@
 import { expect, test, type Page } from "../utils/test"
+import { ZDR_STICKY_METADATA } from "@vectordevai/core/review/session-admission"
 import { base64Encode } from "@vectordevai/core/util/encode"
 import { ExternalAgent } from "@vectordevai/schema/external-agent"
 import { instructAgent, openLauncher } from "../utils/app"
 import { mockVectorServer } from "../utils/mock-server"
+import { HOST_LOCALLY_ZDR } from "../../src/features/agents/host-locally-model"
+import { LAUNCH_OFF_IN_ZDR } from "../../src/features/zdr/launch-off"
 
 // Host locally: the launcher for coding agents installed on this computer. The desktop bridge is a fake that reports
 // what is installed and records every call, and the engine's terminal is mocked, so no agent CLI, installer or
@@ -18,6 +21,24 @@ type SetupOptions = {
   detectDelay?: number
   /** What GET /zdr answers from an engine that has zero data retention; without it the engine is an older one. */
   zdr?: () => { status: number; body: Record<string, unknown> }
+  /** The conversation on screen has sent under zero data retention. */
+  began?: boolean
+  /** A provider with one model, so Vector's own agents can start. */
+  connected?: boolean
+}
+
+const connected = {
+  all: [
+    {
+      id: "openai",
+      name: "OpenAI",
+      models: {
+        "gpt-5": { id: "gpt-5", name: "GPT-5", status: "active", cost: { input: 1, output: 1 }, limit: { context: 1 } },
+      },
+    },
+  ],
+  connected: ["openai"],
+  default: { openai: "gpt-5" },
 }
 
 async function setup(page: Page, options: SetupOptions = {}) {
@@ -26,13 +47,14 @@ async function setup(page: Page, options: SetupOptions = {}) {
   await mockVectorServer(page, {
     directory,
     project: { id: "project-host-locally", worktree: directory, vcs: "git", name: "Agent Fixture" },
-    provider: { all: [], connected: [], default: {} },
+    provider: options.connected ? connected : { all: [], connected: [], default: {} },
     sessions: [
       {
         id: sessionID,
         title: "Agent fixture",
         directory,
         projectID: "project-host-locally",
+        ...(options.began ? { metadata: { [ZDR_STICKY_METADATA]: { since: 1 } } } : {}),
         time: { created: 1, updated: 1 },
       },
     ],
@@ -619,6 +641,31 @@ test("zero data retention shows the user's own agents as off, with why, and star
   await expect(host.getByRole("button", { name: "Start Kimi Code", exact: true })).toBeDisabled()
   expect((await calls(page)).filter((call) => ["create", "launchTerminal"].includes(call.method))).toEqual([])
   expect(fixture.ptys.filter((call) => call.method === "POST /pty")).toEqual([])
+})
+
+for (const [name, enabled, reason] of [
+  ["a conversation that began under zero data retention", false, LAUNCH_OFF_IN_ZDR.started],
+  ["any conversation while zero data retention is on", true, LAUNCH_OFF_IN_ZDR.on],
+] as const)
+  test(`the launcher of ${name} says before a start that nothing starts there`, async ({ page }) => {
+    const { launcher } = await setup(page, { zdr: () => zdrStatus(enabled), began: !enabled, connected: true })
+    const box = page.getByRole("dialog", { name: /^(New isolated agent|Coordinate agents)$/ })
+    await instructAgent(launcher, "Fix the focus order.")
+    await expect(box.getByText(reason)).toBeInViewport({ ratio: 1 })
+    await expect(box.getByRole("button", { name: "Launch agent" })).toBeDisabled()
+    await box.getByText("Coordinated run", { exact: true }).click()
+    await expect(box.getByText(reason)).toBeInViewport({ ratio: 1 })
+    await expect(box.getByRole("button", { name: "Start coordinated run" })).toBeDisabled()
+    expect((await calls(page)).filter((call) => call.method === "create")).toEqual([])
+  })
+
+test("the user's own agents are off in a conversation that began under zero data retention", async ({ page }) => {
+  await setup(page, { zdr: () => zdrStatus(false), began: true })
+  const host = await openHost(page)
+  await expect(host.locator('[data-slot="host-notice"]')).toContainText(HOST_LOCALLY_ZDR.started)
+  await host.getByRole("button", { name: /^Claude Code,/ }).click()
+  await expect(host.getByRole("button", { name: "Use Claude Code", exact: true })).toBeDisabled()
+  await expect(host.getByRole("button", { name: "Start in terminal", exact: true })).toBeDisabled()
 })
 
 test("agents stay off while zero data retention cannot be read, and come back once it reads as off", async ({

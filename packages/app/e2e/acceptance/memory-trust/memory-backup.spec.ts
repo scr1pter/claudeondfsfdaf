@@ -224,7 +224,15 @@ test.describe("a file an import cannot use", () => {
       ["huge.md", `## Preferences\n${"- I like tables\n".repeat(150_000)}`, /2 MB/],
     ] as const
     for (const [name, body, words] of cases) {
+      // Files in a row get the same words, so for one the engine reads its answer is waited for. The page itself refuses
+      // these two.
+      const answer = ["latin1.md", "huge.md"].includes(name)
+        ? undefined
+        : page.waitForResponse(
+            (response) => response.request().method() === "POST" && response.url().includes("/memory/import"),
+          )
       await importFile(page, await scratch(name, body))
+      await answer
       await expect(said(page), name).toHaveText(words)
     }
     expect((await entries(project)).map((entry) => entry.text)).toEqual(["Keep the retries in the worker"])

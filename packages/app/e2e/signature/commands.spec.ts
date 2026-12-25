@@ -123,6 +123,22 @@ test("with the switch off, today's flat list is unchanged", async ({ page }) => 
   await expect(list.first()).toContainText("guided AGENTS.md setup")
 })
 
+for (const on of [true, false])
+  test(`flag ${on ? "on" : "off"}: a letter typed at once after a command was picked stands behind it`, async ({
+    page,
+  }) => {
+    await open(page, {}, { on })
+    await type(page, "/init")
+    const picked = page.locator('[data-slash-id="custom.init"]')
+    await expect(picked).toBeVisible()
+    // Before the next frame, as a quick hand or a busy computer does it.
+    await picked.evaluate((element: HTMLElement) => {
+      element.click()
+      document.execCommand("insertText", false, "v")
+    })
+    await expect(editor(page)).toHaveText(/^\/init\sv$/)
+  })
+
 const pill = (page: Page) => editor(page).locator('[data-type="computer"]')
 const box = (page: Page) => page.locator('[data-component="session-composer"]')
 const ENGINE_READY = { available: true, protocol: Computer.PROTOCOL }
