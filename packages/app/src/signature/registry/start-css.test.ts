@@ -50,8 +50,8 @@ test("what is read at start brings no CSS of today's design that today's app doe
   const today = reached(join(src, "entry.tsx"), (path) => !path.startsWith(signature))
   const all = reached(join(src, "entry.tsx"))
   // The walk found the app, the registry's pages and their CSS.
-  expect([...today.keys()].map((path) => relative(src, path))).toContain("vector-premium.css")
-  expect([...all.keys()].map((path) => relative(src, path))).toContain("signature/settings/pages/models.page.css")
+  expect([...today.keys()]).toContain(join(src, "vector-premium.css"))
+  expect([...all.keys()]).toContain(join(signature, "settings/pages/models.page.css"))
   expect(
     [...all.keys()]
       .filter((path) => path.endsWith(".css") && !path.startsWith(signature) && !today.has(path))

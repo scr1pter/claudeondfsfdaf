@@ -2,6 +2,7 @@ import { LayerNode } from "@vectordevai/core/effect/layer-node"
 import { Effect, Layer, Context, Schema } from "effect"
 import { diffLines } from "diff"
 import { SessionV1 } from "@vectordevai/core/v1/session"
+import { MessageOrder } from "@vectordevai/core/session/message-order"
 import { EventV2 } from "@vectordevai/core/event"
 import { EventV2Bridge } from "@/event-v2-bridge"
 import { Snapshot } from "@/snapshot"
@@ -152,8 +153,9 @@ export const left = Effect.fnUntraced(function* (
   revert: Session.Info["revert"],
 ) {
   if (!revert) return requests(messages)
+  const order = MessageOrder.to(messages, revert.messageID)
   const kept = messages.flatMap((message) => {
-    if (message.info.id < revert.messageID) return [message]
+    if (order(message) < 0) return [message]
     const index =
       message.info.id === revert.messageID ? message.parts.findIndex((part) => part.id === revert.partID) : -1
     return index > 0 ? [{ ...message, parts: message.parts.slice(0, index) }] : []

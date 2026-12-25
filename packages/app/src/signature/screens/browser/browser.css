@@ -395,6 +395,25 @@ html[data-shell="signature"] [data-vxs-part="browser-address"] [data-slot="field
   height: 29px;
 }
 
+/* Larger click targets: both rows and what stands in them grow with their 42 px controls. */
+html[data-shell="signature"][data-vector-larger-targets="true"] [data-vxs-part="browser-tabs"],
+html[data-shell="signature"][data-vector-larger-targets="true"] [data-vxs-part="browser-tabs"] [role="tablist"] {
+  height: 46px;
+}
+
+html[data-shell="signature"][data-vector-larger-targets="true"]
+  [data-vxs-part="browser-tabs"]
+  [data-slot="page"]
+  > [data-slot="close"] {
+  top: 0;
+}
+
+html[data-shell="signature"][data-vector-larger-targets="true"] [data-vxs-part="browser-tabs"] [data-slot="page"],
+html[data-shell="signature"][data-vector-larger-targets="true"] [data-vxs-part="browser-address"],
+html[data-shell="signature"][data-vector-larger-targets="true"] [data-vxs-part="browser-address"] [data-slot="field"] {
+  height: 42px;
+}
+
 /* The box draws its own ring; index.css adds a second one inside it while focus indicators are on. */
 @layer base {
   html[data-shell="signature"] [data-vxs-part="browser-address"] input:focus-visible {

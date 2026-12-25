@@ -2605,8 +2605,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   const { abort } = submission
   // Esc and Ctrl+G stop what runs, or a message that still waits to go to a conversation where nothing does.
   const stoppable = () =>
-    working() ||
-    (!!props.controls.session.id && !trainingAsked() && (!!early() || submission.sending?.() === true))
+    working() || (!!props.controls.session.id && !trainingAsked() && (!!early() || submission.sending?.() === true))
   const stopHere = () => (working() ? void abort() : stopWaits(props.controls.session.id!))
   // The new design's button does the same for such a message; today's only says that it is busy.
   const stopsWait = () => signature() && !working() && stoppable()

@@ -118,8 +118,8 @@ export type LauncherForm = {
   openHosts(): Promise<void>
   /** Vector's own models: false until a provider is connected. */
   providerReady: Accessor<boolean>
-  /** What the person set up that a Vector agent goes without (unusedByAgents). */
-  unused: Accessor<{ servers: readonly string[]; plugins: boolean }>
+  /** What a Vector agent goes without: what the person set up (unusedByAgents), and `settings` of the repository's own. */
+  unused: Accessor<{ servers: readonly string[]; plugins: boolean; settings: boolean }>
   /** The model of a coordinated run and of a Vector agent; `hostModel` is the chosen tool's own. */
   model: ModelSelectorModelState
   hostModel: ModelSelectorModelState
@@ -159,6 +159,8 @@ export type LauncherForm = {
 export type ShellBridge = {
   /** Isolated agent workspaces of the open repository, polled by NewLayout. */
   parallelRecords: Accessor<ParallelWorkspaceRecord[]>
+  /** The desktop has said which agents there are, or could not. */
+  recordsRead: Accessor<boolean>
   /** Coordinated runs (swarms). */
   swarmRuns: Accessor<SwarmRunRecord[]>
   coordinatedRuns: Accessor<{ total: number; running: number }>
@@ -245,6 +247,7 @@ const field = <T,>(value: T): Field<T> => ({ get: () => value, set: noop })
 const noModel: ModelSelectorModelState = { list: () => [], visible: () => false, current: () => undefined, set: noop }
 const empty: ShellBridge = {
   parallelRecords: () => [],
+  recordsRead: () => true,
   swarmRuns: () => [],
   coordinatedRuns: () => ({ total: 0, running: 0 }),
   workspaceItems: () => [],
@@ -304,7 +307,7 @@ const empty: ShellBridge = {
     checkHosts: idle,
     openHosts: idle,
     providerReady: () => false,
-    unused: () => ({ servers: [], plugins: false }),
+    unused: () => ({ servers: [], plugins: false, settings: false }),
     model: noModel,
     hostModel: noModel,
     compare: field(false),

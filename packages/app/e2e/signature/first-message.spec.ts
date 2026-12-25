@@ -182,18 +182,19 @@ async function expectSession(page: Page) {
  * Sends the first message and holds the last question before it leaves until `answer`. `asked`: that was put. Its session
  * is being made by the time this returns: words typed before would make another message of it.
  */
-async function sendHeld(page: Page) {
+async function sendHeld(page: Page, typed = false) {
   const asked = Promise.withResolvers<void>()
-  const answer = Promise.withResolvers<void>()
+  const answer = Promise.withResolvers<boolean>()
   const made = page.waitForRequest((request) => request.method() === "POST" && /\/session(?:\?|$)/.test(request.url()))
-  await send(page)
+  if (!typed) await send(page)
+  if (typed) await page.keyboard.press("Enter")
   await made
   await page.route(/\/zdr(?:\?|$)/, async (route) => {
     asked.resolve()
-    await answer.promise
-    await route.fulfill(json(policy)).catch(() => undefined)
+    const on = await answer.promise
+    await route.fulfill(json(on ? { ...policy, enabled: true, models: held } : policy)).catch(() => undefined)
   })
-  return { asked: asked.promise, answer: answer.resolve }
+  return { asked: asked.promise, answer: (on = false) => answer.resolve(on) }
 }
 
 const pastePicture = (page: Page, name: string) =>
@@ -206,6 +207,23 @@ const pastePicture = (page: Page, name: string) =>
       new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
     )
   }, name)
+
+/** Where the first message stands in each frame from now on, whenever that changes: the "box", the "chat", both or neither. */
+const follow = (page: Page) =>
+  page.evaluate((text) => {
+    const places: string[] = []
+    Object.assign(window, { messagePlaces: places })
+    const holds = (selector: string) =>
+      [...document.querySelectorAll<HTMLElement>(selector)].some((item) => item.innerText.includes(text))
+    const look = () => {
+      const chat = holds('[data-component="user-message"]') && "chat"
+      const now = [chat, holds('[data-component="prompt-input"]') && "box"].filter(Boolean).join(" and ") || "nowhere"
+      if (places.at(-1) !== now) places.push(now)
+      requestAnimationFrame(look)
+    }
+    look()
+  }, TEXT)
+const followed = (page: Page) => page.evaluate(() => (window as unknown as { messagePlaces: string[] }).messagePlaces)
 
 /** Within the window, as the browser's Back and Forward do: a load would forget the session this engine never lists. */
 const go = (page: Page, path: string) =>
@@ -273,7 +291,7 @@ for (const on of [true, false]) {
     await expect(page).toHaveURL(/\/session\/ses_new$/)
     await expect(box(page)).toBeFocused()
     await page.keyboard.type("whole ", { delay: 20 })
-    await expect(box(page)).toHaveText(`${TEXT} and name the whole file`)
+    await expect(box(page)).toHaveText(`${on ? "" : TEXT} and name the whole file`)
     await pastePicture(page, "after.png")
     // The keys do not stop for the message that leaves.
     const typing = page.keyboard.type("new ", { delay: 60 })
@@ -306,7 +324,7 @@ for (const on of [true, false]) {
     await expect.poll(() => box(page).innerText()).toMatch(/^, then なまえ?の$/)
   })
 
-  test(`${design}: a first message that waits stands in its session's box, where it can be stopped`, async ({
+  test(`${design}: a first message that waits stands in its session's ${on ? "chat" : "box"}, where it can be stopped`, async ({
     page,
   }) => {
     const { messages, made } = await open(page, { on, hold: true, retention: true })
@@ -320,9 +338,10 @@ for (const on of [true, false]) {
     messages.resolve()
     await last.asked
     await expect(page).toHaveURL(/\/session\/ses_new$/)
-    await expect(box(page)).toHaveText(TEXT)
+    await expect(box(page)).toHaveText(on ? "" : TEXT)
+    await expect(page.locator('[data-component="user-message"]')).toContainText(on ? [TEXT] : [])
     const send = page.locator('[data-action="prompt-submit"]')
-    // The same words are the same message, which is on its way. An Enter that comes less than 700 ms after the app gave the
+    // The same words are the same message, which is on its way, and an empty box asks for nothing. An Enter that comes less than 700 ms after the app gave the
     // box its focus is taken for a second press of the button before, and does nothing at all.
     await page.waitForTimeout(800)
     await box(page).click()
@@ -383,6 +402,113 @@ for (const on of [true, false]) {
       expect(sent[0]!.includes(TEXT)).toBe(!got)
       await expect(box(next)).toHaveText("")
       await expect.poll(() => copies(next)).toBe(0)
+    })
+
+  test(`${design}: a first message is back in its box when the page is killed while the engine is asked`, async ({
+    page,
+  }) => {
+    await open(page, { on, retention: true })
+    const last = await sendHeld(page)
+    await last.asked
+    await expect(page).toHaveURL(/\/session\/ses_new$/)
+    await expect(box(page)).toHaveText(on ? "" : TEXT)
+    await page.keyboard.type("Then test it")
+    await page.waitForTimeout(1_000)
+    const context = page.context()
+    const kill = await context.newCDPSession(page)
+    void kill.send("Page.crash").catch(() => undefined)
+    await page.waitForEvent("crash")
+
+    const next = await context.newPage()
+    await open(next, { on, retention: true })
+    // The engine that is there now lists the session.
+    await next.route(/\/session\/ses_new(?:\?|$)/, (route) =>
+      route.request().method() === "GET" ? route.fulfill(json(session())) : route.fallback(),
+    )
+    await go(next, sessionHref("ses_new"))
+    await expect.poll(() => box(next).innerText()).toBe(`${TEXT}${on ? "\n" : ""}Then test it`)
+    await expect(next.locator('[data-component="user-message"]')).toHaveCount(0)
+  })
+
+  // A page over plain http on a network has no Web Locks.
+  for (const [wait, end] of [
+    ["the engine is asked", "loaded again"],
+    ["the engine is asked", "closed"],
+    ["the engine is asked", "killed"],
+    ["its file map is made", "closed"],
+    ["its file map is made", "killed"],
+  ] as const)
+    test(`${design}, without Web Locks: a first message is back in its box when the page is ${end} while ${wait}`, async ({
+      page,
+    }) => {
+      const context = page.context()
+      await context.addInitScript(() => Object.defineProperty(navigator, "locks", { value: undefined }))
+      const mapped = wait === "its file map is made"
+      if (mapped)
+        await page.addInitScript(() =>
+          Object.assign(window, { api: { prepareAgentTask: () => new Promise(() => {}) } }),
+        )
+      await open(page, { on, retention: true })
+      const last = await sendHeld(page)
+      await last.asked
+      if (mapped) last.answer()
+      await expect(page).toHaveURL(/\/session\/ses_new$/)
+      await expect(page.locator('[data-component="user-message"]')).toHaveCount(on || mapped ? 1 : 0)
+      await expect(box(page)).toHaveText(on || mapped ? "" : TEXT)
+      await page.keyboard.type("Then test it")
+      await page.waitForTimeout(1_000)
+      if (end === "killed") {
+        const kill = await context.newCDPSession(page)
+        void kill.send("Page.crash").catch(() => undefined)
+        await page.waitForEvent("crash")
+      }
+      if (end === "closed") await page.close()
+
+      const next = end === "loaded again" ? page : await context.newPage()
+      await open(next, { on, retention: true })
+      // The engine that is there now lists the session.
+      await next.route(/\/session\/ses_new(?:\?|$)/, (route) =>
+        route.request().method() === "GET" ? route.fulfill(json(session())) : route.fallback(),
+      )
+      await go(next, sessionHref("ses_new"))
+      await expect.poll(() => box(next).innerText()).toBe(`${TEXT}${on || mapped ? "\n" : ""}Then test it`)
+      await expect(next.locator('[data-component="user-message"]')).toHaveCount(0)
+    })
+
+  // The chat shows it while the engine is asked, while it waits for a file map and while it is sent. What may not go or is
+  // refused is back in the box, in front of what was written there since.
+  for (const end of ["sent", "held back", "stopped", "stopped later", "refused"] as const)
+    test(`${design}: a first message stands in one place at a time, and is ${end}`, async ({ page }) => {
+      if (end === "stopped later")
+        await page.addInitScript(() =>
+          Object.assign(window, { api: { prepareAgentTask: () => new Promise(() => {}) } }),
+        )
+      const { refused } = await open(page, { on, retention: true, refuse: end === "refused" })
+      const user = page.locator('[data-component="user-message"]')
+      await box(page).click()
+      await page.keyboard.type(TEXT)
+      await follow(page)
+      const last = await sendHeld(page, true)
+      await last.asked
+      await expect(page).toHaveURL(/\/session\/ses_new$/)
+      await expect(user).toHaveCount(on ? 1 : 0)
+      await expect(box(page)).toHaveText(on ? "" : TEXT)
+      await page.keyboard.type("Then name the file")
+      if (end === "stopped") await page.keyboard.press("Escape")
+      last.answer(end === "held back")
+      if (end === "stopped later" || end === "refused") {
+        await expect(user).toContainText(TEXT)
+        await expect(box(page)).toHaveText("Then name the file")
+        if (end === "stopped later") await page.keyboard.press("Escape")
+        refused.resolve()
+      }
+      if (end === "sent") await expectSession(page)
+      await expect
+        .poll(() => box(page).innerText())
+        .toBe(end === "sent" ? "Then name the file" : `${TEXT}${on ? "\n" : ""}Then name the file`)
+      await expect(user).toHaveCount(end === "sent" ? 1 : 0)
+      // Today's chat shows it only once it may leave.
+      if (on) expect(await followed(page)).toEqual(end === "sent" ? ["box", "chat"] : ["box", "chat", "box"])
     })
 
   test(`${design}: words typed in another session meanwhile stay there`, async ({ page }) => {

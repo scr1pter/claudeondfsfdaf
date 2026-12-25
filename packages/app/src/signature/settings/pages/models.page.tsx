@@ -1319,7 +1319,17 @@ export default defineSettingsPage({
     { section: "vxs.settings.models.local", keywords: ["server", "offline", "network", "reachable"] },
     {
       section: "vxs.settings.models.jobs",
-      keywords: ["role", "subagents", "judge", "vectorscope", "review", "titles", "research", "check"],
+      keywords: [
+        "role",
+        "main agent",
+        "subagents",
+        "judge",
+        "vectorscope",
+        "review",
+        "titles and summaries",
+        "deep research",
+        "check",
+      ],
     },
   ],
 })

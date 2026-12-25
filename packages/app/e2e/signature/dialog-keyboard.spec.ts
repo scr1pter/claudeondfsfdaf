@@ -35,7 +35,7 @@ async function keepsTab(page: Page, panel: Locator) {
     }
 }
 
-/** In today's dialog: what is typed goes into its focused box, and Tab stays in the dialog. */
+/** What is typed goes into its focused box, and Tab stays in the dialog. */
 async function types(page: Page, panel: Locator, field: Locator, words: string) {
   await expect(field).toBeFocused()
   await page.keyboard.type(words)
@@ -47,7 +47,7 @@ async function types(page: Page, panel: Locator, field: Locator, words: string) 
 test("a provider can be connected by keyboard above the agent launcher, and Escape closes only that", async ({
   page,
 }) => {
-  // One the person has not connected yet, for today's list to offer.
+  // One the person has not connected yet, for the list to offer.
   const setup = runsScenario({})
   const given = setup.mock.provider as { all: object[] }
   const anthropic = { id: "anthropic", name: "Anthropic", source: "api", models: {} }
@@ -61,11 +61,11 @@ test("a provider can be connected by keyboard above the agent launcher, and Esca
   await model.click()
   await page.getByRole("button", { name: "Connect a provider…" }).click()
 
-  const list = page.getByRole("dialog", { name: "Connect provider", exact: true })
+  const list = page.getByRole("dialog", { name: "Connect a model", exact: true })
   await types(page, list, list.getByPlaceholder("Search providers"), "anthropic")
+  await list.getByRole("button", { name: "Connect Anthropic" }).focus()
   await page.keyboard.press("Enter")
   const form = page.getByRole("dialog").filter({ hasText: "Connect Anthropic" })
-  // Today's form starts on itself, a Tab before its box.
   await holds(form)
   const key = form.getByRole("textbox", { name: "Anthropic API key" })
   await key.click()
@@ -185,19 +185,43 @@ test("a menu opened again while it closes has the keyboard", async ({ page }) =>
   await expect(menu.getByRole("menuitem").last()).toBeFocused()
 })
 
-for (const by of ["Enter", "click"] as const)
-  test(`a row that has the focus while its menu still opens, by ${by}, is the one a key acts on`, async ({ page }) => {
+for (const by of ["Enter", "Space, held down", "ArrowUp"] as const)
+  test(`a menu opened by ${by} takes the letter pressed at once`, async ({ page }) => {
     await start(page, runsScenario({}))
-    // The last row takes the focus in the turn that draws it, before the menu gives its own first focus.
-    await page.evaluate(() => {
-      const observer = new MutationObserver(() => {
+    await add(page).focus()
+    // Every press goes out before the page has answered the one before it.
+    const presses =
+      by === "Space, held down"
+        ? [...[1, 2, 3, 4].map(() => page.keyboard.down("Space")), page.keyboard.up("Space")]
+        : [page.keyboard.press(by)]
+    await Promise.all([...presses, page.keyboard.press("o")])
+    const rows = page.getByRole("menu").getByRole("menuitem")
+    await expect(rows.filter({ hasText: "Open a folder" })).toBeFocused()
+    await page.keyboard.press("ArrowDown")
+    await expect(rows.filter({ hasText: "Clone from GitHub" })).toBeFocused()
+  })
+
+for (const [by, later] of [
+  ["Enter", 0],
+  ["Enter", 20],
+  ["click", 0],
+] as const)
+  test(`a row that has the focus while its menu still opens, by ${by}${later ? ", a moment later" : ""}, is the one a key acts on`, async ({
+    page,
+  }) => {
+    await start(page, runsScenario({}))
+    // The last row takes the focus in the turn that draws it, before the menu gives its own first focus, or between
+    // the two times it gives it: within the press, and in a timer.
+    await page.evaluate((later) => {
+      const observer = new MutationObserver(async () => {
         const row = [...document.querySelectorAll<HTMLElement>('[role="menu"] [role="menuitem"]')].at(-1)
         if (!row) return
         observer.disconnect()
+        for (const _ of Array.from({ length: later })) await Promise.resolve()
         row.focus()
       })
       observer.observe(document.body, { childList: true, subtree: true })
-    })
+    }, later)
     await add(page).focus()
     if (by === "Enter") await page.keyboard.press("Enter")
     if (by === "click") await add(page).click()

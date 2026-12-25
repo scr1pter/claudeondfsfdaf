@@ -719,9 +719,9 @@ test("race: what was typed and chosen is there again after another dialog and af
   await page.keyboard.press("ArrowDown")
   await expect(active(page)).toHaveText("Connect a provider…")
   await page.keyboard.press("Enter")
-  await expect(page.getByRole("heading", { name: "Connect provider" })).toBeVisible()
+  await expect(page.getByRole("heading", { name: "Connect a model" })).toBeVisible()
   await page.keyboard.press("Escape")
-  await expect(page.getByRole("heading", { name: "Connect provider" })).toHaveCount(0)
+  await expect(page.getByRole("heading", { name: "Connect a model" })).toHaveCount(0)
   const same = async () => {
     await expect(race(page).getByLabel("Request")).toHaveValue("A long request typed by hand.")
     await expect(lane(page, "First lane")).toHaveAccessibleName("First lane: Claude Sonnet 5.5")

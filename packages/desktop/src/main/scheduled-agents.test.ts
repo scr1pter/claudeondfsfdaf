@@ -14,6 +14,7 @@ import {
   type ScheduledAgentRecord,
 } from "./scheduled-agents"
 import { createSpendLedger, type SpendAllowance, type SpendLedger, type SpendPolicy } from "./spend-limits"
+import { Identifier } from "@vectordevai/core/id/id"
 import { ReviewSessionAdmission } from "@vectordevai/core/review/session-admission"
 
 const once = { kind: "once", at: "2026-08-20T10:00:00.000Z" } as const
@@ -279,6 +280,7 @@ function harness(options: {
   onActivePoll?: () => void | Promise<void>
   legacyShape?: boolean
   staleAssistantPolls?: number
+  ids?: { prompt: string; stale: string; answer: string }
   incompleteAssistantPolls?: number
   allowance?: {
     allowed: boolean
@@ -432,7 +434,7 @@ function harness(options: {
         if (budget) armed.set(sessionId, budget)
         if (options.promptFailure) throw new Error(options.promptFailure)
         promptedAt.set(sessionId, clock.at.getTime())
-        return { data: { id: "msg_0001" } }
+        return { data: { id: options.ids?.prompt ?? "msg_0001" } }
       }
       if (match?.[2] === "interrupt") {
         aborted.push(sessionId)
@@ -443,7 +445,7 @@ function harness(options: {
       const error = failed ? { message: `boom in ${sessionDirectory.get(sessionId)}` } : options.assistantError
       contextPolls += 1
       if (contextPolls <= (options.staleAssistantPolls ?? 0)) {
-        return { data: [{ id: "msg_0000", type: "assistant", finish: "stop" }] }
+        return { data: [{ id: options.ids?.stale ?? "msg_0000", type: "assistant", finish: "stop" }] }
       }
       if (contextPolls <= (options.staleAssistantPolls ?? 0) + (options.incompleteAssistantPolls ?? 0)) {
         return { data: [{ id: "msg_0002", type: "assistant" }] }
@@ -453,7 +455,9 @@ function harness(options: {
       // envelope, which is precisely why every run being recorded as failed
       // went unnoticed here while failing against a real engine.
       if (options.legacyShape) return { data: [{ info: { id: "msg_0002", role: "assistant", error } }] }
-      return { data: [{ id: "msg_0002", type: "assistant", finish: options.finish ?? "stop", error }] }
+      return {
+        data: [{ id: options.ids?.answer ?? "msg_0002", type: "assistant", finish: options.finish ?? "stop", error }],
+      }
     },
   })
 
@@ -951,6 +955,25 @@ describe("engine message shapes", () => {
       at: new Date(2026, 7, 19, 9, 0, 0, 0),
       records: [scheduledRecord({ targets: [{ directory: "/repos/alpha", sessionId: "ses_established" }] })],
       staleAssistantPolls: 1,
+    })
+
+    await harnessed.runtime.tick()
+
+    expect(harnessed.record()?.status).toBe("completed")
+    expect(harnessed.contextPolls()).toBe(2)
+  })
+
+  test("does not mistake an answer from before the ids started over for the scheduled response", async () => {
+    // The time in an id started over on 14 August 2026, so the answer of July has the higher id.
+    const harnessed = harness({
+      at: new Date(2026, 11, 20, 9, 0, 0, 0),
+      records: [scheduledRecord({ targets: [{ directory: "/repos/alpha", sessionId: "ses_established" }] })],
+      staleAssistantPolls: 1,
+      ids: {
+        prompt: Identifier.create("msg", "ascending", Date.UTC(2026, 11, 20, 9)),
+        stale: Identifier.create("msg", "ascending", Date.UTC(2026, 6, 20, 9)),
+        answer: Identifier.create("msg", "ascending", Date.UTC(2026, 11, 20, 9, 1)),
+      },
     })
 
     await harnessed.runtime.tick()
