@@ -406,7 +406,11 @@ describe("PermissionV2", () => {
       ])
       expect(
         yield* service.assert(assertion({ resources: ["a.txt", "b.txt", "c.txt"] })).pipe(Effect.flip),
-      ).toMatchObject({ action: "read", resource: "b.txt" })
+      ).toMatchObject({
+        action: "read",
+        resources: ["b.txt"],
+        message: 'A permission rule denies read "b.txt". Do not retry it.',
+      })
       expect(yield* service.list()).toEqual([])
     }),
   )
@@ -529,7 +533,7 @@ describe("PermissionV2", () => {
             const refused = yield* run("bun test").pipe(Effect.flip)
             expect(refused).toBeInstanceOf(PermissionV2.UnansweredError)
             expect(refused.message).toBe(
-              "Your settings ask before this. An agent that works on its own cannot ask you, so it was not done.",
+              'Your settings ask before bash "bun test". An agent that works on its own cannot ask you, so it was not done.',
             )
             expect(yield* run("rm notes.txt").pipe(Effect.flip)).toBeInstanceOf(PermissionV2.DeniedError)
             yield* run("git status")
