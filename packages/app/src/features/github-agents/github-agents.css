@@ -53,7 +53,8 @@
   border: 1px solid var(--vx-line);
   text-decoration: none;
 }
-.github-agents button:disabled {
+.github-agents button:disabled,
+.github-agents button[aria-disabled="true"] {
   opacity: 0.45;
   cursor: not-allowed;
 }

@@ -220,6 +220,29 @@ test("its rows follow its events", async ({ page, box }) => {
   await expect(row(page, box.name, /^Sign the nightly build/)).toHaveCount(0)
 })
 
+test("a session there that failed after a Deny reads as failed, and one that was only denied does not", async ({
+  page,
+  box,
+}) => {
+  const denied = "The user rejected permission to use this specific tool call."
+  const failure = (id: string, message: string) => ({
+    directory,
+    session: id,
+    time: Date.now(),
+    viewed: false,
+    type: "error",
+    error: { name: "UnknownError", data: { message } },
+  })
+  box.sessions = [nightly(), session("ses_denied", "Notarize")]
+  await open(page, [box], {
+    [`vector.global.dat:${box.url}\u0000notification`]: JSON.stringify({
+      list: [failure("ses_box", denied), failure("ses_box", "No certificate"), failure("ses_denied", denied)],
+    }),
+  })
+  await expect(row(page, box.name, /^Sign the nightly build, Failed: No certificate/)).toBeVisible()
+  await expect(row(page, box.name, "Notarize, Done")).toBeVisible()
+})
+
 test("an archived session is listed there while it works or waits, and its helpers leave with it", async ({
   page,
   box,

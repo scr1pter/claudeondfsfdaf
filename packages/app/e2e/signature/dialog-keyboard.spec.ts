@@ -185,19 +185,43 @@ test("a menu opened again while it closes has the keyboard", async ({ page }) =>
   await expect(menu.getByRole("menuitem").last()).toBeFocused()
 })
 
-for (const by of ["Enter", "click"] as const)
-  test(`a row that has the focus while its menu still opens, by ${by}, is the one a key acts on`, async ({ page }) => {
+for (const by of ["Enter", "Space, held down", "ArrowUp"] as const)
+  test(`a menu opened by ${by} takes the letter pressed at once`, async ({ page }) => {
     await start(page, runsScenario({}))
-    // The last row takes the focus in the turn that draws it, before the menu gives its own first focus.
-    await page.evaluate(() => {
-      const observer = new MutationObserver(() => {
+    await add(page).focus()
+    // Every press goes out before the page has answered the one before it.
+    const presses =
+      by === "Space, held down"
+        ? [...[1, 2, 3, 4].map(() => page.keyboard.down("Space")), page.keyboard.up("Space")]
+        : [page.keyboard.press(by)]
+    await Promise.all([...presses, page.keyboard.press("o")])
+    const rows = page.getByRole("menu").getByRole("menuitem")
+    await expect(rows.filter({ hasText: "Open a folder" })).toBeFocused()
+    await page.keyboard.press("ArrowDown")
+    await expect(rows.filter({ hasText: "Clone from GitHub" })).toBeFocused()
+  })
+
+for (const [by, later] of [
+  ["Enter", 0],
+  ["Enter", 20],
+  ["click", 0],
+] as const)
+  test(`a row that has the focus while its menu still opens, by ${by}${later ? ", a moment later" : ""}, is the one a key acts on`, async ({
+    page,
+  }) => {
+    await start(page, runsScenario({}))
+    // The last row takes the focus in the turn that draws it, before the menu gives its own first focus, or between
+    // the two times it gives it: within the press, and in a timer.
+    await page.evaluate((later) => {
+      const observer = new MutationObserver(async () => {
         const row = [...document.querySelectorAll<HTMLElement>('[role="menu"] [role="menuitem"]')].at(-1)
         if (!row) return
         observer.disconnect()
+        for (const _ of Array.from({ length: later })) await Promise.resolve()
         row.focus()
       })
       observer.observe(document.body, { childList: true, subtree: true })
-    })
+    }, later)
     await add(page).focus()
     if (by === "Enter") await page.keyboard.press("Enter")
     if (by === "click") await add(page).click()

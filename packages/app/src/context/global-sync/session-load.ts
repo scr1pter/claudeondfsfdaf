@@ -1,6 +1,7 @@
 import type { VectorClient } from "@vectordevai/sdk/v2/client"
 import { retry } from "@vectordevai/core/util/retry"
 import { batch } from "solid-js"
+import { isFolderGoneError } from "@/utils/server-errors"
 import type { ServerSession } from "../server-session"
 import type { RootLoadArgs } from "./types"
 import { cmp } from "./utils"
@@ -18,7 +19,8 @@ export async function loadRootSessionsWithFallback(input: RootLoadArgs) {
       limit: input.limit,
       limited: true,
     } as const
-  } catch {
+  } catch (error) {
+    if (isFolderGoneError(error)) throw error
     const result = await input.list(query)
     return {
       data: result.data,

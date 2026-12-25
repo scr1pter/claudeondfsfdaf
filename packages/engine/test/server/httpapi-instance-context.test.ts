@@ -216,6 +216,9 @@ describe("HttpApi instance context middleware", () => {
 
       expect(header.status).toBe(500)
       expect(query.status).toBe(500)
+      // By its name an app knows that the folder is gone, and that asking again is of no use.
+      expect(yield* header.json).toMatchObject({ name: "DirectoryUnavailableError" })
+      expect(JSON.stringify(yield* query.json)).not.toContain(missing)
       expect(
         yield* Effect.promise(() =>
           access(missing).then(

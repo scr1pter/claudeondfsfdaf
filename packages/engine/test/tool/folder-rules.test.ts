@@ -1,0 +1,149 @@
+import { describe, expect } from "bun:test"
+import fs from "node:fs/promises"
+import path from "node:path"
+import { Cause, Effect, Exit, Layer } from "effect"
+import { LayerNode } from "@vectordevai/core/effect/layer-node"
+import { CrossSpawnSpawner } from "@vectordevai/core/cross-spawn-spawner"
+import { FSUtil } from "@vectordevai/core/fs-util"
+import { Ripgrep } from "@vectordevai/core/ripgrep"
+import { PermissionV1 } from "@vectordevai/core/v1/permission"
+import { Agent } from "@/agent/agent"
+import { EventV2Bridge } from "@/event-v2-bridge"
+import { Format } from "@/format"
+import { Git } from "@/git"
+import { LSP } from "@/lsp/lsp"
+import { Instruction } from "@/session/instruction"
+import { ApplyPatchTool } from "@/tool/apply_patch"
+import { EditTool } from "@/tool/edit"
+import { GlobTool } from "@/tool/glob"
+import { GrepTool } from "@/tool/grep"
+import { ReadTool } from "@/tool/read"
+import type * as Tool from "@/tool/tool"
+import { Truncate } from "@/tool/truncate"
+import { WriteTool } from "@/tool/write"
+import { Permission } from "../../src/permission"
+import { MessageID, SessionID } from "../../src/session/schema"
+import { TestInstance, testInstanceStoreLayer, tmpdirScoped } from "../fixture/fixture"
+import { testEffect } from "../lib/effect"
+
+const it = testEffect(
+  Layer.mergeAll(
+    LayerNode.compile(
+      LayerNode.group([
+        Agent.node,
+        CrossSpawnSpawner.node,
+        EventV2Bridge.node,
+        Format.node,
+        FSUtil.node,
+        Git.node,
+        Instruction.node,
+        LSP.node,
+        Ripgrep.node,
+        Truncate.node,
+      ]),
+    ),
+    testInstanceStoreLayer,
+  ),
+)
+
+// As a conversation does where the person answers each question with yes: only what a rule denies is refused.
+const context = (rules: PermissionV1.Ruleset): Tool.Context => {
+  const denied = (permission: string, patterns: readonly string[]) =>
+    patterns.filter((pattern) => Permission.evaluate(permission, pattern, rules).action === "deny")
+  return {
+    sessionID: SessionID.make("ses_test"),
+    messageID: MessageID.make("msg_test"),
+    callID: "",
+    agent: "build",
+    abort: AbortSignal.any([]),
+    messages: [],
+    metadata: () => Effect.void,
+    deniedResources: (request) => Effect.succeed(denied(request.permission, request.patterns)),
+    ask: (request) => {
+      const [pattern] = denied(request.permission, request.patterns)
+      if (pattern === undefined) return Effect.void
+      return Effect.die(new PermissionV1.DeniedError({ ruleset: rules, permission: request.permission, pattern }))
+    },
+  }
+}
+
+const refused = <A, E, R>(call: Effect.Effect<A, E, R>) =>
+  call.pipe(
+    Effect.exit,
+    Effect.map((exit) => Exit.isFailure(exit) && Cause.squash(exit.cause) instanceof PermissionV1.DeniedError),
+  )
+
+const setup = Effect.fnUntraced(function* () {
+  const outside = yield* tmpdirScoped()
+  const instance = yield* TestInstance
+  yield* Effect.promise(async () => {
+    await Bun.write(path.join(outside, "private/a.txt"), "Words.\n")
+    await Bun.write(path.join(outside, "private/deep/b.txt"), "Words.\n")
+    await Bun.write(path.join(outside, "shared/c.txt"), "Words.\n")
+    await fs.symlink(path.join(outside, "private"), path.join(instance.directory, "link"), "junction")
+  })
+  const held = path.join(outside, "private")
+  const rules = (folder: string) =>
+    Permission.fromConfig({ external_directory: { "*": "allow", [folder.replaceAll("\\", "/")]: "deny" } })
+  return { outside, held, rules, directory: instance.directory }
+})
+
+describe("a rule that denies a folder outside", () => {
+  it.instance("holds for every tool that opens a file, with its star or without, and through a link", () =>
+    Effect.gen(function* () {
+      const { outside, held, rules, directory } = yield* setup()
+      const read = yield* (yield* ReadTool).init()
+      const edit = yield* (yield* EditTool).init()
+      const write = yield* (yield* WriteTool).init()
+      const patch = yield* (yield* ApplyPatchTool).init()
+      const grep = yield* (yield* GrepTool).init()
+      const glob = yield* (yield* GlobTool).init()
+      const calls: Record<string, (folder: string, ctx: Tool.Context) => Effect.Effect<boolean>> = {
+        read: (folder, ctx) => refused(read.execute({ filePath: path.join(folder, "a.txt") }, ctx)),
+        "read a folder": (folder, ctx) => refused(read.execute({ filePath: folder }, ctx)),
+        "read below": (folder, ctx) => refused(read.execute({ filePath: path.join(folder, "deep/b.txt") }, ctx)),
+        edit: (folder, ctx) =>
+          refused(edit.execute({ filePath: path.join(folder, "a.txt"), oldString: "Words", newString: "New" }, ctx)),
+        write: (folder, ctx) => refused(write.execute({ filePath: path.join(folder, "new.txt"), content: "New" }, ctx)),
+        apply_patch: (folder, ctx) =>
+          refused(
+            patch.execute(
+              { patchText: `*** Begin Patch\n*** Add File: ${path.join(folder, "new.txt")}\n+New\n*** End Patch` },
+              ctx,
+            ),
+          ),
+        grep: (folder, ctx) => refused(grep.execute({ pattern: "Words", path: folder }, ctx)),
+        glob: (folder, ctx) => refused(glob.execute({ pattern: "**/*", path: folder }, ctx)),
+      }
+      for (const rule of [held, `${held}/`, path.join(held, "*")])
+        for (const [tool, call] of Object.entries(calls))
+          for (const folder of [held, path.join(directory, "link")])
+            expect({ rule, tool, folder, refused: yield* call(folder, context(rules(rule))) }).toEqual({
+              rule,
+              tool,
+              folder,
+              refused: true,
+            })
+      expect((yield* Effect.promise(() => fs.readdir(held))).sort()).toEqual(["a.txt", "deep"])
+      expect(yield* calls.read(path.join(outside, "shared"), context(rules(held)))).toBe(false)
+    }),
+  )
+
+  it.instance("leaves its files out of a search from the folder above", () =>
+    Effect.gen(function* () {
+      const { outside, held, rules } = yield* setup()
+      const grep = yield* (yield* GrepTool).init()
+      const glob = yield* (yield* GlobTool).init()
+      for (const rule of [held, path.join(held, "*")]) {
+        const ctx = context(rules(rule))
+        for (const { output } of [
+          yield* grep.execute({ pattern: "Words", path: outside }, ctx),
+          yield* glob.execute({ pattern: "**/*.txt", path: outside }, ctx),
+        ]) {
+          expect(output).toContain("c.txt")
+          expect(output).not.toMatch(/[ab]\.txt/)
+        }
+      }
+    }),
+  )
+})

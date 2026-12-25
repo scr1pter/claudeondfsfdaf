@@ -90,6 +90,12 @@ export function isEngineError(error: unknown) {
   return "_tag" in body || ("name" in body && "data" in body)
 }
 
+/** The folder the request was for is not there, as after an agent was merged. Asking again gets the same answer. */
+export function isFolderGoneError(error: unknown) {
+  const body = unwrapNamedError(error)
+  return typeof body === "object" && body !== null && "name" in body && body.name === "DirectoryUnavailableError"
+}
+
 export function isLocalSessionNotFoundError(error: unknown, sessionID: string) {
   return error instanceof Error && error.message === sessionNotFoundMessage(sessionID)
 }
