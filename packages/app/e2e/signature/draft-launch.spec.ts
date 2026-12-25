@@ -435,6 +435,21 @@ test("in the new design, an agent launched from a new session opens once its own
   await expect(row("ses_made")).toHaveCount(0)
 })
 
+test("in the new design, a workspace that cannot be made is said in the desktop's own words", async ({ page }) => {
+  await open(page, { selected: "here", at: "here", on: true, slowStart: true })
+  await page.evaluate(() => {
+    const api = (window as unknown as { api: { parallelWorkspaces: { create: () => Promise<never> } } }).api
+    api.parallelWorkspaces.create = () =>
+      Promise.reject(new Error("Error invoking remote method 'parallel-workspaces-create': Error: The disk is full."))
+  })
+  await page.keyboard.press("ControlOrMeta+Shift+W")
+  const launcher = page.getByRole("dialog", { name: "New isolated agent" })
+  await instructAgent(launcher, "Fix the header links")
+  await launcher.getByRole("button", { name: "Launch agent" }).click()
+  await expect(launcher.getByText("The disk is full.", { exact: true })).toBeVisible()
+  await expect(page.getByText("Error invoking remote method")).toHaveCount(0)
+})
+
 test("in the new design, a launched agent does not take the next one's launcher away", async ({ page }) => {
   await open(page, { selected: "here", at: "here", on: true, slowStart: true })
   await launch(page, true)

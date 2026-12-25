@@ -2993,7 +2993,7 @@ export default function NewLayout(props: ParentProps) {
     setParallelBusy(true)
     setParallelError("")
     const scope = await ensureTaskWorkspaceParent(unresolvedScope, true).catch((error: unknown) => {
-      setParallelError(error instanceof Error ? error.message : String(error))
+      setParallelError(desktopWords(error))
       return undefined
     })
     if (!scope?.parentSessionId) {
@@ -3030,7 +3030,7 @@ export default function NewLayout(props: ParentProps) {
           sharedPath: topology === "shared-main" ? sourcePath : undefined,
         })
         .catch((error: unknown) => {
-          setParallelError(error instanceof Error ? error.message : String(error))
+          setParallelError(desktopWords(error))
           return undefined
         })
     })()
@@ -3041,7 +3041,7 @@ export default function NewLayout(props: ParentProps) {
     }
 
     const sharedPath = await resolveTeamSharedPath({ team, list: api.list }).catch((error: unknown) => {
-      setParallelError(error instanceof Error ? error.message : String(error))
+      setParallelError(desktopWords(error))
       return null
     })
     if (sharedPath === null) {
@@ -3076,7 +3076,7 @@ export default function NewLayout(props: ParentProps) {
           sharedPath: team ? (sharedPath ?? current[0]?.isolatedPath) : undefined,
         })
         .catch((error: unknown) => {
-          setParallelError(error instanceof Error ? error.message : String(error))
+          setParallelError(desktopWords(error))
           return undefined
         })
       if (record && team && teamsApi) await teamsApi.addMember(team.id, record.id).catch(() => undefined)
@@ -3220,7 +3220,7 @@ export default function NewLayout(props: ParentProps) {
     setParallelBusy(true)
     setParallelError("")
     const scope = await ensureTaskWorkspaceParent(unresolvedScope, true).catch((error: unknown) => {
-      setParallelError(error instanceof Error ? error.message : String(error))
+      setParallelError(desktopWords(error))
       return undefined
     })
     if (!scope?.parentSessionId) {
@@ -3253,7 +3253,7 @@ export default function NewLayout(props: ParentProps) {
         maxConcurrency: swarmConcurrency(),
       })
       .catch((error: unknown) => {
-        setParallelError(error instanceof Error ? error.message : String(error))
+        setParallelError(desktopWords(error))
         return undefined
       })
     setParallelBusy(false)
