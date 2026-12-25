@@ -56,6 +56,7 @@ import { parseReviewConfig, REVIEW_CONFIG_PATH } from "@vectordevai/core/review/
 import { setNavigate } from "@/utils/notification-click"
 import { useAskNotificationAlerts } from "./layout/ask-notifications"
 import { deepLinkSessions, takeDeepLinks } from "./layout/deep-links"
+import { toaster } from "@kobalte/core/toast"
 import { setV2Toast, showToast, ToastRegion } from "@/utils/toast"
 import { connectedProviders, useProviders } from "@/hooks/use-providers"
 import { hostedServer, lacksSize, modelReady } from "@/features/local/local-model"
@@ -3738,7 +3739,8 @@ export default function NewLayout(props: ParentProps) {
     const committing = Boolean(commit?.message?.trim())
     startAgentAction()
     setParallelBusy(true)
-    showToast({
+    const progress = showToast({
+      persistent: true,
       title: committing ? "Committing workspace" : "Merging workspace",
       description: "Vector is validating the isolated changes before updating main.",
     })
@@ -3755,6 +3757,7 @@ export default function NewLayout(props: ParentProps) {
       void refreshParallelWorkspace(record.id)
       return undefined
     })
+    toaster.dismiss(progress)
     setParallelBusy(false)
     if (!merged) return
     setParallelRecords((records) => records.map((item) => (item.id === merged.id ? merged : item)))
@@ -3764,10 +3767,10 @@ export default function NewLayout(props: ParentProps) {
         title: committing ? "Commit blocked" : "Merge blocked",
         description: merged.error || merged.finalSummary || "Vector could not merge this isolated workspace.",
       })
-    } else if (committing) {
+    } else {
       showToast({
         variant: merged.error ? "error" : "default",
-        title: merged.error ? "Merged, commit failed" : "Committed to main",
+        title: !committing ? "Workspace merged" : merged.error ? "Merged, commit failed" : "Committed to main",
         description: merged.error || merged.finalSummary || merged.lastAction,
       })
     }
