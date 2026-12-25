@@ -60,4 +60,4 @@ These matter only for a conversation from before 14 August that got messages bet
 
 ## After the release
 
-- `ProviderTransform.defaultEffort` (engine `provider/transform.ts`) says a Claude that nobody picked a level for does not think. Opus 5, Sonnet 5, Haiku 5.5, Fable 5 and later ones think by default. So on them, with no level picked, `agent/subagent-model.ts` answers a subagent's brief that asks for low, medium or high effort with "above your own (off)"; the agent can start it again without an effort.
+- A subagent's brief that names another model and the effort `default` is answered with "above your own" when that model's own default is higher than the parent's level, for example Sonnet 5.5 under Opus 5.6. A brief without an effort runs at that same default (engine `agent/subagent-model.ts`, `fits`), so `default` could always be allowed.

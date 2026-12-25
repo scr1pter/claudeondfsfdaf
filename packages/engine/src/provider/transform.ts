@@ -1599,12 +1599,18 @@ function optionsLevel(options: Record<string, any>): Level | undefined {
 
 /**
  * The reasoning level a model runs at when nothing picks one: no variant, no size and no agent option. For example
- * medium on GPT-5, which Vector sends at medium, and off for an Anthropic model, which thinks only when asked.
+ * medium on GPT-5, which Vector sends at medium, and off for Claude 4.8, which thinks only when asked.
  */
 export function defaultEffort(model: Provider.Model): Level {
   if (!model.capabilities.reasoning) return "off"
   const found = optionsLevel(mergeDeep(options({ model, sessionID: "" }), model.options ?? {}))
   if (found) return found
+  // Claude 5 and Mythos Preview think unless told otherwise, at the effort Anthropic documents as each one's default.
+  const claude = claudeVersion(model)
+  if (claude && (claude.version >= 500 || claude.preview)) {
+    if (claude.family === "fable" || claude.family === "mythos") return "high"
+    return claude.version >= (claude.family === "sonnet" ? 506 : 505) ? "medium" : "high"
+  }
   if (model.api.npm.includes("anthropic") || model.api.id.includes("claude") || model.api.id.includes("anthropic"))
     return "off"
   return "medium"

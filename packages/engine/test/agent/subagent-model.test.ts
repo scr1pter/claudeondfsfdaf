@@ -409,6 +409,23 @@ describe("SubagentModel effort", () => {
     expect((await choose(input({ parent, ask: { effort: "default" } }))).effort).toBe("default")
   })
 
+  test("a Claude that thinks by default lets a brief ask for any level up to its own", async () => {
+    const opus = model("anthropic", "claude-opus-5-6")
+    const parent = { model: ref("anthropic", "claude-opus-5-6"), sized: "default" as const }
+    const models = [...catalog, opus]
+    for (const effort of ["low", "medium"] as const)
+      expect(await choose(input({ parent, ask: { effort } }), models)).toEqual({
+        model: parent.model,
+        variant: effort,
+        recorded: effort,
+        effort,
+        source: "parent",
+      })
+    expect(await refused(input({ parent, ask: { effort: "high" } }), models)).toBe(
+      "Effort high is above your own (medium). Use default, low, medium, or leave effort out.",
+    )
+  })
+
   test("a brief's effort must be one the child's model has", async () => {
     const parent = { model: ref("solo", "think"), sized: "high" as const }
     expect(await refused(input({ parent, ask: { effort: "low" } }))).toBe(
