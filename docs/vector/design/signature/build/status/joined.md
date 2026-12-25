@@ -810,3 +810,7 @@ One section for each version of the joined redesign that all of GitHub's tests r
 - fix(app): an installed agent that works in a plain copy shows how many lines it changed, not +0 −0
 - fix(app): a session made only to launch another installed agent has the agent's name in the list, not New session
 - chore(core): the digest of the review pipeline's sources
+- fix(engine): a review whose message is too long ends with the review's own reason
+- fix(run): --continue prints the new reply alone
+- chore(core): the digest of the review pipeline's sources
+- fix(app): a closed dialog finds its way back to the menu's button, also when another dialog lay over it
