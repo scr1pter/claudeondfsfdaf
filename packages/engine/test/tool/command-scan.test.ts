@@ -1177,6 +1177,21 @@ console.log(JSON.stringify(await Effect.runPromise(read.pipe(Effect.provide(Laye
         // A rule that only asks speaks for the folder it names.
         expect(new Set(names.flatMap((name) => CommandScan.namesAsked(name, [rule])))).toEqual(new Set([rule]))
       }
+      // A rule for what lies in each folder there says nothing of a file beside them. A name that is not there yet may
+      // become a folder.
+      const each = `${slashed(root)}/*/*`
+      for (const [file, folders] of [
+        ["a.txt", []],
+        ["./a.txt", []],
+        ["kept/b.txt", [slashed(kept)]],
+        ["kept", [slashed(kept)]],
+        ["later", [each]],
+      ] as const)
+        for (const denied of [[], [each]]) {
+          const { names } = yield* line(`head ${slashed(root)}/${file}`)
+          const found = names.flatMap((name) => CommandScan.namesAsked(name, [each], denied)).map(slashed)
+          expect({ file, folders: [...new Set(found)] }).toEqual({ file, folders: [...folders] })
+        }
       // A folder that no rule names is none of theirs.
       expect(yield* asked("head ~/public/a.txt", [path.join(home, "private/*")])).toEqual([])
     }),
