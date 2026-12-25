@@ -924,6 +924,13 @@ console.log(JSON.stringify(await Effect.runPromise(read.pipe(Effect.provide(Laye
     "shopt -s globstar; cat ~/**/a.txt",
     "head ~/$NOWHERE/a.txt",
     "echo ~/private/a.txt | xargs cat",
+    // A search that is given no folder goes through the one it is in.
+    "cd ~ && rg x",
+    "cd ~ && rg -g '*.txt' x",
+    "cd ~ && grep -r x",
+    "cd ~ && find -name a.txt",
+    "bash -c 'cd ~ && grep -r x'",
+    "bash -c 'cd ~; cat private/a.txt'",
   ]
   // Lines whose folders only a run of them tells.
   const UNTOLD = [
@@ -1085,6 +1092,24 @@ console.log(JSON.stringify(await Effect.runPromise(read.pipe(Effect.provide(Laye
         expect(yield* asked(`cat ${slashed(root)}/${wild}`, [kept])).toEqual([kept])
       for (const wild of ["op*/b.txt", "kept?/b.txt", "*.txt"])
         expect(yield* asked(`cat ${slashed(root)}/${wild}`, [kept])).toEqual([])
+      // Nor does a search in one folder, or in what another command prints, go through the one beside it.
+      for (const search of ["rg x open", "find open -name b.txt", "du -sh open", "ls | grep x", "ls | rg x"])
+        expect({ search, asked: yield* asked(`cd ${slashed(root)} && ${search}`, [kept]) }).toEqual({
+          search,
+          asked: [],
+        })
+      // Below a folder that is denied without a star, a later rule may allow one: that one is asked about by its name.
+      for (const [command, folders] of [
+        [`cat ${slashed(root)}/kept/b.txt`, [kept]],
+        [`cat ${slashed(root)}/kept/more/b.txt`, [path.join(root, "kept/more/*")]],
+        [`cat ${slashed(root)}/kept/more/./b.txt && ls . ..`, [path.join(root, "kept/more/*")]],
+      ] as const) {
+        const { names } = yield* line(command)
+        const rule = path.join(root, "kept")
+        expect(new Set(names.flatMap((name) => CommandScan.namesAsked(name, [rule], [rule])))).toEqual(new Set(folders))
+        // A rule that only asks speaks for the folder it names.
+        expect(new Set(names.flatMap((name) => CommandScan.namesAsked(name, [rule])))).toEqual(new Set([rule]))
+      }
       // A folder that no rule names is none of theirs.
       expect(yield* asked("head ~/public/a.txt", [path.join(home, "private/*")])).toEqual([])
     }),
@@ -1141,7 +1166,8 @@ console.log(JSON.stringify(await Effect.runPromise(read.pipe(Effect.provide(Laye
       "dir /b/s {outside}",
       "rm -rf {outside}",
       "ls -R {outside}",
-      "cd /d {outside} && dir /s",
+      // cmd reads a path that starts with a slash as an option.
+      "cd /d ../{name} && dir /s",
     ],
   }
   // Lines that touch the folder outside itself, or another file or folder in it.
@@ -1221,11 +1247,11 @@ console.log(JSON.stringify(await Effect.runPromise(read.pipe(Effect.provide(Laye
       for (const kind of ["bash", "pwsh", "cmd"] as const)
         for (const held of [[path.join(root, "private/*")], [path.join(root, "private")]]) {
           for (const line of TAKES[kind]) {
-            const command = line.replaceAll("{outside}", outside)
+            const command = line.replaceAll("{outside}", outside).replace("{name}", path.basename(outside))
             expect({ kind, command, asked: yield* asked(kind, command, held) }).toEqual({ kind, command, asked: true })
           }
           for (const line of LEAVES[kind]) {
-            const command = line.replaceAll("{outside}", outside)
+            const command = line.replaceAll("{outside}", outside).replace("{name}", path.basename(outside))
             expect({ kind, command, asked: yield* asked(kind, command, held) }).toEqual({ kind, command, asked: false })
           }
           for (const command of WITHIN[kind])
@@ -1286,10 +1312,10 @@ console.log(JSON.stringify(await Effect.runPromise(read.pipe(Effect.provide(Laye
         const held = slashed(path.join(home, "private"))
         expect(yield* first("head ~/private/a.txt", [deny(`${held}/*`)])).toEqual(["external_directory", `${held}/*`])
         expect(yield* first("head ~/private/a.txt", [ask(`${held}/*`)])).toEqual(["external_directory", `${held}/*`])
+        // The folder that is opened is the one asked about, so a later rule can allow one below.
         expect(yield* first("cat ~/private/a.txt", [allow("*"), deny(held)])).toEqual([
           "external_directory",
           `${held}/*`,
-          held,
         ])
         // What only a run of the line tells is asked about as it is written, and only under such a rule.
         const untold = 'cd "$(cat where.txt)" && cat b'

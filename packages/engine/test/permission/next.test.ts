@@ -2376,7 +2376,8 @@ test("evaluate - a rule that denies a folder outside by its name alone holds wha
     ).action
   for (const folder of ["private", "private/deep"]) {
     expect(action({ "*": "allow", "~/private": "deny" }, folder)).toBe("deny")
-    expect(action({ "*": "allow", "~/private/": "deny" }, folder)).toBe("deny")
+    for (const spelled of ["~/private/", "~//private", "~/./private/", "~/private//*", "$HOME/private/./*"])
+      expect(action({ "*": "allow", [spelled]: "deny" }, folder)).toBe("deny")
     expect(action({ "*": "allow", "~/private": "ask" }, folder)).toBe("allow")
     expect(action({ "*": "ask", "~/private": "allow" }, folder)).toBe("ask")
   }
