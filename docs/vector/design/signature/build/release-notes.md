@@ -110,7 +110,7 @@ A working list, kept by the lead while units are joined. The wording is the owne
 - What is forgotten or erased is left out of earlier sessions, of their summaries and of later requests. (both)
 - The Memory page keeps what you are typing when a list changes, the engine cannot be reached or the page closes. A save of the memory file that was cut short is finished at the next start. (both)
 - After "Stop trusting", an open conversation no longer sends the instruction files a repository's settings name, nor memory the repository ships. (both)
-- An invitation's link lists the repository it was made for. A conversation written by `vector export` can be imported again, also from a file of an earlier version. (both)
+- A conversation written by `vector export` can be imported again, also from a file of an earlier version. (both)
 - Code in an answer stands at once; its colours follow. (both)
 - Opening a menu, hiding the sidebar and opening Settings are faster on a full screen.
 - Enter sends a message that ends in an address, a version or a path. (both)
