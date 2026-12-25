@@ -516,6 +516,19 @@ test.describe("signature overlays by keyboard", () => {
     await expect(trigger).toHaveText("Mode: Full access")
   })
 
+  test("a row reached by a key pressed while the menu opens keeps its fill", async ({ page }) => {
+    await open(page, "keys")
+    await page.getByTestId("keys-menu").focus()
+    // The second press goes out before the page has answered the first.
+    await Promise.all([page.keyboard.press("Enter"), page.keyboard.press("ArrowDown")])
+    const row = page.getByRole("menu", { name: "Mode", exact: true }).getByRole("menuitemradio", { name: "Plan" })
+    await expect(row).toBeFocused()
+    // The menu's own first focus has come and gone by then.
+    await timers(page)
+    await expect(row).toBeFocused()
+    expectColor(await row.evaluate((el) => getComputedStyle(el).backgroundColor), "rgba(255, 255, 255, 0.085)")
+  })
+
   test("ArrowRight opens a submenu, ArrowLeft closes it, and a pick closes only the submenu", async ({ page }) => {
     await open(page, "keys")
     const trigger = page.getByTestId("keys-menu")
