@@ -142,7 +142,13 @@ function companyRulesOf(earlier: Info, config: Info): Info {
   const agents = (key: "agent" | "mode") =>
     mapValues(next[key] ?? {}, (agent, name) =>
       agent?.permission
-        ? { ...agent, permission: ConfigCompanyRules.later(earlier[key]?.[name]?.permission ?? {}, agent.permission) }
+        ? {
+            ...agent,
+            permission: ConfigCompanyRules.later(
+              earlier[key]?.[name]?.permission ?? {},
+              permissionWithTools({ tools: agent.tools, permission: agent.permission }, {}, { tools: agent.tools }),
+            ),
+          }
         : agent,
     ) as Info["agent"]
   return {
@@ -177,21 +183,26 @@ const withoutRules = (config: Info): Info => ({
 function agentsWithModes(config: Info, person: Info, outside: Info) {
   return Object.entries(config.mode ?? {}).reduce<NonNullable<Info["agent"]>>((agents, [name, mode]) => {
     const agent = agents[name]
+    const rules = mode.permission ?? {}
     const own = person.mode?.[name]?.permission ?? {}
     const words = pickBy(outside.mode?.[name]?.permission ?? {}, (rule) => typeof rule === "string")
-    const permission =
-      agent?.permission &&
-      writtenOut(
-        mapValues(agent.permission, (rule, tool) =>
-          Object.hasOwn(words, tool) ? words[tool] : rule,
-        ) as ConfigPermissionV1.Info,
-        omit(mode.permission ?? {}, Object.keys(words)),
-        outside.agent?.[name]?.permission ?? {},
-        (tool) => !Object.hasOwn(own, tool),
-      )
-    return mergeDeep(permission ? { ...agents, [name]: { ...agent, permission } } : agents, {
-      [name]: { ...mode, mode: "primary" as const },
-    }) as NonNullable<Info["agent"]>
+    const written = writtenOut(
+      omit(agent?.permission ?? {}, Object.keys(words)),
+      omit(rules, Object.keys(words)),
+      outside.agent?.[name]?.permission ?? {},
+      (tool) => !Object.hasOwn(own, tool),
+    )
+    const permission = ConfigCompanyRules.later(
+      pickBy(written, (rule, tool) => isRecord(rule) || !isRecord(rules[tool])) as ConfigPermissionV1.Info,
+      rules,
+    )
+    return {
+      ...agents,
+      [name]: {
+        ...(mergeDeep(agent ?? {}, { ...mode, mode: "primary" }) as typeof mode),
+        ...((agent?.permission || mode.permission) && { permission }),
+      },
+    }
   }, config.agent ?? {})
 }
 
