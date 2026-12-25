@@ -23,8 +23,9 @@ function only(file: string, args: string[], opts: Opts) {
         .map((entry) => entry.split("=")[0])
     : [...loaded, ...Object.keys(process.env)]
   const others = [...new Set(started)].filter((name) => name !== "" && !given.has(spelled(name)))
-  // `env` takes a program with a `=` in its name for a variable.
-  if (!windows && !file.includes("=") && existsSync(ENV))
+  // `env` takes such names for something of its own. A program that is not there is the library's to refuse.
+  const found = !windows && !/^-|=/.test(file) && Bun.which(file, { PATH: opts.env.PATH, cwd: opts.cwd })
+  if (found && existsSync(ENV))
     return { file: ENV, args: [...others.flatMap((name) => ["-u", name]), file, ...args], env: opts.env }
   return { file, args, env: { ...Object.fromEntries(others.map((name) => [name, ""])), ...opts.env } }
 }
