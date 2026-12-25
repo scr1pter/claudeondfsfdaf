@@ -788,6 +788,8 @@ export type ParallelWorkspaceRecord = {
   name: string
   /** How the last run ended when it did not finish and left changes, which make the status "needs review". */
   cutShort?: "failed" | "stopped"
+  /** Its merge was refused, which makes the status "failed" too. The agent's own work is done. */
+  mergeFailure?: "conflict" | "error"
   taskPrompt: string
   runtime: "vector" | ExternalAgent.ChatId
   provider: string

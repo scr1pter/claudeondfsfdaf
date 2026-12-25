@@ -53,7 +53,8 @@ function assistant(
       tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
       modelID: model.modelID,
       providerID: model.providerID,
-      time: { created: clock, completed: clock },
+      // An answer is listed from the moment it begins.
+      time: { created: clock - 900, completed: clock },
       finish,
     },
     parts: [

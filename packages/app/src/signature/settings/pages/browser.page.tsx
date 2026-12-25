@@ -380,6 +380,7 @@ export default defineSettingsPage({
     { section: "vxs.settings.browser.profile", keywords: ["cookies", "sign in", "clear", "browsing data"] },
     { section: "vxs.settings.browser.profile", row: "vxs.settings.browser.remember", keywords: ["cookies", "logins"] },
     { section: "vxs.settings.browser.profile", row: "vxs.browser.import", keywords: ["chrome", "cookies", "logins"] },
+    { section: "vxs.settings.browser.profile", row: "vxs.browser.import.imported", keywords: ["cookies", "logins"] },
     { section: "vxs.settings.browser.links", keywords: ["links", "open", "default browser"] },
     { section: "vxs.settings.browser.links", row: "vxs.settings.browser.open", keywords: ["default browser"] },
     { section: "vxs.settings.browser.checks", keywords: ["check", "verify", "errors", "page"] },

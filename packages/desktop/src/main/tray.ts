@@ -1,7 +1,9 @@
 import { Menu, Notification, Tray, nativeImage, type MenuItemConstructorOptions } from "electron"
 
 import { backgroundModeStatus, type BackgroundWorkState } from "./background-mode"
+import { APP_NAMES } from "../shared/app-names"
 import { computerTrayItems, type ComputerTrayCommand, type ComputerTrayState } from "./computer-tray"
+import { CHANNEL } from "./constants"
 import { write } from "./logging"
 import type { ScheduledAgentRecord } from "./scheduled-agents"
 
@@ -13,6 +15,8 @@ const ICON_1X =
   "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAhElEQVR42mNgoBEIBWJlJL4yVIwoIArEO4C4EIi1obgQKiZKSHMWEP8A4v848A+oGpw2gxRshDoXG94IVSOKzc87oLaEEgib/1C1KOqUof5ENmAOEF+F4jloBhSiBTIYaKMZcBXJ71fRDNDG5jyKDKDYCxQHIsXRSJWERJWkTJXMRBIAADGiSClGfTJJAAAAAElFTkSuQmCC"
 const ICON_2X =
   "iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAA4klEQVR42u1Xuw3EIAxNxwS3DxOko8tMdHRM4EFYJBNkghzFK1Dkcw4OBNFh6RVRnOeX+IOzLNMeZGvEGeEEHweftYUAA3ISfAg+pmZgFaEjLMgDAnAI8LF4Rv0afIs4QFqCAxzFwc9K2Eo+e/rmO/Kbg/3yJbLSoS/BVWHtpCL0t61mkoK7q/o7o4THgltsUS5/tQSkEAcJJe3ECXhFeCbnHvc+CQi4djlDhxPghWr3ggBTMvU4ASQIoCngLwQ0LcLubdh9EHUfxd0Po2GO4+4LyRAr2RBL6RBr+TA/JtOa2BuO3iCEtNyrkAAAAABJRU5ErkJggg=="
+// Vector Beta runs beside the published app with the same mark, so the words say which one it is.
+const NAME = APP_NAMES[CHANNEL]!
 // "next in 14m" would otherwise go stale for as long as the app stays resident.
 const REFRESH_INTERVAL_MS = 30_000
 
@@ -84,8 +88,8 @@ export async function updateTray() {
   const paused = state.armedTasks === 0 && state.pausedTasks > 0
   const remote = deps.remote?.read()
 
-  const computer = computerTrayItems(deps.computer?.())
-  tray.setToolTip(computer?.tooltip ?? `Vector — ${status.reason}`)
+  const computer = computerTrayItems(deps.computer?.(), NAME)
+  tray.setToolTip(computer?.tooltip ?? `${NAME} — ${status.reason}`)
   tray.setContextMenu(
     Menu.buildFromTemplate([
       ...(computer
@@ -100,7 +104,7 @@ export async function updateTray() {
         : []),
       { label: status.reason, enabled: false },
       { type: "separator" },
-      { label: "Open Vector", click: () => deps?.openVector() },
+      { label: `Open ${NAME}`, click: () => deps?.openVector() },
       { label: "Run scheduled task now", enabled: state.armedTasks > 0, click: () => deps?.runNext() },
       {
         label: paused ? "Resume all scheduled tasks" : "Pause all scheduled tasks",
@@ -109,7 +113,7 @@ export async function updateTray() {
       },
       ...remoteItems(remote, () => deps?.remote?.disconnectAll()),
       { type: "separator" },
-      { label: "Quit Vector completely", click: () => deps?.quit() },
+      { label: `Quit ${NAME} completely`, click: () => deps?.quit() },
     ]),
   )
 }
@@ -151,7 +155,7 @@ export function forgetNotices() {
 /** Said once as the last window closes: without a word, a person could think that closing it stopped the agents. */
 export function notifyStillWorking(work: string) {
   if (!Notification.isSupported()) return
-  const notification = new Notification({ title: "Vector is still open", body: `${work}. Click to open the window.` })
+  const notification = new Notification({ title: `${NAME} is still open`, body: `${work}. Click to open the window.` })
   notification.on("click", () => deps?.openVector())
   notification.show()
 }
@@ -166,7 +170,7 @@ export function notifyScheduledRunFinished(run: Pick<ScheduledAgentRecord, "titl
   // it settles, so the error field is the only reliable outcome signal.
   const notification = new Notification({
     title: run.error ? `${name} failed` : `${name} finished`,
-    body: run.error?.slice(0, 200) || "Open Vector to read the transcript.",
+    body: run.error?.slice(0, 200) || `Open ${NAME} to read the transcript.`,
   })
   notification.on("click", () => {
     notices.delete(notification)

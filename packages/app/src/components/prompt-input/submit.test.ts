@@ -109,8 +109,9 @@ let capabilities: () => Promise<unknown> = async () => ({ data: capable })
 const capabilityCalls: string[] = []
 // Runs as session creation starts, so a test can change the route while the session is being created.
 let beforeCreate: (() => void) | undefined
-// What reading the conversation waits for.
+// What reading the conversation waits for, and its last message, once that is known.
 let conversationRead: Promise<void> | undefined
+let lastMessage: string | undefined
 // The repository's folder of every new worktree, and what making one waits for.
 const createdWorktrees: string[] = []
 let worktreeGate: Promise<void> | undefined
@@ -403,7 +404,11 @@ beforeAll(async () => {
         remember: () => undefined,
         begin: () => undefined,
         readLastID: () => conversationRead ?? Promise.resolve(),
-        nextID: (sessionID: string) => Identifier.next(shownMessages[sessionID] as { id: string }[] | undefined),
+        nextID: (sessionID: string) =>
+          Identifier.next([
+            ...((shownMessages[sessionID] ?? []) as { id: string }[]),
+            ...(lastMessage ? [{ id: lastMessage }] : []),
+          ]),
         set: (key: string, sessionID: string, value: { type: string }) => {
           if (key === "session_status") statusSets.push({ sessionID, type: value.type })
         },
@@ -497,6 +502,7 @@ beforeEach(() => {
   abortError = undefined
   abortGate = undefined
   conversationRead = undefined
+  lastMessage = undefined
   conversation = []
   shownMessages = {}
   capabilities = async () => ({ data: capable })
@@ -2491,7 +2497,7 @@ test("a message sent while its conversation is still being read waits for it, an
   promptValue = typed("and what now")
   const last = "msg_f7cd28800001aaaaaaaaaaaaaa"
   const read = Promise.withResolvers<void>()
-  conversationRead = read.promise.then(() => void (shownMessages = { "session-1": [{ id: last, role: "user" }] }))
+  conversationRead = read.promise.then(() => void (lastMessage = last))
   const before = sentPrompts.length
   void createPromptSubmit({
     prompt,

@@ -333,7 +333,17 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
           (rule) =>
             rule.action === "deny" &&
             Wildcard.match(permission, rule.permission) &&
-            (pattern === undefined || Wildcard.match(pattern, rule.pattern)),
+            Wildcard.match(pattern, rule.pattern),
+        ),
+      ),
+    heldRules: (permission) =>
+      Effect.succeed(
+        (input.planning ? PlanGuard.own : (rules: PermissionV1.Ruleset) => rules)(
+          Permission.merge(input.agent.permission, input.session.permission ?? []),
+        ).filter(
+          (rule) =>
+            Wildcard.match(permission, rule.permission) &&
+            (rule.action === "deny" || (rule.action === "ask" && rule.pattern !== "*")),
         ),
       ),
     ask: (req) =>

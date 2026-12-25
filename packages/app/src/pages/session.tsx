@@ -312,6 +312,7 @@ function SessionErrorFallback(props: { error: unknown; sessionID?: string; serve
 function ResolvedTargetSessionRoute() {
   const params = useParams<{ serverKey: string; id: string }>()
   const settings = useSettings()
+  const signature = useSignature()
   const tabs = useTabs()
   const sync = useServerSync()
   const serverKey = createMemo(() => requireServerKey(params.serverKey))
@@ -341,6 +342,17 @@ function ResolvedTargetSessionRoute() {
     <TargetServerScopedProviders directory={directory} sessionID={() => params.id}>
       <Show when={helper()}>
         {(session) => <Navigate href={session().parentID ? sessionHref(serverKey(), session().parentID!) : "/"} />}
+      </Show>
+      {/* The app's list does not have this session, so its server is asked first, and that can take a while. */}
+      <Show when={signature() && !current()}>
+        <SessionRouteFrame>
+          <SignatureHeader kind="place" />
+          <SessionPanelFrame newLayout>
+            <div data-vxs-session-lookup class="flex-1 min-h-0">
+              <ChatPlace failed={false} centered onRetry={() => {}} />
+            </div>
+          </SessionPanelFrame>
+        </SessionRouteFrame>
       </Show>
       {/* Non-keyed: closes only while the target's directory is unknown (uncached
           lineage mid-resolution), which tears down the workspace subtree including
@@ -2899,6 +2911,7 @@ export default function Page() {
             reviewSnap={ui.reviewSnap}
             size={size}
             chat={timeline.chat}
+            asking={composer.blocked}
           />
 
           <Show when={signature()} fallback={<BackgroundTasksPane />}>

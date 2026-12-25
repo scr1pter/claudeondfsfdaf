@@ -132,6 +132,11 @@ html[data-shell="signature"] [data-vxs-agents="root"] [data-slot="search"] > spa
   color: var(--vxs-text-3);
   pointer-events: none;
 }
+
+/* Larger click targets: in the middle of a 42 px field. */
+html[data-shell="signature"][data-vector-larger-targets="true"] [data-vxs-agents="root"] [data-slot="search"] > span {
+  top: 14px;
+}
 html[data-shell="signature"] [data-vxs-agents="root"] [data-slot="search"] input {
   display: block;
   width: 100%;
