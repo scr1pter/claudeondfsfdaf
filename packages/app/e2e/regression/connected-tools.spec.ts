@@ -284,6 +284,58 @@ test("a background findings card reloads the owner result instead of displaying 
   await expect(card.getByRole("button", { name: "Fix", exact: true })).toBeVisible()
 })
 
+test.describe("the new design", () => {
+  test.use({ design: "new" })
+
+  test("a findings card hears of a result that came before its first read was answered", async ({ page }) => {
+    const fixture = reviewRun()
+    const finished = {
+      ...fixture,
+      request: { ...fixture.request, directory, requester: { kind: "user" as const, sessionID: rootID } },
+    }
+    const pending: typeof finished = { ...finished, status: "running", result: undefined }
+    const app = await setup(page, {
+      capabilities: { connections: true },
+      messages: {
+        [rootID]: [
+          userMessage(rootID, "msg_connect_owner", "Review these changes."),
+          assistantMessage(rootID, "msg_connect_call", "msg_connect_owner", [
+            {
+              id: "prt_connect_call",
+              type: "tool",
+              tool: "connect",
+              callID: "call_connect_fixture",
+              state: {
+                status: "completed",
+                input: { action: "review" },
+                output: "Review in progress",
+                title: "VectorScope review",
+                metadata: { connect: pending },
+                time: { start: 1, end: 2 },
+              },
+            },
+          ]),
+        ],
+      },
+    })
+    const held: Route[] = []
+    await page.route(/\/experimental\/connect\/runs\/cr_fixture(?:\?|$)/, (route) => {
+      if (route.request().method() === "OPTIONS" || held.length > 0) return reply(route, finished)
+      held.push(route)
+    })
+    await app.open()
+    await expect.poll(() => held.length).toBe(1)
+    const card = page.locator('[data-component="connect-findings-card"]')
+    await expect(card).toHaveCount(0)
+    await app.send("connect.run.updated", { sessionID: rootID, run: finished })
+    await expect(card).toContainText(finished.result!.summary)
+    // The answer from before the update comes last and changes nothing.
+    await reply(held[0]!, pending).catch(() => undefined)
+    await expect(card).toContainText(finished.result!.summary)
+    await expect(card.getByRole("button", { name: "Fix", exact: true })).toBeVisible()
+  })
+})
+
 test("a refused owner result leaves the plain tool row without findings actions", async ({ page }) => {
   const fixture = reviewRun()
   const run = { ...fixture, request: { ...fixture.request, requester: { kind: "user", sessionID: rootID } } }
