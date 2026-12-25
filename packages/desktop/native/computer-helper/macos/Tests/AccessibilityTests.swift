@@ -932,6 +932,20 @@ func runAccessibilityTests() throws -> Int {
     }
 
     try test {
+        func name(_ texts: String...) -> String? {
+            AccessibilityNative.nameText(texts.map { $0 as CFString }).flatMap { AccessibilityNative.decodeString($0) }
+        }
+        try accessibilityCheck(name("", "Send") == "Send" && name(" \n", "Place order") == "Place order",
+                               "An empty title never hides the description a button is named by")
+        try accessibilityCheck(name("Send", "Sends the message") == "Send" && name("", "", "Card number") == "Card number",
+                               "A title that says something comes first, and the words beside a field come last")
+        let number: CFTypeRef = NSNumber(value: 7), described: CFTypeRef = "Delete" as CFString
+        try accessibilityCheck(AccessibilityNative.nameText([number, described]) === described &&
+                               AccessibilityNative.nameText([number]) == nil && name("", "") == "",
+                               "A control that is named nowhere keeps its empty name, and one without any text has none")
+    }
+
+    try test {
         let fake = AccessibilityFixture()
         let captureID = try fake.retainCapture()
         let invalid: [(String, [String: JSONValue])] = [

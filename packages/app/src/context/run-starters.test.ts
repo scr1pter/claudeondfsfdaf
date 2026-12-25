@@ -136,8 +136,8 @@ const OTHERS = `
   reviewMemory.confirm reviewMemory.discard reviewMemory.prepare server.session.session.importArchive
   server.session.session.share server.session.session.shareFlush server.session.session.unshare session.abort
   session.create session.delete session.deleteMessage session.fork session.mode session.revert session.share
-  session.shareFlush session.unrevert session.unshare session.update sync.history.list sync.replay sync.start
-  sync.steal tui.appendPrompt tui.clearPrompt tui.control.response tui.openHelp tui.openModels tui.openSessions
+  session.shareAutomaticStop session.shareFlush session.unrevert session.unshare session.update sync.history.list
+  sync.replay sync.start sync.steal tui.appendPrompt tui.clearPrompt tui.control.response tui.openHelp tui.openModels tui.openSessions
   tui.openThemes tui.publish tui.selectSession tui.showToast v2.credential.remove v2.credential.update
   v2.integration.attempt.cancel v2.integration.attempt.complete v2.integration.connect.key
   v2.integration.connect.oauth v2.permission.saved.remove v2.projectCopy.create v2.projectCopy.refresh

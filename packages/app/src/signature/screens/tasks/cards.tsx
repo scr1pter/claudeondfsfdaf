@@ -32,6 +32,7 @@ import {
 } from "@/features/background-tasks/subagent-model"
 import { taskCost } from "@/features/background-tasks/task-board-model"
 import { showToast } from "@/utils/toast"
+import { oneClick } from "@/utils/one-press"
 import { Dot, Marks, StatusGlyph } from "./glyphs"
 import { countsOf, duration, inlineQuestion, kindOf, segments, stageCounts, type Phase } from "./model"
 
@@ -125,7 +126,7 @@ export function TaskCardView(props: {
             title={t("vxs.tasks.stop")}
             aria-busy={stopping()}
             disabled={stopping() || !canStop()}
-            onClick={stop}
+            onClick={oneClick(() => void stop())}
           />
         </Show>
       </div>
