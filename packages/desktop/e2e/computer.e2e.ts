@@ -169,7 +169,7 @@ test("Hands onboarding, app approval, sensitive approval and UI Stop use the rea
 
 /** Every path, helper, model request, profile and engine belongs to this isolated virtual fixture. */
 async function desktop(
-  design: Design | undefined,
+  design: Design,
   run: (fixture: {
     page: Page
     model: ReturnType<typeof fakeModel>
@@ -313,13 +313,12 @@ async function desktop(
       if (!response.ok) throw new Error("The isolated engine rejected a fixed e2e request.")
       return response.json()
     }
-    const seed = design && signatureStorage({ on: design === "new" })
+    const seed = signatureStorage({ on: design === "new" })
     // Before any script of every load, so the page has its design's look from the first paint.
-    if (seed)
-      await page.addInitScript(({ key, value }) => localStorage.setItem(key, value), {
-        key: SIGNATURE_MIRROR_KEY,
-        value: seed[SIGNATURE_MIRROR_KEY],
-      })
+    await page.addInitScript(({ key, value }) => localStorage.setItem(key, value), {
+      key: SIGNATURE_MIRROR_KEY,
+      value: seed[SIGNATURE_MIRROR_KEY],
+    })
     const newSession = async () => {
       const session = (await json("/session", { title: "Isolated Hands virtual desktop" })) as { id?: unknown }
       if (typeof session.id !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(session.id))
@@ -337,22 +336,21 @@ async function desktop(
           )
           // The desktop app keeps its settings in main's default.dat and never reads them from localStorage. Only the
           // app knows that file's folder on every OS, so its own store writes it and the reload below reads it.
-          if (settings) await api.storeSet("default.dat", settingsKey, settings)
+          await api.storeSet("default.dat", settingsKey, settings)
         },
-        { route, settingsKey: SETTINGS_KEY, settings: seed?.[SETTINGS_KEY] },
+        { route, settingsKey: SETTINGS_KEY, settings: seed[SETTINGS_KEY] },
       )
       await page.reload()
       await expect(page.locator('[data-component="prompt-input"]').filter({ visible: true }).first()).toBeVisible()
-      if (!design) return
       // The page before the reload could still have saved its own settings over these: the run must not go on in the
       // other design.
       await expect
         .poll(() =>
           page.evaluate(async (key) => {
             const saved = JSON.parse((await (window as FixtureWindow).api.storeGet("default.dat", key)) ?? "{}") as {
-              shell?: { signature?: boolean }
+              shell?: { signatureChoice?: boolean }
             }
-            return { saved: saved.shell?.signature, shown: document.querySelector("[data-vxs-sidebar]") !== null }
+            return { saved: saved.shell?.signatureChoice, shown: document.querySelector("[data-vxs-sidebar]") !== null }
           }, SETTINGS_KEY),
         )
         .toEqual({ saved: design === "new", shown: design === "new" })
