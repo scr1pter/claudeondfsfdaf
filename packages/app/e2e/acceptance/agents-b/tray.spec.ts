@@ -50,7 +50,9 @@ test("the tray counts armed automations, pauses and resumes them all, and keeps 
   ])
 
   const soon = new Date(Date.now() + 2 * 3_600_000)
-  await create("Nightly tests", nextAt(9), { kind: "daily", time: "09:00" })
+  // Four to five hours from now, so the one-off comes first at any time of day.
+  const later = new Date(Date.now() + 5 * 3_600_000).getHours()
+  await create("Nightly tests", nextAt(later), { kind: "daily", time: `${String(later).padStart(2, "0")}:00` })
   await create("One-off cleanup", soon, { kind: "once", at: soon.toISOString() })
   const armed = await stand.call<Tray>("/tray")
   expect(armed.tooltip).toMatch(/^Vector — 2 scheduled tasks armed · next in \d+h/)

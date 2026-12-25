@@ -33,3 +33,36 @@ each) always open the new design, so the old design is proven by the other 21.
 
 On a fresh checkout Electron's own program may be missing, and then every file fails with "Electron exited with 127".
 `bun packages/desktop/node_modules/electron/install.js`, from the repository's root, brings it.
+
+## Run again on `34c6002ee` (25 December, 07:35 to 09:45 UTC)
+
+The six files that start Electron: 29 of 29 in the new design and 29 of 29 in the old one, each on the first try.
+
+Then the acceptance specs that read permission questions, trust and stopping: `memory-trust/permission*` and
+`repository-trust`, `chat-core/{stop,steer-queue,sessions,send-reply}`, and all of `tools`, `agents-a` and `agents-b`.
+141 tests in each design.
+
+| Design | Green on the first run | Red on the first run |
+| ------ | ---------------------- | -------------------- |
+| New    | 136                    | 5                    |
+| Old    | 137                    | 4                    |
+
+No fault of the app was found. Two of the reds were the machine's: the shell sandbox needs `bwrap`, which was not
+installed; with it both are green. The others were the specs', and are repaired without asking less. "Stop trusting" and
+"withdrawn elsewhere" were red only now and then, in later runs of the old design. Every repaired test has been green in
+both designs since.
+
+The repairs:
+
+| Spec                                         | Why it was red                                                                                                    | Now                                                                                         |
+| -------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| `permission-rules`, a command it cannot name | since `4bf16c989` a line that hands text to a shell is allowed only as a whole, so `cd . && bash -c '…'` asks too | expects that question                                                                       |
+| `repository-trust`, Trust this repository    | since `924e37c30` each approval has an ID                                                                         | expects the ID                                                                              |
+| `repository-trust`, Stop trusting            | the first window asks again once trust is withdrawn in the second, and the spec's own clicker gave the trust back | answers "Not now" the second time, and checks at the end that the repository is not trusted |
+| `repository-trust`, withdrawn elsewhere      | the question came after the spec's last look at the page, so nobody answered it                                   | waits for the question                                                                      |
+| `steer-queue`, Enter while a turn runs       | on a busy machine the message was sent before the engine had stored the first step, and then stands before it     | waits for the first request to the model                                                    |
+| `tray`, armed automations                    | red every day from 08:00 to 09:00: the daily automation of 09:00 was then the next one, in minutes                | the daily one is four to five hours away at any time                                        |
+| `tasks-pane`, Resume all                     | ended before the main agent had answered the resumed subagent's report                                            | waits for that answer                                                                       |
+
+"Stop trusting" holds the model's answer for 15 seconds. With two runs side by side on a slow machine the settings can
+take longer than that to open, and the spec is red then; that is left as it is.
