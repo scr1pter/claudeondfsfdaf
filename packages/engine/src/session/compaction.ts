@@ -14,6 +14,7 @@ import { Plugin } from "@/plugin"
 import { Config } from "@/config/config"
 import { NotFoundError } from "@/storage/storage"
 
+import { inflateSync } from "node:zlib"
 import { Effect, Layer, Context, Option } from "effect"
 import { InstanceState } from "@/effect/instance-state"
 import { HEADROOM, isOverflow as overflow, usable } from "./overflow"
@@ -120,6 +121,8 @@ export const estimate = Effect.fn("SessionCompaction.estimate")(function* (input
 const PDF_PAGE_TOKENS = 3_000
 const PDF_TOKEN_BYTES = 25
 const MEDIA_TOKEN_BYTES = 500
+// The most that is unpacked to find a PDF's pages, far above what the list of them takes.
+const PDF_LIST_BYTES = 16_000_000
 
 // A file's tokens by what is in it, not by the length of its base64. Undefined for one that is sent as text or by link.
 function fileTokens(kind: string, data: unknown) {
@@ -133,12 +136,39 @@ function fileTokens(kind: string, data: unknown) {
         : undefined
   if (!bytes) return undefined
   if (!pdf) return Math.ceil(bytes.length / MEDIA_TOKEN_BYTES)
-  const text = bytes.toString("latin1")
-  // A PDF made for the web names its pages at its beginning; others can hold their list compressed.
-  const pages =
-    text.match(/\/Type\s*\/Page(?![A-Za-z])/g)?.length ??
-    Number(/\/Linearized\b[^>]*\/N\s+(\d+)/.exec(text.slice(0, 2_048))?.[1] ?? 0)
+  const pages = pdfPages(bytes)
   return pages > 0 ? pages * PDF_PAGE_TOKENS : Math.ceil(bytes.length / PDF_TOKEN_BYTES)
+}
+
+const unpack = Option.liftThrowable(inflateSync)
+
+// Most programs write the list of a PDF's pages compressed, so what is named in the open can be one page of many.
+function pdfPages(file: Buffer) {
+  const text = file.toString("latin1")
+  const named = (part: string) => part.match(/\/Type\s*\/Page(?![A-Za-z])/g)?.length ?? 0
+  const lists = [...text.matchAll(/\/Type\s*\/ObjStm\b/g)].reduce(
+    (found, list) => {
+      const start = text.indexOf("\n", text.indexOf("stream", list.index)) + 1
+      const part = unpack(file.subarray(start, text.indexOf("endstream", start)), {
+        maxOutputLength: Math.max(1, found.left),
+      })
+      if (Option.isNone(part)) return { ...found, whole: false }
+      return {
+        ...found,
+        pages: found.pages + named(part.value.toString("latin1")),
+        left: found.left - part.value.length,
+      }
+    },
+    { pages: 0, left: PDF_LIST_BYTES, whole: true },
+  )
+  // One made for the web says at its beginning how many pages it has.
+  const web = Number(/\/Linearized\b[^>]*\/N\s+(\d+)/.exec(text.slice(0, 2_048))?.[1] ?? 0)
+  // A list that cannot be read, as in a locked file: what stands on a page is still a stream of its own, without a type.
+  const streams = lists.whole
+    ? 0
+    : [...text.matchAll(/<<([^<>]*)>>\s*stream\r?\n/g)].filter((item) => !/\/(Type|Subtype|Length1)\b/.test(item[1]!))
+        .length
+  return Math.max(named(text) + lists.pages, web, streams)
 }
 
 // These are preflight visual-token estimates; exact usage is reported by the provider after the request.
