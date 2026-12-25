@@ -476,7 +476,13 @@ for (const typed of [false, true]) {
     await launcher.getByRole("button", { name: /^Launch/ }).click()
     await expect(launcher).toBeHidden()
     await expect.poll(() => launched(page)).toEqual(["ses_made"])
-    if (!typed) await expect.poll(() => named).toEqual([{ title: "Footer links" }])
+    if (!typed)
+      await expect
+        .poll(() => named)
+        .toEqual([
+          // With its mark the engine gives it a name of its own at the first message.
+          { title: "Footer links", metadata: { vector: { kind: "agent-launch", name: "Footer links" } } },
+        ])
     await expect
       .poll(() =>
         page.evaluate(() =>
