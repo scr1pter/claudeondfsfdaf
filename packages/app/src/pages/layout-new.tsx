@@ -1593,7 +1593,10 @@ export default function NewLayout(props: ParentProps) {
       rememberSession: (session) => target?.sync.session.remember(session),
       promoteDraft: (draftID, sessionID) => {
         if (!draft) return
+        // Another chat can be open by now, or a place over it: that one stays. Read before the draft's page goes.
+        const here = activeDraftID() === draftID
         tabs.promoteDraft(draftID, { server: draft.server, sessionId: sessionID })
+        if (!here) return
         // Over a place nothing navigates: the place now covers the session that the draft became.
         if (onPlace()) setFullscreenReturnPath(sessionHref(draft.server, sessionID))
         else launchedDraft = signature()

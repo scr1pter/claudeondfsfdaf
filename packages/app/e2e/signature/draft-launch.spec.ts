@@ -546,6 +546,43 @@ for (const next of ["another installed agent", "a coordinated run"])
       .toEqual([{ title: "Footer links", metadata: { vector: { kind: "agent-launch", name: "Footer links" } } }])
   })
 
+test("in the new design, a draft left meanwhile does not become the chat that a page over another one acts for", async ({
+  page,
+}) => {
+  const making = Promise.withResolvers<void>()
+  await open(page, { selected: "here", at: "here", on: true, slowStart: true, making: making.promise })
+  const headers = { "access-control-allow-origin": "*", "access-control-allow-headers": "*" }
+  await page.route(`${servers.here}/session/ses_plain{,?*}`, (route) =>
+    route.fulfill({
+      json: {
+        id: "ses_plain",
+        slug: "ses_plain",
+        projectID: "proj_vector",
+        directory,
+        title: "Sign the nightly build",
+        version: "dev",
+        time: { created: Date.now(), updated: Date.now() },
+      },
+      headers,
+    }),
+  )
+  await page.route(`${servers.here}/session/ses_plain/message{,?*}`, (route) => route.fulfill({ json: [], headers }))
+  await launch(page, true)
+  await page.keyboard.press("Escape")
+  await page.locator('[data-vxs-key="ses_plain"] [data-component="vxs-tree-row"]').first().click()
+  await expect(page).toHaveURL(/\/session\/ses_plain/)
+  await page.locator('[data-vxs-part="sidebar-verbs"] [aria-haspopup]').press("Enter")
+  await page.getByRole("menuitem", { name: "Agent Dashboard" }).click()
+  await expect(page.locator('[data-vxs-agents="root"]')).toBeVisible()
+  making.resolve()
+  await expect.poll(() => launched(page)).toEqual(["ses_made"])
+  // What is started here belongs to the chat under the dashboard.
+  await launch(page, true)
+  await expect.poll(() => launched(page)).toEqual(["ses_made", "ses_plain"])
+  await page.getByRole("button", { name: "Close Agent Dashboard" }).click()
+  await expect(page).toHaveURL(/\/session\/ses_plain/)
+})
+
 test("in the new design, a workspace that cannot be made is said in the desktop's own words", async ({ page }) => {
   await open(page, { selected: "here", at: "here", on: true, slowStart: true })
   await page.evaluate(() => {
