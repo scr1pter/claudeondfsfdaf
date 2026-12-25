@@ -36,6 +36,10 @@ export interface Settings {
    * deny on they hold again after the repository's.
    */
   readonly ceiling?: Rules
+  /** The company's own rules alone: what they deny holds over every other rule. */
+  readonly company?: Rules
+  /** The sites only a repository has research avoid. Those of the person and the company are in `info`. */
+  readonly avoid?: readonly string[]
   readonly policies: readonly Policy.Info[]
   /** What each plugin is loaded from, and whether a trusted repository names it. */
   readonly plugins: readonly {

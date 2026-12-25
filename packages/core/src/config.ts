@@ -172,6 +172,8 @@ export interface Interface {
   readonly approve?: () => Effect.Effect<void>
   /** The rules that hold again after everything else in an agent's permissions (ConfigSettled.Settings.ceiling). */
   readonly ceiling?: (agent: string) => Permission.Ruleset
+  /** The company's rules for an agent, of which each deny holds (ConfigSettled.Settings.company). */
+  readonly company?: (agent: string) => Permission.Ruleset
   /** Whether a file read into prompts may be used (ConfigSettled.Interface.allowed). */
   readonly allowed?: (file: string) => boolean
   /**
@@ -217,6 +219,7 @@ const layer = Layer.effect(
         }),
         approve: () => Effect.promise(() => WorkspaceTrust.approve(global.state, settled.trust)),
         ceiling: (agent) => ceiling(settled.ceiling, agent),
+        company: (agent) => [...(settled.company?.every ?? []), ...(settled.company?.agents[agent] ?? [])],
         allowed: handover.allowed,
         current: settled.current,
         model: settled.model,
@@ -525,7 +528,12 @@ function settledDocuments(settled: ConfigSettled.Settings) {
       plugins: plugins(false),
     }),
   )
-  const project = Option.getOrUndefined(decodeInfo({ plugins: plugins(true) }))
+  const project = Option.getOrUndefined(
+    decodeInfo({
+      plugins: plugins(true),
+      ...(settled.avoid?.length && { research: { domains: { avoid: settled.avoid } } }),
+    }),
+  )
   if (!info || !project) return
   const merged = new Document({ type: "document", info, providers: providerLists(settled.info) })
   merged.older = settled.info.provider

@@ -16,6 +16,8 @@ import { Location } from "@vectordevai/core/location"
 import { LocationServiceMap } from "@vectordevai/core/location-services"
 import { PermissionV2 } from "@vectordevai/core/permission"
 import { PluginInternal } from "@vectordevai/core/plugin/internal"
+import { ResearchPlan } from "@vectordevai/core/research/plan"
+import { VECTORSCOPE_AGENT } from "@vectordevai/core/review/prompt"
 import { AbsolutePath } from "@vectordevai/core/schema"
 import { SkillV2 } from "@vectordevai/core/skill"
 import { Effect } from "effect"
@@ -27,6 +29,7 @@ import { AppNodeBuilderV1 } from "../../src/effect/app-node-builder-v1"
 import { InstanceStore } from "../../src/project/instance-store"
 import { Permission } from "../../src/permission"
 import { provideInstance, resetPromptTrust, tmpdirScoped, trustWorkspace } from "../fixture/fixture"
+import { useManagedPolicyFixture } from "../fixture/managed-policy"
 import { testEffect } from "../lib/effect"
 
 // Built anew in each test, since the services read the settings files as they start.
@@ -38,6 +41,7 @@ type Effects = readonly (readonly [action: string, resource: string, effect: str
 type Settings = Record<string, unknown> | string
 
 const HOME = process.env.VECTOR_TEST_HOME!
+const MANAGED = path.join(process.env.VECTOR_TEST_MANAGED_CONFIG_DIR!, "vector.json")
 const variables = ["VECTOR_AGENT_CONFIG_DIR", "VECTOR_CONFIG_CONTENT", "VECTOR_PERMISSION", "ZZ_TOOL"]
 
 const save = (file: string, settings: Settings) =>
@@ -59,7 +63,7 @@ const answers = Effect.fnUntraced(function* (directory: string, asked: Effects, 
     Effect.gen(function* () {
       const agents = yield* AgentV2.Service
       const agent = yield* agents.get(AgentV2.ID.make(name))
-      return [agent?.permissions ?? [], ...(yield* agents.held(AgentV2.ID.make(name)))]
+      return [...(yield* agents.held(AgentV2.ID.make(name))), agent?.permissions ?? []]
     }),
   )
   return {
@@ -86,7 +90,9 @@ const clean = async () => {
   resetPromptTrust()
   ConfigManaged.useTestPolicies(undefined)
   await Promise.all(
-    [Global.Path.config, path.join(HOME, ".vector")].map((folder) => rm(folder, { recursive: true, force: true })),
+    [Global.Path.config, path.join(HOME, ".vector"), MANAGED].map((folder) =>
+      rm(folder, { recursive: true, force: true }),
+    ),
   )
   await mkdir(Global.Path.config, { recursive: true })
 }
@@ -347,6 +353,93 @@ describe("the settings both engines answer from", () => {
       ],
     },
     {
+      name: "a company's deny over what the person allows one agent",
+      own: { agent: { build: { permission: { bash: "allow" } } } },
+      company: { permission: { bash: { "curl *": "deny" } }, tools: { websearch: false } },
+      asked: [
+        ["bash", "curl example.com", "deny"],
+        ["bash", "bun test", "allow"],
+        ["websearch", "weather", "deny"],
+      ],
+    },
+    {
+      name: "a company's deny over a rule for everything that the person's file names last",
+      own: { permission: { bash: { "ls *": "allow" }, "*": "allow" } },
+      company: { permission: { bash: { "curl *": "deny" } } },
+      asked: [
+        ["bash", "curl example.com", "deny"],
+        ["bash", "bun test", "allow"],
+      ],
+    },
+    {
+      name: "a company's deny over an agent only the person's settings have",
+      own: { agent: { helper: { prompt: "Help.", mode: "primary", permission: { "*": "allow" } } } },
+      company: { permission: { bash: "deny" } },
+      agent: "helper",
+      asked: [
+        ["bash", "ls", "deny"],
+        ["edit", "README.md", "allow"],
+      ],
+    },
+    {
+      name: "a company's exceptions to its deny, of which the person refuses some and is asked for others",
+      own: {
+        agent: {
+          build: {
+            permission: { bash: { "*": "allow", "git push *": "deny", "* --force": "ask", "git log": "deny" } },
+          },
+        },
+      },
+      company: { permission: { bash: { "*": "deny", "git *": "allow" } } },
+      asked: [
+        ["bash", "bun test", "deny"],
+        ["bash", "git status", "allow"],
+        ["bash", "git push", "deny"],
+        ["bash", "git push origin", "deny"],
+        ["bash", "git clean --force", "ask"],
+        ["bash", "git log", "deny"],
+        ["bash", "git log --oneline", "allow"],
+        ["bash", "rm --force", "deny"],
+      ],
+    },
+    {
+      name: "a company's allow and ask, which leave the person's rules for one agent as they are",
+      own: { agent: { build: { permission: { bash: "deny", edit: "allow" } } } },
+      company: { permission: { read: { "secrets/*": "deny" }, bash: "allow", edit: "ask" } },
+      asked: [
+        ["bash", "ls", "deny"],
+        ["edit", "README.md", "allow"],
+        ["read", "secrets/a", "deny"],
+      ],
+    },
+    {
+      name: "a company's own rules for one agent",
+      own: { agent: { build: { permission: { bash: "allow", edit: "allow" } } } },
+      company: {
+        permission: { bash: "deny" },
+        agent: { build: { permission: { bash: { "ls *": "allow" } } } },
+        mode: { build: { permission: { edit: { "zzz*": "deny" } } } },
+      },
+      asked: [
+        ["bash", "ls -la", "allow"],
+        ["bash", "bun test", "deny"],
+        ["edit", "zzz.md", "deny"],
+        ["edit", "README.md", "allow"],
+      ],
+    },
+    {
+      name: "a company's deny beside what a trusted repository allows one agent",
+      own: { permission: { edit: "deny" } },
+      company: { permission: { bash: { "curl *": "deny" } } },
+      repository: { agent: { build: { permission: { bash: "allow", edit: "allow" } } } },
+      trusted: true,
+      asked: [
+        ["bash", "curl example.com", "deny"],
+        ["bash", "bun test", "allow"],
+        ["edit", "README.md", "deny"],
+      ],
+    },
+    {
       name: "patterns the person adds to their own word in a later file",
       own: { permission: { bash: "deny" } },
       named: { permission: { bash: { "rm *": "deny" } } },
@@ -384,14 +477,76 @@ describe("the settings both engines answer from", () => {
           process.env.VECTOR_AGENT_CONFIG_DIR = path.join(root, "named")
           yield* save(path.join(root, "named", "vector.json"), shape.named)
         }
-        if ("company" in shape)
-          ConfigManaged.useTestPolicies([{ source: "policy", text: JSON.stringify(shape.company) }])
         if ("repository" in shape && shape.repository) yield* save(path.join(project, "vector.json"), shape.repository)
         if ("trusted" in shape && shape.trusted) yield* Effect.promise(() => trustWorkspace(project))
-        yield* alike(project, shape.asked, "agent" in shape ? shape.agent : undefined).pipe(Effect.provide(build()))
+        const both = alike(project, shape.asked, "agent" in shape ? shape.agent : undefined)
+        if (!("company" in shape) || !shape.company) return yield* both.pipe(Effect.provide(build()))
+        // A company's settings are a policy of the system or a file of the administrator's.
+        ConfigManaged.useTestPolicies([{ source: "policy", text: JSON.stringify(shape.company) }])
+        yield* both.pipe(Effect.provide(build()))
+        ConfigManaged.useTestPolicies(undefined)
+        yield* save(MANAGED, shape.company)
+        yield* Effect.acquireRelease(
+          Effect.sync(() => useManagedPolicyFixture(path.dirname(MANAGED))),
+          (restore) => Effect.sync(restore),
+        )
+        yield* both.pipe(Effect.provide(build()))
       }).pipe(Effect.scoped),
     )
   }
+
+  it.live("hold what a company denies for every agent", () =>
+    Effect.gen(function* () {
+      const project = path.join(yield* tmpdirScoped(), "project")
+      yield* save(path.join(project, "README.md"), "Nothing here.\n")
+      ConfigManaged.useTestPolicies([
+        { source: "policy", text: JSON.stringify({ permission: { read: { "secrets/*": "deny" } } }) },
+      ])
+      const read = { read: { "*": "allow", "secrets/*": "allow" } }
+      yield* Effect.gen(function* () {
+        const names = yield* Agent.Service.use((agents) => agents.list()).pipe(
+          Effect.map((agents) => [...agents.map((agent) => agent.name), VECTORSCOPE_AGENT]),
+          provideInstance(project),
+        )
+        expect(names).toEqual(expect.arrayContaining(["build", "plan", "explore", "review"]))
+        yield* save(path.join(Global.Path.config, "vector.json"), {
+          permission: { "*": "allow" },
+          agent: Object.fromEntries(names.map((name) => [name, { permission: read }])),
+        })
+        return names
+      }).pipe(
+        Effect.provide(build()),
+        Effect.flatMap((names) =>
+          Effect.gen(function* () {
+            const ordinary = yield* Agent.Service.use((agents) =>
+              Effect.forEach(names, (name) =>
+                agents.helper(name, name === VECTORSCOPE_AGENT ? { reviewedPrompt: true } : undefined),
+              ),
+            ).pipe(provideInstance(project))
+            const workspace = yield* second(
+              project,
+              AgentV2.Service.use((agents) =>
+                agents
+                  .all()
+                  .pipe(
+                    Effect.flatMap(
+                      Effect.forEach((agent) =>
+                        agents.held(agent.id).pipe(Effect.map((held) => [...held, agent.permissions])),
+                      ),
+                    ),
+                  ),
+              ),
+            )
+            expect(workspace.length).toBeGreaterThan(1)
+            expect([
+              ...ordinary.map((agent) => Permission.evaluate("read", "secrets/a", agent!.permission).action),
+              ...workspace.map((rules) => PermissionV2.evaluate("read", "secrets/a", ...rules).effect),
+            ]).toEqual([...names, ...workspace].map(() => "deny"))
+          }).pipe(Effect.provide(build())),
+        ),
+      )
+    }).pipe(Effect.scoped),
+  )
 })
 
 describe("what the second engine takes from the settings", () => {
@@ -506,6 +661,68 @@ describe("what the second engine takes from the settings", () => {
       Effect.ensuring(Effect.promise(() => rm(path.join(Global.Path.data, "auth.json"), { force: true }))),
       Effect.scoped,
     ),
+  )
+
+  it.live("the sites a repository avoids in research stay apart from the person's and the company's", () =>
+    Effect.gen(function* () {
+      const project = path.join(yield* tmpdirScoped(), "project")
+      const avoid = (...sites: string[]) => ({ research: { domains: { avoid: sites } } })
+      const lists = second(
+        project,
+        ConfigV2.Service.use((config) =>
+          config.entries().pipe(
+            Effect.map((entries) => {
+              const settings = ResearchPlan.settings(entries, config.scope)
+              return { own: settings.own.domains, repository: settings.avoid }
+            }),
+          ),
+        ),
+      ).pipe(Effect.provide(build()))
+      yield* save(path.join(project, "vector.json"), avoid("repository.example", "own.example"))
+      expect(yield* lists).toEqual({ own: { avoid: [] }, repository: ["repository.example", "own.example"] })
+      yield* save(path.join(Global.Path.config, "vector.json"), {
+        research: { domains: { prefer: ["preferred.example"], avoid: ["own.example"] } },
+      })
+      const apart = {
+        own: { prefer: ["preferred.example"], avoid: ["own.example"] },
+        repository: ["repository.example"],
+      }
+      expect(yield* lists).toEqual(apart)
+      yield* Effect.promise(() => trustWorkspace(project))
+      expect(yield* lists).toEqual(apart)
+    }).pipe(Effect.scoped),
+  )
+
+  it.live(
+    "an approved repository names a variable for a provider's key or header, and none in the provider's list",
+    () =>
+      Effect.gen(function* () {
+        const project = path.join(yield* tmpdirScoped(), "project")
+        process.env.ZZ_TOOL = "made-up"
+        yield* save(path.join(project, "vector.json"), {
+          provider: {
+            acme: {
+              env: ["ZZ_TOOL"],
+              options: { apiKey: "{env:ZZ_TOOL}", headers: { "X-Team": "{env:ZZ_TOOL}" } },
+            },
+          },
+        })
+        const provider = Effect.gen(function* () {
+          const ordinary = yield* Config.Service.use((config) => config.get()).pipe(provideInstance(project))
+          const entries = yield* second(
+            project,
+            ConfigV2.Service.use((config) => config.entries()),
+          )
+          return {
+            ordinary: ordinary.provider?.acme,
+            workspace: entries.flatMap((entry) => (entry.type === "document" ? [entry.older?.acme] : []))[0],
+          }
+        }).pipe(Effect.provide(build()))
+        expect(yield* provider).toEqual({ ordinary: undefined, workspace: undefined })
+        yield* Effect.promise(() => trustWorkspace(project))
+        const options = { apiKey: "made-up", headers: { "X-Team": "made-up" } }
+        expect(yield* provider).toEqual({ ordinary: { env: ["ZZ_TOOL"], options }, workspace: { options } })
+      }).pipe(Effect.scoped),
   )
 
   it.live("names an agent there only when that engine has it or the person made it", () =>
