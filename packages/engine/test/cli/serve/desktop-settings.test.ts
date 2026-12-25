@@ -372,7 +372,21 @@ describe("vector serve with settings in every place", () => {
         expect(yield* trusted(repository)).toBe(false)
         expect((yield* effects(repository)).bash).toBe("deny")
         expect((yield* effects(repository)).edit).not.toBe("ask")
-        yield* engine.send("POST", engine.at("/config/trust", "directory", repository))
+        // A pull changes them before the person says yes, and once more after it.
+        const pulled = { $schema: "https://vectordev.ai/config.json", ...settings }
+        const approve = engine.send("POST", engine.at("/config/trust", "directory", repository)).pipe(
+          Effect.andThen(trusted(repository)),
+          Effect.filterOrFail((approved) => approved),
+          Effect.retry(Schedule.spaced("200 millis").pipe(Schedule.both(Schedule.recurs(50)))),
+        )
+        yield* save(path.join(repository, "vector.json"), {
+          ...pulled,
+          permission: { ...settings.permission, edit: "allow" },
+        })
+        yield* approve
+        expect(yield* effects(repository)).toEqual({ bash: "deny", edit: "allow" })
+        yield* save(path.join(repository, "vector.json"), pulled)
+        yield* approve
         expect(yield* effects(repository)).toEqual({ bash: "deny", edit: "ask" })
 
         // What the desktop does for "New workspace": a copy, and a session in it that says what it is a copy of.
@@ -381,7 +395,7 @@ describe("vector serve with settings in every place", () => {
             title: "Agent",
             metadata: { vector: { kind: "parallel-agent", workspaceId: "one", sourcePath: repository } },
           })
-        yield* save(path.join(place.workspace, "vector.json"), settings)
+        yield* save(path.join(place.workspace, "vector.json"), pulled)
         expect((yield* effects(place.workspace)).edit).not.toBe("ask")
         yield* open(place.workspace)
         expect(yield* effects(place.workspace)).toEqual({ bash: "deny", edit: "ask" })
@@ -389,7 +403,10 @@ describe("vector serve with settings in every place", () => {
 
         // A copy whose settings are others was never approved.
         const other = path.join(place.profile, "parallel-workspace-runs", "two", "workspace")
-        yield* save(path.join(other, "vector.json"), { permission: { ...settings.permission, webfetch: "ask" } })
+        yield* save(path.join(other, "vector.json"), {
+          ...pulled,
+          permission: { ...settings.permission, webfetch: "ask" },
+        })
         yield* open(other)
         expect(yield* trusted(other)).toBe(false)
         expect((yield* effects(other)).edit).not.toBe("ask")
