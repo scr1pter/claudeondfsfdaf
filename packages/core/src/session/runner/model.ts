@@ -34,7 +34,7 @@ import { ConfigProviderOptionsV1 } from "../../v1/config/provider-options"
 import { freeModelRoute } from "./free-model-route"
 import { ModelOptions } from "./model-options"
 import { modelPlanRoute } from "./model-plan-route"
-import { carriesKey, Catalog } from "../../catalog"
+import { Catalog } from "../../catalog"
 import { Credential } from "../../credential"
 import { Integration } from "../../integration"
 import { ModelV2 } from "../../model"
@@ -709,8 +709,13 @@ export const locationLayer = Layer.effect(
         const integrationID = provider?.integrationID ?? Integration.ID.make(selected.providerID)
         const connection = yield* integrations.connection.active(integrationID)
         const credential =
-          // A key in the settings wins over the one saved in the app and the environment's, as on the other engine.
-          connection && !((connection.type === "env" || Credential.isAppKey(connection.id)) && carriesKey(selected))
+          // A key in the settings, an empty one too, wins over the one saved in the app and the environment's, as on the
+          // other engine. A sign-in header the settings write goes beside the key.
+          connection &&
+          !(
+            (connection.type === "env" || Credential.isAppKey(connection.id)) &&
+            typeof (selected.request.body.apiKey ?? selected.api.settings?.apiKey) === "string"
+          )
             ? yield* integrations.connection.resolve(connection)
             : undefined
         if (config?.current && connection?.type === "credential" && credential?.type === "key") {
