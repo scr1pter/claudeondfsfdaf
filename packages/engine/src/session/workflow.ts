@@ -13,6 +13,7 @@ import type { Agent } from "@/agent/agent"
 import { GENERAL_SUBAGENT } from "@/agent/subagent-kind"
 import { Config } from "@/config/config"
 import { RuntimeFlags } from "@/effect/runtime-flags"
+import { Identifier } from "@/id/id"
 import { Provider } from "@/provider/provider"
 import { isRecord } from "@/util/record"
 import { Instruction } from "./instruction"
@@ -203,7 +204,14 @@ const layer = Layer.effect(
         : SessionMemory.judged(turn)
           ? ("judged" as const)
           : failed
-      const usage = yield* spent(input.session.id, input.since, opening.time.created)
+      const usage = yield* spent({
+        sessionID: input.session.id,
+        ran,
+        began:
+          msgs.find((message) => message.info.id === input.since)?.info.time.created ??
+          Identifier.timestamp(input.since),
+        opened: opening.time.created,
+      })
       const units = input.run?.steps === usage.steps.length && provider.codiumUnits
         ? yield* provider.codiumUnits(usage.steps) : undefined
       // Unknown is not zero: a local, plan, free or unknown step leaves the run's cost unknown.
@@ -246,15 +254,21 @@ const layer = Layer.effect(
     })
 
     // Tokens of the run's assistant messages, in the session and in every session launched from it since the request
-    // opened (subagents, the judge and theirs).
-    const spent = Effect.fnUntraced(function* (sessionID: SessionID, since: MessageID, opened: number) {
-      const ids = yield* descendants(sessionID, opened)
-      const all = yield* Effect.forEach([sessionID, ...ids], (id) =>
+    // opened (subagents, the judge and theirs). Those are read by time: an id says nothing about another session's.
+    const spent = Effect.fnUntraced(function* (run: {
+      sessionID: SessionID
+      ran: readonly SessionV1.WithParts[]
+      began: number
+      opened: number
+    }) {
+      const ids = yield* descendants(run.sessionID, run.opened)
+      const launched = yield* Effect.forEach(ids, (id) =>
         sessions.messages({ sessionID: id }).pipe(Effect.catch(() => Effect.succeed([] as SessionV1.WithParts[]))),
       )
-      const steps = all
-        .flat()
-        .flatMap((message) => (message.info.role === "assistant" && message.info.id > since ? [message.info] : []))
+      const steps = [
+        ...run.ran,
+        ...launched.flat().filter((message) => message.info.time.created >= run.began),
+      ].flatMap((message) => (message.info.role === "assistant" ? [message.info] : []))
       return { steps: steps.filter((info) => info.tokens.input + info.tokens.output + info.tokens.reasoning +
         info.tokens.cache.read + info.tokens.cache.write > 0).map((info) => ({
         providerID: info.providerID, modelID: info.modelID,

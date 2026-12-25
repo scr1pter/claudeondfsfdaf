@@ -1,6 +1,7 @@
 import { LayerNode } from "@vectordevai/core/effect/layer-node"
 import { Effect, Layer, Context, Schema, Struct } from "effect"
 import { SessionV1 } from "@vectordevai/core/v1/session"
+import { MessageOrder } from "@vectordevai/core/session/message-order"
 import { EventV2Bridge } from "@/event-v2-bridge"
 import { Snapshot } from "../snapshot"
 import { Session } from "./session"
@@ -173,21 +174,9 @@ const layer = Layer.effect(
       // messages, so an undo still pending here has none among them that was sent once it was complete.
       const undo = (yield* sessions.get(sessionID).pipe(Effect.orDie)).revert
       if (!undo) return
-      const messageID = undo.messageID
-      const remove = [] as SessionV1.WithParts[]
-      let target: SessionV1.WithParts | undefined
-      for (const msg of msgs) {
-        if (msg.info.id < messageID) continue
-        if (msg.info.id > messageID) {
-          remove.push(msg)
-          continue
-        }
-        if (undo.partID) {
-          target = msg
-          continue
-        }
-        remove.push(msg)
-      }
+      const order = MessageOrder.to(msgs, undo.messageID)
+      const target = undo.partID ? msgs.find((msg) => order(msg) === 0) : undefined
+      const remove = msgs.filter((msg) => order(msg) >= 0 && msg !== target)
       const partID = undo.partID
       const idx = target && partID ? target.parts.findIndex((part) => part.id === partID) : -1
       const removeParts = target && idx >= 0 ? target.parts.slice(idx) : []
