@@ -2302,6 +2302,17 @@ test("hold - a statement that cannot be read still asks where the agent has no r
     Permission.evaluate("bash", "#unread git log", Permission.hold(Permission.fromConfig({ bash }), company)).action
   expect(answer({ "*": "allow" })).toBe("ask")
   expect(answer({ "*": "allow", "#unread git*": "allow" })).toBe("allow")
+  // As the settings have it: the agent's rules hold the company's list, and one of its refusals is on the same.
+  const listed = { "* --force": "deny", "#unread *": "allow" } as const
+  const held = (bash: Record<string, "allow" | "ask" | "deny">) =>
+    Permission.evaluate(
+      "bash",
+      "#unread git log",
+      Permission.hold(Permission.fromConfig({ bash: { ...listed, ...bash } }), Permission.fromConfig({ bash: listed })),
+    ).action
+  expect(held({})).toBe("allow")
+  expect(held({ "*": "allow", "git *": "ask" })).toBe("ask")
+  expect(held({ "*": "allow", "git *": "ask", "#unread git*": "allow" })).toBe("allow")
 })
 
 test("hold - a company's list of sites grows with its sites, not with their square", () => {

@@ -492,8 +492,14 @@ export function hold(rules: PermissionV1.Ruleset, company: PermissionV1.Ruleset)
   const listed = inList(rules, refused, company)
   // The parts of the company's list that stand behind the agent's rules so far.
   const behind = new Set<number>()
-  const sharing = Wildcard.sharing(company.flatMap(reach).map(holdbackSpelling))
-  const reached = company.flatMap((rule, at) => reach(rule).map(() => at))
+  const reached = company.flatMap((rule, at) =>
+    reach(rule).map((pattern) => ({ at, pattern: holdbackSpelling(pattern) })),
+  )
+  const sharing = Wildcard.sharing(reached.map((item) => item.pattern))
+  const covered = (pattern: string) =>
+    sharing(pattern).some(
+      (place) => behind.has(reached[place]!.at) && Wildcard.overlap(reached[place]!.pattern, pattern)?.length !== 0,
+    )
   return merge(
     rules,
     company.flatMap((part, at) => {
@@ -501,7 +507,7 @@ export function hold(rules: PermissionV1.Ruleset, company: PermissionV1.Ruleset)
       if (part.action !== "deny" && decided(part)) return []
       const own = part.action === "deny" ? undefined : listed(part, at)
       // With nothing of the company's behind them on the same, the agent's rules answer for this part as they are.
-      if (own && !sharing(holdbackSpelling(part.pattern)).some((place) => behind.has(reached[place]!))) return []
+      if (own && !covered(holdbackSpelling(part.pattern))) return []
       behind.add(at)
       if (part.action === "deny") return [part]
       if (own) return [part, ...own.flatMap((rule) => within(rule, part, () => company.slice(0, at)))]
@@ -536,7 +542,10 @@ function inList(rules: PermissionV1.Ruleset, refused: Set<PermissionV1.Rule>, co
     const place = places.get(same(part))
     if (place === undefined || (capitals && reads(part))) return undefined
     const next = own.filter((item) => item.at > place && item.listed < at)
-    const other = next.findIndex((item) => item.rule.action !== part.action || unread(item.rule.pattern))
+    const other = next.findIndex(
+      // Two allows say the same, but for a statement that cannot be read (evaluate).
+      (item) => item.rule.action !== part.action || unread(item.rule.pattern) || unread(part.pattern),
+    )
     return other === -1 ? [] : next.slice(other).map((item) => item.rule)
   }
 }
