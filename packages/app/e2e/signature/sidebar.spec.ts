@@ -315,6 +315,25 @@ test("a row's menu and a repository's menu work by keyboard", async ({ page }) =
   await expect(projectMore).toBeFocused()
 })
 
+test("with less motion, a dialog opened from a row's menu gives the focus back to that row", async ({ page }) => {
+  // The menu has no fade-out then, and is gone before the dialog is there.
+  await page.emulateMedia({ reducedMotion: "reduce" })
+  await openTree(page)
+  const row = page.locator('[data-vxs-part="tree-row"][data-selected]')
+  await row.locator('[data-component="vxs-tree-row"]').focus()
+  const more = row.locator("[aria-haspopup]")
+  await more.focus()
+  await page.keyboard.press("Enter")
+  await expect(page.getByRole("menuitem", { name: "Open in new window" })).toBeFocused()
+  await page.keyboard.press("ArrowDown")
+  await page.keyboard.press("Enter")
+  const rename = page.locator('[data-vxs-session-dialog="rename"]')
+  await expect(rename.getByRole("textbox")).toBeFocused()
+  await page.keyboard.press("Escape")
+  await expect(rename).toHaveCount(0)
+  await expect(more).toBeFocused()
+})
+
 test("Save in Edit repository closes it and says so", async ({ page }) => {
   await openTree(page)
   const repository = page.locator('[data-vxs-part="tree-project"]').first()
