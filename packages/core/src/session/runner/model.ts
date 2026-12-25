@@ -709,9 +709,8 @@ export const locationLayer = Layer.effect(
         const integrationID = provider?.integrationID ?? Integration.ID.make(selected.providerID)
         const connection = yield* integrations.connection.active(integrationID)
         const credential =
-          // A key in the settings wins over the one saved in the app, as on the other engine.
-          connection &&
-          !(connection.type === "credential" && Credential.isAppKey(connection.id) && carriesKey(selected))
+          // A key in the settings wins over the one saved in the app and the environment's, as on the other engine.
+          connection && !((connection.type === "env" || Credential.isAppKey(connection.id)) && carriesKey(selected))
             ? yield* integrations.connection.resolve(connection)
             : undefined
         if (config?.current && connection?.type === "credential" && credential?.type === "key") {

@@ -82,7 +82,12 @@ export const Plugin = define({
                 provider.api = {
                   ...provider.api,
                   ...(known ? {} : item.api),
-                  settings: { ...provider.api.settings, ...item.api.settings },
+                  settings: {
+                    ...provider.api.settings,
+                    ...item.api.settings,
+                    // For the models with a package of their own, which send the key another way than the provider's.
+                    ...(!project && older.options?.apiKey ? { apiKey: older.options.apiKey } : {}),
+                  },
                 }
               }
               if (!older && item.api !== undefined) provider.api = { ...item.api }
