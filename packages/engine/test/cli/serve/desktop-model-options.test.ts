@@ -45,6 +45,7 @@ const settings = (baseURL: string) => ({
       reasoningEffort: "low",
       options: { textVerbosity: "low", extra: 2 },
     },
+    spelled: { mode: "primary", options: { reasoning_effort: "low", verbosity: "high" } },
     signed: { mode: "primary", headers: { "x-agent": "1" }, options: { headers: { "x-agent": "2" } } },
   },
   provider: {
@@ -86,6 +87,13 @@ const settings = (baseURL: string) => ({
         plain: { limit },
         warm: { limit, temperature: true },
         "gpt-5.1": { limit, reasoning: true },
+        "gpt-5.2": {
+          limit,
+          reasoning: true,
+          options: { reasoning_effort: "low", verbosity: "high" },
+          variants: { turbo: { reasoning_effort: "xhigh", reasoningEffort: "medium" } },
+        },
+        spelled: { limit, options: { reasoning_effort: "low", verbosity: "high" } },
         "qwen3-coder": { limit, temperature: true },
         "minimax-m2.5": { limit, temperature: true },
       },
@@ -363,6 +371,24 @@ const cases: Record<string, Case> = {
       text: { verbosity: "low" },
       ...encrypted,
     },
+  },
+  "an effort and a length as a compatible server spells them": {
+    model: "compatible/spelled",
+    sent: { max_tokens: 32_000, reasoning_effort: "low", verbosity: "high" },
+  },
+  "the same on a GPT-5 model": {
+    model: "compatible/gpt-5.2",
+    sent: { max_tokens: 32_000, reasoning_effort: "low", verbosity: "high" },
+  },
+  "the same from an agent": {
+    model: "compatible/gpt-5.1",
+    agent: "spelled",
+    sent: { max_tokens: 32_000, reasoning_effort: "low", verbosity: "high" },
+  },
+  "a level that spells its effort twice": {
+    model: "compatible/gpt-5.2",
+    variant: "turbo",
+    sent: { max_tokens: 32_000, reasoning_effort: "medium", verbosity: "high" },
   },
   "a GPT-5 model of the catalog": {
     model: "openai/gpt-5.2",
