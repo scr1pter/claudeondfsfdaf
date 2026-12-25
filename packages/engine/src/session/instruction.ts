@@ -486,7 +486,11 @@ const layer: Layer.Layer<
                   absolute: true,
                   include: "file",
                 })
-                .pipe(Effect.catch(() => Effect.succeed([] as string[])))
+                // By name: a folder lists its files in another order on every disk.
+                .pipe(
+                  Effect.map((files) => files.toSorted()),
+                  Effect.catch(() => Effect.succeed([] as string[])),
+                )
             : projectFiles(relative(instruction))
           matches.forEach((item) => paths.add(path.resolve(item)))
         }

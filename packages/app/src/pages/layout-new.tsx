@@ -1020,6 +1020,7 @@ export default function NewLayout(props: ParentProps) {
   const [followUpDrafts, setFollowUpDrafts] = createSignal<ExternalAgentFollowUpDrafts>({})
   const [followUpBusy, setFollowUpBusy] = createSignal(false)
   const [pendingAgentOpenID, setPendingAgentOpenID] = createSignal<string>()
+  const [agentRerun, setAgentRerun] = createSignal<{ id: string; from: string }>()
   const [backgroundTaskRecords, setBackgroundTaskRecords] = createSignal<BackgroundTaskRecord[]>([], {
     equals: samePolledRecords,
   })
@@ -2054,6 +2055,15 @@ export default function NewLayout(props: ParentProps) {
     if (!record?.agentSessionId) return
     setPendingAgentOpenID(undefined)
     void openParallelWorkspace(record)
+  })
+
+  // An agent run again works in a new session: the chat it was started from gives way to that one, once there is one.
+  createEffect(() => {
+    const rerun = agentRerun()
+    const record = rerun && parallelRecords().find((item) => item.id === rerun.id)
+    if (!rerun || !record?.agentSessionId || record.agentSessionId === rerun.from) return
+    setAgentRerun(undefined)
+    if (untrack(currentSessionID) === rerun.from) void openParallelWorkspace(record)
   })
 
   const formatParallelDate = (value: string) => {
@@ -5439,6 +5449,11 @@ export default function NewLayout(props: ParentProps) {
               .catch((error: unknown) => setParallelError(error instanceof Error ? error.message : String(error))),
           ),
         )
+      },
+      run: async (id) => {
+        const from = parallelRecords().find((record) => record.id === id)?.agentSessionId
+        await runParallelWorkspace(id)
+        if (from && !parallelMessage()) setAgentRerun({ id, from })
       },
       merge: (id, message, expected) =>
         onWorkspace(id, (record) =>

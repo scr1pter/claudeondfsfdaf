@@ -219,6 +219,26 @@ describe.skipIf(process.platform === "win32")("vector serve started by the deskt
           files: ["notes.txt"],
         })
 
+        // So is what drops the mark an agent's commands carry.
+        expect(yield* work("marker", { permission: { "*": "allow" } }, ["env -i ls > made.txt"])).toEqual({
+          told: [asks('agent_marker "env -i ls > made.txt"', "Vector asks")],
+          files: ["notes.txt"],
+        })
+
+        // A rule for a file means its name in any case, and no line that only speaks of such a file.
+        expect(
+          yield* work("speaks", { permission: { read: { "*.env": "deny" } } }, [
+            "cat .ENV",
+            "grep -rn process.env . | head",
+            "echo $((1+2))",
+            "git commit -m \"$(cat <<'EOF'\nfix(core): one (or two), {a, b}\nEOF\n)\" || true",
+            "grep KEY .env",
+          ]),
+        ).toEqual({
+          told: [refused('read ".ENV"'), "completed", "completed", "completed", refused('read ".env"')],
+          files: ["notes.txt"],
+        })
+
         // Without rules of the person's own nothing is refused, whatever the line.
         expect(yield* work("none", {}, [`${unread}; cat ~/private/a.txt > listed.txt`])).toEqual({
           told: ["completed"],
