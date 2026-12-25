@@ -98,6 +98,7 @@ export const agents = {
   "vxs.agents.look.needs": "Needs you",
   "vxs.agents.look.failed": "Failed",
   "vxs.agents.look.ready": "Ready to review",
+  "vxs.agents.review.taskGone": "The session this agent was started from can't be opened",
   "vxs.agents.look.done": "Done",
   "vxs.agents.menu": "Actions for {{name}}",
   "vxs.agents.menu.review": "Review & merge",

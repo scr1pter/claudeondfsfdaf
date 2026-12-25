@@ -73,6 +73,7 @@ const REPLY = "I’ll shorten each step’s copy and keep the step names."
 
 // The parts of a workspace record the page reads. Importing the app's own type would pull the app into this check.
 type AgentWorkspace = {
+  openedPath?: string
   agentSessionId?: string
   id: string
   revision: number
