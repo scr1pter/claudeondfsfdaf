@@ -458,11 +458,22 @@ export function hold(rules: PermissionV1.Ruleset, company: PermissionV1.Ruleset)
   const refused = lasting(rules)
   const needed = finder(rules.filter((rule) => !refused.has(rule)))
   const decided = covering([...refused])
+  const listed = inList(rules, refused, company)
+  // The parts of the company's list that stand behind the agent's rules so far.
+  const behind = new Set<number>()
+  const sharing = Wildcard.sharing(company.flatMap(reach).map(holdbackSpelling))
+  const reached = company.flatMap((rule, at) => reach(rule).map(() => at))
   return merge(
     rules,
-    company.slice(first).flatMap((part, at) => {
+    company.flatMap((part, at) => {
+      if (at < first) return []
+      if (part.action !== "deny" && decided(part)) return []
+      const own = part.action === "deny" ? undefined : listed(part, at)
+      // With nothing of the company's behind them on the same, the agent's rules answer for this part as they are.
+      if (own && !sharing(holdbackSpelling(part.pattern)).some((place) => behind.has(reached[place]!))) return []
+      behind.add(at)
       if (part.action === "deny") return [part]
-      if (decided(part)) return []
+      if (own) return [part, ...own.flatMap((rule) => within(rule, part, () => company.slice(0, at)))]
       // What the agent refuses first is refused before this part already. Repeated, a folder would take in what is in it.
       const said = needed(part)
       const lifted = said.findIndex((rule) => rule.action !== "deny")
@@ -470,13 +481,33 @@ export function hold(rules: PermissionV1.Ruleset, company: PermissionV1.Ruleset)
       const known = parts.get(part) ?? new WeakMap<PermissionV1.Rule, PermissionV1.Rule[]>()
       parts.set(part, known)
       return said.slice(lifted).flatMap((rule) => {
-        const left = known.get(rule) ?? within(rule, part, () => company.slice(0, first + at))
+        const left = known.get(rule) ?? within(rule, part, () => company.slice(0, at))
         known.set(rule, left)
         return left
       })
     }),
     [...refused],
   )
+}
+
+// An agent's rules hold the company's list already. What came before a part of it there is decided by that part, and
+// the parts after it come in their turn, so with the part only the agent's own rules after it are repeated, from the
+// first that says something else. A file means more than one spelling where the company's rules have capitals: there
+// this finds none.
+function inList(rules: PermissionV1.Ruleset, refused: Set<PermissionV1.Rule>, company: PermissionV1.Ruleset) {
+  const same = (rule: PermissionV1.Rule) => JSON.stringify([rule.permission, rule.pattern, rule.action])
+  const places = new Map(rules.map((rule, at) => [same(rule), at]))
+  const list = new Map(company.map((rule, at) => [same(rule), at]))
+  const own = rules.flatMap((rule, at) => (refused.has(rule) ? [] : [{ rule, at, listed: list.get(same(rule)) ?? -1 }]))
+  const reads = (rule: PermissionV1.Rule) => Wildcard.match("read", rule.permission)
+  const capitals = company.some((rule) => reads(rule) && holdbackSpelling(rule.pattern) !== rule.pattern)
+  return (part: PermissionV1.Rule, at: number) => {
+    const place = places.get(same(part))
+    if (place === undefined || (capitals && reads(part))) return undefined
+    const next = own.filter((item) => item.at > place && item.listed < at)
+    const other = next.findIndex((item) => item.rule.action !== part.action || unread(item.rule.pattern))
+    return other === -1 ? [] : next.slice(other).map((item) => item.rule)
+  }
 }
 
 // Whether one of some refusals is for all that another rule names, such as a site of a company's list.

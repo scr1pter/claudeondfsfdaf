@@ -2426,6 +2426,34 @@ test("hold - a company's long list stays as long as it is where an agent refuses
   ).toEqual(["deny", "deny", "deny", "allow", "allow", "deny"])
 })
 
+test("hold - a company's long list with questions in it stays as long as it is, and an agent's own word in it counts", () => {
+  const list = (spelled: (at: number) => string) =>
+    Object.fromEntries(Array.from({ length: 300 }, (_, at) => [spelled(at), at % 10 ? "allow" : "ask"] as const))
+  const company = Permission.fromConfig({
+    browser_external: { "*": "deny", ...list((at) => `https://*.site${at}.example/*`) },
+    read: { "*.pem": "deny", ...list((at) => `**/client${at}/**`) },
+  })
+  const own = Permission.fromConfig({
+    // The first is the company's own rule for that site, said again after its later ones.
+    browser_external: { "https://*.site10.example/*": "ask", "https://*.site20.example/open*": "allow" },
+  })
+  const rules = Permission.hold(Permission.merge(Permission.fromConfig({ "*": "allow" }), company, own), company)
+  expect(rules.length).toBeLessThan(2500)
+  expect(
+    [
+      ["browser_external", "https://a.site10.example/x"],
+      ["browser_external", "https://a.site10.example/x.site11.example/y"],
+      ["browser_external", "https://a.site20.example/x"],
+      ["browser_external", "https://a.site20.example/open"],
+      ["browser_external", "https://a.site21.example/x"],
+      ["browser_external", "https://other.example/x"],
+      ["read", "work/client10/a.ts"],
+      ["read", "work/client11/a.ts"],
+      ["read", "work/a.pem"],
+    ].map(([permission, pattern]) => Permission.evaluate(permission!, pattern!, rules).action),
+  ).toEqual(["ask", "ask", "ask", "allow", "allow", "deny", "ask", "allow", "deny"])
+})
+
 test("hold - an agent's rules for a folder with capitals stay where a company asks for it in small letters", () => {
   const company = Permission.fromConfig({ read: { "*.key": "deny", "notes/*": "ask" } })
   const own = { "Notes/Private/*": "deny", "Notes/Public/*": "allow", "Notes/Public/*.txt": "deny" } as const
