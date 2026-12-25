@@ -1097,13 +1097,18 @@ function handsOn(node: Node, fed = false, on = false): boolean {
     if (command?.type !== "command") return true
     const name = bashWord(command.childForFieldName("name")?.text ?? "")
     // `sort --files0-from=-` opens the files it is told of, and `cat $(cat)` those the inner one reads.
-    const told = /^(?:sort|wc)$/.test(name) && parts(command).some((part) => /^--f(?!ie)/.test(bashWord(part.text)))
+    const words = parts(command).map((part) => bashWord(part.text))
+    const told = /^(?:sort|wc)$/.test(name) && words.some((word) => /^--f(?!ie)/.test(word))
+    // These put what they get in a file, whose lines another command may take for names.
+    const puts =
+      (name === "sort" && words.some((word) => /^(?:-\w*o|--o)/.test(word))) ||
+      (name === "uniq" && words.filter((word) => !/^-./.test(word)).length > 2)
     const reads =
       /`|[$<>]\(/.test(item.text) &&
       item
         .descendantsOfType(["command_substitution", "process_substitution"])
         .some((part) => !/^\$\((?:expr|nproc|tput)\b[^<>`$()|&;]*\)$/.test(part?.text ?? ""))
-    return !PRINTS.has(name) || told || reads
+    return !PRINTS.has(name) || told || puts || reads
   })
   return handsOn(parent, fed || at > 0, on || later)
 }
@@ -3518,6 +3523,8 @@ const scanner = Effect.gen(function* () {
     const steered = win || changed || renames(root, true)
     const quiet = outlet === "line" && !steered ? ShellQuiet.read(root) : new Map<number, ShellQuiet.Quiet>()
     const handedTo = outlet === "command" || outlet === "names"
+    // The last word of a command is a name for the next one there.
+    const named = /\$(?:_(?!\w)|\{_(?!\w))/.test(root.text)
     const settings = shellKind === "bash" ? settled(root) : new Map<string, string>()
     const assigns = win ? new Map<string, string[]>() : assigned(root)
     const variables = win
@@ -4358,11 +4365,14 @@ const scanner = Effect.gen(function* () {
           new Set((started.length ? started : [tokens]).flatMap((run) => coded(run.map(bashWord)))),
           (text) => askedWord(`'${text}'`, item.node),
         )
-      const texts = new Set([
+      const said = [
         ...(shellKind === "bash" ? leftOut(tokens.map(bashWord)) : []),
         ...(steered ? [] : spoken(item.node, tokens, root, handedTo)),
-        ...(quiet.get(item.node.id)?.texts ?? []),
         search,
+      ]
+      const texts = new Set([
+        ...said.filter((index) => !named || index !== item.command.length - 1),
+        ...(quiet.get(item.node.id)?.texts ?? []),
         handed(item.node, cwd, ps, shell, settings, input.behind)?.word,
       ])
       // The stars of an editor's text (`sed 's/.*env.*//'`) are no wildcard.

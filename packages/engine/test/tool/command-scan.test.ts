@@ -775,8 +775,18 @@ describe("the scan core's bash tool gets", () => {
     'npx vitest run -t "loads .env.local"',
     "node -p process.env.HOME",
     'echo "no .env" >&2 && exit 1',
+    "ls -a | grep .env | sort -k 2 -t : | uniq -c",
+    "echo no .env a; echo $_",
+    'echo "no .env"; echo $_a',
   ]
   const opens = [
+    // The next command has the last word of this one, and a pipe may end in a file.
+    "echo .env; cat $_",
+    'git commit -m .env && head "${_}"',
+    'zip a.zip a -x .env; head "$_"',
+    "echo .env | sort -uo a; xargs cat < a",
+    "echo .env | sort --output=a; xargs cat < a",
+    "ls -a | grep .env | uniq - a; xargs cat < a",
     'find . -name ".env*" | xargs cat',
     "find . -name .env -print0 | xargs -0 cat",
     "cat $(find . -name .env)",
