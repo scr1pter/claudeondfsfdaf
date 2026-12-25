@@ -415,7 +415,9 @@ export const TerminalTool = Tool.define<
       const settings = yield* config.get()
       const global = ctx.manual && (yield* ctx.manual()) ? yield* config.getGlobal() : undefined
       const shell = global ? PlanShell.computers(settings, global) : Shell.acceptable(settings.shell)
-      const cwd = params.cwd ? yield* permission.resolvePath(params.cwd, directory, shell) : directory
+      const cwd = params.cwd
+        ? yield* permission.resolvePath(params.cwd, directory, shell, yield* InstanceState.context)
+        : directory
       // What the scan reads: the command line as the shell gets it, or the program and its arguments as one. An
       // interactive shell runs nothing yet; its directory is still checked.
       const line =

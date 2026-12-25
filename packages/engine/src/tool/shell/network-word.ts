@@ -7,6 +7,9 @@ const SHARED = /^[\\/]{2}(?:[?.][\\/]+UNC[\\/]+|(?![?.][\\/]))[^\\/]+[\\/]+[^\\/
 // What stands before the `//` of an address. A program opens `file://host/share/file` as that file.
 const ADDRESS = /(?:^|[^a-z\d+.-])(?!file:$)[a-z][a-z\d+.-]+:$/i
 
+// What `\\?\` and `\\.\` name on this computer: a drive (`\\?\C:\file`), or a device alone (`\\.\NUL`).
+const LOCAL = /^[\\/]{2}[?.][\\/]+(?:[a-z]:(?:[\\/]|$)|(?!(?:UNC|GLOBALROOT)[\\/]*$)[^\\/]+[\\/]*$)/i
+
 type Input = {
   /** What the scan would look for: `word`, or the end of it. */
   readonly item: string
@@ -26,8 +29,21 @@ export function kind(input: Input) {
   if ((input.platform ?? process.platform) !== "win32") return undefined
   const shared = SHARED.test(input.item)
   if (!shared && !(input.posix && /^\/\/[^/]/.test(input.item))) return undefined
-  const root = (file: string) => path.win32.parse(path.win32.normalize(file)).root.toLowerCase()
   if (shared && input.folders.some((folder) => root(folder) === root(input.item))) return undefined
   if (!shared || ADDRESS.test(input.word.slice(0, input.word.length - input.item.length))) return "address"
   return "file"
+}
+
+/**
+ * Whether a whole path, as the scan has it on Windows, lies on another computer. To look for one, Windows signs in there
+ * with the person's account, so nothing may before the line is allowed. The share the project is on is none of these.
+ */
+export function elsewhere(file: string, folders: readonly string[], platform = process.platform) {
+  if (platform !== "win32" || !/^[\\/]{2}/.test(file) || LOCAL.test(file)) return false
+  return !folders.some((folder) => root(folder) === root(file))
+}
+
+function root(file: string) {
+  const short = file.replace(/^[\\/]{2}[?.][\\/]+UNC[\\/]+/i, "//")
+  return path.win32.parse(path.win32.normalize(short)).root.toLowerCase()
 }
