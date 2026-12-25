@@ -457,10 +457,12 @@ export function hold(rules: PermissionV1.Ruleset, company: PermissionV1.Ruleset)
   // end does for all parts.
   const refused = lasting(rules)
   const needed = finder(rules.filter((rule) => !refused.has(rule)))
+  const decided = covering([...refused])
   return merge(
     rules,
     company.slice(first).flatMap((part) => {
       if (part.action === "deny") return [part]
+      if (decided(part)) return []
       const known = parts.get(part) ?? new WeakMap<PermissionV1.Rule, PermissionV1.Rule[]>()
       parts.set(part, known)
       return needed(part).flatMap((rule) => {
@@ -471,6 +473,17 @@ export function hold(rules: PermissionV1.Ruleset, company: PermissionV1.Ruleset)
     }),
     [...refused],
   )
+}
+
+// Whether one of some refusals is for all that another rule names, such as a site of a company's list.
+function covering(refused: PermissionV1.Ruleset) {
+  const sharing = Wildcard.sharing(refused.map((rule) => rule.pattern))
+  return (part: PermissionV1.Rule) =>
+    sharing(part.pattern).some(
+      (at) =>
+        Wildcard.covers(refused[at]!.pattern, part.pattern) &&
+        Wildcard.covers(refused[at]!.permission, part.permission),
+    )
 }
 
 // A folder outside that is refused by its name alone is refused with what is in it (PermissionV2.holdsFolder). A pattern
