@@ -13,7 +13,16 @@ import { Flag } from "@vectordevai/core/flag/flag"
 import { Auth } from "../auth"
 import { Teams } from "@vectordevai/core/teams"
 import { Env } from "../env"
-import { applyEdits, createScanner, findNodeAtLocation, format, modify, parse, parseTree } from "jsonc-parser"
+import {
+  applyEdits,
+  createScanner,
+  findNodeAtLocation,
+  format,
+  getNodeValue,
+  modify,
+  parse,
+  parseTree,
+} from "jsonc-parser"
 import { InstallationLocal } from "@vectordevai/core/installation/version"
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, watch, writeFileSync } from "fs"
 import { isMainThread } from "node:worker_threads"
@@ -32,6 +41,7 @@ import { RemoteAuthError, RemoteError } from "@vectordevai/core/v1/config/error"
 import { ConfigPermissionV1 } from "@vectordevai/core/v1/config/permission"
 import { ConfigPluginV1 } from "@vectordevai/core/v1/config/plugin"
 import { ConfigAgent } from "./agent"
+import { ConfigCompanyRules } from "./company-rules"
 import { ConfigCommand } from "./command"
 import { PromptTrust } from "./prompt-trust"
 import { PromptSource } from "@/session/prompt-source"
@@ -100,8 +110,8 @@ function writtenOut(
 
 /**
  * Merges a file into the config so far, of which `outside` has the rules without the repository's. The person's own
- * files replace a word for a whole tool with the patterns a later one names. A repository's and a company's patterns go
- * after the word, for every agent, one agent and a mode.
+ * files replace a word for a whole tool with the patterns a later one names. A repository's patterns go after the word,
+ * for every agent, one agent and a mode. A company's rules go over all of these last (ConfigCompanyRules).
  */
 function mergeSource(target: Info, source: Info, owner: Source["owner"], outside: Info): Info {
   const written = (rules: ConfigPermissionV1.Info, file?: ConfigPermissionV1.Info, own?: ConfigPermissionV1.Info) =>
@@ -115,7 +125,7 @@ function mergeSource(target: Info, source: Info, owner: Source["owner"], outside
           }
         : agent,
     ) as Info["agent"]
-  const merged = mergeConfigConcatArrays(
+  return mergeConfigConcatArrays(
     {
       ...target,
       ...(target.permission && { permission: written(target.permission, source.permission, outside.permission) }),
@@ -124,39 +134,23 @@ function mergeSource(target: Info, source: Info, owner: Source["owner"], outside
     },
     source,
   )
-  if (owner !== "company") return merged
-  const placed = (key: "agent" | "mode") =>
-    mapValues(merged[key] ?? {}, (agent, name) => {
-      const company = source[key]?.[name]?.permission
-      return agent?.permission && company ? { ...agent, permission: companyLast(agent.permission, company) } : agent
-    }) as Info["agent"]
-  return {
-    ...merged,
-    ...(merged.permission && { permission: companyLast(merged.permission, source.permission ?? {}) }),
-    ...(merged.agent && { agent: placed("agent") }),
-    ...(merged.mode && { mode: placed("mode") }),
-  }
 }
 
-// A company's rules go after the person's, in the company's order. One stays where the person named it while a later rule
-// of theirs that asks or refuses may fit the same, which it would lift.
-function companyLast<T extends Record<string, unknown>>(rules: T, company: Record<string, unknown>): T {
-  const keys = Object.keys(rules)
-  const allows = (rule: unknown) =>
-    isRecord(rule) ? Object.values(rule).every((action) => action === "allow") : rule === "allow"
-  const moved = Object.keys(company).filter((key) =>
-    keys
-      .slice(keys.indexOf(key) + 1)
-      .every(
-        (later) => Object.hasOwn(company, later) || allows(rules[later]) || Wildcard.overlap(key, later)?.length === 0,
-      ),
-  )
-  return Object.fromEntries(
-    [...keys.filter((key) => !moved.includes(key)), ...moved].map((key) => {
-      const [rule, own] = [rules[key], company[key]]
-      return [key, isRecord(rule) && isRecord(own) ? companyLast(rule, own) : rule]
-    }),
-  ) as T
+// The rules of a company's files, a later one's over an earlier one's.
+function companyRulesOf(earlier: Info, config: Info): Info {
+  const next = rulesOf(config)
+  const agents = (key: "agent" | "mode") =>
+    mapValues(next[key] ?? {}, (agent, name) =>
+      agent?.permission
+        ? { ...agent, permission: ConfigCompanyRules.later(earlier[key]?.[name]?.permission ?? {}, agent.permission) }
+        : agent,
+    ) as Info["agent"]
+  return {
+    ...mergeConfig(earlier, next),
+    ...(next.permission && { permission: ConfigCompanyRules.later(earlier.permission ?? {}, next.permission) }),
+    ...(next.agent && { agent: { ...earlier.agent, ...agents("agent") } }),
+    ...(next.mode && { mode: { ...earlier.mode, ...agents("mode") } }),
+  }
 }
 
 // The rules a config names, for every agent and for single ones. Only the keys it sets: merging an undefined key would
@@ -166,6 +160,15 @@ const rulesOf = (config: Info): Info => ({
   ...(config.tools && { tools: config.tools }),
   ...(config.agent && { agent: config.agent }),
   ...(config.mode && { mode: config.mode }),
+})
+
+// The rest of a company's file: its rules are kept apart until all others stand.
+const withoutRules = (config: Info): Info => ({
+  ...omit(config, ["permission", "tools"]),
+  ...(config.agent && {
+    agent: mapValues(config.agent, (agent) => agent && omit(agent, ["permission"])) as Info["agent"],
+  }),
+  ...(config.mode && { mode: mapValues(config.mode, (agent) => agent && omit(agent, ["permission"])) as Info["mode"] }),
 })
 
 // The older modes are agents, and their rules come after those of the agent of that name. `person` is what the person's
@@ -192,19 +195,24 @@ function agentsWithModes(config: Info, person: Info, outside: Info) {
   }, config.agent ?? {})
 }
 
-// The older tools are rules that come before all others.
+// The older tools are rules that come before all others. The word of one is not written out where a rule for every tool,
+// such as "*", has the say over it: beside patterns it would come after that rule. A tool switched off after a wider one
+// is not under that one's say (ConfigPermissionV1.afterTools).
 function permissionWithTools(config: Info, person: Info, outside: Info) {
   const permission = config.permission ?? {}
   const own = person.permission ?? {}
-  return mergeDeep(
-    writtenOut(
-      toolPermissions(inOrder(config.tools ?? {}, outside.tools ?? {})),
-      permission,
-      {},
-      (tool) => !Object.hasOwn(own, tool),
-    ),
-    permission,
-  ) as ConfigPermissionV1.Info
+  const words = toolPermissions(inOrder(config.tools ?? {}, outside.tools ?? {}))
+  const names = Object.keys(words)
+  const decided = (tool: string) =>
+    Object.entries(permission).some(
+      ([key, rule]) =>
+        key !== tool &&
+        Wildcard.match(tool, key) &&
+        (words[tool] === "allow" ||
+          ((!isRecord(rule) || Object.hasOwn(rule, "*")) && !names.slice(0, names.indexOf(tool)).includes(key))),
+    )
+  const written = writtenOut(words, permission, {}, (tool) => !Object.hasOwn(own, tool) && !decided(tool))
+  return ConfigPermissionV1.afterTools(mergeDeep(written, permission) as ConfigPermissionV1.Info, permission)
 }
 
 // The last rule that fits counts, and a key keeps the place of the file that named it first. So a repository that names
@@ -684,6 +692,7 @@ type State = {
   trustInputs: readonly string[]
   trustInputWorkspace: string
   trusted: boolean
+  approval: string | undefined
   trustedSnapshot: WorkspaceTrust.TrustedSnapshot | undefined
   ceiling: PermissionCeiling | undefined
   company: PermissionCeiling
@@ -713,6 +722,7 @@ export type Settled = Pick<
   | "trustInputs"
   | "trustInputWorkspace"
   | "trusted"
+  | "approval"
   | "ceiling"
   | "company"
   | "research"
@@ -916,22 +926,33 @@ function patchJsonc(input: string, patch: unknown, path: string[] = []): string 
     const root = parseTree(input)
     if (!root || !findNodeAtLocation(root, path.slice(0, -1))) return input
   }
-  // A permission written as one word ("allow") has no keys to patch. Its meaning, the word for "*", is written out
-  // first; rules added after it still win, as the engine reads the last match.
-  if (isRecord(patch) && path[0] === "permission") {
-    const root = parseTree(input)
-    const node = root && findNodeAtLocation(root, path)
-    if (node?.type === "string")
-      return patchJsonc(
-        applyEdits(input, modify(input, path, { "*": node.value }, { formattingOptions: FORMATTING })),
-        patch,
-        path,
-      )
-  }
   if (!isRecord(patch)) {
     const edits = modify(input, path, patch, { formattingOptions: FORMATTING })
     return applyEdits(input, edits)
   }
+  const root = parseTree(input)
+  const node = root && findNodeAtLocation(root, path)
+  // What holds no keys gives way to a block of them. A permission written as one word ("allow") keeps its meaning, the
+  // word for "*", which is written out first; rules added after it still win, as the engine reads the last match.
+  if (node && node.type !== "object") {
+    const rules = path[0] === "permission" || (/^(agent|mode)$/.test(path[0] ?? "") && path[2] === "permission")
+    const word = rules && node.type === "string"
+    const block = applyEdits(
+      input,
+      modify(input, path, word ? { "*": node.value } : {}, { formattingOptions: FORMATTING }),
+    )
+    return patchJsonc(block, patch, path)
+  }
+  if (!node && path.length > 0 && Object.keys(patch).length === 0)
+    return applyEdits(input, modify(input, path, {}, { formattingOptions: FORMATTING }))
+  // Of a key written twice the last counts and an edit would change the first, so its block is written out again.
+  const keys = node?.children?.map((item) => item.children?.[0]?.value) ?? []
+  if (node && Object.keys(patch).some((key) => keys.indexOf(key) !== keys.lastIndexOf(key)))
+    return patchJsonc(
+      applyEdits(input, modify(input, path, getNodeValue(node), { formattingOptions: FORMATTING })),
+      patch,
+      path,
+    )
   if (Object.keys(patch).length > 1 && Object.values(patch).every((value) => typeof value === "string"))
     return patchWords(input, patch, path)
 
@@ -2519,6 +2540,7 @@ const layer = Layer.effect(
             ? existingTrustSnapshot
             : yield* Effect.promise(captureTrustSnapshot)
         const storedTrust = yield* Effect.promise(() => WorkspaceTrust.status(Global.Path.state, trustSnapshot))
+        const approval = yield* Effect.promise(() => WorkspaceTrust.approvalID(Global.Path.state, trustSnapshot))
         const trusted = !Flag.VECTOR_PURE && storedTrust.trusted
         if (!trusted && !Flag.VECTOR_PURE && WorkspaceTrust.hasInputs(trustSnapshot)) {
           yield* Effect.logWarning("ignoring project config until the workspace is trusted", {
@@ -2632,9 +2654,12 @@ const layer = Layer.effect(
         const companyFiles = new Set(managed.files)
         const sources: Source[] = []
         const addRules = (config: Info, owner: Source["owner"]) => {
+          if (owner === "company") {
+            companyRules = companyRulesOf(companyRules, config)
+            return
+          }
           userPermissions = mergeSource(userPermissions, rulesOf(config), owner, userPermissions)
           if (owner === "user") personRules = mergeSource(personRules, rulesOf(config), owner, personRules)
-          if (owner === "company") companyRules = mergeSource(companyRules, rulesOf(config), owner, companyRules)
         }
 
         const merge = (source: string, input: Info, kind?: ConfigPlugin.Scope) => {
@@ -2662,7 +2687,10 @@ const layer = Layer.effect(
           const safe = projectSource ? projectExecutableConfig(next, trusted, result) : next
           if (projectSource) Object.keys(safe.mcp ?? {}).forEach((name) => repositoryMcp.add(name))
           if (projectSource) projectGrants ||= grantsPermission(safe)
-          result = mergeSource(result, safe, owner, userPermissions)
+          result =
+            owner === "company"
+              ? mergeConfigConcatArrays(result, withoutRules(safe))
+              : mergeSource(result, safe, owner, userPermissions)
           if (!projectSource) addRules(safe, owner)
           sources.push({ source, owner, info: safe })
           if (!projectSource && safe.research) userResearch = mergeConfig(userResearch, { research: safe.research })
@@ -2877,13 +2905,13 @@ const layer = Layer.effect(
             source: policy.source,
           })
           if (next.research) userResearch = mergeConfig(userResearch, { research: next.research })
-          result = mergeSource(result, omit(next, ["local", ...userOnly]), "company", userPermissions)
+          result = mergeConfigConcatArrays(result, withoutRules(omit(next, ["local", ...userOnly])))
           addRules(next, "company")
           sources.push({ source: policy.source, owner: "company", info: next })
           claimCommands(next.command, false)
         }
 
-        // What the settings come to without the repository's.
+        // What the settings come to without the repository's and the company's.
         const outsideAgents = mapValues(
           agentsWithModes(userPermissions, personRules, userPermissions),
           (agent) => agent?.permission ?? {},
@@ -2910,6 +2938,25 @@ const layer = Layer.effect(
         const outsidePermission = permissionWithTools(userPermissions, personRules, userPermissions)
         if (result.tools || result.permission)
           result.permission = inOrder(permissionWithTools(result, personRules, userPermissions), outsidePermission)
+
+        // The company's rules go over all others once those stand, for every agent and for one.
+        const company = {
+          permission: permissionWithTools(companyRules, {}, companyRules),
+          agent: pickBy(
+            mapValues(agentsWithModes(companyRules, {}, companyRules), (agent) => agent?.permission ?? {}),
+            (rules) => Object.keys(rules).length > 0,
+          ),
+        }
+        if (companyRules.tools) result.tools = { ...result.tools, ...companyRules.tools }
+        if (Object.keys(company.permission).length > 0)
+          result.permission = ConfigCompanyRules.over(result.permission ?? {}, company.permission)
+        result.agent = {
+          ...result.agent,
+          ...mapValues(company.agent, (rules, name) => ({
+            ...result.agent?.[name],
+            permission: ConfigCompanyRules.over(result.agent?.[name]?.permission ?? {}, rules),
+          })),
+        }
 
         if (!result.username) {
           try {
@@ -3015,18 +3062,24 @@ const layer = Layer.effect(
           trustInputs,
           trustInputWorkspace: trustWorkspace,
           trusted,
+          approval,
           trustedSnapshot,
           ceiling:
             trusted && projectGrants
               ? {
-                  permission: outsidePermission,
-                  agent: pickBy(outsideAgents, (rules) => Object.keys(rules).length > 0),
+                  permission: ConfigCompanyRules.over(outsidePermission, company.permission),
+                  agent: pickBy(
+                    {
+                      ...outsideAgents,
+                      ...mapValues(company.agent, (rules, name) =>
+                        ConfigCompanyRules.over(outsideAgents[name] ?? {}, rules),
+                      ),
+                    },
+                    (rules) => Object.keys(rules).length > 0,
+                  ),
                 }
               : undefined,
-          company: {
-            permission: permissionWithTools(companyRules, {}, companyRules),
-            agent: mapValues(agentsWithModes(companyRules, {}, companyRules), (agent) => agent?.permission ?? {}),
-          },
+          company,
           research: {
             prefer: userResearch.research?.domains?.prefer ?? [],
             avoid: userResearch.research?.domains?.avoid ?? [],
@@ -3333,21 +3386,11 @@ const layer = Layer.effect(
       const before = forgetRules(ConfigSchema.rewrite(original), forget)
       const patch = Redaction.restore(writableGlobal(config), yield* storedFile(file))
 
-      let next: Info
-      let changed: boolean
-      if (!file.endsWith(".jsonc")) {
-        const existing = ConfigParse.schema(ConfigV1.Info, ConfigParse.jsonc(before, file), file)
-        const merged = mergeDeep(writable(existing), patch)
-        const serialized = JSON.stringify(merged, null, 2)
-        changed = serialized !== original
-        if (changed) yield* fs.writeFileString(file, serialized).pipe(Effect.orDie)
-        next = merged
-      } else {
-        const updated = patchJsonc(before, patch)
-        next = ConfigParse.schema(ConfigV1.Info, ConfigParse.jsonc(updated, file), file)
-        changed = updated !== original
-        if (changed) yield* fs.writeFileString(file, updated).pipe(Effect.orDie)
-      }
+      // Both spellings may hold comments, so what the update does not name stays as the person wrote it.
+      const updated = patchJsonc(before, patch)
+      const next = ConfigParse.schema(ConfigV1.Info, ConfigParse.jsonc(updated, file), file)
+      const changed = updated !== original
+      if (changed) yield* fs.writeFileString(file, updated).pipe(Effect.orDie)
 
       if (changed) yield* invalidate()
       // What an update tightens in Vector Local applies now, and what it loosens is held for the owner, as by hand.

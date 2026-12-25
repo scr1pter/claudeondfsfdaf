@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test"
-import { automationModel } from "./automation-model"
+import { resolveTemplate } from "@solid-primitives/i18n"
+import { dict } from "@/i18n/en"
+import { automationModel, chatHeld } from "./automation-model"
 
 const provider = (
   id: string,
@@ -54,5 +56,29 @@ describe("the model an automation runs on", () => {
     expect(automationModel([], providers)).toEqual(none)
     expect(automationModel([{ providerID: "vector-plan", modelID: "max" }], providers)).toEqual(none)
     expect(automationModel([{ providerID: "gone", modelID: "one" }], providers)).toEqual(none)
+  })
+})
+
+describe("a session that every run continues", () => {
+  const words = (model?: { providerID: string; id: string }) =>
+    chatHeld({ title: "Fix the tray", model }, providers, (key, params) =>
+      resolveTemplate(dict[key as keyof typeof dict], params),
+    )
+
+  test("is left alone without a model, or with one an automation can run", () => {
+    expect(words()).toBeUndefined()
+    expect(words({ providerID: "anthropic", id: "opus" })).toBeUndefined()
+  })
+
+  test("is named with its model and why, when no automation can run that", () => {
+    expect(words({ providerID: "google", id: "gemini" })).toBe(
+      "“Fix the tray” uses Gemini, which can’t run an automation. The google: Agents in a new workspace can’t use this provider yet. A normal session can. Send a message there with another model first.",
+    )
+    expect(words({ providerID: "vector-plan", id: "max" })).toBe(
+      "“Fix the tray” uses Max, which your Codium plan does not include. Send a message there with another model first.",
+    )
+    expect(words({ providerID: "gone", id: "one" })).toBe(
+      "“Fix the tray” uses one, which is not connected here. Connect it, or send a message there with another model first.",
+    )
   })
 })

@@ -47,6 +47,7 @@ import { canBack, historyBack, historyPath, lastPathWhere } from "../../sidebar/
 import { chooseReviewModel, countRules, displayName, sendsTo } from "./model-choice"
 import { codeAround, compareRun, findingsOf, type CodeLines, type Reviewed } from "./review/compare"
 import { failedRun, finishedRun, type VectorscopeRun } from "./runs"
+import { shownTitle } from "../../data/session-title"
 import { createRunsStore } from "./runs-store"
 
 export const PLACE = "vectorscope"
@@ -406,7 +407,12 @@ export function createVectorscope(ctx: FrameContext) {
     const session = id ? serverSync().session.get(id) : undefined
     // A helper's conversation takes no messages.
     return path && id && session && !session.parentID
-      ? { id, path, title: session.title, working: serverSync().session.data.session_working(id) }
+      ? {
+          id,
+          path,
+          title: shownTitle(session.title, ctx.t("vxs.frame.newSession")),
+          working: serverSync().session.data.session_working(id),
+        }
       : undefined
   }
   const askOpen = createMemo(() => {

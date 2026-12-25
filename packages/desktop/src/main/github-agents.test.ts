@@ -535,6 +535,33 @@ test("old workflow or unavailable attachment never falls back to a direct dispat
   expect(f.calls.some((call) => call.path.endsWith("/dispatches"))).toBe(false)
 })
 
+test("a changed setup keeps what the workflow has and the setup does not ask for", async () => {
+  using f = fixture("own-key")
+  const kept = {
+    schedules: [{ id: "morning", cron: "7 8 * * 1-5", prompt: "Check repository tests" }],
+    publishAuth: "app" as const,
+    monthlyUsd: 25,
+  }
+  f.state.content = buildAgentsWorkflow({ ...f.options, ...kept })
+  const input = {
+    cwd: "/fixture",
+    mode: "own-key" as const,
+    model: "anthropic/claude-sonnet-4-5",
+    keys: ["ANTHROPIC_API_KEY"],
+    autoReview: true,
+  }
+  const preview = await f.controller.preview(input)
+  expect(readWorkflowOptions(preview.content)).toMatchObject({ ...kept, autoReview: true })
+  await f.controller.setup({ ...input, ...(await f.scope()) })
+  const write = f.calls.find((call) => call.method === "PUT")?.body as { content: string }
+  expect(Buffer.from(write.content, "base64").toString()).toBe(preview.content)
+
+  // Codium has the same schedules, and no monthly limit of its own.
+  const codium = await f.controller.preview({ cwd: "/fixture", mode: "codium", autoReview: false })
+  expect(readWorkflowOptions(codium.content)?.schedules).toEqual(kept.schedules)
+  expect(readWorkflowOptions(codium.content)?.monthlyUsd).toBeUndefined()
+})
+
 test("schedule update re-renders only validated header options in a reviewable workflow PR", async () => {
   using f = fixture("own-key")
   const schedule = { id: "morning", cron: "7 8 * * 1-5", prompt: "Check repository tests" }

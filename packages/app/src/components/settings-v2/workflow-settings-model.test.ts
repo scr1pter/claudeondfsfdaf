@@ -6,6 +6,7 @@ import {
   readWorkflowSettings,
   workflowCeilingsPatch,
   workflowCeilingsResetPatch,
+  workflowFixed,
   workflowModePatch,
   workflowPermission,
   workflowSwitchPatch,
@@ -64,6 +65,45 @@ describe("workflow settings", () => {
     expect(patch).toEqual({ permission: { "*": "allow", workflow: "deny" } })
     expect(Object.keys(patch.permission as object)).toEqual(["*", "workflow"])
     expect(workflowPermission(patch.permission)).toBe("deny")
+  })
+
+  test("shows what the engine does where the older tools or a wildcard say something of workflows", () => {
+    // The tools come before all other rules, so a later rule for every tool turns workflows on again.
+    expect(readWorkflowSettings({ tools: { workflow: false }, permission: { "*": "allow" } })).toMatchObject({
+      enabled: true,
+      mode: "allow",
+      toolOff: true,
+    })
+    expect(readWorkflowSettings({ tools: { workflow: false }, permission: { workflow: "ask" } }).enabled).toBe(true)
+    expect(readWorkflowSettings({ tools: { "*": false } }).enabled).toBe(false)
+    expect(workflowPermission({ "*": "allow", "work*": "deny" })).toBe("deny")
+    expect(workflowPermission({ workflow: { "*": "ask", run: "allow", "after-web *": "deny" } })).toBe("allow")
+  })
+
+  test("a choice keeps what the settings file refuses beside it", () => {
+    const permission = { workflow: { "*": "ask", "after-web *": "deny" } } as const
+    expect(workflowModePatch({ permission }, "allow")).toEqual({ permission: { workflow: { "*": "allow" } } })
+    expect(workflowSwitchPatch({ permission }, false, "ask")).toEqual({ permission: { workflow: { "*": "deny" } } })
+    expect(workflowModePatch({ permission: { workflow: {} } }, "allow")).toEqual({ permission: { workflow: "allow" } })
+    // A new rule comes after the one for every tool, so it says again what that one refuses of workflows.
+    const every = { "*": { "*": "allow", "git push *": "deny", "after-web *": "deny" } } as const
+    expect(workflowModePatch({ permission: every }, "ask")).toEqual({
+      permission: { workflow: { "*": "ask", "after-web *": "deny" } },
+    })
+  })
+
+  test("a choice is offered only where it takes effect", () => {
+    expect(workflowFixed(undefined)).toBeUndefined()
+    expect(workflowFixed({ permission: "allow" })).toBeUndefined()
+    expect(workflowFixed({ permission: { "*": "allow", workflow: "ask", bash: "ask" } })).toBeUndefined()
+    expect(workflowFixed({ permission: { workflow: { "*": "ask", "after-web *": "deny" } } })).toBeUndefined()
+    // A rule for more tools after the one for workflows has the last word.
+    expect(workflowFixed({ permission: { workflow: "deny", "*": "allow" } })).toBe("file")
+    expect(workflowFixed({ permission: { workflow: "deny", "work*": "allow" } })).toBe("file")
+    // So has a rule for some runs, and a new one for every run would come after these.
+    expect(workflowFixed({ permission: { workflow: { "*": "deny", run: "allow" } } })).toBe("file")
+    expect(workflowFixed({ permission: { workflow: { "after-web *": "deny" } } })).toBe("file")
+    expect(workflowFixed({ permission: { workflow: "ask" }, locked: ["share", "permission", "tools"] })).toBe("company")
   })
 
   test("reads the ceilings budget.workflow sets", () => {

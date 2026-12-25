@@ -595,7 +595,8 @@ test("hold - keeps a company's deny last, and the agent's own rules for what the
     ["bash", "git log --oneline", "allow"],
     ["read", "Public/notes", "allow"],
     ["read", "Public/a.env", "ask"],
-    ["read", "Public/A.ENV", "deny"],
+    // Windows does not tell the two spellings apart, so the question about .env files is asked there.
+    ["read", "Public/A.ENV", process.platform === "win32" ? "ask" : "deny"],
     ["read", "Keys/a", "deny"],
     ["browser", "https://www.example.com/a", "deny"],
     ["browser", "https://www.example.org/a", "allow"],
@@ -2303,4 +2304,25 @@ test("disabled - a tool stays while a call is left that no later rule denies", (
   expect(offered({ "*": "deny", "git *": "allow", "git push *": "deny" })).toBe(true)
   expect(offered({ "*": "deny", "git*": "ask", "git?": "deny" })).toBe(true)
   expect(offered({ "*": "deny", "git log *": "allow", "git *": "deny" })).toBe(false)
+})
+
+test("evaluate - a rule that denies a folder outside by its name alone holds what is in it, and only a deny does", () => {
+  const action = (rule: Record<string, "allow" | "ask" | "deny">, folder: string) =>
+    Permission.evaluate(
+      "external_directory",
+      `${os.homedir()}/${folder}/*`,
+      Permission.fromConfig({ external_directory: rule }),
+    ).action
+  for (const folder of ["private", "private/deep"]) {
+    expect(action({ "*": "allow", "~/private": "deny" }, folder)).toBe("deny")
+    expect(action({ "*": "allow", "~/private/": "deny" }, folder)).toBe("deny")
+    expect(action({ "*": "allow", "~/private": "ask" }, folder)).toBe("allow")
+    expect(action({ "*": "ask", "~/private": "allow" }, folder)).toBe("ask")
+  }
+  expect(action({ "*": "allow", "~/private": "deny" }, "privately")).toBe("allow")
+  expect(action({ "*": "allow", "~/private": "deny", "~/private/open/*": "allow" }, "private/open")).toBe("allow")
+  // Elsewhere a name is a name.
+  expect(
+    Permission.evaluate("bash", "ls/x", Permission.fromConfig({ bash: { "*": "allow", ls: "deny" } })).action,
+  ).toBe("allow")
 })
