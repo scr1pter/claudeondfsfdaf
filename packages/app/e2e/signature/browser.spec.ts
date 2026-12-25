@@ -25,6 +25,7 @@ type FakeDesktop = {
   crash(): void
   tell(told: { failed?: { code: number; url: string }; refused?: "download" | "device" }): void
   elsewhere(url: string, busy: boolean): void
+  endPicks(): void
   inspect(event: Omit<PreviewReport.Event, "contextId">): void
   view(): { shown: boolean; x: number; y: number; width: number; height: number }
 }
@@ -1880,6 +1881,17 @@ test("Esc stops picking and closes nothing; the button has the keyboard again", 
   await inspect(page, { type: "stopped", reason: "agent" })
   await expect(page.getByText("Vector is using the page. Take over first.")).toBeVisible()
   await expect(picking(page)).toHaveCount(0)
+})
+
+test("picking that the page ends while it starts is over, also when the desktop then answers that it began", async ({
+  page,
+}) => {
+  await open(page, { browser: "idle" })
+  await page.evaluate(() => (window as unknown as { __browser: FakeDesktop }).__browser.endPicks())
+  await pick(page).click()
+  await expect.poll(async () => (await sent(page, "inspect.pick")).length).toBe(1)
+  await expect(picking(page)).toHaveCount(0)
+  await expect(pick(page)).toHaveAttribute("aria-pressed", "false")
 })
 
 test("the page's errors are listed above the page, which makes room, and go into the message", async ({ page }) => {
