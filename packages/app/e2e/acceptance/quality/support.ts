@@ -1,7 +1,8 @@
 import { execFileSync } from "node:child_process"
 import { mkdir, writeFile } from "node:fs/promises"
 import path from "node:path"
-import { expect, type Page } from "@playwright/test"
+import { expect, type Locator, type Page } from "@playwright/test"
+import { signature } from "../../utils/app"
 import {
   harness,
   lastUserText,
@@ -140,15 +141,44 @@ export function reviewerReply(input: { summary: string; files: string[]; finding
   }
 }
 
-/** Opens the sidebar's Vectorscope panel. The sidebar shows inside a conversation, not on the project's home. */
+/**
+ * Opens the sidebar's Vectorscope: today's panel, or the new design's page. Today's sidebar shows inside a conversation,
+ * not on the project's home.
+ */
 export async function openVectorscope(page: Page) {
-  const item = page.locator("[data-vector-nav-item]").filter({ hasText: /^Vectorscope$/ })
+  const item = page
+    .locator("[data-vector-nav-item]")
+    .filter({ hasText: /^Vectorscope$/ })
+    .or(page.locator("[data-vxs-sidebar]").getByRole("button", { name: /^Vectorscope/ }))
   // The run's clicks have no timeout of their own, so a hidden sidebar fails here and not at the test's limit.
   await expect(item, "the sidebar shows Vectorscope").toBeVisible()
   await item.click()
-  const panel = page.getByRole("dialog", { name: "Vectorscope" })
+  const panel = page.getByRole("dialog", { name: "Vectorscope" }).or(page.locator("[data-vxs-vectorscope]"))
   await expect(panel).toBeVisible()
   return panel
+}
+
+/** What a review says about itself besides its result: today's lines, or the hint on the new design's one line. */
+export async function reviewSays(review: Locator, text: string) {
+  if (!(await signature(review.page()))) return expect(review.getByText(text)).toBeVisible()
+  return expect(review.locator('[data-vxs-part="vr-status"]')).toHaveAttribute("title", new RegExp(text))
+}
+
+/** The findings of one severity. The new design's section says how many there are. */
+export function section(review: Locator, severity: "Concerns" | "Nits") {
+  return review.getByRole("region", { name: new RegExp(`^${severity}( findings|, \\d+)$`) })
+}
+
+/** The buttons that narrow the findings by severity. */
+export function severities(review: Locator) {
+  return review
+    .getByRole("group", { name: "Filter findings by severity" })
+    .or(review.getByRole("group", { name: "Findings", exact: true }))
+}
+
+/** The open menu of reasons to dismiss a finding for. */
+export function reasons(page: Page) {
+  return page.getByRole("menu", { name: "Dismiss with a reason" })
 }
 
 /** src/list.ts as committed, and with the off-by-one the reviews below are scripted to find on its line 3. */

@@ -137,12 +137,14 @@ export function createShareSession(props: { sessionID: string }) {
     await client.session
       .shareAutomaticStop({ sessionID: props.sessionID }, { throwOnError: true })
       .then(() => {
-        if (alive)
-          setState({
-            automatic: false,
-            remember: false,
-            status: "Automatic sharing of future sessions is off. Existing public copies are unchanged.",
-          })
+        if (!alive) return
+        setState({
+          automatic: false,
+          remember: false,
+          status: "Automatic sharing of future sessions is off. Existing public copies are unchanged.",
+        })
+        // An automatic copy no longer follows its conversation.
+        if (state.info?.updates) refresh()
       })
       .catch((error) => {
         if (alive) setState("error", shareError(error))

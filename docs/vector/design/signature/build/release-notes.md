@@ -40,6 +40,7 @@ A working list, kept by the lead while units are joined. The wording is the owne
 - A pull request made from an agent's work is one commit with exactly the reviewed files; the repository's commit hooks do not run for it. (both)
 - Merging an agent's work asks again when the target branch moved, and refuses folders that have become links. Merged work cannot be discarded. (both)
 - While one action on an agent's work runs, every other one waits. (both)
+- Where another branch is checked out than the one an agent started from, the first Merge names both branches and waits for a second press. The same goes for approved parts and coordinated runs. (both)
 - An agent whose work was merged while its folder was kept can be removed later.
 - A turn that changed one file can be reviewed and rewound from its row.
 - Vector also asks before a command that names a key, certificate or password file, not only .env. (both)
@@ -101,6 +102,8 @@ A working list, kept by the lead while units are joined. The wording is the owne
 - Stop is no longer reported as an error. (both)
 - The number on Changes counts what is left after an undo or a restore. (both)
 - A terminal command that was typed but not sent stays a terminal command, also after a restart. (both)
+- Words that a button puts into a message box go to the agent, also when the box waited for a terminal command. (both)
+- A repository whose Git settings point to something that never answers no longer stops all of Vector; Vector says why it reads no changes there. (both)
 - Erased memory leaves the disk too. (both)
 - An open edit of a plan and unfinished comments on it survive a reload.
 - Files a helper made leave the Artifacts list with the undo of the message that started it.
@@ -123,6 +126,14 @@ A working list, kept by the lead while units are joined. The wording is the owne
 - The Panels menu and the header say the same number of changed files.
 - Remove in a Settings list takes away the one row it was pressed on, also with a double click.
 - With several hosts in the sidebar, a host's + starts, opens and clones on that host, and Mark all read on one host keeps the marks of the others.
+- The Live list also holds the runs of your cloud computer; each opens its conversation or the list of jobs.
+- A finished terminal of an agent says with which code it ended.
+- A key removed right after the start is gone from the model list at once. (both)
+- A site that asks for a certificate in Vector's browser gets none of yours, and a page that goes full screen fills its own view. (both)
+- After "Stop automatic sharing", the public copies made automatically no longer follow their conversations, and one that never went through is withdrawn. (both)
+- What you type into a dialog that opens together with another page stays in that dialog.
+- Dictation leaves the keyboard in the message box.
+- A chat begun under zero data retention offers only the models it may use. (both)
 
 ## Limits to name
 

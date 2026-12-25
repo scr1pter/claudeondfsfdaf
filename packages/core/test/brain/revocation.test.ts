@@ -1,11 +1,11 @@
-import { expect, test } from "bun:test"
+import { expect, spyOn, test } from "bun:test"
 import fs from "node:fs/promises"
 import path from "node:path"
-import { Effect, Layer } from "effect"
+import { Effect, Layer, Schedule } from "effect"
 import { Brain } from "@vectordevai/core/brain/brain"
 import { BrainDatabase } from "@vectordevai/core/brain/database"
 import { BrainRevocation } from "@vectordevai/core/brain/revocation"
-import { BrainEventTable } from "@vectordevai/core/brain/sql"
+import { BrainEntryTable, BrainEventTable } from "@vectordevai/core/brain/sql"
 import { eq } from "drizzle-orm"
 import { Global } from "@vectordevai/core/global"
 import { tmpdir } from "../fixture/tmpdir"
@@ -168,6 +168,64 @@ test("what the user takes out of MEMORY.md, or erases with it, is taken back fro
       const removed = yield* after("- Uses tabs\n")
       expect(removed).toBeGreaterThan(first)
       expect(yield* after(undefined)).toBeGreaterThan(removed)
+    }).pipe(
+      Effect.provide(
+        Brain.layer.pipe(
+          Layer.provideMerge(BrainDatabase.layerFor(path.join(tmp.path, "brain.db"))),
+          Layer.provide(Layer.succeed(Global.Service, Global.make({ config, data: path.join(tmp.path, "data") }))),
+        ),
+      ),
+      Effect.scoped,
+    ),
+  )
+})
+
+test("a MEMORY.md another program holds for a moment keeps its entries, and is read once it is free", async () => {
+  await using tmp = await tmpdir()
+  const config = path.join(tmp.path, "config")
+  const memory = path.join(config, "MEMORY.md")
+  await fs.mkdir(config, { recursive: true })
+  await fs.writeFile(memory, "- I live in Lisbon.\n")
+  const place: Brain.Place = { repository: "repo-a", root: tmp.path, sources: [], held: false }
+  const open = fs.open
+  const held = { busy: false, tries: 0 }
+  using _ = spyOn(fs, "open").mockImplementation((async (...input: Parameters<typeof open>) => {
+    if (!held.busy || input[0] !== memory) return open(...input)
+    held.tries++
+    throw Object.assign(new Error("EBUSY: resource busy or locked"), { code: "EBUSY" })
+  }) as typeof open)
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const brain = yield* Brain.Service
+      const database = yield* BrainDatabase.Service
+      const lines = database.db
+        .select({ body: BrainEntryTable.body })
+        .from(BrainEntryTable)
+        .orderBy(BrainEntryTable.source_line)
+        .all()
+        .pipe(
+          Effect.orDie,
+          Effect.map((rows) => rows.map((row) => row.body)),
+        )
+      const until = <A>(value: Effect.Effect<A>, done: (value: A) => boolean) =>
+        value.pipe(Effect.repeat({ until: done, times: 100, schedule: Schedule.spaced(50) }))
+      expect(yield* until(lines, (found) => found.length === 1)).toEqual(["I live in Lisbon."])
+      const revision = yield* BrainRevocation.revision(database.db, "repo-a")
+      held.busy = true
+      yield* Effect.promise(() => fs.writeFile(memory, "- I live in Lisbon.\n- I work at night.\n"))
+      yield* brain.list(place, { filter: "all" })
+      expect(held.tries).toBeGreaterThan(0)
+      expect(yield* lines).toEqual(["I live in Lisbon."])
+      const tries = held.tries
+      yield* until(
+        Effect.sync(() => held.tries),
+        (now) => now > tries,
+      )
+      expect(yield* lines).toEqual(["I live in Lisbon."])
+      expect(yield* BrainRevocation.revision(database.db, "repo-a")).toBe(revision)
+      // Nobody sends a prompt or opens a page.
+      held.busy = false
+      expect(yield* until(lines, (found) => found.length === 2)).toEqual(["I live in Lisbon.", "I work at night."])
     }).pipe(
       Effect.provide(
         Brain.layer.pipe(

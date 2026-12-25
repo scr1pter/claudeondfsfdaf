@@ -123,6 +123,7 @@ const env = (overrides: Partial<DrainEnv> = {}): DrainEnv => {
   return {
     ready: () => true,
     sync: async () => {},
+    working: () => true,
     gate: () => ({ busy: false, blocked: false, child: false, lastRun: { ended: "ok" } }),
     known: () => true,
     check: async () => true,

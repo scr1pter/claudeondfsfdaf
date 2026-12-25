@@ -140,14 +140,15 @@ const select = (page: Page, name: string) => page.getByRole("button", { name })
 async function keyboardPick(page: Page, name: string, option: string | RegExp, shown = option) {
   await select(page, name).focus()
   await page.keyboard.press("Enter")
-  const rows = page.getByRole("menuitemradio")
+  // This row's own menu: the one of the row before can still be fading out.
+  const rows = page.getByRole("menu", { name }).getByRole("menuitemradio")
   // The menu moves the focus to a row itself once it is open; a key before that has nothing to move.
   const focused = () => rows.evaluateAll((all) => all.indexOf(document.activeElement as HTMLElement))
   await expect.poll(focused).toBeGreaterThanOrEqual(0)
   await page.keyboard.press("Home")
   await expect.poll(focused).toBe(0)
-  const wanted = page.getByRole("menuitemradio", { name: option, exact: true })
   // Of its own menu: the one before may still be fading out on the page.
+  const wanted = page.getByRole("menu", { name }).getByRole("menuitemradio", { name: option, exact: true })
   const place = await wanted.evaluate((row) =>
     [...row.closest('[role="menu"]')!.querySelectorAll('[role="menuitemradio"]')].indexOf(row),
   )

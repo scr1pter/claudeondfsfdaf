@@ -879,6 +879,16 @@ test("held prompt files: review, then approve", async ({ page }) => {
   await says(page, "Approved.")
 })
 
+test("held prompt files: once the question is put away, the app's own line is back", async ({ page }) => {
+  await open(page, { held: true })
+  const banner = page.getByRole("region", { name: "Prompt files held" })
+  await expect(page.locator('[data-component="prompt-trust-banner"]')).toBeHidden()
+  await banner.getByRole("button", { name: "Review" }).click()
+  await banner.getByRole("button", { name: "Keep them off" }).click()
+  await expect(banner).toHaveCount(0)
+  await expect(page.locator('[data-component="prompt-trust-banner"]')).toBeVisible()
+})
+
 test("memory: clearing a search never says nothing is remembered before the answer is in", async ({ page }) => {
   await open(page)
   const box = brain(page).getByRole("searchbox", { name: "Search memory" })

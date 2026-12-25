@@ -58,6 +58,8 @@ export type TreeRow = {
   diff?: { add: string; del: string }
   time: string
   href?: string
+  /** In place of an address, on an item of the Live strip that has none. */
+  open?: () => void
   directory?: string
   /** On an item's own row in the Live strip: its kind glyph and time or, on a row that needs you, Review. */
   live?: { kind?: LiveItem["kind"] | LiveMark["kind"]; review: boolean }

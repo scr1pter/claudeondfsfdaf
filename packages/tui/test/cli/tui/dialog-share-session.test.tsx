@@ -43,16 +43,22 @@ test.each([
   const writes: { method: string; body?: unknown }[] = []
   let failRemoval = true
   let agreed = false
+  // The public copy the session has already.
+  let shared: typeof info | undefined
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
     async fetch(request): Promise<Response> {
       if (new URL(request.url).pathname.endsWith("/share/preview")) return Response.json(archive)
       if (new URL(request.url).pathname.endsWith("/share/automatic")) {
-        if (request.method === "DELETE") agreed = false
+        if (request.method === "DELETE") {
+          agreed = false
+          // The engine lets the automatic copies no longer follow their conversations.
+          if (shared) shared = { ...shared, updates: false }
+        }
         return Response.json({ agreed })
       }
-      if (request.method === "GET") return Response.json({})
+      if (request.method === "GET") return Response.json({ share: shared })
       writes.push({ method: request.method, body: request.method === "POST" ? await request.json() : undefined })
       if (request.method === "POST") return Response.json(info)
       return failRemoval
@@ -172,6 +178,19 @@ test.each([
     app.mockInput.pressEnter()
     await frame("Automatic sharing of future sessions is off.")
     expect(agreed).toBe(false)
+
+    // Taken back beside an automatic copy, the dialog says that this one no longer follows the conversation.
+    agreed = true
+    shared = { ...info, updates: true }
+    app.renderer.destroy()
+    app = await testRender(() => <Harness />, { kittyKeyboard: true, width, height: 50 })
+    await frame("Automatic public sharing of future sessions is allowed")
+    await frame("Future updates are public.")
+    app.mockInput.pressArrow("up")
+    app.mockInput.pressArrow("up")
+    app.mockInput.pressEnter()
+    await frame("One-time snapshot.")
+    await frame("Automatic sharing of future sessions is off.")
   } finally {
     app.renderer.destroy()
     server.stop(true)

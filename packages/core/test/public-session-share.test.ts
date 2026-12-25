@@ -2185,6 +2185,193 @@ it.effect("the consent to share future sessions automatically can be read and ta
   }),
 )
 
+it.effect("taking the consent back also withdraws an automatic copy that never went through", () =>
+  Effect.gen(function* () {
+    const session = yield* setup
+    const service = yield* PublicSessionShare.Service
+    const remote = yield* Remote
+    yield* service.publish({ ...publish(session.sessionID), remember: true })
+    const next = yield* setup
+    const asked = yield* setup
+    remote.state.rejectCreate = true
+    expect((yield* service.auto(next).pipe(Effect.flip)).code).toBe("UNAVAILABLE")
+    // This one the person asked for themselves, with future updates.
+    expect((yield* service.publish(publish(asked.sessionID)).pipe(Effect.flip)).code).toBe("UNAVAILABLE")
+    remote.state.rejectCreate = false
+    const attempt = (yield* shareRow(next.sessionID))!
+
+    // A removal the service does not answer is taken up again with the next message.
+    remote.state.rejectDelete = true
+    expect(yield* service.stopAutomatic()).toEqual({ agreed: false })
+    yield* until(Effect.sync(() => remote.requests.at(-1)?.method === "DELETE"))
+    expect((yield* shareRow(next.sessionID))?.state).toBe("deleting")
+    remote.state.rejectDelete = false
+    yield* edit(next.sessionID, "Written after the consent was taken back")
+    yield* adjust("1 second")
+    yield* until(shareRow(next.sessionID).pipe(Effect.map((row) => row === undefined)))
+    expect(remote.tombstones.has(attempt.id)).toBe(true)
+    yield* edit(next.sessionID, "Written after the consent was taken back")
+    yield* adjust("1 second")
+
+    yield* edit(asked.sessionID)
+    yield* adjust("1 second")
+    yield* until(shareRow(asked.sessionID).pipe(Effect.map((row) => row?.state === "active")))
+    expect(JSON.stringify(remote.requests)).not.toContain("Written after the consent was taken back")
+  }),
+)
+
+it.effect("taking the consent back leaves a public automatic copy as it is, with nothing added later", () =>
+  Effect.gen(function* () {
+    const session = yield* setup
+    const service = yield* PublicSessionShare.Service
+    const remote = yield* Remote
+    const { db } = yield* Database.Service
+    // The person asked for this one themselves, with its future updates.
+    yield* service.publish({ ...publish(session.sessionID), remember: true })
+    const automatic = yield* setup
+    const info = yield* service.auto(automatic)
+    expect(info?.updates).toBe(true)
+    const underway = yield* setup
+    yield* service.auto(underway)
+    const started = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    remote.state.updateStarted = started.resolve
+    remote.state.holdUpdate = release.promise
+    yield* edit(underway.sessionID, "Written before")
+    const sending = yield* service.flush(underway.sessionID).pipe(Effect.forkChild)
+    yield* Effect.promise(() => started.promise)
+
+    expect(yield* service.stopAutomatic()).toEqual({ agreed: false })
+    release.resolve()
+    // An update on its way when the consent is taken back does not switch the later ones on again.
+    expect((yield* Fiber.join(sending)).updates).toBe(false)
+    const shown = yield* db
+      .select()
+      .from(SessionTable)
+      .where(eq(SessionTable.id, automatic.sessionID))
+      .get()
+      .pipe(Effect.orDie)
+    expect(shown?.share_info).toMatchObject({ id: info!.id, updates: false })
+
+    yield* edit(automatic.sessionID, "Written after")
+    yield* edit(underway.sessionID, "Written after")
+    yield* edit(session.sessionID, "Asked for")
+    yield* adjust("1 second")
+    yield* until(Effect.sync(() => JSON.stringify(remote.requests).includes("Asked for")))
+    yield* service.flush(automatic.sessionID)
+    yield* service.flush(underway.sessionID)
+    expect(JSON.stringify(remote.requests)).not.toContain("Written after")
+    expect(remote.snapshots.size).toBe(3)
+    yield* service.unshare(automatic.sessionID)
+    expect(remote.snapshots.has(info!.id)).toBe(false)
+  }),
+)
+
+restarted.effect("an automatic copy withdrawn with the consent is not published at the next start", () =>
+  Effect.gen(function* () {
+    const session = yield* setup
+    const next = yield* setup
+    const earlier = yield* setup
+    const remote = yield* Remote
+    const { db } = yield* Database.Service
+    const start = Layer.build(PublicSessionShare.layerWith({ fetch: remote.fetch })).pipe(
+      Effect.map((context) => Context.get(context, PublicSessionShare.Service)),
+    )
+    yield* Effect.gen(function* () {
+      const service = yield* start
+      yield* service.publish({ ...publish(session.sessionID), remember: true })
+      remote.state.rejectCreate = true
+      remote.state.rejectDelete = true
+      yield* service.auto(next).pipe(Effect.flip)
+      yield* service.auto(earlier).pipe(Effect.flip)
+      // Rows stored before Vector recorded who made them count as automatic here.
+      yield* db
+        .update(PublicSessionShareTable)
+        .set({ automatic: null })
+        .where(eq(PublicSessionShareTable.session_id, earlier.sessionID))
+        .run()
+        .pipe(Effect.orDie)
+      yield* service.stopAutomatic()
+    }).pipe(Effect.scoped)
+    remote.state.rejectCreate = false
+    remote.state.rejectDelete = false
+    const attempts = [(yield* shareRow(next.sessionID))!, (yield* shareRow(earlier.sessionID))!]
+    const sent = remote.requests.length
+    yield* Effect.gen(function* () {
+      yield* start
+      yield* adjust("1 second")
+      yield* until(Effect.sync(() => attempts.every((row) => remote.tombstones.has(row.id))))
+    }).pipe(Effect.scoped)
+    expect(remote.requests.slice(sent).map((request) => request.method)).toEqual(["DELETE", "DELETE"])
+  }),
+)
+
+it.effect("an automatic copy under way when the consent is taken back does not stay public", () =>
+  Effect.gen(function* () {
+    const session = yield* setup
+    const service = yield* PublicSessionShare.Service
+    const remote = yield* Remote
+    yield* service.publish({ ...publish(session.sessionID), remember: true })
+    const next = yield* setup
+    const started = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    remote.state.createStarted = started.resolve
+    remote.state.holdCreate = release.promise
+    const sharing = yield* service.auto(next).pipe(Effect.exit, Effect.forkChild)
+    yield* Effect.promise(() => started.promise)
+    const attempt = (yield* shareRow(next.sessionID))!
+    expect(yield* service.stopAutomatic()).toEqual({ agreed: false })
+    release.resolve()
+    expect(Exit.isFailure(yield* Fiber.join(sharing))).toBe(true)
+    yield* until(Effect.sync(() => remote.tombstones.has(attempt.id)))
+    expect(remote.snapshots.has(attempt.id)).toBe(false)
+    yield* until(shareRow(next.sessionID).pipe(Effect.map((row) => row === undefined)))
+  }),
+)
+
+test("an automatic copy asks for the consent again as it is stored", () =>
+  Effect.gen(function* () {
+    const remote = remoteFixture()
+    const credentials = { held: 0, asked: Promise.withResolvers<void>(), release: Promise.withResolvers<void>() }
+    const layer = AppNodeBuilder.build(
+      LayerNode.group([SessionArchive.node, Database.node, EventV2.node, FreeModels.credentialsNode]),
+      [
+        [
+          FreeModels.credentialsNode,
+          Layer.succeed(FreeModels.CredentialsService, {
+            get: () =>
+              Effect.promise(async () => {
+                if (credentials.held > 0 && --credentials.held === 0) {
+                  credentials.asked.resolve()
+                  await credentials.release.promise
+                }
+                return token
+              }),
+          }),
+        ],
+      ],
+    )
+    yield* Effect.gen(function* () {
+      const session = yield* setup
+      const next = yield* setup
+      const service = Context.get(
+        yield* Layer.build(PublicSessionShare.layerWith({ fetch: remote.fetch })),
+        PublicSessionShare.Service,
+      )
+      yield* service.publish({ ...publish(session.sessionID), remember: true })
+      const sent = remote.requests.length
+      // The second read of the sign-in comes after the consent was found and before the copy is stored.
+      credentials.held = 2
+      const sharing = yield* service.auto(next).pipe(Effect.forkChild)
+      yield* Effect.promise(() => credentials.asked.promise)
+      yield* service.stopAutomatic()
+      credentials.release.resolve()
+      expect(yield* Fiber.join(sharing)).toBeUndefined()
+      expect(remote.requests).toHaveLength(sent)
+      expect(yield* shareRow(next.sessionID)).toBeUndefined()
+    }).pipe(Effect.scoped, Effect.provide(layer))
+  }).pipe(Effect.runPromise))
+
 it.effect("zero data retention keeps a held conversation off Vector's servers, live updates included", () =>
   Effect.gen(function* () {
     const shares = yield* PublicSessionShare.Service

@@ -10,6 +10,7 @@ import type { PolicyClient } from "@/features/zdr/zdr-hold"
 import { showToast } from "@/utils/toast"
 import { modelDisplayName } from "@/utils/provider-brand"
 import { isInternalSession } from "@/utils/internal-sessions"
+import { stopWaits } from "@/utils/stop-signal"
 import { loadDismissed, saveDismissed } from "./background-tasks-state"
 import { NO_CAPABILITIES, type EngineCapabilities } from "./engine-capabilities"
 import {
@@ -132,9 +133,9 @@ export async function resumeRequest(input: {
         { throwOnError: true },
       ),
     ).catch((cause: unknown) => {
-        error = cause
-        return undefined
-      })
+      error = cause
+      return undefined
+    })
     if (error !== undefined) break
     resumed.push(...(result?.data?.tasks ?? []))
   }
@@ -756,6 +757,8 @@ export function createBackgroundTasks(input: BackgroundTasksInput): BackgroundTa
   async function stopAgent(agent: TaskAgent) {
     const sessionID = rootID()
     if (!sessionID) return
+    // A message still on its way from the agent's own chat would set it to work again.
+    if (agent.sessionID) stopWaits(agent.sessionID)
     if (!agent.task) {
       if (agent.sessionID) await stopSessions([agent.sessionID])
       return

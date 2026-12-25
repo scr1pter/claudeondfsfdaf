@@ -338,6 +338,8 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
       ),
     ask: (req) =>
       Effect.gen(function* () {
+        // Stop answers only the questions that are open by then, so a call still at work asks nothing after it.
+        if (options.abortSignal?.aborted) return yield* Effect.interrupt
         const request = {
           sessionID: input.session.id,
           tool: { messageID: input.processor.message.id, callID: options.toolCallId },

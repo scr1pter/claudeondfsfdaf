@@ -15,6 +15,7 @@ import {
   rm,
   stat,
   writeFile,
+  type FileHandle,
 } from "node:fs/promises"
 import { basename, dirname, join, resolve } from "node:path"
 import { vectorConfigDir } from "./config-path"
@@ -148,15 +149,32 @@ async function writeOver(target: string, bytes: Buffer, old: Buffer, path: strin
     },
   )
   const done = () => rm(both, { force: true }).catch(() => undefined)
-  await put(target, bytes).catch(async (error) => {
-    await put(target, old).then(done, () => undefined)
+  // A save that failed must not be made later all the same: the texts stay only for a file that holds a mixture. One
+  // that another program keeps Vector from opening was not touched, and may not be readable either.
+  const handle = await open(target, "r+").catch(async (error) => {
+    await done()
+    throw error
+  })
+  await fill(handle, bytes).catch(async (error) => {
+    const whole = await put(target, old).then(
+      () => true,
+      () =>
+        readFile(target).then(
+          (now) => now.equals(old),
+          () => false,
+        ),
+    )
+    if (whole) await done()
     throw error
   })
   await done()
 }
 
 async function put(target: string, text: Uint8Array) {
-  const handle = await open(target, "r+")
+  await fill(await open(target, "r+"), text)
+}
+
+async function fill(handle: FileHandle, text: Uint8Array) {
   try {
     await handle.writeFile(text)
     await handle.truncate(text.byteLength)

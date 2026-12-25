@@ -18,6 +18,8 @@ export const PublicSessionShareTable = sqliteTable("session_public_share", {
   initial_archive: text({ mode: "json" }).$type<PublicSession.Archive>(),
   updates: integer({ mode: "boolean" }).notNull(),
   dirty: integer({ mode: "boolean" }).notNull().default(true),
+  // Made by automatic sharing, not by the person's own request. Null: stored before Vector recorded it.
+  automatic: integer({ mode: "boolean" }),
   state: text().$type<"creating" | "active" | "deleting">().notNull(),
 })
 

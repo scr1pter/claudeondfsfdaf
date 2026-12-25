@@ -1346,12 +1346,13 @@ export const BridgeRequest = Schema.Union([
 ]).annotate({ identifier: "Computer.BridgeRequest" })
 export type BridgeRequest = typeof BridgeRequest.Type
 
-/** The 409 body: `{ok: false, code, error}`. */
+/** The 409 body: `{ok: false, code, error}`, and of an act that ended midway how many of its steps had run (`done`). */
 export interface BridgeFailure extends Schema.Schema.Type<typeof BridgeFailure> {}
 export const BridgeFailure = Schema.Struct({
   ok: Schema.Literal(false),
   code: ComputerErrorCode,
   error: Bounded(2000),
+  done: optional(NonNegativeInt),
 }).annotate({ identifier: "Computer.BridgeFailure" })
 
 /** `GET /computer/capabilities`. */

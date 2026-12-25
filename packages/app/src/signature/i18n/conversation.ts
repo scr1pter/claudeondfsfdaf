@@ -11,6 +11,8 @@ export const conversation = {
   "vxs.unsent.files.left": "A file with it was still being added. It is still in its message box.",
   "vxs.unsent.files.changed": "The message or its approval mode changed while a file was being added. Send it again.",
   "vxs.unsent.files.failed": "A file with it could not be added. It is still in the message box.",
+  "vxs.unsent.history":
+    "It is in the history. Press the up arrow in an empty message box, or in the terminal for a command, to bring it back.",
   "vxs.unsent.before": "The message before it is still being sent. Send this one after it.",
   "vxs.work.waiting": "Waiting for {{model}} on this computer: it answers another request first",
   "vxs.work.waiting.host": "Waiting for {{model}} on {{host}}: it answers another request first",

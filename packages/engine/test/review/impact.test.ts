@@ -13,6 +13,7 @@ import { IMPACT_TIER_CAPS, impactBlock } from "@vectordevai/core/review/prompt"
 import { Git } from "../../src/git"
 import { ReviewImpact } from "../../src/review/impact"
 import { ReviewSource } from "../../src/review/source"
+import { trust } from "../../../core/test/fixture/git-programs"
 import { tmpdir } from "../fixture/fixture"
 import { testEffect } from "../lib/effect"
 
@@ -681,6 +682,8 @@ describe("ReviewImpact.build", () => {
       const original = yield* Effect.promise(() => fs.readFile(config, "utf8"))
       // Reading the config opens the FIFO, which blocks until a writer opens it: no writer ever does.
       yield* Effect.promise(() => fs.writeFile(config, `${original}[include]\n\tpath = ${fifo}\n`))
+      // Of a repository the person has not trusted Vector reads the settings first, and starts no git on such a pipe.
+      yield* Effect.promise(() => trust(dir))
       const started = performance.now()
       const { slice } = yield* fixtureBuild({
         directory: dir,

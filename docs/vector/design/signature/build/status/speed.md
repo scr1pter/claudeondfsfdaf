@@ -25,7 +25,8 @@ on the stage, `data-vxs-spoken-for` on the Thinking row, `data-beside` on an age
 chip. The sidebar's width stands on the few parts that read it (`frame/stage-left.ts`).
 
 `src/signature/wide-rules.test.ts` reads every sheet of the new design and fails on a rule of the first two kinds. It
-found nine more in what other units joined during the day, which are repaired too.
+found nine more in what other units joined during the day, which are repaired too. The last two, of the memory screens
+(the question about Codium helpers and the held prompt files), are gone as well, so the test has no exceptions left.
 
 A second reading of these repairs found five cases that were no longer right (a bar that comes late over Settings, a
 Browser pane that fails, a strip of tabs without a tab, the tooltips of Back and Forward, the lit model chip). They are
@@ -123,7 +124,3 @@ Found and not changed:
 - The library of menus (Kobalte) sets `pointer-events: none` on the body while a menu holds the page, which every element
   inherits: 650 to 730 elements for each such menu.
 - The hidden icon sheets of `packages/ui/src/components/icon.tsx` (134 drawings) are marked by each such menu too.
-- Two wide rules of the memory screens, which belong to another unit. `screens/brain/in-session.css`, the consent question:
-  ask the overlay instead, `[data-component="dialog-overlay"]:has(+ [data-dialog-layer] [data-brain-session="consent"])`.
-  `screens/brain/brain.css`, the guard: an attribute set where the guard shows. Both stand in `KNOWN` in
-  `wide-rules.test.ts`; take them out there when they go.

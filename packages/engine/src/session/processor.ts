@@ -1239,7 +1239,8 @@ const layer = Layer.effect(
       })
 
       // Each tool call first waits for the session's queued snapshot work, so it never changes a file before the
-      // snapshot that records the file's earlier state. The wrapped tool keeps its native-patch provenance.
+      // snapshot that records the file's earlier state. A call whose response was stopped while it waited never starts.
+      // The wrapped tool keeps its native-patch provenance.
       const gate = (tools: Record<string, Tool>, bridge: EffectBridge.Shape) =>
         Object.fromEntries(
           Object.entries(tools).map(([name, item]) => {
@@ -1249,7 +1250,10 @@ const layer = Layer.effect(
               ...item,
               execute: (args, options) =>
                 queues.has(ctx.sessionID)
-                  ? bridge.promise(settle(ctx.sessionID)).then(() => execute(args, options))
+                  ? bridge.promise(settle(ctx.sessionID)).then(() => {
+                      if (options.abortSignal?.aborted) throw options.abortSignal.reason
+                      return execute(args, options)
+                    })
                   : execute(args, options),
             }
             NativePatch.carry(item, gated)

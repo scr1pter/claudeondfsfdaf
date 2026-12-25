@@ -1323,6 +1323,68 @@ describe("the branch a merge goes into (200)", () => {
     expect((await mergeParallelWorkspace(created.id, false, undefined, { branch: "main" })).status).toBe("merged")
   })
 
+  // The app's review itself against these functions, with only its bridge written here.
+  for (const step of ["merge", "selection"] as const)
+    test(`the app's review is asked before its ${step} goes into another branch, once for each branch`, async () => {
+      const folder = join(import.meta.dir, "../../../app/src/signature/screens/workflows/review")
+      const review = await import(join(folder, "actions.ts"))
+      const model = await import(join(folder, "model.ts"))
+      await repository({ "ok.ts": "export {}\n" }, "feature")
+      const created = await agent()
+      await writeFile(join(created.isolatedPath, "new.ts"), "export const a = 1\n")
+      await runGit(["checkout", "-q", "-b", "other"], sourcePath)
+      const shown = await refreshParallelWorkspace(created.id)
+      const state = { error: "" }
+      const keys: string[] = model.reviewFiles(shown)[0].keys
+      const caught = (work: Promise<unknown>) =>
+        work.then(
+          () => undefined,
+          (error: Error) => void (state.error = error.message),
+        )
+      const checkedOut = async () => (await runGit(["branch", "--show-current"], sourcePath)).stdout.trim()
+      const bridge = {
+        parallelRecords: () => [getParallelWorkspace(created.id)],
+        workspaces: {
+          error: () => state.error,
+          clearError: () => void (state.error = ""),
+          refresh: (id: string) => refreshParallelWorkspace(id).then(() => true),
+          branch: checkedOut,
+          merge: (id: string, _message: undefined, expected: object) =>
+            caught(mergeParallelWorkspace(id, false, undefined, expected)),
+          mergeSelection: (id: string, selection: { files: string[] }, expected: object) =>
+            caught(mergeParallelWorkspaceSelection(id, selection, false, expected)),
+        },
+      }
+      const press = async (): Promise<boolean> => {
+        const into = { branch: await checkedOut() }
+        if (step === "merge") return review.mergeAll(bridge, created.id, shown, into)
+        return review.mergeApproved(bridge, created.id, { hunkIds: [], files: ["new.ts"] }, keys, into)
+      }
+      const merged = () =>
+        stat(join(sourcePath, "new.ts")).then(
+          () => true,
+          () => false,
+        )
+      const said = () => review.reviewNote(created.id)?.text
+
+      expect(await press()).toBe(false)
+      expect(said()).toContain("go into feature, but your repository is on other now. Nothing was merged.")
+      // The other half of a double click is no answer, and leaves the question.
+      expect(await press()).toBe(false)
+      expect(said()).toContain("is on other now")
+      expect(await merged()).toBe(false)
+      // A yes to one branch is none to the next.
+      await runGit(["checkout", "-q", "-b", "third"], sourcePath)
+      await Bun.sleep(450)
+      expect(await press()).toBe(false)
+      expect(said()).toContain("go into feature, but your repository is on third now")
+      expect(await merged()).toBe(false)
+      await Bun.sleep(450)
+      expect(await press()).toBe(true)
+      expect(await merged()).toBe(true)
+      expect(await checkedOut()).toBe("third")
+    })
+
   test("switching back after the question is an answer too", async () => {
     await repository({ "ok.ts": "export {}\n" }, "feature")
     const created = await agent()
