@@ -365,11 +365,26 @@ const standingOf = (
   const folders = [...new Set([typed.last, ...now, ...typed.folders])]
   return { ...typed, folders: folders.slice(0, MOST_STANDING), cut: typed.cut || folders.length > MOST_STANDING }
 }
+// The words of a line that a shell may take for a command's name: the first of each command, behind its own words, the
+// values and the files it is given, and each word of a text that one of the shell's own commands runs.
+const called = (text: string) =>
+  text.split(/[;&|(){}\n`]+/).flatMap((command) => {
+    const words = command
+      .replace(/[<>]+\s*[^\s<>]+/g, " ")
+      .replace(/["'\\]/g, "")
+      .split(/\s+/)
+      .filter((word) => word !== "" && !BEFORE_NAME.test(word))
+    return /^(?:eval|iex|invoke-expression|trap|alias|bind|complete|source|\.)$/i.test(words[0] ?? "")
+      ? words.flatMap((word) => word.split("="))
+      : words.slice(0, 1)
+  })
+const BEFORE_NAME =
+  /^(?:!|\d+|[\w.:]+\+?=.*|then|do|else|elif|if|while|until|time|-p|coproc|builtin|and|or|not|begin|noglob|nocorrect)$/
 // For a line that goes back to a folder the shells have been in, or calls a function: it may be in any of those, the
 // ones outside the project first, then the last ones.
 const returning = <T extends Standing>(id: PtyID, stands: T, text: string, instance: InstanceContext): T => {
   const names = functions.get(id) ?? new Set<string>()
-  const calls = text.split(/[\s;&|(){}"'`]+/).some((word) => names.has(word))
+  const calls = names.size > 0 && called(text).some((word) => names.has(word))
   if (!calls && !BACK.test(text) && !STACK.test(text)) return stands
   const been = [...(visited.get(id) ?? [])].toReversed()
   const beyond = [...new Set([...stands.folders, ...been.filter((folder) => !containsPath(folder, instance))])]
