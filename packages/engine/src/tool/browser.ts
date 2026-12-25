@@ -203,7 +203,12 @@ export type BrowserReport = {
   /** Set by judgedOnly for the page in front, and then all that is told of it. */
   host?: string
   /** JavaScript dialogs the page opened since the last report, all answered automatically (dismissed). */
-  dialogs?: { type: "alert" | "confirm" | "prompt" | "beforeunload"; message: string; url: string; at: string }[]
+  dialogs?: {
+    type: "alert" | "confirm" | "prompt" | "print" | "beforeunload"
+    message: string
+    url: string
+    at: string
+  }[]
   /** readLogs: the active tab's request log, oldest first, at most 200. */
   network?: {
     method: string
@@ -287,6 +292,7 @@ const DIALOG_ANSWERS = {
   alert: "closed",
   confirm: "answered Cancel",
   prompt: "answered Cancel",
+  print: "not opened, nothing was printed",
   beforeunload: "left the page",
 }
 const HTML_CHUNK = 8_000

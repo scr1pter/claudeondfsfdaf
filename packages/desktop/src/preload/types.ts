@@ -599,7 +599,7 @@ export type BrowserAgentTab = {
 }
 
 export type BrowserAgentDialog = {
-  type: "alert" | "confirm" | "prompt" | "beforeunload"
+  type: "alert" | "confirm" | "prompt" | "print" | "beforeunload"
   message: string
   url: string
   at: string

@@ -9,6 +9,7 @@ import {
   focusField,
   focusedCredential,
   focusedFileField,
+  holdPage,
   observePage,
   readPage,
   replaceText,
@@ -31,6 +32,49 @@ const page = (html: string) => {
   document.write(html)
   document.close()
 }
+
+describe("holdPage", () => {
+  // A page of its own, with the browser's own print, as the function finds it before any of the page's scripts.
+  const opened = () => {
+    const printed: string[] = []
+    const win: Record<string, unknown> = {
+      location: { href: "https://shop.example/invoice" },
+      print: () => void printed.push("system dialog"),
+    }
+    win.top = win
+    return { win: win as unknown as Window & { __vectorAgentDialogs?: unknown[] }, printed }
+  }
+  const hold = inPage(holdPage)
+
+  test("a held page prints nothing and says so in the report, until it is freed", () => {
+    const { win, printed } = opened()
+    hold(win, "key", true)
+    expect(win.print()).toBeUndefined()
+    expect(printed).toEqual([])
+    expect(win.__vectorAgentDialogs).toEqual([
+      { type: "print", message: "", url: "https://shop.example/invoice", at: expect.any(String) },
+    ])
+    hold(win, "key", false)
+    win.print()
+    expect(printed).toEqual(["system dialog"])
+    expect(win.__vectorAgentDialogs).toHaveLength(1)
+    hold(win, "key", true)
+    win.print()
+    expect(printed).toHaveLength(1)
+  })
+
+  test("a page cannot free itself", () => {
+    const { win, printed } = opened()
+    hold(win, "key", true)
+    hold(win, "another key", false)
+    const handle = (win as unknown as { __vectorHold: (key: unknown, held: boolean) => void }).__vectorHold
+    handle(undefined, false)
+    expect(String(handle)).not.toContain('key"')
+    expect(() => Object.assign(win, { __vectorHold: () => undefined })).toThrow()
+    win.print()
+    expect(printed).toEqual([])
+  })
+})
 
 const ARTICLE = `<!doctype html><html lang="en"><head>
 <title>Heat pumps in cold climates</title>

@@ -843,7 +843,10 @@ describe("browser tool", () => {
               },
               dialogs:
                 call.body.command === "click"
-                  ? [{ type: "alert", message: "Saved", url: "http://localhost:3000/", at }]
+                  ? [
+                      { type: "alert", message: "Saved", url: "http://localhost:3000/", at },
+                      { type: "print", message: "", url: "http://localhost:3000/", at },
+                    ]
                   : undefined,
             }),
       )
@@ -859,7 +862,7 @@ describe("browser tool", () => {
       )
       const clicked = yield* run({ action: "click", selector: "#save" })
       expect(clicked.result.output).toContain(
-        "Dialogs answered:\n- confirm: Leave without publishing? (answered Cancel)\n- alert: Saved (closed)",
+        "Dialogs answered:\n- confirm: Leave without publishing? (answered Cancel)\n- alert: Saved (closed)\n- print:  (not opened, nothing was printed)",
       )
     }),
   )

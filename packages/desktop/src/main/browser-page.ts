@@ -606,6 +606,38 @@ export async function pressHeld(win: Window, ref: string, before: ClickPoint, po
 }
 
 /**
+ * Holds a page's own print, which opens the system's dialog and stops the page until somebody answers it. It runs in
+ * the page's own world, before its scripts in every document, and again with the same key to hold or free the page,
+ * which never learns that key. What the page asked for meanwhile is kept with its other dialogs (PAGE_ISSUE_HOOK).
+ */
+export function holdPage(win: Window, key: string, held: boolean): void {
+  type Held = Window & {
+    readonly __vectorHold?: (given: string, held: boolean) => void
+    __vectorAgentDialogs?: unknown[]
+  }
+  const page = win as Held
+  if (page.__vectorHold) return page.__vectorHold(key, held)
+  const state = { held }
+  // Taken before the page's scripts, which could replace it to get at the print it is given.
+  const { apply } = Reflect
+  const { print } = win
+  Object.defineProperty(win, "__vectorHold", {
+    value: (given: string, next: boolean) => {
+      if (given === key) state.held = next
+    },
+  })
+  win.print = () => {
+    if (!state.held) return apply(print, win, [])
+    try {
+      // A frame's goes to its page, whose dialogs the report reads. One of another site has no way there.
+      const top = win.top as Held
+      const dialog = { type: "print", message: "", url: win.location.href, at: new Date().toISOString() }
+      top.__vectorAgentDialogs = [...(top.__vectorAgentDialogs ?? []), dialog].slice(-20)
+    } catch {}
+  }
+}
+
+/**
  * Whether the browser draws the page now: it is not hidden, and two frames come within `ms`. Chromium drops the clicks
  * and keys sent to a page it does not draw, never finishes a smooth scroll there and has no picture of it to give.
  */
