@@ -2281,6 +2281,32 @@ test("the full view has the board's own menus, screenshots over the page, and a 
   await expect(card(page).getByRole("note")).toHaveText("Waiting for you · Click and type on vectordev.ai")
 })
 
+test("in the full view the keyboard goes along to all the steps, and with a picture into the message", async ({
+  page,
+}) => {
+  await open(page, { browser: "idle", tabs: false, stage: true })
+  await browser(page).getByRole("button", { name: "Expand to full view" }).click()
+  const all = rows(page).first().getByRole("button", { name: "Show all 5 steps" })
+  const box = page.locator('[data-component="prompt-input"]')
+  await all.press("Enter")
+  await expect(card(page)).toHaveAttribute("data-vxs-card", "steps")
+  await expect(header(page).getByRole("button", { name: /^Steps/ })).toBeFocused()
+  // From a step itself.
+  await card(page).getByRole("button", { name: "Send to chat" }).first().press("Enter")
+  await expect(card(page)).toHaveAttribute("data-vxs-card", "chat")
+  await expect(box).toBeFocused()
+  // From its picture, which was opened from the list that is gone then.
+  await all.press("Enter")
+  await card(page)
+    .getByRole("button", { name: /^Step 2:/ })
+    .press("Enter")
+  const film = page.getByRole("dialog", { name: "Screenshots" })
+  await film.getByRole("button", { name: "Send to chat" }).press("Enter")
+  await expect(film).toHaveCount(0)
+  await expect(card(page)).toHaveAttribute("data-vxs-card", "chat")
+  await expect(box).toBeFocused()
+})
+
 test("a message steered into the run keeps its steps, and a picture in the queue is called a screenshot", async ({
   page,
 }) => {
