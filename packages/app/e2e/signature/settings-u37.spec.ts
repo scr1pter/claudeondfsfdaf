@@ -75,10 +75,12 @@ async function open(page: Page, settings: string, orgs?: Org[]) {
     } as Json,
     patches: [] as Json[],
     removed: [] as string[],
+    /** A provider goes off the list with its key (the sample's); otherwise this computer has it from elsewhere too. */
+    goes: false,
   }
   const sample = scenario({ settings, board: "general" })
   // Nothing at work, or a save that reloads the engine asks first (settings-browser-stop.spec.ts).
-  const setup = { ...sample, mock: { ...sample.mock, sessionStatus: {} } }
+  const setup = { ...sample, mock: { ...sample.mock, sessionStatus: {}, eventRetry: 100 } }
   await page.setViewportSize({ width: 1360, height: 860 })
   await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
   const headers = {
@@ -104,6 +106,7 @@ async function open(page: Page, settings: string, orgs?: Org[]) {
   )
   await page.route(/\/auth\/[^/?]+(?:\?|$)/, (route) => {
     if (route.request().method() === "DELETE") engine.removed.push(new URL(route.request().url()).pathname)
+    if (engine.goes) return route.fallback()
     return route.fulfill({ status: 200, headers, contentType: "application/json", body: "true" })
   })
   const switched = orgs ? await organizations(page, orgs) : []
@@ -258,6 +261,29 @@ test("Providers: disconnect removes the saved key, and every Connect opens the n
   expect(app.engine.removed.every((path) => path.endsWith("/auth/your-api-key"))).toBe(true)
   // The fake engine still lists it (as one set up on the computer would be): the row says so.
   await expect(page.getByText("Removed your saved", { exact: false })).toBeVisible()
+})
+
+test("Providers: a disconnected provider keeps its row, with Connect, until the page is left", async ({ page }) => {
+  const app = await open(page, "providers")
+  app.engine.goes = true
+  const rows = page.locator('[data-component="connected-providers-section"]').getByRole("listitem")
+  await expect(rows).toHaveCount(3)
+  await page.getByRole("button", { name: "Disconnect Your API key" }).focus()
+  await page.keyboard.press("Enter")
+  await expect(rows.nth(1)).toContainText("Not connected")
+  await expect(rows).toHaveCount(3)
+  await expect(rows.nth(1)).toContainText("Your API key")
+  // The keyboard goes on to what took the button's place, and comes back to it from the dialog.
+  const connect = rows.nth(1).getByRole("button", { name: "Connect Your API key" })
+  await expect(connect).toBeFocused()
+  await page.keyboard.press("Enter")
+  await expect(page.getByRole("dialog").getByRole("textbox")).toBeFocused()
+  await page.keyboard.press("Escape")
+  await expect(page.getByRole("dialog")).toHaveCount(0)
+  await expect(connect).toBeFocused()
+  await app.reload()
+  await expect(rows).toHaveCount(2)
+  await expect(rows.filter({ hasText: "Not connected" })).toHaveCount(0)
 })
 
 test("Appearance: every row changes the window and survive a reload", async ({ page }) => {
