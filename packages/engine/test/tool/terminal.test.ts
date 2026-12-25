@@ -2264,6 +2264,30 @@ describe("tool.terminal input safety", () => {
       ],
     ],
     [
+      "to no folder of a line before that the shell has done with",
+      (outside: string, directory: string): (readonly [string[], string])[] => [
+        // What a program read, or what the shell could not, leaves nothing open once the shell shows its prompt again.
+        [["cat > notes.txt", "it's here", "^C", cat], "typed"],
+        [["cat > notes.txt", "it's here", "^D", "^D", "cd open && ls", "cat ../private/a.txt"], "typed"],
+        [["cat > notes.txt", "def main():", "main()", "^D", "^D", cat], "typed"],
+        [["ls !(a)", "popd", "ls", cat], "typed"],
+        [["ls !(a)", "popd", "cd open", "cat ../private/a.txt"], "typed"],
+        [["echo 'a", "b'", cat], "typed"],
+        [[`cd ${outside}`, "cat > open/b.txt", "it's here", "^C", `cd ${directory}`, cat], "typed"],
+        [["read x; cd open", "it's here", "cat ../private/a.txt"], "typed"],
+        [[`read x; cd ${outside}`, "a", `cd ${directory}`, cat], "typed"],
+        // While it still waits for the rest, or runs a part of it, each of them counts.
+        [["sleep 3", "if true; then", `cd ${outside}`, cat], "refused"],
+        [["if true; then", `cd ${outside}`, "else", `cd ${directory}`, `fi; ${cat}`], "refused"],
+        [["for i in 1; do", `cd ${outside}`, "[ -d nosuch ] || break", `cd ${directory}`, `done; ${cat}`], "refused"],
+        [["cat <<X", "it's here", "X", `cd ${outside}`, cat], "refused"],
+        [[`read x; sleep 3; cd ${outside}`, "a", cat], "refused"],
+        // A key alone may end the shell that reads, and the one above it goes on with its line.
+        [[`${nested}; sleep 3; cd ${outside}`, "^D", cat], "refused"],
+        [[`${nested}; cd open`, "^D", "cat ../private/a.txt"], "typed"],
+      ],
+    ],
+    [
       "to the folder that a command of it surely runs in",
       (outside: string, directory: string): (readonly [string[], string])[] => [
         [[`cd ${outside}`, `cd ${directory} && ${cat}`], "typed"],
@@ -2356,8 +2380,9 @@ describe("tool.terminal input safety", () => {
             const exits = yield* Effect.forEach(calls, (text) =>
               Effect.gen(function* () {
                 yield* tool.execute({ action: "wait", id, quiet: 600, timeout: 3_000 }, context())
-                return text === "^C"
-                  ? yield* tool.execute({ action: "keys", id, keys: ["ctrl-c"] }, ctx)
+                const key = { "^C": "ctrl-c" as const, "^D": "ctrl-d" as const }[text]
+                return key
+                  ? yield* tool.execute({ action: "keys", id, keys: [key] }, ctx)
                   : yield* tool.execute({ action: "type", id, text, enter: true }, ctx)
               }).pipe(Effect.exit),
             )

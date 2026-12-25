@@ -190,7 +190,8 @@ type OutsideName = CommandScan.Line["names"][number]
  * The folders a shell may be in, `last` the likeliest. `lost`: a change of folder led where only a run of it tells.
  * `cut`: there are more than are kept. Either way it may be in any folder. `inside`: those of the folders where only a
  * program that a line starts may read the next ones. `open`: what was typed since the last whole line, where the shell
- * waits for the rest of it. `held`: a part of a line that may go on to another folder waits for input of its own.
+ * waits for the rest of it. `held`: a part of a line that may go on to another folder waits for input of its own, and
+ * where it does so with the line editor, it looks as the shell does at its prompt.
  */
 export type Standing = {
   readonly folders: readonly string[]
@@ -199,7 +200,7 @@ export type Standing = {
   readonly cut?: boolean
   readonly inside?: readonly string[]
   readonly open?: string
-  readonly held?: boolean
+  readonly held?: "reads" | "edits"
 }
 /** Each line is read once for each of them, so no more are kept. */
 export const MOST_STANDING = 16
@@ -1028,6 +1029,8 @@ const QUIET = new Set([
 const BEFORE_GROUPS = /(?<=^|[\s;&|(){}])(?:!|time(?:\s+-p)?|coproc(?:\s+\w+(?=\s*[{(]))?)(?=\s)/g
 // Words of a line that wait for one typed next, while the rest of the line has yet to run.
 const PAUSES = /(?:^|[\s;&|({"'`])(?:read|select|vared|mapfile|readarray)(?=$|[\s;&|)}"'`])/
+// Those of them that wait with the line editor.
+const EDITS = /\b(?:read\s[^;&|\n]*?-\w*e|select\s|vared\s)/
 
 // What a search's pattern says as names, each side of a choice on its own (`\.(env|pem)$`), at most so many.
 function choices(pattern: string) {
@@ -4516,6 +4519,7 @@ export const ShellPermission = Effect.gen(function* () {
               input.command,
             )
             const goes = whole && to !== null && path.isAbsolute(to[2]) && kindOf(to[2]) === "folder"
+            const pauses = PAUSES.test(input.command) && (lost || left.some((item) => item.folders.length > 1))
             scan.leaves = {
               folders: folders.slice(0, MOST_STANDING),
               last,
@@ -4524,7 +4528,7 @@ export const ShellPermission = Effect.gen(function* () {
               inside: folders.slice(0, MOST_STANDING).filter((folder) => !own.has(folder)),
               open: whole ? undefined : text.slice(0, MOST_OPEN),
               held:
-                standing.held || (PAUSES.test(input.command) && (lost || left.some((item) => item.folders.length > 1))),
+                standing.held === "edits" || !pauses ? standing.held : EDITS.test(input.command) ? "edits" : "reads",
             }
           }
           const line = PermissionPolicy.trimmed(input.command)

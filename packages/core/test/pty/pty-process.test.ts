@@ -159,6 +159,21 @@ describe.skipIf(process.platform === "win32")("PtyProcess.reader", () => {
     }
   })
 
+  test.skipIf(process.platform !== "linux")("tells a prompt from a line that waits for input of its own", async () => {
+    const shells = [["/bin/bash", "--norc", "--noprofile", "-i"], ...(Bun.which("dash") ? [["dash", "-i"]] : [])]
+    for (const shell of shells) {
+      const at = interactive("", { shell })
+      expect(await until(() => PtyProcess.editing(at.pid) === true)).toBe(true)
+      at.terminal?.write("read x; sleep 0.3\n")
+      expect(await until(() => PtyProcess.editing(at.pid) === false)).toBe(true)
+      expect(await until(() => PtyProcess.reader(at.pid, path.basename(shell[0])).waits === "surely")).toBe(true)
+      expect(PtyProcess.editing(at.pid)).toBe(false)
+      at.terminal?.write("a\n")
+      expect(await until(() => PtyProcess.editing(at.pid) === true)).toBe(true)
+    }
+    expect(PtyProcess.editing(-1)).toBeUndefined()
+  })
+
   test("names the shell that another one became", async () => {
     const shell = interactive("exec sh -i")
     expect(await until(() => PtyProcess.reader(shell.pid, "bash").waits !== "no")).toBe(true)
