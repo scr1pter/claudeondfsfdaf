@@ -2551,8 +2551,9 @@ const parse = Effect.fn("ShellTool.parse")(function* (
     line.words.every((word) => argument(second.rootNode, word)) &&
     // What a program behind another one does with its words is known for bash alone.
     !commands(second.rootNode)
-      .flatMap((node) => [parts(node), parts(node, true)])
-      .some((words) => CloudCli.started(words.map((item) => item.text)).length > 0)
+      .flatMap((node) => [parts(node), parts(node, true)].map((words) => words.map((item) => item.text)))
+      .flatMap((words) => [words, words.map((word) => word.replace(/['"]/g, ""))])
+      .some((words) => CloudCli.started(words).length > 0 || CloudCli.nested(words))
   const [kept, other] = sound ? [second, tree] : [tree, second]
   other.delete()
   return kept

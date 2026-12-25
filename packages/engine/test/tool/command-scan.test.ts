@@ -461,6 +461,9 @@ const LINES: Record<"bash" | "sh" | "zsh" | "pwsh" | "cmd", Record<string, Expec
     'git log --format="a\u201d; ls; echo \u201cb"': { unread: true },
     "npm, test": { unread: true },
     "env A=1,2 tee notes.txt": { unread: true },
+    "env --split-string='tee notes.txt'": { unread: true },
+    "npm exec --call='tee notes.txt'": { unread: true },
+    "env --chdir='src' 'tee' notes.txt": { unread: true },
     // Text for another shell, or for this one, is a line of its own.
     "bash -c \"cat '.env'\"": { commands: ["bash -c \"cat '.env'\"", "cat '.env'"], reads: [".env"] },
     'cmd /c "type .env & del notes.txt"': {
