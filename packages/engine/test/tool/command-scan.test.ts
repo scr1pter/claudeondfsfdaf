@@ -2103,6 +2103,59 @@ console.log(JSON.stringify(await Effect.runPromise(read.pipe(Effect.provide(Laye
   )
 
   // `{outside}` is a folder outside with a denied folder `private` in it, which the line names in another way.
+  it.live("a loop goes on from the folder it has come to, each time round", () =>
+    Effect.gen(function* () {
+      const above = yield* Effect.flatMap(tmpdirScoped(), (made) => Effect.promise(() => fs.realpath(made)))
+      const folder = path.join(above, "a/b/c/project")
+      yield* Effect.promise(async () => {
+        for (const file of ["held/private/a.txt", "a/b/c/project/private/a.txt", "a/b/c/project/open/a.txt"])
+          await Bun.write(path.join(above, file), "Nothing.\n")
+      })
+      const scan = yield* CommandScan.Service
+      const rule = `${above}/held/private/*`
+      const outcome = (line: string) =>
+        scan
+          .read({
+            command: line,
+            cwd: folder,
+            shell: "/bin/bash",
+            directory: folder,
+            worktree: folder,
+            git: true,
+            names: true,
+          })
+          .pipe(
+            Effect.map((read) => ({
+              line,
+              held: read.names.some((name) => CommandScan.namesAsked(name, [rule], [rule]).length > 0),
+              far: read.directories.filter((dir) => !dir.startsWith(path.dirname(path.dirname(folder)))),
+            })),
+          )
+      const held = [
+        "for i in 1 2 3 4; do cd ..; done; cat held/private/a.txt",
+        "while [ ! -d held ]; do cd ..; done && cat held/private/a.txt",
+        "until [ -d held ]; do cd ..; done; cd held && cat private/a.txt",
+        "while cd ..; do cat held/private/a.txt; done",
+        "for ((i = 0; i < 9; i++)); do cd ..; done; cat held/private/a.txt",
+        "cd open; while [ ! -d held ]; do cd ../open/../..; done; cat held/private/a.txt",
+        "(while [ ! -d held ]; do cd ..; done; cat held/private/a.txt)",
+        "bash -c 'while [ ! -d held ]; do cd ..; done; cat held/private/a.txt'",
+      ]
+      const free = [
+        "for d in open private; do cd $d; cat a.txt; cd ..; done; cat private/a.txt",
+        "for d in open private; do (cd ../$d && cat held/private/a.txt); done",
+        "for d in {a..z} {A..Z}; do mkdir -p $d; cd $d; touch a.txt; cd ..; done",
+        "for i in 1 2 3 4; do ls; done; cat held/private/a.txt",
+        `for d in ${Array.from({ length: 60 }, (_, index) => `p${index}`).join(" ")}; do cd $d; cat a.txt; cd ..; done`,
+      ]
+      // For a rule alone: what the line asks about is one round, as a loop often comes back to where it began.
+      expect(yield* Effect.forEach([...held, ...free], outcome)).toEqual([
+        ...held.map((line) => ({ line, held: true, far: [] })),
+        ...free.map((line) => ({ line, held: false, far: [] })),
+      ])
+    }),
+  )
+
   it.live(
     "a folder counts however the line gives it: as the home folder, a link, a descriptor or the one make runs in",
     () =>
@@ -2169,6 +2222,9 @@ console.log(JSON.stringify(await Effect.runPromise(read.pipe(Effect.provide(Laye
           "make -C {outside} -f - <<'EOF'\nall:\n\tcat private/a.txt\nEOF",
           "make --directory={outside} --eval 'all: ; cat private/a.txt'",
           "timeout 5 gmake -C {outside} --eval='all: ; cat private/a.txt'",
+          // One that is only timed is made all the same.
+          "time cd {outside}; cat private/a.txt",
+          "time -p command cd {outside} && cat private/a.txt",
           // What goes on behind a descriptor starts at the folder it was opened for.
           "exec 3<{outside}; cat /dev/fd/3/private/a.txt",
           "cat /dev/fd/3/private/a.txt 3<{outside}",
@@ -2177,6 +2233,7 @@ console.log(JSON.stringify(await Effect.runPromise(read.pipe(Effect.provide(Laye
           "cd {outside}; cat /proc/$$/cwd/private/a.txt",
         ].map((line) => line.replace("{name}", path.basename(outside)))
         const free = [
+          "time cat private/a.txt",
           "HOME={outside}; cat ~/open/a.txt",
           "HOME=$PWD npm test",
           "env HOME=/tmp npm ci",

@@ -273,21 +273,25 @@ const prompts = new Map<PtyID, Set<string>>()
 const visited = new Map<PtyID, Set<string>>()
 // The names of functions that lines typed there define: what they do, a line that calls one does not say.
 const functions = new Map<PtyID, Set<string>>()
+// Terminals whose shells may have been in a folder that is not known here: by a line that the scan cannot follow, or one
+// that somebody else typed.
+const strayed = new Set<PtyID>()
 // What the lines typed there leave for the ones after them.
 const leaves = new Map<PtyID, Earlier>()
-// `cd -`, `popd`, `pushd` alone, `cd +1` and the like, a shell that waits in the background and goes on (`fg`, `%1`),
-// and a word that starts at such a folder (`~-/a.txt`, `~2`).
+// `cd -`, `pushd` alone, `cd +1` and the like, a shell that waits in the background and goes on (`fg`, `%1`), and a word
+// that starts at such a folder (`~-/a.txt`, `~2`).
 const BACK = new RegExp(
   [
-    String.raw`(?:^|[\s;&|({"'\`])(?:popd|pop-location|prevd|nextd|cdh)\b`,
-    String.raw`(?:^|[\s;&|({"'\`])(?:cd|chdir|pushd|set-location|sl)\s+(?:-[-LPe@]+\s+)*["']?[-+]\d*["']?(?=$|[\s;&|)}"'\`])`,
-    String.raw`(?:^|[\s;&|({"'\`])pushd\s*(?=$|[;&|\n])`,
+    String.raw`(?:^|[\s;&|({"'\`\\])(?:cd|chdir|pushd|set-location|sl)["']?\s+(?:-[-LPe@]+\s+)*["']?[-+]\d*["']?(?=$|[\s;&|)}"'\`<>])`,
+    String.raw`(?:^|[\s;&|({"'\`\\])pushd["']?\s*(?=$|[;&|\n]|\d*[<>])`,
     String.raw`(?:^|[;&|({]\s*)-(?=$|[\s;&|)}])`,
     String.raw`(?:^|[;&|({!]|\b(?:then|do|else)\s)\s*(?:fg|%(?:[%+-]|\d+|\??\w+)?)(?=$|[\s;&|)}])`,
     String.raw`\b(?:OLDPWD|DIRSTACK)\b`,
   ].join("|"),
   "i",
 )
+// Those that are a command of their own.
+const GOES_BACK = /^(?:popd|pop-location|prevd|nextd|cdh)$/i
 const STACK = /(?:^|[\s"'`=:({;&|])~[-+]?(?:\d+|(?<=-))(?=$|[\s/;&|)}"'`])/
 // By then a shell at its prompt has begun to read what was typed.
 const READ_WITHIN = 250
@@ -307,6 +311,7 @@ const forget = (id: PtyID) => {
   prompts.delete(id)
   visited.delete(id)
   functions.delete(id)
+  strayed.delete(id)
   leaves.delete(id)
   outside.delete(id)
   locks.delete(id)
@@ -329,7 +334,7 @@ const standingOf = (
   info: Pty.Info,
   dropped: boolean,
   shown: string,
-): Standing & { readonly behind?: Pick<Standing, "folders" | "lost"> } => {
+): Standing & { readonly behind?: Pick<Standing, "folders" | "lost">; readonly sure?: boolean } => {
   const typed = standing.get(info.id)
   const reader = PtyProcess.reader(info.pid, Shell.name(info.command))
   const now = [...new Set(reader.places.flatMap((place) => place.folder ?? []))]
@@ -342,10 +347,11 @@ const standingOf = (
   const known = prompts.get(info.id) ?? new Set<string>()
   prompts.set(info.id, known)
   if (!typed && prompt) known.add(prompt)
+  const busy = pid !== info.pid
   if (!typed)
     return now.length > 0
-      ? { folders: now, last: folder ?? now[0], lost: false }
-      : { folders: [info.cwd], last: info.cwd, lost: changed.has(info.id) }
+      ? { folders: now, last: folder ?? now[0], lost: false, busy }
+      : { folders: [info.cwd], last: info.cwd, lost: changed.has(info.id), busy }
   const back = prompt !== undefined && known.has(prompt)
   const surely = reader.waits === "surely" || back
   const held = typed.held === "edits" || (typed.held === "reads" && edits !== true)
@@ -375,7 +381,9 @@ const standingOf = (
         folders: [folder],
         last: folder,
         lost: false,
-        behind: { folders: [...now, ...under.folders], lost: under.lost },
+        busy,
+        sure: true,
+        ...(busy ? { behind: { folders: [...now, ...under.folders], lost: under.lost } } : {}),
       }
     const folders = [...new Set([folder, ...now, ...under.folders])]
     return {
@@ -383,6 +391,7 @@ const standingOf = (
       last: folder,
       lost: under.lost,
       cut: folders.length > MOST_STANDING,
+      busy,
     }
   }
   const folders = [...new Set([typed.last, ...now, ...typed.folders])]
@@ -395,9 +404,9 @@ const called = (text: string) => {
   const joined = text.replace(/\\[\s\S]|"(?:[^"\\]|\\[\s\S])*"|'[^']*'/g, (quoted) =>
     quoted.replace(/[\s;&|(){}`]/g, "_"),
   )
-  return `${text}\n${joined}`.split(/[;&|(){}\n`]+/).flatMap((command) => {
+  const bare = `${text}\n${joined}`.replace(/(?:(?<!\d)\d+)?[<>]+[&|]?\s*[^\s<>;&|()]+/g, " ")
+  return bare.split(/[;&|(){}\n`]+/).flatMap((command) => {
     const words = command
-      .replace(/[<>]+\s*[^\s<>]+/g, " ")
       .replace(/["'\\]/g, "")
       .split(/\s+/)
       .filter((word) => word !== "" && !BEFORE_NAME.test(word))
@@ -407,19 +416,27 @@ const called = (text: string) => {
   })
 }
 const BEFORE_NAME =
-  /^(?:!|\d+|[\w.:]+\+?=.*|then|do|else|elif|if|while|until|time|-p|coproc|builtin|and|or|not|begin|noglob|nocorrect)$/
+  /^(?:!|[\w.:]+\+?=.*|then|do|else|elif|if|while|until|time|-p|coproc|builtin|command|and|or|not|begin|noglob|nocorrect)$/
 // For a line that goes back to a folder the shells have been in, or calls a function: it may be in any of those, the
-// ones outside the project first, then the last ones.
-const returning = <T extends Standing>(id: PtyID, stands: T, text: string, instance: InstanceContext): T => {
+// ones outside the project first, then the last ones. So it may where a line that goes on is dropped (`dropped`).
+const returning = <T extends Standing>(
+  id: PtyID,
+  stands: T,
+  text: string,
+  instance: InstanceContext,
+  dropped = false,
+): T => {
   const names = functions.get(id) ?? new Set<string>()
-  const calls = names.size > 0 && called(text).some((word) => names.has(word))
-  if (!calls && !BACK.test(text) && !STACK.test(text)) return stands
+  const words = called(text)
+  const calls = words.some((word) => names.has(word))
+  const back = dropped || BACK.test(text) || words.some((word) => GOES_BACK.test(word))
+  if (!calls && !back && !STACK.test(text)) return stands
   const been = [...(visited.get(id) ?? [])].toReversed()
   const beyond = [...new Set([...stands.folders, ...been.filter((folder) => !containsPath(folder, instance))])]
   return {
     ...stands,
     folders: [...new Set([...beyond, ...been])].slice(0, MOST_STANDING),
-    lost: stands.lost || calls || STACK.test(text),
+    lost: stands.lost || calls || STACK.test(text) || strayed.has(id),
     cut: stands.cut || beyond.length > MOST_STANDING,
   }
 }
@@ -696,21 +713,29 @@ export const TerminalTool = Tool.define<
           const continuation = program ? undefined : Shell.ps(shell) ? "`" : Shell.name(shell) === "cmd" ? "^" : "\\"
           let line = pending.get(info.id) ?? EMPTY
           const instance = yield* InstanceState.context
-          const held = !program && ctx.heldRules ? (yield* ctx.heldRules("external_directory")).length > 0 : false
+          // A shell that this program has started, or that started it, reads such a line as well.
+          const inner =
+            program && (standing.has(info.id) || PtyProcess.reader(info.pid, Shell.name(info.command)).waits !== "no")
+          const held =
+            (!program || inner) && ctx.heldRules ? (yield* ctx.heldRules("external_directory")).length > 0 : false
           const stopped = strokes.slice(0, 1).some((stroke) => "key" in stroke && stroke.key === "ctrl-c")
           // What a line begun there says is no part of the prompt.
           const shown =
             held && line.text === "" && line.exact ? (yield* pty.read(info.id, { limit: 4_000 })).output : ""
-          let stands: ReturnType<typeof standingOf> | undefined = held ? standingOf(info, stopped, shown) : undefined
+          // ctrl-c and ctrl-z drop what is typed and not read yet, so a change of folder may never be made.
+          const drops = strokes.some((stroke) => "key" in stroke && /^ctrl-[cz]$/.test(stroke.key))
+          const at = held ? standingOf(info, stopped, shown) : undefined
+          let stands: typeof at = at && drops && !at.sure ? returning(info.id, at, "", instance, true) : at
           const typed = submit(line, strokes, continuation)
           const lines = manual ? inManual(line, strokes, continuation) : typed.lines
           const scans = yield* Effect.forEach(lines, (line) =>
             Effect.gen(function* () {
-              if (program) return yield* permission.ask(ctx, { command: line.text, cwd: info.cwd, shell, unread: true })
+              if (program && !stands)
+                return yield* permission.ask(ctx, { command: line.text, cwd: info.cwd, shell, unread: true })
               // A hook set now, or before, runs commands at the next prompt that no line says.
               const hooked = tainted.has(info.id) || HOOKS.test(line.text)
               if (HOOKS.test(line.text)) tainted.add(info.id)
-              const recalled = line.recalled === true || HISTORY.test(line.text) || hooked
+              const recalled = !program && (line.recalled === true || HISTORY.test(line.text) || hooked)
               const from = stands && returning(info.id, stands, line.text, instance)
               const back = from !== stands
               const shared = !own(info, ctx) || (yield* pty.typed(info.id))
@@ -720,9 +745,9 @@ export const TerminalTool = Tool.define<
                 cwd: info.cwd,
                 shell,
                 changed: changed.has(info.id) || shared,
-                unread: !line.exact || recalled || reader === "foreign" || (manual && line.quoted === true),
+                unread: program || !line.exact || recalled || reader === "foreign" || (manual && line.quoted === true),
                 uncommented: reader === "shell" && Shell.name(shell) === "zsh",
-                standing: from,
+                standing: from && { ...from, busy: from.busy || shared },
                 earlier: earlier && { ...earlier, renamed: earlier.renamed || shared },
                 // A word of an unknown line that tab completion may have finished as a cloud CLI's name (`verc` and
                 // tab).
@@ -736,6 +761,14 @@ export const TerminalTool = Tool.define<
               if (scan.lasting || !line.exact || recalled) changed.add(info.id)
               functions.set(info.id, new Set([...(functions.get(info.id) ?? []), ...(scan.defines ?? [])]))
               leaves.set(info.id, { ...scan.earlier, renamed: scan.earlier.renamed || !line.exact || recalled })
+              if (
+                recalled ||
+                !line.exact ||
+                shared ||
+                /\b(?:OLDPWD|DIRSTACK)\b/.test(line.text) ||
+                (scan.leaves?.lost && !stands?.lost && (!back || from?.lost))
+              )
+                strayed.add(info.id)
               if (stands && scan.leaves) {
                 const { folders, lost } = stands.behind ?? { folders: [], lost: false }
                 const all = [...new Set([...scan.leaves.folders, ...folders])]
@@ -916,9 +949,15 @@ export const TerminalTool = Tool.define<
       yield* askOutside(ctx, info)
       const interrupt = Effect.gen(function* () {
         // It leaves nothing of a line whose rest a shell waits for.
-        const typed =
-          PtyProcess.reader(info.pid, Shell.name(info.command)).waits === "surely" ? standing.get(info.id) : undefined
-        if (typed) standing.set(info.id, { ...typed, open: undefined, held: undefined })
+        const typed = standing.get(info.id)
+        const surely = PtyProcess.reader(info.pid, Shell.name(info.command)).waits === "surely"
+        if (typed)
+          standing.set(
+            info.id,
+            surely
+              ? { ...typed, open: undefined, held: undefined }
+              : returning(info.id, typed, "", yield* InstanceState.context, true),
+          )
         yield* pty.write(info.id, "\x03")
         pending.set(info.id, EMPTY)
         return true
