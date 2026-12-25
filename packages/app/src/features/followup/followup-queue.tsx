@@ -36,6 +36,7 @@ import { Identifier } from "@/utils/id"
 import { formatServerError, isLocalSessionNotFoundError, isSessionNotFoundError } from "@/utils/server-errors"
 import { sessionHref } from "@/utils/session-route"
 import { onStop, stopSignal } from "@/utils/stop-signal"
+import { useSignature } from "@/signature/flag"
 import { showToast } from "@/utils/toast"
 import {
   adopt,
@@ -570,6 +571,7 @@ function ServerDrain() {
   const platform = usePlatform()
   const dialog = useDialog()
   const navigate = useNavigate()
+  const signature = useSignature()
   const server = untrack(() => ServerConnection.key(serverSDK().server))
 
   const [holding, setHolding] = createSignal(false)
@@ -679,6 +681,8 @@ function ServerDrain() {
       })
     },
     paused(sessionID, reason, lastRunID) {
+      // In the redesign the chat that is open says it over its message box, with the same Resume.
+      if (signature() && followups.shown(server).has(sessionID)) return
       showToast({
         title: language.t("followup.toast.paused.title", { reason: pausedText(reason, language.t) }),
         actions: [

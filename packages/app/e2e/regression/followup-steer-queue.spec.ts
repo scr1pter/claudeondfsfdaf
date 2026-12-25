@@ -204,16 +204,43 @@ test("a spend-stopped last run pauses the queue until Resume", async ({ page }) 
   await expect(page.locator("[data-budget-stop]").first()).toBeVisible()
   await idle()
 
-  await expect(toast(page, "Queue paused: the last run hit its spend limit")).toBeVisible()
   const paused = followups(page).getByRole("status")
   await expect(paused).toContainText("Queue paused: the last run hit its spend limit")
   await page.waitForTimeout(500)
+  // The new design says it once: over the message box of the chat that is open.
+  // Counted once: a notice goes by itself in the end.
+  expect(await toast(page, "Queue paused: the last run hit its spend limit").count()).toBe(
+    (await signature(page)) ? 0 : 1,
+  )
   expect(posts(app.capture.session, prompt)).toHaveLength(0)
 
   // Resuming accepts how that run ended; the queue sends.
   await paused.getByRole("button", { name: "Resume", exact: true }).click()
   await expect.poll(() => posts(app.capture.session, prompt).length, { timeout: 15_000 }).toBe(1)
   expect(JSON.stringify(posts(app.capture.session, prompt)[0]!.body)).toContain(text)
+})
+
+test("a queue that pauses while another page is open is told in a notice, which resumes it", async ({ page }) => {
+  const { app, idle } = await busySession(page, { followup: "queue" })
+  await type(page, "Then summarise what changed")
+  await page.keyboard.press("Enter")
+  await expect(row(page)).toContainText("Then summarise what changed")
+  await leaveSession(page)
+
+  await app.send("message.updated", {
+    info: assistantInfo(rootID, ASSISTANT, "msg_0001_user", {
+      error: {
+        name: "BudgetStopError",
+        data: { reason: "cap", message: "This run reached its $5.00 cap.", spentUsd: 5, capUsd: 5 },
+      },
+    }),
+  })
+  await idle()
+  const notice = toast(page, "Queue paused: the last run hit its spend limit")
+  await expect(notice).toBeVisible()
+  expect(posts(app.capture.session, prompt)).toHaveLength(0)
+  await notice.getByRole("button", { name: "Resume", exact: true }).click()
+  await expect.poll(() => posts(app.capture.session, prompt).length, { timeout: 15_000 }).toBe(1)
 })
 
 test("what was queued before a plan waits with it, until Resume", async ({ page }) => {
