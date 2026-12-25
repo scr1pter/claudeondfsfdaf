@@ -67,7 +67,10 @@ function changes(
  * The setting that allows an address of these sites, for the agent or for one with rules of its own. Undefined when
  * every address asks or is refused.
  */
-export function allowedBy(config: { permission?: unknown; agent?: unknown; mode?: unknown }, sites: readonly string[]) {
+export function allowedBy(
+  config: { permission?: unknown; tools?: unknown; agent?: unknown; mode?: unknown },
+  sites: readonly string[],
+) {
   const agents = (["agent", "mode"] as const).flatMap((kind) =>
     Object.entries(record(config[kind])).map(([name, agent]) => ({
       setting: `${kind}.${name}.permission`,
@@ -76,7 +79,7 @@ export function allowedBy(config: { permission?: unknown; agent?: unknown; mode?
   )
   return [{ setting: "permission", own: [] }, ...agents].find((item) =>
     PERMISSIONS.some((permission) => {
-      const rules = SiteRules.read([config.permission, ...item.own].map(rulesOf), permission)
+      const rules = SiteRules.read([SiteRules.said(config), ...item.own.map(rulesOf)], permission)
       return sites.some((site) => SiteRules.allows(rules, site, siteAddresses(site)))
     }),
   )?.setting
@@ -87,7 +90,7 @@ export async function setToAsk(engine: ServerReadyData, sites: readonly string[]
   const change = (patch: object) => call(engine, "/global/config", { method: "PATCH", body: JSON.stringify(patch) })
   // The engine keeps the rules it read earlier. An empty change makes it read its file again, where someone may have
   // blocked a site by hand since.
-  const before = rulesOf(record(await change({})).permission)
+  const before = SiteRules.said(record(await change({})))
   await change({ permission: askPatch(before, sites) })
   return { added: askAdded(before, sites), allowedBy: allowedBy(record(await call(engine, "/global/config")), sites) }
 }

@@ -1,17 +1,17 @@
 /*
- * The Browser beside the chat (U20, board Browser A): one flat neutral surface with hairlines, a lighter field and a
- * card. Literal colours are the board's own panel tokens (`bPanel`, `bLine`, `bField`, `bCard`); the shell's tokens
- * give the text, status and accent colours.
+ * The Browser beside the chat (U20, board Browser A): one flat surface with hairlines, a lighter field and a card.
+ * The colours are the board's own panel tokens (`bPanel`, `bLine`, `bField`, `bCard`), as light as there and with the
+ * purple of the shell's surfaces (tokens.css); the shell's tokens give the text, status and accent colours.
  */
 html[data-shell="signature"] [data-vxs-browser],
 html[data-shell="signature"] [data-vxs-browser-film],
 html[data-shell="signature"] [data-vxs-browser-servers] {
-  --vxs-browser-panel: #1a1a1a;
-  --vxs-browser-line: #2c2c2c;
-  --vxs-browser-field: #262626;
-  --vxs-browser-card: #1d1d1d;
-  --vxs-browser-card-line: #2e2e2e;
-  --vxs-browser-play: #3a3a3a;
+  --vxs-browser-panel: #1b1922;
+  --vxs-browser-line: #2d2b36;
+  --vxs-browser-field: #272530;
+  --vxs-browser-card: #1e1c25;
+  --vxs-browser-card-line: #2f2d38;
+  --vxs-browser-play: #3b3945;
   --vxs-browser-off: #8a8a8a;
 }
 
@@ -35,7 +35,7 @@ html[data-shell="signature"]
 /* The panel's own fill and edge, over vector-premium.css's (see panel-host.css). */
 @layer base {
   html[data-shell="signature"] [data-vector-review-panel][data-vxs-panel="panes"][data-vxs-pane="preview"] {
-    border-left-color: #2c2c2c !important;
+    border-left-color: var(--vxs-browser-line, #2d2b36) !important;
   }
 }
 
@@ -393,6 +393,25 @@ html[data-shell="signature"] [data-vxs-part="browser-address"] [data-slot="field
   align-items: center;
   min-width: 0;
   height: 29px;
+}
+
+/* Larger click targets: both rows and what stands in them grow with their 42 px controls. */
+html[data-shell="signature"][data-vector-larger-targets="true"] [data-vxs-part="browser-tabs"],
+html[data-shell="signature"][data-vector-larger-targets="true"] [data-vxs-part="browser-tabs"] [role="tablist"] {
+  height: 46px;
+}
+
+html[data-shell="signature"][data-vector-larger-targets="true"]
+  [data-vxs-part="browser-tabs"]
+  [data-slot="page"]
+  > [data-slot="close"] {
+  top: 0;
+}
+
+html[data-shell="signature"][data-vector-larger-targets="true"] [data-vxs-part="browser-tabs"] [data-slot="page"],
+html[data-shell="signature"][data-vector-larger-targets="true"] [data-vxs-part="browser-address"],
+html[data-shell="signature"][data-vector-larger-targets="true"] [data-vxs-part="browser-address"] [data-slot="field"] {
+  height: 42px;
 }
 
 /* The box draws its own ring; index.css adds a second one inside it while focus indicators are on. */

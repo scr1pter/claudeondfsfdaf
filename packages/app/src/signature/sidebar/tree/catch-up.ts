@@ -1,6 +1,7 @@
 // What another window archives or unarchives while the connection is down is told by no event, and the app's list is not
 // read again. So once the connection is back every repository's root sessions are read, whether the sidebar is open,
 // a rail or hidden.
+import { isFolderGoneError } from "@/utils/server-errors"
 import { createEffect, onCleanup, untrack } from "solid-js"
 import { useLayout } from "@/context/layout"
 import { useServerSDK } from "@/context/server-sdk"
@@ -34,7 +35,11 @@ export function useCatchUp() {
           sync.project
             .readRoots(directory, () => readRootSessions(client, directory, true))
             .then(() => [])
-            .catch(() => [directory]),
+            .catch((error: unknown) => {
+              // An agent's folder is gone for good. A worktree may be back in a moment, so it is tried again.
+              if (isFolderGoneError(error) && sync.project.lose(directory) && sync.project.gone(directory)) return []
+              return [directory]
+            }),
         ),
       )
       const left = failed.flat()

@@ -36,6 +36,7 @@ import { eq } from "drizzle-orm"
 import { inArray } from "drizzle-orm"
 import { lt } from "drizzle-orm"
 import { or } from "drizzle-orm"
+import { Identifier } from "@vectordevai/core/id/id"
 import { MemoryWords } from "@vectordevai/core/session/memory-words"
 import { MessageTable, PartTable, SessionTable } from "@vectordevai/core/session/sql"
 import { ProviderError } from "@/provider/error"
@@ -125,6 +126,9 @@ export const part = (row: typeof PartTable.$inferSelect) =>
     messageID: row.message_id,
   } as Part)
 
+// The time in an ID starts over every 795 days, so what a message got after such a day has the lower ID.
+const inOrder = (parts: Part[]) => parts.toSorted((a, b) => Identifier.compare(a.id, b.id))
+
 const older = (row: Cursor) =>
   or(lt(MessageTable.time_created, row.time), and(eq(MessageTable.time_created, row.time), lt(MessageTable.id, row.id)))
 
@@ -150,7 +154,7 @@ function hydrate(db: Database.Interface["db"], rows: (typeof MessageTable.$infer
 
     return rows.map((row) => ({
       info: info(row),
-      parts: partByMessage.get(row.id) ?? [],
+      parts: inOrder(partByMessage.get(row.id) ?? []),
     }))
   })
 }
@@ -172,11 +176,38 @@ function providerOwned(metadata: Record<string, unknown> | undefined) {
 }
 
 // Whether a failed turn is left out of the history. An aborted or budget-stopped turn stays in it: its tool calls
-// already ran, and a model that never sees them repeats them, re-spending what tripped the cap.
+// already ran, and a model that never sees them repeats them, re-spending what tripped the cap. One that was stopped
+// while it thought said nothing yet, whatever marks its steps left.
 export function withheld(info: Assistant, parts: readonly Part[]) {
   if (!info.error) return false
   if (!AbortedError.isInstance(info.error) && !SessionV1.BudgetStopError.isInstance(info.error)) return true
-  return !parts.some((part) => part.type !== "step-start" && part.type !== "reasoning")
+  return !parts.some(
+    (part) => part.type === "tool" || part.type === "file" || (part.type === "text" && part.text !== ""),
+  )
+}
+
+/**
+ * The messages in the order the model read them. A reply names the latest message its step has read, so one that was
+ * stored while the reply was being prepared or written stands behind it, and its own reply follows. By ID it would stand
+ * before it: a request to answer it would end with a reply, which current models refuse, and would change what stood
+ * before the thinking of that reply, which they check.
+ */
+export function asRead(messages: WithParts[]) {
+  const positions = new Map(messages.map((message, index) => [message.info.id, index]))
+  // The messages no reply has read yet. A reply to a message that is not here, behind a summary say, moves nothing.
+  const waiting: WithParts[] = []
+  return [
+    ...messages.flatMap((message) => {
+      if (message.info.role === "user") {
+        waiting.push(message)
+        return []
+      }
+      const read = positions.get(message.info.parentID) ?? messages.length
+      const later = waiting.findIndex((user) => positions.get(user.info.id)! > read)
+      return [...waiting.splice(0, later === -1 ? waiting.length : later), message]
+    }),
+    ...waiting,
+  ]
 }
 
 export const toModelMessagesEffect = Effect.fnUntraced(function* (
@@ -246,7 +277,7 @@ export const toModelMessagesEffect = Effect.fnUntraced(function* (
 
   // Re-evaluate on every conversion: a later model choice cannot replay consented screenshots to a training endpoint.
   // Compaction and other text-only helpers opt out of media independently of the session's selected model.
-  for (const msg of ComputerScreens.replay(input, model, { helper: options?.stripMedia === true })) {
+  for (const msg of ComputerScreens.replay(asRead(input), model, { helper: options?.stripMedia === true })) {
     if (msg.parts.length === 0) continue
 
     if (msg.info.role === "user") {
@@ -633,7 +664,7 @@ export function parts(messageID: MessageID) {
       .orderBy(PartTable.id)
       .all()
       .pipe(Effect.orDie)
-    return rows.map(part)
+    return inOrder(rows.map(part))
   })
 }
 

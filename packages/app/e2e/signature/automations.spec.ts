@@ -30,9 +30,15 @@ async function open(
     on?: boolean
     storage?: Record<string, string>
     before?: () => Promise<unknown>
+    /** The model a session was last sent with. */
+    model?: Record<string, typeof OPUS>
   } = {},
 ) {
   const setup = scenario()
+  setup.mock.sessions.forEach((row) => {
+    const key = input.model?.[String(row.id)]
+    if (key) Object.assign(row, { model: { providerID: key.providerID, id: key.modelID } })
+  })
   await page.setViewportSize({ width: 1520, height: 900 })
   await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
   // Registered after the scenario's own, so this list is the one the page gets.
@@ -707,6 +713,54 @@ test("a run that continues a session takes that session's model, and one beside 
   ])
 })
 
+const chatHeld = `“Warn on review model evidence” uses Gemini 3 Pro, which can’t run an automation. ${withheld} Send a message there with another model first.`
+
+test("a session whose model no automation can run is not continued, and the form says why", async ({ page }) => {
+  await open(page, {
+    records: [],
+    storage: lastUsed(OPUS),
+    before: () => ownKeys(page),
+    model: { ses_warn: GEMINI },
+  })
+  await button(page, "New automation").click()
+  await task(page).fill("Review the branch")
+  await page.getByRole("checkbox", { name: /^vector \d/ }).setChecked(true)
+  const note = page.locator("#vxs-auto-model")
+  await expect(note).toBeEmpty()
+  await page.getByRole("button", { name: /^Each run in vector: / }).click()
+  await page.getByRole("menuitemradio", { name: /^Continue: Warn/ }).click()
+  await expect(note).toHaveText(chatHeld)
+  await expect(create(page)).toHaveAttribute("aria-disabled", "true")
+  await expect(create(page)).toHaveAttribute("title", chatHeld)
+  await create(page).click({ force: true })
+  await expect(page.locator('[data-vxs-auto="form"]')).toBeVisible()
+  expect(await calls(page)).toEqual([])
+  await page.getByRole("button", { name: /^Each run in vector: / }).click()
+  await page.getByRole("menuitemradio").first().click()
+  await expect(note).toBeEmpty()
+  await expect(create(page)).not.toHaveAttribute("aria-disabled")
+})
+
+test("a session with a model an automation can run is continued with it", async ({ page }) => {
+  await open(page, {
+    records: [],
+    storage: lastUsed(GEMINI),
+    before: () => ownKeys(page),
+    model: { ses_warn: OPUS },
+  })
+  await button(page, "New automation").click()
+  await task(page).fill("Review the branch")
+  await page.getByRole("checkbox", { name: /^vector \d/ }).setChecked(true)
+  await page.getByRole("button", { name: /^Each run in vector: / }).click()
+  await page.getByRole("menuitemradio", { name: /^Continue: Warn/ }).click()
+  await expect(page.locator("#vxs-auto-model")).toBeEmpty()
+  await create(page).click()
+  await expect(page.getByText("Automation created", { exact: false })).toBeVisible()
+  expect(await calls(page)).toEqual([
+    ["create", expect.objectContaining({ targets: [{ directory: expect.any(String), sessionId: "ses_warn" }] })],
+  ])
+})
+
 test("switch off: today's form names the model it takes, and makes nothing without one", async ({ page }) => {
   await open(page, { on: false, path: "home", records: [], storage: lastUsed(GEMINI), before: () => ownKeys(page) })
   await page.locator('[data-action="home-open-automations"]').click()
@@ -718,6 +772,27 @@ test("switch off: today's form names the model it takes, and makes nothing witho
     `Gemini 3 Pro can’t run an automation. ${withheld} Choose another model in a session first.`,
   )
   await expect(panel.getByRole("button", { name: "Create automation", exact: true })).toBeDisabled()
+})
+
+test("switch off: today's form does not continue a session whose model no automation can run", async ({ page }) => {
+  await open(page, {
+    on: false,
+    path: "home",
+    records: [],
+    storage: lastUsed(OPUS),
+    before: () => ownKeys(page),
+    model: { ses_warn: GEMINI },
+  })
+  await page.locator('[data-action="home-open-automations"]').click()
+  const panel = page.locator("[data-vector-automations]")
+  await button(panel, "New automation").first().click()
+  await panel.locator("textarea").fill("Do the old thing")
+  await panel.getByRole("checkbox").first().setChecked(true)
+  const make = panel.getByRole("button", { name: "Create automation", exact: true })
+  await expect(make).toBeEnabled()
+  await panel.locator("select", { hasText: "Warn on review model evidence" }).selectOption("ses_warn")
+  await expect(panel.getByRole("status")).toHaveText(chatHeld)
+  await expect(make).toBeDisabled()
 })
 
 test("while zero data retention refuses every run, the form and the waiting cards say so", async ({ page }) => {

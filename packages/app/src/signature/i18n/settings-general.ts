@@ -114,6 +114,10 @@ export const settingsGeneral = {
   "vxs.settings.browser.servers.stopped": "Stopped",
   "vxs.settings.browser.servers.on": "On {{server}}",
   "vxs.settings.browser.servers.startedOn": "Started on {{server}}",
+  "vxs.settings.browser.servers.start": "Start",
+  "vxs.settings.browser.servers.startNamed": "Start {{name}}",
+  "vxs.settings.browser.servers.started": "{{name}} started on {{address}}.",
+  "vxs.settings.browser.servers.stopSaid": "{{name}} stopped.",
   "vxs.settings.browser.servers.stop": "Stop",
   "vxs.settings.browser.servers.stopNamed": "Stop {{name}}",
   "vxs.settings.browser.servers.stopFailed": "Could not stop {{name}}",
@@ -168,6 +172,7 @@ export const settingsGeneral = {
   "vxs.settings.providers.from.api": "Your key, stored in Vector\u2019s credential vault",
   "vxs.settings.providers.from.config": "Set up in your config file",
   "vxs.settings.providers.from.custom": "A provider you added",
+  "vxs.settings.providers.notConnected": "Not connected",
   "vxs.settings.providers.popular": "Popular providers",
   "vxs.settings.providers.popular.text":
     "Connect with a key from the provider. Keys stay in Vector's encrypted credential vault.",

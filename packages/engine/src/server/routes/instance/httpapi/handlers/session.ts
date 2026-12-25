@@ -99,7 +99,11 @@ const V2_DELETE =
 // The session of an agent in a workspace of its own says which folder that is a copy of (parallelSessionCreateRequest).
 const decodeCopy = Schema.decodeUnknownOption(
   Schema.Struct({
-    vector: Schema.Struct({ kind: Schema.Literal("parallel-agent"), sourcePath: Schema.String }),
+    vector: Schema.Struct({
+      kind: Schema.Literal("parallel-agent"),
+      sourcePath: Schema.String,
+      openedPath: Schema.optional(Schema.String),
+    }),
   }),
 )
 
@@ -328,23 +332,29 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
     // approved there, the copy has that approval too, as an isolated task checkout does, or the agent would work
     // without the repository's rules. The copy is open already, so it loads them once nothing runs there.
     const inheritTrust = Effect.fn("SessionHttpApi.inheritTrust")(function* (metadata: Record<string, unknown>) {
-      const source = Option.getOrUndefined(decodeCopy(metadata))?.vector.sourcePath
+      const copied = Option.getOrUndefined(decodeCopy(metadata))?.vector
       const ctx = yield* InstanceState.context
-      if (!source || path.resolve(source) === ctx.directory) return
+      if (!copied || path.resolve(copied.sourcePath) === ctx.directory) return
       const store = yield* InstanceStore.Service
-      const inherited = yield* store.load({ directory: source }).pipe(
-        Effect.flatMap((origin) =>
-          config
-            .inheritTrust(ctx.worktree === "/" ? ctx.directory : ctx.worktree)
-            .pipe(Effect.provideService(InstanceRef, origin)),
-        ),
-        // A repository that cannot be opened any more leaves its copy without the approval.
-        Effect.catchCause((cause) =>
-          Effect.logWarning("could not take over the approval of the copied repository", { cause }).pipe(
-            Effect.as(false),
+      const inherits = (source: string) =>
+        store.load({ directory: source }).pipe(
+          Effect.flatMap((origin) =>
+            config
+              .inheritTrust(ctx.worktree === "/" ? ctx.directory : ctx.worktree)
+              .pipe(Effect.provideService(InstanceRef, origin)),
           ),
-        ),
-      )
+          // A repository that cannot be opened any more leaves its copy without the approval.
+          Effect.catchCause((cause) =>
+            Effect.logWarning("could not take over the approval of the copied repository", { cause }).pipe(
+              Effect.as(false),
+            ),
+          ),
+        )
+      // One approval stands for the whole repository, given in the folder that was open or at its top: each reads its own
+      // settings files, so only the one it was given in knows which files it is for.
+      const inherited =
+        (copied.openedPath !== undefined && (yield* inherits(copied.openedPath))) ||
+        (yield* inherits(copied.sourcePath))
       if (!inherited) return
       yield* GlobalLifecycle.reloadOutdatedLocations()
       yield* markInstanceForDisposal(ctx, { idle: true })
@@ -433,13 +443,15 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       payload?: typeof ForkPayload.Type
     }) {
       const until = ctx.payload?.messageID
-      const missing = yield* V2Transcript.ids(yield* requireSession(ctx.params.sessionID))
-      if (missing.some((id) => until === undefined || id < until))
-        return yield* new InvalidRequestError({ message: V2_FORK })
+      const source = yield* requireSession(ctx.params.sessionID)
+      const missing = until
+        ? (yield* V2Transcript.around(source, until)).some((place) => place < 0)
+        : (yield* V2Transcript.ids(source)).length > 0
+      if (missing) return yield* new InvalidRequestError({ message: V2_FORK })
       const forked = yield* SessionError.mapStorageNotFound(
         session.fork({
           sessionID: ctx.params.sessionID,
-          messageID: ctx.payload?.messageID,
+          messageID: until,
         }),
       )
       // A fork copies the history, a guest's messages included, so it keeps the source's guest mark (FreeModelGuests).
@@ -808,8 +820,8 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       payload: typeof RevertPayload.Type
     }) {
       // Undo takes back the message and all that follow it.
-      const kept = yield* V2Transcript.ids(yield* requireSession(ctx.params.sessionID))
-      if (kept.some((id) => id >= ctx.payload.messageID)) return yield* new InvalidRequestError({ message: V2_UNDO })
+      const kept = yield* V2Transcript.around(yield* requireSession(ctx.params.sessionID), ctx.payload.messageID)
+      if (kept.some((place) => place >= 0)) return yield* new InvalidRequestError({ message: V2_UNDO })
       return yield* SessionError.mapRevert(revertSvc.revert({ sessionID: ctx.params.sessionID, ...ctx.payload }))
     })
 

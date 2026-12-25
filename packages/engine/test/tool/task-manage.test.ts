@@ -2,7 +2,7 @@ import { afterEach, describe, expect } from "bun:test"
 import { ConnectPolicy } from "@vectordevai/core/connect/policy"
 import { spawnSync } from "node:child_process"
 import { randomUUID } from "node:crypto"
-import { sql } from "drizzle-orm"
+import { eq, sql } from "drizzle-orm"
 import { Deferred, Effect, Exit, Fiber, Layer } from "effect"
 import { ChildProcess } from "effect/unstable/process"
 import { LayerNode } from "@vectordevai/core/effect/layer-node"
@@ -10,6 +10,7 @@ import { SessionV1 } from "@vectordevai/core/v1/session"
 import { Database } from "@vectordevai/core/database/database"
 import { BackgroundJobStore } from "@vectordevai/core/background-job-store"
 import { ProviderV2 } from "@vectordevai/core/provider"
+import { PartTable } from "@vectordevai/core/session/sql"
 import { ModelV2 } from "@vectordevai/core/model"
 import { TaskManager } from "@/task/manager"
 import { TaskManageTool } from "@/tool/task-manage"
@@ -36,6 +37,7 @@ import type { Task } from "@vectordevai/schema/task"
 import { TaskIsolation } from "@/task/isolation"
 import { TaskClaims } from "@/task/claims"
 import { TaskPlace } from "@/task/place"
+import { Identifier } from "@/id/id"
 import { Worktree } from "@/worktree"
 import { InstanceStore } from "@/project/instance-store"
 import { InstanceBootstrap } from "@/project/bootstrap-service"
@@ -245,6 +247,29 @@ describe("task management", () => {
     yield* Deferred.succeed(correction, undefined)
     expect((yield* manager.wait({ sessionID: root.id, taskIDs: [task.id] })).tasks[0].status).toBe("completed")
     expect(yield* sessions.children(root.id)).toHaveLength(1)
+  }))
+
+  it.instance("a message queued for a task goes out after all that reached the task while it waited", () => Effect.gen(function* () {
+    const sessions = yield* Session.Service
+    const manager = yield* TaskManager.Service
+    const jobs = yield* BackgroundJob.Service
+    const root = yield* sessions.create()
+    const task = yield* child(root.id)
+    const original = yield* Deferred.make<void>()
+    yield* jobs.start({ id: task.id, type: "task", run: Deferred.await(original).pipe(Effect.as("initial answer")) })
+    const sent: SessionPrompt.PromptInput[] = []
+    const receipt = yield* manager.message({ sessionID: root.id, taskID: task.id, text: "Cover errors too", delivery: "queue" }, { ...ops, prompt: (input) => Effect.sync(() => {
+      sent.push(input)
+      return reply(input)
+    }) })
+    // A steer the task has read and answered meanwhile. A run takes all that sorts before it as answered.
+    const steer = yield* sessions.updateMessage({ id: MessageID.ascending(), role: "user", sessionID: task.id, agent: "general", model, time: { created: Date.now() } })
+    yield* Deferred.succeed(original, undefined)
+    yield* manager.wait({ sessionID: root.id, taskIDs: [task.id] })
+    expect(sent).toHaveLength(1)
+    expect(sent[0]!.messageID! > steer.id).toBe(true)
+    // The mailbox keeps the name the sender was given.
+    expect(SubagentLifecycle.read(yield* sessions.get(task.id))?.mailbox?.map((item) => [item.id, item.deliveredAt !== undefined])).toEqual([[receipt.messageID, true]])
   }))
 
   it.instance("a failed admitted correction cannot make the task look completed", () => Effect.gen(function* () {
@@ -1224,6 +1249,31 @@ describe("task management", () => {
     const researcher = yield* child(root.id, { parentMessageID: launch, agent: "researcher" })
     expect(yield* manager.list({ sessionID: researcher.id, siblings: true }).pipe(Effect.flip)).toMatchObject({ code: "forbidden" })
     expect(yield* manager.list({ sessionID: root.id, siblings: true }).pipe(Effect.flip)).toMatchObject({ code: "forbidden" })
+  }))
+
+  it.instance("inspect lists the newest notes of a task that has worked since before the ids started over", () => Effect.gen(function* () {
+    const sessions = yield* Session.Service
+    const manager = yield* TaskManager.Service
+    const { db } = yield* Database.Service
+    const { root, launch } = yield* launched()
+    const task = yield* child(root.id, { parentMessageID: launch })
+    const july = Date.UTC(2026, 6, 20)
+    const december = Date.UTC(2026, 11, 20)
+    // The time in an id started over on 14 August 2026, so the notes of December have the lower ids.
+    for (const at of [...Array.from({ length: 50 }, (_, index) => july + index), december]) {
+      const part = yield* sessions.updatePart({
+        id: PartID.make(Identifier.create("prt", "ascending", at)),
+        sessionID: root.id,
+        messageID: launch,
+        type: "text",
+        text: TaskMailbox.envelope(at === december ? "Newest" : "Earlier", { sender: task.id, relation: "child" }),
+        synthetic: true,
+        metadata: { taskMessage: { taskID: task.id } },
+      })
+      yield* db.update(PartTable).set({ time_created: at }).where(eq(PartTable.id, part.id)).run().pipe(Effect.orDie)
+    }
+    const messages = (yield* manager.inspect({ sessionID: root.id, taskID: task.id })).messages
+    expect(messages?.at(-1)).toMatchObject({ text: "Newest", createdAt: december })
   }))
 
   it.instance("inspect lists the messages a task exchanged, and the board counts its unread ones", () => Effect.gen(function* () {

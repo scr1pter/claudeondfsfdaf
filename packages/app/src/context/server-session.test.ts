@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import type { retry } from "@vectordevai/core/util/retry"
 import type { Message, VectorClient, Part, Session } from "@vectordevai/sdk/v2/client"
+import { Identifier } from "@/utils/id"
 import { stopSignal } from "@/utils/stop-signal"
 import { createServerSession } from "./server-session"
 
@@ -255,6 +256,33 @@ describe("server session", () => {
     expect(store.data.message.child?.map((message) => message.id)).toEqual(["msg_1", "msg_2", "msg_3"])
   })
 
+  test("a read of a session ends once all who wait for it gave it up, and the next one starts anew", async () => {
+    const reads: { signal?: AbortSignal; answer: (value: { data: Session }) => void }[] = []
+    const store = createServerSession({
+      session: {
+        get: (_: unknown, options?: { signal?: AbortSignal }) =>
+          new Promise((resolve, reject) => {
+            reads.push({ signal: options?.signal, answer: resolve })
+            options?.signal?.addEventListener("abort", () => reject(options.signal?.reason))
+          }),
+      },
+    } as unknown as VectorClient)
+    const [first, second] = [new AbortController(), new AbortController()]
+    const alone = store.resolve("root", { signal: first.signal }).catch(() => "ended")
+    first.abort()
+    expect(await alone).toBe("ended")
+    expect(await store.resolve("root", { signal: first.signal }).catch(() => "ended")).toBe("ended")
+    expect(reads).toHaveLength(1)
+
+    // Another one waits for this read too, so it goes on.
+    void store.resolve("root", { signal: second.signal }).catch(() => undefined)
+    const other = store.resolve("root")
+    second.abort()
+    expect(reads.map((read) => read.signal?.aborted)).toEqual([true, false])
+    reads[1].answer({ data: session("root") })
+    expect((await other).id).toBe("root")
+  })
+
   test("ancillary spend re-reads only that session's metadata", async () => {
     const sessions = { root: session("root") }
     const ctx = setup(sessions)
@@ -467,6 +495,62 @@ describe("server session", () => {
     expect(store.whole("child")).toBe(true)
     store.apply({ type: "message.updated", properties: { info: userMessage("other") } })
     expect(store.whole("child")).toBe(false)
+  })
+
+  test("a new message's ID waits for a conversation that is still being read, and sorts after all of it", async () => {
+    const pending = deferredResponse()
+    const last = "msg_f7cd28800001aaaaaaaaaaaaaa"
+    const client = messageClient(pending.promise)
+    const store = createServerSession(client)
+    void store.sync("child")
+    const ready = store.readLastID("child")
+    pending.resolve(response([{ info: userMessage(last), parts: [] }]))
+    await ready
+    const first = store.nextID("child")
+    const second = store.nextID("child")
+    expect([second, first, last].toSorted()).toEqual([last, first, second])
+    expect(client.requests).toHaveLength(1)
+  })
+
+  test("the last ID is found behind messages from after the time in an ID started over", async () => {
+    const last = "msg_f7cd28800001aaaaaaaaaaaaaa"
+    const time = { created: Date.now() }
+    const lost = [
+      userMessage(Identifier.ascending("message"), { time }),
+      userMessage(Identifier.ascending("message"), { time }),
+    ]
+    const client = messageClient(
+      response(
+        lost.map((info) => ({ info, parts: [] })),
+        "older",
+      ),
+      response([{ info: userMessage(last), parts: [] }]),
+    )
+    const store = createServerSession(client)
+    await store.readLastID("child")
+    expect(store.nextID("child") > last).toBe(true)
+    // It is asked for once.
+    await store.readLastID("child")
+    expect(client.requests).toHaveLength(2)
+  })
+
+  test("older messages are asked for only as far back as the day the time in an ID started over", async () => {
+    const lost = userMessage(Identifier.ascending("message"), { time: { created: Date.now() } })
+    const client = messageClient(
+      response([{ info: lost, parts: [] }], "older"),
+      // From so long ago that the clock's own IDs sort after it.
+      response([{ info: userMessage("msg_000000000001aaaaaaaaaaaaaa"), parts: [] }], "oldest"),
+    )
+    const store = createServerSession(client)
+    await store.readLastID("child")
+    expect(client.requests).toHaveLength(2)
+    expect(store.nextID("child") > lost.id).toBe(true)
+  })
+
+  test("a conversation that cannot be read gives the clock's ID", async () => {
+    const store = createServerSession(messageClient(), { retry: retryImmediately })
+    await store.readLastID("child")
+    expect(store.nextID("child").slice(0, 12)).toBe(Identifier.ascending("message").slice(0, 12))
   })
 
   test("preserves remove then re-add when a refresh omits the message", async () => {

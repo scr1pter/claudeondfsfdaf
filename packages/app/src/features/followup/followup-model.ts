@@ -1,3 +1,4 @@
+import { Identifier } from "@vectordevai/core/id/id"
 import type { FollowupDraft } from "@/components/prompt-input/submit"
 
 /*
@@ -99,14 +100,18 @@ export function lastRunEnded(messages: readonly MessageLike[] | undefined): Last
 /**
  * The last run as this item meets it. Words queued for another agent before a plan was written are no go-ahead for it:
  * while the plan waits they hold the queue until the person resumes it or presses Send now. `plan` is the message that
- * holds the waiting plan, or the request for it.
+ * holds the waiting plan, or the request for it, and `written` when that was. Without it the IDs decide, which say
+ * nothing in a conversation from before the time in an ID started over.
  */
 export function lastRunBefore(
   item: Pick<FollowupItem, "id" | "agent">,
   lastRun: LastRun,
   plan: string | undefined,
+  written?: number,
 ): LastRun {
-  if (lastRun.ended !== "ok" || plan === undefined || item.agent === "plan" || item.id > plan) return lastRun
+  if (lastRun.ended !== "ok" || plan === undefined || item.agent === "plan") return lastRun
+  const timed = written !== undefined && /^msg_[0-9a-f]{12}/.test(item.id)
+  if (timed ? Identifier.timestamp(item.id) > written : item.id > plan) return lastRun
   return { ...lastRun, ended: "plan" }
 }
 

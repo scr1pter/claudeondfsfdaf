@@ -19,7 +19,7 @@ export const { use: useProjectTrust, provider: ProjectTrustProvider } = createSi
       Persist.global("project-trust"),
       createStore({ answers: {} as Record<string, ProjectTrustAnswer> }),
     )
-    // Bumped by every approval and revoke so each open project reads its status again, wherever it came from.
+    // Bumped by every approval, revoke and `recheck` so each open project reads its status again, wherever it came from.
     const [version, setVersion] = createSignal(0)
     // Workspaces with a trust dialog open, so two views of one project never ask at once.
     const asking = new Set<string>()
@@ -37,6 +37,8 @@ export const { use: useProjectTrust, provider: ProjectTrustProvider } = createSi
     return {
       ready,
       version,
+      // Asks the engine once more: a pull or an editor changes a repository's settings while it is open here.
+      recheck: () => setVersion((value) => value + 1),
       answer,
       remember,
       claim(scope: ServerScope, workspace: string) {
@@ -58,11 +60,14 @@ export const { use: useProjectTrust, provider: ProjectTrustProvider } = createSi
       // trust. Resolves to the engine's new status, or undefined when the engine could not save the approval. A status
       // that is not trusted means the settings changed after the engine last read them: it approved nothing and now
       // reports the changed ones, which approving again covers.
-      async approve(client: VectorClient, scope: ServerScope) {
+      // `asked` is the version the person was asked about: any other one is refused.
+      async approve(client: VectorClient, scope: ServerScope, asked?: string) {
         const status = await client.config.trust
-          .approve()
+          .approve({ fingerprint: asked })
           .then((result) => projectTrustStatus(result.data))
           .catch(() => undefined)
+        // Whoever shows a status reads the one the settings have by now, which the next approval has to name.
+        if (status && !status.trusted && asked !== undefined) setVersion((value) => value + 1)
         if (!status?.trusted) return status
         batch(() => {
           setVersion((value) => value + 1)

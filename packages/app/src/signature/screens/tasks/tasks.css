@@ -79,7 +79,7 @@ html[data-shell="signature"] [data-vxs-tasks][data-docked]::after {
 
 html[data-shell="signature"] [data-vxs-tasks][data-docked][data-expanded] {
   /* session.tsx reserves this clamp(); whole pixels, against the right edge, keep the text from blurring. */
-  --vxs-tasks-reserve: clamp(320px, calc(46vw / var(--vxs-zoom, 1)), 720px);
+  --vxs-tasks-reserve: clamp(320px, min(calc(46vw / var(--vxs-zoom, 1)), calc(100% - 280px)), 720px);
   left: calc(var(--vxs-tasks-reserve) - round(var(--vxs-tasks-reserve), 1px));
   width: round(var(--vxs-tasks-reserve), 1px);
 }
@@ -161,6 +161,11 @@ html[data-shell="signature"] [data-vxs-tasks] [data-component="vxs-button"][data
 }
 html[data-shell="signature"] [data-vxs-tasks] [data-component="vxs-button"]:disabled:not([data-arm]) {
   opacity: 0.5;
+}
+html[data-shell="signature"]
+  [data-vxs-tasks]
+  [data-component="vxs-button"][data-kind="secondary"]:disabled:not([data-arm]) {
+  color: var(--vxs-text);
 }
 
 /* Header. */

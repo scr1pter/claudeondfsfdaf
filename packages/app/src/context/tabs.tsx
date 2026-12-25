@@ -2,6 +2,7 @@ import type { Session } from "@vectordevai/sdk/v2/client"
 import { createSimpleContext } from "@vectordevai/ui/context"
 import { createStore, produce } from "solid-js/store"
 import { Persist, persisted, removePersisted, draftPersistedKeys } from "@/utils/persist"
+import { sentDrafts } from "./plan-mode-scope"
 import { ServerConnection, useServer } from "./server"
 import { createEffect, getOwner, onCleanup, startTransition } from "solid-js"
 import { useBeforeLeave, useIsRouting, useLocation, useNavigate, useParams } from "@solidjs/router"
@@ -237,6 +238,7 @@ export const { use: useTabs, provider: TabsProvider } = createSimpleContext({
         const active = location.pathname === "/new-session" && location.query.draftId === draftID
         const next = { type: "session" as const, ...session }
         if (!active) promoted.set(draftID, next)
+        sentDrafts.set(draftID, session.sessionId)
         void startTransition(() => {
           setStore(
             produce((tabs) => {

@@ -1161,6 +1161,43 @@ describe("session.message-v2.toModelMessage", () => {
     ])
   })
 
+  // The engine ends a stopped step with a step-finish, and a step tried again has a retry.
+  test.each([
+    ["a finished step", [{ type: "step-finish", reason: "unknown", cost: 0, tokens: {} }], 0],
+    ["another try", [{ type: "retry", attempt: 1, error: {}, time: { created: 0 } }], 0],
+    [
+      "an empty text",
+      [
+        { type: "text", text: "" },
+        { type: "step-finish", reason: "unknown", cost: 0, tokens: {} },
+      ],
+      0,
+    ],
+    [
+      "a text",
+      [
+        { type: "text", text: "Partly" },
+        { type: "step-finish", reason: "unknown", cost: 0, tokens: {} },
+      ],
+      1,
+    ],
+  ])("a stopped turn of a thought and %s", async (_, rest, messages) => {
+    const id = "m-assistant-stopped"
+    const parts = [{ type: "step-start" }, { type: "reasoning", text: "thinking", time: { start: 0 } }, ...rest]
+    const stopped = new SessionV1.AbortedError({ message: "aborted" }).toObject() as SessionV1.Assistant["error"]
+    expect(
+      await MessageV2.toModelMessages(
+        [
+          {
+            info: assistantInfo(id, "m-parent", stopped),
+            parts: parts.map((part, index) => ({ ...basePart(id, `p${index}`), ...part })) as SessionV1.Part[],
+          },
+        ],
+        model,
+      ),
+    ).toHaveLength(messages)
+  })
+
   test("preserves OpenRouter reasoning details through provider transform", async () => {
     const assistantID = "m-assistant"
     const openrouterModel: Provider.Model = {
@@ -1670,6 +1707,44 @@ describe("session.message-v2.fromError", () => {
     const result = MessageV2.fromError(zlibError, { providerID, aborted: true })
 
     expect(result.name).toBe("MessageAbortedError")
+  })
+})
+
+describe("session.message-v2.asRead", () => {
+  const ids = ["msg_1", "msg_2", "msg_3", "msg_4", "msg_5", "msg_6", "msg_7"].map((id) => MessageID.make(id))
+  const user = (id: MessageID): SessionV1.WithParts => ({ info: userInfo(id), parts: [] })
+  const reply = (id: MessageID, to: MessageID): SessionV1.WithParts => ({ info: assistantInfo(id, to), parts: [] })
+  const order = (messages: SessionV1.WithParts[]) => MessageV2.asRead(messages).map((message) => message.info.id)
+
+  test("a message that came while a reply to an earlier one was being written stands behind it", () => {
+    const written = [user(ids[0]), user(ids[1]), user(ids[2]), reply(ids[3], ids[0])]
+    expect(order(written)).toEqual([ids[0], ids[3], ids[1], ids[2]])
+    // Its own reply changes nothing before it, so what the model was sent stays the start of what it is sent next.
+    expect(order([...written, reply(ids[4], ids[2]), user(ids[5]), reply(ids[6], ids[5])])).toEqual([
+      ids[0],
+      ids[3],
+      ids[1],
+      ids[2],
+      ids[4],
+      ids[5],
+      ids[6],
+    ])
+  })
+
+  test("a conversation in turns, a summary before its tail and a reply to a message that is gone keep their order", () => {
+    const turns = [user(ids[0]), reply(ids[1], ids[0]), user(ids[2]), user(ids[3]), reply(ids[4], ids[3])]
+    expect(order(turns)).toEqual(turns.map((message) => message.info.id))
+    const compacted = [
+      user(ids[4]),
+      reply(ids[5], ids[4]),
+      user(ids[0]),
+      reply(ids[1], ids[0]),
+      reply(ids[2], ids[0]),
+      user(ids[6]),
+    ]
+    expect(order(compacted)).toEqual(compacted.map((message) => message.info.id))
+    const cut = [user(ids[4]), reply(ids[5], ids[0]), user(ids[6])]
+    expect(order(cut)).toEqual(cut.map((message) => message.info.id))
   })
 })
 

@@ -871,6 +871,8 @@ for (const on of [true, false])
       ])
     const editor = page.locator('[data-component="prompt-input"]')
     const dialog = page.getByRole("dialog")
+    // The files are read one after the other, and each draws the chips anew: a chip focused before that is gone.
+    await expect(page.locator('[data-action="prompt-preview"]')).toBeVisible()
     for (const action of ["prompt-terminal-failure", "prompt-preview"]) {
       const chip = page.locator(`[data-action="${action}"]`)
       await chip.focus()

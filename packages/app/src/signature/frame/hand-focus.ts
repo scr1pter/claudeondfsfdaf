@@ -4,6 +4,16 @@
 /** What is on screen and can take the focus: not hidden, and not in a part that is switched off. */
 const ready = (el: HTMLElement) => el.isConnected && el.checkVisibility() && !el.closest("[inert]")
 
+const hand = { used: false }
+for (const type of ["pointerdown", "keydown"])
+  globalThis.addEventListener?.(type, () => (hand.used = true), { capture: true, once: true })
+
+/**
+ * Whether a person has pressed anything since the window came up. What was open at the last start comes back before
+ * that, and must not take the keyboard as it does when it is asked for.
+ */
+export const handUsed = () => hand.used
+
 /**
  * Does `act`. If that leaves the focus on nothing, it goes to the first of `next` (selectors, best first) that can
  * take it. Someone whose focus is still somewhere keeps it, and someone who had none gets none. `fromMenu`: a menu's row

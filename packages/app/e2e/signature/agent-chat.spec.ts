@@ -5,8 +5,9 @@
 import { expect, test, type Page } from "@playwright/test"
 import { base64Encode } from "@vectordevai/core/util/encode"
 import { AgentBrief } from "@vectordevai/core/agent-brief"
-import scenario, { boardRecord, PARENT_ID, WORKTREE } from "../tools/signature-scenarios/agent-session"
+import scenario, { boardRecord, PARENT_ID, WORKSPACE_ID, WORKTREE } from "../tools/signature-scenarios/agent-session"
 import { installScenario } from "../tools/signature-scenarios/base"
+import { SIDEBAR_KEY } from "../tools/signature-states/types"
 import { seedSignature } from "./flag"
 
 const CHAT = "ses_packaging"
@@ -63,12 +64,71 @@ const messages = (error?: string) => [
   },
 ]
 
-async function open(page: Page, record: Record<string, unknown>, options: { on?: boolean; error?: string } = {}) {
+/** A folder as the desktop makes it for an agent. */
+const OWN = "/home/dev/.vector/parallel-workspace-runs/11111111-2222-3333-4444-555555555555/workspace"
+
+type Options = {
+  on?: boolean
+  error?: string
+  width?: number
+  /** The desktop's list of agents comes only once `window.answerList()` is called. */
+  held?: boolean
+  /** The coordinated runs of the task. Their workers are listed under their run only, as the desktop lists them. */
+  runs?: ReturnType<typeof coordinatedRun>[]
+  /** Opened from the sidebar, whose link does not name the session the agent works for. */
+  sidebar?: boolean
+}
+
+/** A run as the desktop keeps it, whose one task the agent of these tests works on. */
+const coordinatedRun = (id: string, name: string, workspaceId?: string) => ({
+  id,
+  name,
+  objective: TASK,
+  sourcePath: boardRecord.sourcePath,
+  parentSessionId: PARENT_ID,
+  strategy: "balanced",
+  status: "failed",
+  currentStep: "",
+  planSummary: "",
+  riskLevel: "low",
+  summary: "",
+  diff: "",
+  progress: 50,
+  maxAgents: 2,
+  maxConcurrency: 1,
+  modelPool: [],
+  plannerProvider: model.providerID,
+  plannerModel: model.modelID,
+  tasks: [
+    {
+      id: "task_1",
+      title: TASK,
+      prompt: TASK,
+      role: "implement",
+      dependsOn: [],
+      fileHints: [],
+      provider: model.providerID,
+      model: model.modelID,
+      status: "failed",
+      lastAction: "",
+      changedFilesCount: 0,
+      riskLevel: "low",
+      summary: "",
+      ...(workspaceId ? { workspaceId } : {}),
+    },
+  ],
+  changedFiles: [],
+  logs: [],
+  createdAt: boardRecord.createdAt,
+  updatedAt: boardRecord.lastActivityAt,
+})
+
+async function open(page: Page, record: Record<string, unknown>, options: Options = {}) {
   const setup = scenario({
     record: { name: "Agent 3", taskPrompt: TASK, runtime: "vector", agentSessionId: CHAT, ...record },
   })
   const items = messages(options.error)
-  await page.setViewportSize({ width: 1520, height: 900 })
+  await page.setViewportSize({ width: options.width ?? 1520, height: 900 })
   await page.emulateMedia({ reducedMotion: "reduce", colorScheme: "dark" })
   await installScenario(
     page,
@@ -86,10 +146,64 @@ async function open(page: Page, record: Record<string, unknown>, options: { on?:
     (url) => url.hostname !== "127.0.0.1" && url.hostname !== "localhost",
     (route) => route.abort(),
   )
-  await seedSignature(page, { on: options.on, storage: setup.storage })
+  await seedSignature(page, {
+    on: options.on,
+    storage: { ...setup.storage, [SIDEBAR_KEY]: JSON.stringify({ mode: "expanded", width: 300 }) },
+  })
+  if (options.held) {
+    // The session itself says which folder it works in.
+    const session = {
+      id: CHAT,
+      slug: CHAT,
+      projectID: "proj_vector",
+      directory: OWN,
+      title: "Agent 3",
+      version: "2",
+      // As the desktop makes it (parallel-session-scope.ts).
+      metadata: {
+        vector: { kind: "parallel-agent", sourcePath: boardRecord.sourcePath, parentSessionId: PARENT_ID },
+      },
+      time: { created: Date.now() - 60_000, updated: Date.now() - 40_000 },
+    }
+    const headers = { "access-control-allow-origin": "*", "access-control-allow-headers": "*" }
+    await page.route(/\/session(?:\/ses_packaging)?(?:\?|$)/, (route) => {
+      if (!["fetch", "xhr"].includes(route.request().resourceType())) return route.fallback()
+      const url = new URL(route.request().url())
+      const one = url.pathname.endsWith(CHAT)
+      if (!one && url.searchParams.get("directory") !== OWN) return route.fallback()
+      return route.fulfill({ json: one ? session : [session], headers })
+    })
+    await page.addInitScript(() => {
+      const api = (
+        window as unknown as { api: { parallelWorkspaces: { list: (scope?: unknown) => Promise<unknown> } } }
+      ).api
+      const list = api.parallelWorkspaces.list
+      const answered = Promise.withResolvers<void>()
+      Object.assign(window, { answerList: answered.resolve })
+      api.parallelWorkspaces.list = (scope) => answered.promise.then(() => list(scope))
+    })
+  }
+  if (options.runs)
+    await page.addInitScript((runs) => {
+      type Scope = { sourcePath?: string; parentSessionId?: string }
+      const fake = window as unknown as {
+        agentSession: { record: { parentSessionId?: string } }
+        api: { parallelWorkspaces: { list: (scope?: Scope) => Promise<unknown> } }
+      }
+      const list = fake.api.parallelWorkspaces.list
+      fake.api.parallelWorkspaces.list = async (scope) =>
+        scope?.parentSessionId?.startsWith("swarm:")
+          ? [structuredClone(fake.agentSession.record)].filter((item) => item.parentSessionId === scope.parentSessionId)
+          : list(scope)
+      Object.assign(fake.api, {
+        swarmOrchestrator: {
+          list: async (scope?: Scope) => runs.filter((run) => run.parentSessionId === scope?.parentSessionId),
+        },
+      })
+    }, options.runs)
   const here = `http://${process.env.PLAYWRIGHT_SERVER_HOST ?? "127.0.0.1"}:${process.env.PLAYWRIGHT_SERVER_PORT ?? "4096"}`
   await page.goto(
-    `/server/${base64Encode(here)}/session/${CHAT}?${new URLSearchParams({ project: boardRecord.sourcePath, parentSession: PARENT_ID })}`,
+    `/server/${base64Encode(here)}/session/${CHAT}${options.sidebar ? "" : `?${new URLSearchParams({ project: boardRecord.sourcePath, parentSession: PARENT_ID })}`}`,
   )
   await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
   await expect(page.locator('[data-component="user-message"]')).toContainText(TASK)
@@ -181,4 +295,132 @@ test("a failed agent says so in the header, clear of the time, and Run again ope
   await expect(page).toHaveURL(/\/session\/ses_installer/)
   await expect(notice(page)).toContainText("without asking you first")
   await expect(notice(page).getByRole("button", { name: "Stop" })).toBeVisible()
+})
+
+test("until the desktop has said which agent this is, no box stands there that would take words and vanish", async ({
+  page,
+}) => {
+  await open(page, { isolatedPath: OWN }, { held: true })
+  await page.waitForTimeout(1_000)
+  await expect(box(page)).toHaveCount(0)
+  await expect(notice(page)).toHaveCount(0)
+  await page.evaluate(() => (window as unknown as { answerList: () => void }).answerList())
+  await expect(notice(page)).toContainText("its changes wait for your review")
+})
+
+for (const width of [744, 900])
+  test(`in a window ${width} wide, nothing in the header of an agent to review is cut off or lies over another`, async ({
+    page,
+  }) => {
+    await open(page, {}, { width })
+    await expect(header(page).getByRole("button", { name: "Review & merge" })).toBeVisible()
+    const found = await header(page).evaluate((node) => {
+      const parts = [
+        ...node.querySelectorAll<HTMLElement>(
+          'button, [data-vxs-part="header-title"], [data-vxs-part="header-status"]',
+        ),
+      ]
+        .filter((part) => part.checkVisibility() && part.getBoundingClientRect().width > 0)
+        .map((part) => {
+          const box = part.getBoundingClientRect()
+          return {
+            name: part.getAttribute("data-vxs-part") ?? part.getAttribute("data-vxs-tool") ?? part.innerText,
+            left: Math.round(box.left),
+            right: Math.round(box.right),
+          }
+        })
+        .sort((a, b) => a.left - b.left)
+      return { parts, left: node.getBoundingClientRect().left, right: node.getBoundingClientRect().right }
+    })
+    await page.screenshot({
+      path: test.info().outputPath(`header-${width}.png`),
+      clip: { x: 0, y: 0, width, height: 90 },
+    })
+    const say = JSON.stringify(found)
+    expect(found.parts.at(-1)!.right, say).toBeLessThanOrEqual(found.right)
+    found.parts
+      .slice(1)
+      .forEach((part, index) => expect(part.left, say).toBeGreaterThanOrEqual(found.parts[index]!.right))
+    const title = found.parts.find((part) => part.name === "header-title")!
+    expect(title.right - title.left, say).toBeGreaterThan(40)
+  })
+
+test("Stop in the chat leaves the agent stopped, and says that its changes are kept", async ({ page }) => {
+  await open(page, { status: "editing" })
+  await notice(page).getByRole("button", { name: "Stop" }).click()
+  await expect(notice(page)).toContainText(
+    "Its changes are kept in its workspace, and running it again goes on from them.",
+  )
+  await expect(notice(page).getByRole("button", { name: "Run again" })).toBeVisible()
+  await expect(notice(page).getByRole("button", { name: "Review & merge" })).toBeVisible()
+  const calls = await page.evaluate(() =>
+    (window as unknown as { agentSession: { calls: { method: string }[] } }).agentSession.calls.map(
+      (call) => call.method,
+    ),
+  )
+  expect(calls.slice(calls.indexOf("stop"))).toContain("refresh")
+})
+
+for (const cutShort of ["failed", "stopped"] as const)
+  test(`an agent that ${cutShort === "failed" ? "failed" : "was stopped"} with changes still says so once they are read, and can run again`, async ({
+    page,
+  }) => {
+    await open(page, { status: "needs review", cutShort })
+    await expect(notice(page)).toHaveAttribute("data-agent-state", cutShort)
+    await expect(notice(page)).toContainText("Its changes are kept in its workspace")
+    await expect(notice(page).getByRole("button", { name: "Run again" })).toBeVisible()
+    await expect(notice(page).getByRole("button", { name: "Review & merge" })).toBeVisible()
+  })
+
+test("an agent whose merge was refused is still done: its work waits for review, and nothing runs again", async ({
+  page,
+}) => {
+  await open(page, { status: "failed", mergeFailure: "conflict", error: "auth.ts has a conflict" })
+  await expect(notice(page)).toHaveAttribute("data-agent-state", "review")
+  await expect(notice(page).getByRole("button", { name: "Review & merge" })).toBeVisible()
+  await expect(notice(page).getByRole("button", { name: "Run again" })).toHaveCount(0)
+})
+
+test("a failed agent says why", async ({ page }) => {
+  const reason = "Spend limit reached: $0.42 spent today against the limit of $0.40."
+  await open(page, { status: "failed", changedFilesCount: 0, changedFiles: [], diff: "", error: reason })
+  await expect(notice(page)).toContainText("Run it again")
+  await expect(notice(page).getByText(reason, { exact: true })).toBeVisible()
+})
+
+test("a task of a coordinated run is not run by itself: its line opens the run", async ({ page }) => {
+  await open(
+    page,
+    {
+      status: "failed",
+      parentSessionId: "swarm:run_1",
+      swarmRole: "worker",
+      swarmRunId: "run_1",
+      error: "Model unavailable",
+    },
+    { runs: [coordinatedRun("run_2", "Another run"), coordinatedRun("run_1", "News page run", WORKSPACE_ID)] },
+  )
+  await expect(notice(page)).toContainText("Its coordinated run can take up the task again")
+  await expect(notice(page).getByRole("button", { name: "Run again" })).toHaveCount(0)
+  await expect(notice(page).getByRole("button", { name: "Review & merge" })).toHaveCount(0)
+  await notice(page).getByRole("button", { name: "Open run" }).click()
+  const drawer = page.getByRole("dialog", { name: "Coordinated runs" })
+  await expect(drawer).toBeVisible()
+  await expect(drawer.getByRole("button", { name: /^News page run/ })).toHaveAttribute("aria-current", "true")
+})
+
+test("the earlier chat of an agent that ran again takes no message", async ({ page }) => {
+  await open(page, { isolatedPath: OWN, agentSessionId: "ses_installer" }, { held: true })
+  await page.evaluate(() => (window as unknown as { answerList: () => void }).answerList())
+  await expect(notice(page)).toHaveText(
+    "An agent wrote this chat, and it cannot be continued here. For more work, start a new session.",
+  )
+  await expect(box(page)).toHaveCount(0)
+})
+
+test("opened from the sidebar, an agent's chat knows its agent too", async ({ page }) => {
+  await open(page, { isolatedPath: OWN }, { held: true, sidebar: true })
+  await page.evaluate(() => (window as unknown as { answerList: () => void }).answerList())
+  await expect(notice(page)).toContainText("its changes wait for your review")
+  await expect(box(page)).toHaveCount(0)
 })

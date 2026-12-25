@@ -1,4 +1,5 @@
 import { Effect } from "effect"
+import { ProviderV2 } from "../../provider"
 import { define } from "../internal"
 
 export const AnthropicPlugin = define({
@@ -6,14 +7,12 @@ export const AnthropicPlugin = define({
   effect: Effect.fn(function* (ctx) {
     yield* ctx.catalog.transform(
       Effect.fn(function* (evt) {
-        for (const item of evt.provider.list()) {
-          if (item.provider.api.type !== "aisdk") continue
-          if (item.provider.api.package !== "@ai-sdk/anthropic") continue
-          evt.provider.update(item.provider.id, (provider) => {
-            provider.request.headers["anthropic-beta"] =
-              "interleaved-thinking-2025-05-14,fine-grained-tool-streaming-2025-05-14"
-          })
-        }
+        // As in a chat, only Anthropic itself is told these names, not each provider that speaks its API.
+        if (!evt.provider.get(ProviderV2.ID.anthropic)) return
+        evt.provider.update(ProviderV2.ID.anthropic, (provider) => {
+          provider.request.headers["anthropic-beta"] =
+            "interleaved-thinking-2025-05-14,fine-grained-tool-streaming-2025-05-14"
+        })
       }),
     )
     yield* ctx.aisdk.sdk(

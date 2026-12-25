@@ -657,6 +657,17 @@ describe("BashTool", () => {
             directories: ["/private", "/shared"],
             writes: ["out.lock"],
             reads: [".env", "$PWD/api/key.env"],
+            names: [
+              { path: "/keys/id", folder: "/keys", through: false, all: true },
+              { path: "/text/a", folder: "/text", through: false, all: false },
+              { path: "/whole", folder: "/whole", through: true, all: true },
+              {
+                path: path.join(realpathSync(tmp.path), "src"),
+                folder: realpathSync(tmp.path),
+                through: true,
+                all: true,
+              },
+            ],
             asks: [{ action: "vector_cloud_publish", resource: "vercel/app/production/shell deploy" }],
           }
           const cloud = ["vector_cloud_publish", "vercel/app/production/shell deploy"]
@@ -702,14 +713,28 @@ describe("BashTool", () => {
             run(rules.map(([action, resource, effect]) => ({ action, resource, effect }))).pipe(
               Effect.map(() => asked().filter((item) => ["external_directory", "read"].includes(item[0]))),
             )
-          expect(yield* named(["external_directory", "/private", "deny"])).toEqual([["external_directory", "/private"]])
+          // Where a rule denies one, the folder a command opens is asked about, so a later rule can allow one below.
+          expect(yield* named(["external_directory", "/private", "ask"])).toEqual([["external_directory", "/private"]])
+          expect(yield* named(["external_directory", "/private", "deny"])).toEqual([
+            ["external_directory", "/private/*"],
+          ])
           expect(yield* named(["external_directory", "/private/keys/*", "ask"])).toEqual([
             ["external_directory", "/private/*"],
           ])
           expect(
             yield* named(["external_directory", "*", "ask"], ["external_directory", "/shared/*", "allow"]),
-          ).toEqual([["external_directory", "/private/*", "/shared/*"]])
+          ).toEqual([["external_directory", "/private/*", "/shared/*", "/keys/*", "/whole/*"]])
           expect(yield* named(["external_directory", "/private/keys/*", "allow"])).toEqual([])
+          // What any other word of the line names counts the same, but text only for a rule that names its folder.
+          expect(yield* named(["external_directory", "/keys/*", "deny"])).toEqual([["external_directory", "/keys/*"]])
+          expect(yield* named(["external_directory", "/keys", "ask"])).toEqual([["external_directory", "/keys"]])
+          expect(yield* named(["external_directory", "/keys", "deny"])).toEqual([["external_directory", "/keys/*"]])
+          expect(yield* named(["external_directory", "/text/*", "deny"])).toEqual([["external_directory", "/text/*"]])
+          expect(
+            yield* named(["external_directory", "*", "allow"], ["external_directory", "/whole/deep/*", "deny"]),
+          ).toEqual([["external_directory", "/private/*", "/shared/*", "/whole/deep/*"]])
+          expect(yield* named(["external_directory", "/keys/deep/*", "ask"])).toEqual([])
+          expect(yield* named(["external_directory", "/keys/*", "allow"])).toEqual([])
           expect(yield* named(["read", "*", "allow"], ["read", "api/key.env", "deny"])).toEqual([
             ["read", ".env", "api/key.env", "$PWD/api/key.env"],
           ])
@@ -763,7 +788,7 @@ describe("BashTool", () => {
           const run = (command: string, files: Partial<CommandScan.Line>, rules: PermissionV2.Ruleset) => {
             reset()
             configEntries = [new Config.Document({ type: "document", info: new Config.Info({ permissions: rules }) })]
-            const line = { commands: [command], directories: [], writes: [], reads: [], asks: [], ...files }
+            const line = { commands: [command], directories: [], writes: [], reads: [], names: [], asks: [], ...files }
             return withTool(link, (registry) => executeTool(registry, call({ command })), appProcess, undefined, {
               read: () => Effect.succeed(line),
             }).pipe(Effect.map(() => assertions.map((input) => [input.action, input.resources, input.save])))
@@ -775,6 +800,15 @@ describe("BashTool", () => {
           ).toEqual([
             ["edit", [path.join("sub", "a.txt"), from(path.join(loop, "b"))], ["*"]],
             ["bash", ["./x"], ["./x"]],
+          ])
+          // An "always" for a folder outside is for that folder, whichever word named it.
+          expect(
+            yield* run("head /keys/id", { names: [{ path: "/keys/id", folder: "/keys", through: false, all: true }] }, [
+              { action: "external_directory", resource: "/keys/*", effect: "ask" },
+            ]),
+          ).toEqual([
+            ["external_directory", ["/keys/*"], ["/keys/*"]],
+            ["bash", ["head /keys/id"], ["head /keys/id"]],
           ])
           expect(
             yield* run("./x", { reads: [from(path.join(link, "api", ".env"))] }, deny("read", "api/.env")),
@@ -792,6 +826,19 @@ describe("BashTool", () => {
             ["bash", ["cat $PWD/API/.ENV .e*"], []],
             ["read", ["api/.env", "$PWD/API/.ENV", ".e*"], ["api/.env", "$PWD/API/.ENV"]],
           ])
+          // A rule's own folder is asked about by the rule's name for it, and by its own where the rule denies it.
+          for (const [effect, folder, save] of [
+            ["ask", "/x/p?ivate", []],
+            ["deny", "/x/private/*", ["/x/private/*"]],
+          ] as const)
+            expect(
+              yield* run("ls", { directories: ["/x/private"] }, [
+                { action: "external_directory", resource: "/x/p?ivate", effect },
+              ]),
+            ).toEqual([
+              ["external_directory", [folder], save],
+              ["bash", ["ls"], ["ls"]],
+            ])
           // A folder of the checkout is not outside, whatever leads to it.
           expect(yield* run("ls", { directories: [link] }, deny("external_directory", "*"))).toEqual([
             ["bash", ["ls"], ["ls"]],

@@ -28,6 +28,8 @@ export const TrustStatus = Schema.Struct({
   // Whether the settings are not trusted because they changed after an approval that still stands for the old ones.
   // False when they were never approved or the approval was withdrawn. Older servers do not send it.
   changed: Schema.optional(Schema.Boolean),
+  // Which version of the settings this is about. An approval names it back. Older servers do not send it.
+  fingerprint: Schema.optional(Schema.String),
 }).annotate({ identifier: "ProjectTrustStatus" })
 
 /** A held prompt file and its fingerprint now, none for a file that is gone. An approval names these back. */
@@ -115,7 +117,7 @@ export const ConfigApi = HttpApi.make("config")
           }),
         ),
         HttpApiEndpoint.post("approveTrust", `${root}/trust`, {
-          query: WorkspaceRoutingQuery,
+          query: Schema.Struct({ ...WorkspaceRoutingQuery.fields, fingerprint: Schema.optional(Schema.String) }),
           success: described(TrustStatus, "Project trust status after approval"),
           error: HttpApiError.BadRequest,
         }).annotateMerge(
@@ -123,7 +125,7 @@ export const ConfigApi = HttpApi.make("config")
             identifier: "config.trust.approve",
             summary: "Trust project",
             description:
-              "Approve the project's config and .vector content as the folder last reported them, so Vector loads them once no work runs in the folder. If they changed since, nothing is approved and the reply reports them untrusted as they are now, which approving again covers. Any later change to anything that can run needs approval again.",
+              "Approve the project's config and .vector content in the version `fingerprint` names, or without one as the folder last reported them, so Vector loads them once no work runs in the folder. If they are others by now, nothing is approved and the reply reports them untrusted as they are now, which approving again covers. Any later change to anything that can run needs approval again.",
           }),
         ),
         HttpApiEndpoint.post("revokeTrust", `${root}/trust/revoke`, {

@@ -249,7 +249,13 @@ jobs:
       - name: Install frozen dependencies without lifecycle scripts
         timeout-minutes: 10
         working-directory: .
-        run: bun install --frozen-lockfile --ignore-scripts
+        # GitHub answers a package download with 504 now and then, so one refusal does not end a release.
+        run: |
+          for attempt in 1 2 3; do
+            bun install --frozen-lockfile --ignore-scripts && exit 0
+            sleep $((attempt * 15))
+          done
+          exit 1
       - name: Restore immutable helpers from an earlier attempt
         id: restore
         if: ${{ inputs['reuse-artifacts'] }}
@@ -543,7 +549,13 @@ jobs:
       - name: Install frozen dependencies without lifecycle scripts
         timeout-minutes: 10
         working-directory: .
-        run: bun install --frozen-lockfile --ignore-scripts
+        # GitHub answers a package download with 504 now and then, so one refusal does not end a release.
+        run: |
+          for attempt in 1 2 3; do
+            bun install --frozen-lockfile --ignore-scripts && exit 0
+            sleep $((attempt * 15))
+          done
+          exit 1
       - name: Download shipping helper
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
@@ -674,8 +686,12 @@ jobs:
         timeout-minutes: 10
         working-directory: .
         run: |
-          bun install --frozen-lockfile --ignore-scripts
-          if ($LASTEXITCODE -ne 0) { throw "Frozen dependency installation failed." }
+          for ($attempt = 1; $attempt -le 3; $attempt++) {
+            bun install --frozen-lockfile --ignore-scripts
+            if ($LASTEXITCODE -eq 0) { exit 0 }
+            Start-Sleep -Seconds ($attempt * 15)
+          }
+          throw "Frozen dependency installation failed."
       - name: Restore immutable helpers from an earlier attempt
         id: restore
         if: ${{ inputs['reuse-artifacts'] }}
@@ -992,8 +1008,12 @@ jobs:
         timeout-minutes: 10
         working-directory: .
         run: |
-          bun install --frozen-lockfile --ignore-scripts
-          if ($LASTEXITCODE -ne 0) { throw "Frozen dependency installation failed." }
+          for ($attempt = 1; $attempt -le 3; $attempt++) {
+            bun install --frozen-lockfile --ignore-scripts
+            if ($LASTEXITCODE -eq 0) { exit 0 }
+            Start-Sleep -Seconds ($attempt * 15)
+          }
+          throw "Frozen dependency installation failed."
       - name: Download shipping helpers
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:

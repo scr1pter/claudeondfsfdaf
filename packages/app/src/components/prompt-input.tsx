@@ -112,6 +112,7 @@ import { FreeModelStart } from "./prompt-input/free-model-start"
 import { promptPlaceholder } from "./prompt-input/placeholder"
 import { createPromptInputTransientState } from "./prompt-input/transient-state"
 import { keepSettings, sameChoice, restoreSettings, type KeptSettings } from "@/signature/composer/kept-settings"
+import { draftPicksKey, leavePicks, leftPicks } from "@/signature/composer/left-picks"
 import {
   type ComposerMode,
   createComposerMode,
@@ -941,19 +942,39 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     ))
   }
   const sessionTitle = (id: string) => sync().data.session.find((item) => item.id === id)?.title
+  // Settings is a page in the new design: what was picked here is there again after it.
+  const [search] = useSearchParams<{ draftId?: string; prompt?: string }>()
+  const picksKey = () => {
+    if (!signature()) return undefined
+    const draftID = props.controls.session.id ? undefined : search.draftId
+    if (!draftID) return props.controls.session.id
+    return draftPicksKey(draftID, ServerConnection.key(serverSDK().server), sdk().directory)
+  }
+  const picksLeft = () => leftPicks(picksKey() ?? "")
+  const leave = (picks: Parameters<typeof leavePicks>[1]) => {
+    const key = picksKey()
+    if (key) leavePicks(key, picks)
+  }
   // The speed (Normal, Quick, Fast, Deep research) is per session; see createSpeed for what is remembered.
   const speed = createSpeed({
     sessionID: () => props.controls.session.id,
     directory: () => sdk().directory,
     hosted: () => hosted() !== undefined,
     research: () => hasResearch(sync().data.agent),
-    messages: (id) => sync().data.message?.[id] ?? [],
+    messages: (id) => sync().data.message?.[id],
     shell: () => store.mode === "shell",
+    left: {
+      on: signature,
+      get: () => picksLeft().speed,
+      set: (speed) => leave({ speed }),
+      parts: (id) => sync().data.part?.[id],
+    },
   })
   // Quick answers with a hidden agent, which runs without a context size.
   const unsized = createMemo(() => (store.mode !== "shell" && speed.value() !== "quick" ? lacking() : undefined))
-  const [researchDepth, setResearchDepth] = createSignal<Depth>("auto")
-  const [researchScope, setResearchScope] = createSignal<Research.Scope>("web+brain")
+  const [researchDepth, setResearchDepth] = createSignal<Depth>(picksLeft().depth ?? "auto")
+  const [researchScope, setResearchScope] = createSignal<Research.Scope>(picksLeft().scope ?? "web+brain")
+  createEffect(on([researchDepth, researchScope], ([depth, scope]) => leave({ depth, scope }), { defer: true }))
   const researchCap = createMemo(() =>
     capLabel({
       depth: researchDepth(),
@@ -1200,8 +1221,16 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       ? caretLeft.at
       : (prompt.cursor() ?? promptLength(prompt.current()))
 
+  const surfaceInFocus = () =>
+    document.activeElement?.closest('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]')
+
   const restoreFocus = () => {
+    const from = surfaceInFocus()
     requestAnimationFrame(() => {
+      // On a slow computer the person can have opened the next menu before this frame: taking its focus closes it, and
+      // what they type for it lands in the message.
+      const now = surfaceInFocus()
+      if (signature() && now && now !== from && !now.contains(editorRef)) return
       const cursor = (document.activeElement === editorRef ? currentCursor() : null) ?? caret()
       editorRef.focus()
       setCursorPosition(editorRef, cursor)
@@ -1753,7 +1782,6 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     })
   }
 
-  const [search] = useSearchParams<{ draftId?: string; prompt?: string }>()
   const route = useLocation()
   const navigate = useNavigate()
   const openTabs = useTabs()
@@ -2597,8 +2625,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   const { abort } = submission
   // Esc and Ctrl+G stop what runs, or a message that still waits to go to a conversation where nothing does.
   const stoppable = () =>
-    working() ||
-    (!!props.controls.session.id && !trainingAsked() && (!!early() || submission.sending?.() === true))
+    working() || (!!props.controls.session.id && !trainingAsked() && (!!early() || submission.sending?.() === true))
   const stopHere = () => (working() ? void abort() : stopWaits(props.controls.session.id!))
   // The new design's button does the same for such a message; today's only says that it is busy.
   const stopsWait = () => signature() && !working() && stoppable()

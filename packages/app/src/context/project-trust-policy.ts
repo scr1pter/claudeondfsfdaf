@@ -22,6 +22,7 @@ export function projectTrustStatus(value: unknown): ProjectTrustStatus | undefin
   if (status.approvable !== undefined && typeof status.approvable !== "boolean") return
   if (status.revoked !== undefined && typeof status.revoked !== "boolean") return
   if (status.changed !== undefined && typeof status.changed !== "boolean") return
+  if (status.fingerprint !== undefined && typeof status.fingerprint !== "string") return
   return {
     workspace: status.workspace,
     trusted: status.trusted,
@@ -32,6 +33,8 @@ export function projectTrustStatus(value: unknown): ProjectTrustStatus | undefin
     revoked: status.revoked,
     // Nor this, see projectTrustQuestion.
     changed: status.changed,
+    // Without it an approval covers what the engine reported last.
+    fingerprint: status.fingerprint,
   }
 }
 
@@ -57,6 +60,16 @@ export function projectTrustPrompt(
   if (status?.trusted || !status?.ignored || !status.settings || status.approvable === false) return
   if (answer === "dismissed") return
   return projectTrustQuestion(status, answer)
+}
+
+/**
+ * Whether a new agent works without the repository's own settings: it gets a copy of them as they are now, and the
+ * approval with it only where there is one. Whatever was answered before, the launcher says so.
+ */
+export function projectTrustMissing(
+  status: Pick<ProjectTrustStatus, "trusted" | "ignored" | "settings"> | undefined,
+): boolean {
+  return Boolean(status && !status.trusted && status.ignored && status.settings)
 }
 
 /**

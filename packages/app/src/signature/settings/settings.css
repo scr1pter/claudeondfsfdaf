@@ -139,6 +139,14 @@ html[data-shell="signature"] [data-vxs="cover-back"]:active {
   background: var(--vxs-row-pressed);
 }
 
+/* The board's ring. Today's sheet draws one of its own round every button, with !important. */
+@layer base {
+  html[data-shell="signature"] [data-vxs="cover-back"]:focus-visible {
+    outline: var(--vxs-focus-width) solid var(--vxs-focus) !important;
+    outline-offset: 2px !important;
+  }
+}
+
 html[data-shell="signature"] [data-vxs-settings="nav"] [data-part="person"] {
   flex: none;
   height: 44px;
@@ -203,6 +211,15 @@ html[data-shell="signature"] [data-vxs-settings="nav"] [data-part="search"] {
 
 html[data-shell="signature"] [data-vxs-settings="nav"] [data-part="search"]:focus-within {
   border-color: rgba(182, 159, 247, 0.45);
+}
+
+/* Larger click targets: the box grows with its 42 px input, and the glyph stays in its middle. */
+html[data-shell="signature"][data-vector-larger-targets="true"] [data-vxs-settings="nav"] [data-part="search"] {
+  height: 44px;
+}
+
+html[data-shell="signature"][data-vector-larger-targets="true"] [data-vxs-settings="nav"] [data-part="search-glyph"] {
+  top: 14px;
 }
 
 html[data-shell="signature"] [data-vxs-settings="nav"] [data-part="search-glyph"] {

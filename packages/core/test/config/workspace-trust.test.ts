@@ -97,21 +97,27 @@ describe("WorkspaceTrust", () => {
       await fs.writeFile(path.join(workspace.path, "vector.json"), JSON.stringify({ model }))
       return WorkspaceTrust.snapshot(workspace.path, [])
     }
-    const watch = (trust: WorkspaceTrust.Snapshot, trusted: boolean) =>
-      WorkspaceTrust.approvalWatch(state.path, { trust, trusted, workspace: workspace.path, inputs: [] })
+    const watch = async (trust: WorkspaceTrust.Snapshot, trusted: boolean) =>
+      WorkspaceTrust.approvalWatch(state.path, {
+        trust,
+        trusted,
+        approval: await WorkspaceTrust.approvalID(state.path, trust),
+        workspace: workspace.path,
+        inputs: [],
+      })
     const first = await write("test/first")
-    const untrusted = watch(first, false)
+    const untrusted = await watch(first, false)
     expect(await untrusted()).toBe(false)
 
     const second = await write("test/second")
     await WorkspaceTrust.approve(state.path, second)
     expect(await untrusted()).toBe(true)
-    const trusted = watch(second, true)
+    const trusted = await watch(second, true)
     expect(await trusted()).toBe(false)
 
     // Read without the approval of the files before them, they wait for one of their own.
     const third = await write("test/third")
-    const waiting = watch(third, false)
+    const waiting = await watch(third, false)
     expect(await waiting()).toBe(false)
     await WorkspaceTrust.approve(state.path, third)
     expect([await trusted(), await waiting()]).toEqual([true, true])
@@ -136,6 +142,7 @@ describe("WorkspaceTrust", () => {
       const outdated = WorkspaceTrust.approvalWatch(state.path, {
         trust,
         trusted,
+        approval: await WorkspaceTrust.approvalID(state.path, trust),
         workspace: workspace.path,
         inputs,
         directory,
@@ -157,6 +164,16 @@ describe("WorkspaceTrust", () => {
     await WorkspaceTrust.approve(state.path, root.trust)
     expect(await root.outdated()).toBe(false)
 
+    // The same when nobody looked in between, and an approval given while there is one takes nothing back.
+    const again = await read(workspace.path, [files[0]!])
+    await WorkspaceTrust.approve(state.path, before.trust)
+    expect([again.trusted, await again.outdated()]).toEqual([true, false])
+    await WorkspaceTrust.forget(state.path, workspace.path)
+    await WorkspaceTrust.approve(state.path, before.trust)
+    expect([await root.outdated(), await again.outdated()]).toEqual([true, true])
+    await WorkspaceTrust.approve(state.path, root.trust)
+    expect([await root.outdated(), await again.outdated()]).toEqual([false, false])
+
     // Another branch: nothing changes for what was read, and what is read there goes once the approved one is back.
     await write(0, "test/branch")
     const branch = await read(workspace.path, [files[0]!])
@@ -177,6 +194,33 @@ describe("WorkspaceTrust", () => {
     expect(await without.outdated()).toBe(false)
     await WorkspaceTrust.approve(state.path, (await read(app, files)).trust)
     expect(await without.outdated()).toBe(true)
+  })
+
+  test("an approval that an older Vector stored for another folder is not taken for a withdrawal", async () => {
+    await using workspace = await tmpdir()
+    await using state = await tmpdir()
+    const app = path.join(workspace.path, "app", "vector.json")
+    await fs.mkdir(path.dirname(app))
+    await fs.writeFile(path.join(workspace.path, "vector.json"), "{}")
+    await fs.writeFile(app, "{}")
+    const top = await WorkspaceTrust.snapshot(workspace.path, [])
+    await WorkspaceTrust.approve(state.path, top)
+    const outdated = WorkspaceTrust.approvalWatch(state.path, {
+      trust: top,
+      trusted: true,
+      approval: await WorkspaceTrust.approvalID(state.path, top),
+      workspace: workspace.path,
+      inputs: [],
+      directory: workspace.path,
+    })
+    await WorkspaceTrust.approve(state.path, await WorkspaceTrust.snapshot(workspace.path, [app]))
+    const file = path.join(state.path, "workspace-trust.json")
+    const stored = await Bun.file(file).json()
+    for (const entry of Object.values<{ id?: string }>(stored.workspaces)) delete entry.id
+    await fs.writeFile(file, JSON.stringify(stored))
+    expect(await outdated()).toBe(false)
+    await WorkspaceTrust.forget(state.path, workspace.path)
+    expect(await outdated()).toBe(true)
   })
 
   test("fingerprints sibling configs and local plugin sources but ignores housekeeping files", async () => {

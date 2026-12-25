@@ -1,5 +1,6 @@
 // The New automation form (Automations board, view=create). Its rules are today's (features/scheduled); here are the
 // fields, the two typed ones ("2:00 AM", "Nov 12, 2:00 AM"), and the words for what is still missing.
+import { shownTitle } from "../../data/session-title"
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import {
   VxsMenu,
@@ -67,6 +68,7 @@ export function AutomationForm(props: {
   /** The engine refuses every run: zero data retention is on, or could not be read. */
   refused?: "on" | "unread"
   modelIn?: Parameters<typeof useAutomationForm>[0]["modelIn"]
+  heldIn?: Parameters<typeof useAutomationForm>[0]["heldIn"]
   fill?: { suggestion: Suggestion }
   /** The person changed the task or the name: whether words of theirs stand there now. */
   onWritten: (written: boolean) => void
@@ -533,7 +535,9 @@ function RepositoryRow(props: {
   const choice = () => {
     const id = props.chosen?.sessionId
     const session = id ? props.sessions.find((item) => item.id === id) : undefined
-    return session ? words(session.title) : props.ctx.t("vxs.automations.form.newSession")
+    return session
+      ? words(shownTitle(session.title, props.ctx.t("vxs.frame.newSession")))
+      : props.ctx.t("vxs.automations.form.newSession")
   }
   const count = () =>
     props.sessions.length === 1

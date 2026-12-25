@@ -203,6 +203,15 @@ describe("Plan.fold edits, undo and bad data", () => {
     expect(fold(approved).state).toBe("stopped")
   })
 
+  test("undo hides what follows, also where the later messages have the lower ids", () => {
+    // The time in an id starts over every 795 days, last on 14 August 2026: the plan is of July, its approval of December.
+    const approval = approve("m0")
+    const run = [...ready, { ...approval, info: { ...approval.info, time: { created: 9 } } }]
+    expect(fold(run).state).toBe("stopped")
+    expect(fold(run, false, { revert: { messageID: "m0" } }).state).toBe("ready")
+    expect(Plan.visible(run, { messageID: "m2" }).map((message) => message.info.id)).toEqual(["m1"])
+  })
+
   test("undo to a part keeps the parts before it", () => {
     const run = [...approved, calls("m4", steps("v1", "a", "done"), steps("v1", "b", "done"))]
     expect(fold(run, false, { revert: { messageID: "m4", partID: "m4t1" } }).status).toEqual({ a: "done" })

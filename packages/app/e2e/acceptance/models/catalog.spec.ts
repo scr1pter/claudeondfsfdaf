@@ -1,6 +1,16 @@
 import { writeFile } from "node:fs/promises"
 import type { Page } from "@playwright/test"
-import { expect, newSession, openProject, openSettings, restartEngine, sendPrompt, test, waitForReply } from "../helpers"
+import {
+  expect,
+  newSession,
+  openProject,
+  openSettings,
+  restartEngine,
+  sendPrompt,
+  test,
+  waitForReply,
+} from "../helpers"
+import { signature } from "../../utils/app"
 import { catalogWith, keepSavedKeys, modelButton, paths, providerList, savedKeys } from "./support"
 
 // Feature 20: the model catalog (the file the engine reads its providers and models from, VECTOR_MODELS_PATH here) and
@@ -19,7 +29,10 @@ test.afterAll(async () => {
 })
 
 function toast(page: Page, title: string | RegExp) {
-  return page.locator('[data-component="toast"], [data-component="toast-v2"], [data-vxs="toast"]').filter({ hasText: title }).first()
+  return page
+    .locator('[data-component="toast"], [data-component="toast-v2"], [data-vxs="toast"]')
+    .filter({ hasText: title })
+    .first()
 }
 
 async function allProviders(page: Page) {
@@ -30,7 +43,9 @@ async function allProviders(page: Page) {
   return dialog
 }
 
-test("Show more providers lists the catalog's providers, Custom first, and its search filters them", async ({ page }) => {
+test("Show more providers lists the catalog's providers, Custom first, and its search filters them", async ({
+  page,
+}) => {
   // A provider renamed in the catalog file shows under the new name: the list is the catalog, not a list in the app.
   const catalog = await catalogWith("catalog-renamed", {
     groq: (provider) => ({ ...provider, name: "Groq Acceptance Edition" }),
@@ -42,8 +57,10 @@ test("Show more providers lists the catalog's providers, Custom first, and its s
   await openProject(page)
   await newSession(page)
   const dialog = await allProviders(page)
-  await expect(dialog.getByText("Popular", { exact: true })).toBeVisible()
-  await expect(dialog.getByText("Custom", { exact: true }).first()).toBeVisible()
+  // The new design's list has headings of its own words, the custom provider under the last.
+  const on = await signature(page)
+  await expect(dialog.getByText(on ? "Popular providers" : "Popular", { exact: true })).toBeVisible()
+  await expect(dialog.getByText(on ? "Custom provider" : "Custom", { exact: true }).first()).toBeVisible()
   const search = dialog.getByPlaceholder("Search providers")
   await search.fill("acceptance edition")
   await expect(dialog.getByText("Groq Acceptance Edition", { exact: true })).toBeVisible()
@@ -101,7 +118,10 @@ test("a saved key for a provider Vector does not offer, and one for a disabled p
   ])
 })
 
-test("a saved default model the catalog no longer has is replaced, with a notice naming both", async ({ page, model }) => {
+test("a saved default model the catalog no longer has is replaced, with a notice naming both", async ({
+  page,
+  model,
+}) => {
   await restartEngine({ config: { model: "scripted/retired-model" } })
   await model.text("Answer from the replacement.")
   await openProject(page)

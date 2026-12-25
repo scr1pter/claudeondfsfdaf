@@ -30,6 +30,10 @@ import "./account.page.css"
 /** "Dec 1": a renewal is at most a month away and a report at most 180 days old, so the board leaves the year out. */
 const day = (time: number) => new Date(time).toLocaleDateString("en-US", { month: "short", day: "numeric" })
 
+/** The day a plan changes: with its year only when that is twelve months away or more. */
+const date = (time: number) =>
+  time < new Date().setFullYear(new Date().getFullYear() + 1) ? day(time) : ModelPlanStatus.formatDate(time)
+
 /** The meter's colour, as the board draws it: amber under a fifth of the month left, red with none. */
 const tone = (left: number) => (left <= 0 ? "empty" : left < 0.2 ? "low" : "ok")
 
@@ -81,7 +85,7 @@ function Plans(props: { id: string; status?: ModelPlanStatus.Status; billing: Co
   })
   // The plan can change while the list is open, after an upgrade for one.
   const action = (offer: ModelPlanStatus.Offer) =>
-    planUnknown(props.status) ? undefined : offerAction(offer, props.status?.plan)
+    planUnknown(props.status) ? undefined : offerAction(offer, props.status?.plan, date)
   const label = (offer: ModelPlanStatus.Offer, current: string) => {
     const scheduled = props.status?.plan?.scheduled
     return scheduled?.id === offer.id
@@ -178,7 +182,7 @@ function AccountPage() {
   const [typed, setTyped] = createSignal("")
   const [deletion, setDeletion] = createSignal<{ busy?: boolean; error?: string; deleted?: boolean }>({})
   const [reports, setReports] = createSignal<ReportStatuses>()
-  const billing = createCodiumBilling()
+  const billing = createCodiumBilling({ date })
   const ids = { plans: createUniqueId(), confirm: createUniqueId(), email: createUniqueId() }
 
   const chip = createMemo(() => accountChip(account()))
@@ -839,6 +843,10 @@ export default defineSettingsPage({
   ...settingsEntry("account"),
   component: AccountPage,
   search: [
+    {
+      section: "vxs.settings.page.account",
+      keywords: ["sign in", "sign out", "log in", "log out", "login", "logout", "email", "profile"],
+    },
     { section: "vxs.settings.account.codium", keywords: ["plan", "billing", "invoices", "subscription", "usage"] },
     { section: "vxs.settings.account.reports", keywords: ["bug", "report"] },
     { section: "vxs.settings.account.delete", keywords: ["delete", "remove"] },

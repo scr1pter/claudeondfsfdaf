@@ -38,6 +38,19 @@ export type VxsDialogProps = ParentProps<
   }
 >
 
+/** Where each dialog gives the focus back. */
+const openers = new WeakMap<Element, () => Element | null>()
+
+/** Where the dialog that closes at this moment gives it, for the next one that opens in its place. */
+let leaving: Element | null = null
+
+/** What had the focus before. In a dialog that opened the next one and closed, it is what that one was opened from. */
+function opener(at: Element | null): Element | null {
+  const dialog = at?.closest('[data-vxs="dialog"]')
+  if (!dialog || (dialog.isConnected && !dialog.hasAttribute("inert"))) return at
+  return opener(openers.get(dialog)?.() ?? null)
+}
+
 export function VxsDialog(props: VxsDialogProps) {
   const [local, root] = splitProps(props, ["width", "portal", "class", "children", "alert", "held"])
   let content: HTMLElement | undefined
@@ -58,7 +71,8 @@ export function VxsDialog(props: VxsDialogProps) {
   }
   onCleanup(() => listen("removeEventListener"))
   const giveBack = () => {
-    if (before instanceof HTMLElement && before.isConnected) before.focus({ preventScroll: true })
+    const to = opener(before)
+    if (to instanceof HTMLElement && to.isConnected) to.focus({ preventScroll: true })
   }
   const focus = {
     onOpenAutoFocus: (event: Event) => {
@@ -67,12 +81,18 @@ export function VxsDialog(props: VxsDialogProps) {
       // Opened from a menu row, the row goes away: where it was is the button of that menu. A menu that names none
       // offers the focus to its trigger.
       before = menuButton(before) ?? before
+      if (!before || before === document.body) before = leaving ?? before
       if (!before || before === document.body || before.closest('[role="menu"]')) listen("addEventListener")
       const first = content?.querySelector<HTMLElement>("[data-vxs-focus]")
       if (first) {
         event.preventDefault()
-        first.focus()
-        if (first instanceof HTMLInputElement && first.dataset.vxsFocus === "select") first.select()
+        const take = () => {
+          first.focus()
+          if (first instanceof HTMLInputElement && first.dataset.vxsFocus === "select") first.select()
+        }
+        take()
+        // A dialog that opened this one holds the focus until this has run, and takes it back.
+        queueMicrotask(() => !content?.contains(document.activeElement) && take())
         return
       }
       // Kobalte chooses the first one a tick later. A key that comes before that is the dialog's too, or goes to the
@@ -93,6 +113,8 @@ export function VxsDialog(props: VxsDialogProps) {
     },
   }
   const stay = (event: Event) => local.held && event.preventDefault()
+  // The Escape that takes back a word being written with an input method is not the dialog's.
+  const escape = (event: KeyboardEvent) => (local.held || event.isComposing) && event.preventDefault()
   // Functions, so they run inside <Dialog> and find its context.
   const body = () => {
     const open = useDialogContext().isOpen
@@ -105,6 +127,8 @@ export function VxsDialog(props: VxsDialogProps) {
       },
       () => {
         left = true
+        leaving = before
+        queueMicrotask(() => (leaving = null))
         return giveBack
       },
     )
@@ -125,11 +149,14 @@ export function VxsDialog(props: VxsDialogProps) {
     return (
       <div data-vxs="dialog-frame">
         <Dialog.Content
-          ref={(element) => (content = element)}
+          ref={(element) => {
+            content = element
+            openers.set(element, () => before)
+          }}
           data-vxs="dialog"
           class={local.class}
           style={{ width: `${local.width ?? 560}px` }}
-          onEscapeKeyDown={stay}
+          onEscapeKeyDown={escape}
           onInteractOutside={stay}
           {...focus}
           {...dismissWhile(open)}

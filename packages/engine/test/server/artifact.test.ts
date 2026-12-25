@@ -12,6 +12,7 @@ import { ProviderV2 } from "@vectordevai/core/provider"
 import { SessionAudience } from "@vectordevai/core/session/audience"
 import { SessionTable } from "@vectordevai/core/session/sql"
 import { Artifact } from "@vectordevai/schema/artifact"
+import { Identifier } from "@/id/id"
 import { Session } from "@/session/session"
 import { MessageID, PartID, type SessionID } from "@/session/schema"
 import { resetDatabase } from "../fixture/db"
@@ -32,15 +33,15 @@ afterEach(async () => {
   await resetDatabase()
 })
 
-const message = Effect.fnUntraced(function* (sessionID: SessionID) {
+const message = Effect.fnUntraced(function* (sessionID: SessionID, at?: number) {
   const sessions = yield* Session.Service
   return yield* sessions.updateMessage({
-    id: MessageID.ascending(),
+    id: at ? MessageID.make(Identifier.create("msg", "ascending", at)) : MessageID.ascending(),
     sessionID,
     role: "user",
     agent: "build",
     model: { providerID: ProviderV2.ID.make("test"), modelID: ModelV2.ID.make("test") },
-    time: { created: 1 },
+    time: { created: at ?? 1 },
   })
 })
 
@@ -394,6 +395,45 @@ it.instance(
       expect(paths((yield* list(directory)).items)).toEqual(["before.md", "kept.md"])
       yield* sessions.clearRevert(session.id)
       expect((yield* list(directory)).items).toHaveLength(4)
+    }),
+  options,
+)
+
+it.instance(
+  "leaves out what an undone message made in a conversation that goes on after the day the time in an id starts over",
+  () =>
+    Effect.gen(function* () {
+      const { directory } = yield* TestInstance
+      const sessions = yield* Session.Service
+      const file = (sessionID: SessionID, name: string, at: number, messageID: MessageID) =>
+        wrote(sessionID, path.join(directory, name), at, messageID)
+      // The time in an id last started over on 14 August 2026, so what was written in December has the lower ids.
+      const [july, december] = [Date.UTC(2026, 6, 20), Date.UTC(2026, 11, 20)]
+      const root = yield* sessions.create({})
+      const first = yield* message(root.id, july)
+      yield* file(root.id, "july.md", july, first.id)
+      const undone = yield* message(root.id, december)
+      yield* file(root.id, "december.md", december, undone.id)
+      // A helper started in July and again by the message of December.
+      const second = yield* call(root.id, { tool: "task" }, undone.id)
+      const helper = yield* sessions.create({
+        parentID: root.id,
+        metadata: { subagent: { parentMessageID: second.messageID, callID: second.callID } },
+      })
+      yield* file(helper.id, "helper-july.md", july + 1, (yield* message(helper.id, july + 1)).id)
+      yield* file(helper.id, "helper-december.md", december + 1, (yield* message(helper.id, december + 1)).id)
+      const listed = Effect.gen(function* () {
+        return paths((yield* list(directory)).items).toSorted()
+      })
+      expect(yield* listed).toEqual(["december.md", "helper-december.md", "helper-july.md", "july.md"])
+
+      const summary = { additions: 0, deletions: 0, files: 0 }
+      yield* sessions.setRevert({ sessionID: root.id, revert: { messageID: undone.id }, summary })
+      expect(yield* listed).toEqual(["helper-july.md", "july.md"])
+      yield* sessions.clearRevert(root.id)
+      // Once the undone message is removed, only the id its helper was started by is left of it.
+      yield* sessions.removeMessage({ sessionID: root.id, messageID: undone.id })
+      expect(yield* listed).toEqual(["helper-july.md", "july.md"])
     }),
   options,
 )

@@ -9,6 +9,7 @@ import { PermissionV2 } from "../permission"
 import { WebFence } from "../research/fence"
 import { AbsolutePath } from "../schema"
 import { ReadToolFileSystem } from "./read-filesystem"
+import { ExternalDirectory } from "./external-directory"
 import { ToolRegistry } from "./registry"
 import { Tool } from "./tool"
 import { Tools } from "./tools"
@@ -58,14 +59,11 @@ const layer = Layer.effectDiscard(
                 callID: context.toolCallID,
               }
               const target = yield* mutation.resolve({ path: input.path, kind: "directory" })
-              const external = target.externalDirectory
-              if (external)
-                yield* permission.assert({
-                  ...LocationMutation.externalDirectoryPermission(external),
-                  sessionID: context.sessionID,
-                  agent: context.agent,
-                  source,
-                })
+              yield* ExternalDirectory.assert(
+                permission,
+                { sessionID: context.sessionID, agent: context.agent, source },
+                [target],
+              )
               const resource = target.resource
               const absolute = AbsolutePath.make(target.canonical)
               const type = yield* reader.inspect(absolute)

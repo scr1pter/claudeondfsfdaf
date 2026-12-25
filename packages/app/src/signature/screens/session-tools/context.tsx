@@ -39,6 +39,7 @@ import { useSessionLayout } from "@/pages/session/session-layout"
 import { same } from "@/utils/same"
 import { formatSessionCost, sessionSpend, sessionTokens } from "@/utils/session-cost"
 import { getRelativeTime } from "@/utils/time"
+import { shownTitle } from "../../data/session-title"
 import { compactsAt, contextFill, isSummary, measuredFill, sentMessages, wholePercents } from "./context.model"
 
 const none: Message[] = []
@@ -523,7 +524,9 @@ function Details(props: { reading: Reading }) {
   const rows = createMemo(() => [
     {
       label: language.t("vxs.context.details.session"),
-      value: info()?.title || language.t("vxs.context.details.untitled"),
+      value:
+        shownTitle(info()?.title ?? "", language.t("vxs.frame.newSession")) ||
+        language.t("vxs.context.details.untitled"),
     },
     {
       label: language.t("vxs.context.details.provider"),

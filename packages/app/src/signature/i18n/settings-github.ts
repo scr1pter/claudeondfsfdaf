@@ -9,6 +9,8 @@ export const settingsGithub = {
   "vxs.settings.github.signin.text": "Sign in to GitHub to check your repository access.",
   "vxs.settings.github.signin": "Sign in to GitHub",
   "vxs.settings.github.signin.intro": "Approve GitHub access to set up this repository's workflow.",
+  "vxs.settings.github.signin.workflow":
+    "GitHub also asks to let Vector change workflow files. Approve it so Vector can open the pull request that sets up this repository's workflow.",
   "vxs.settings.github.connected": "Connected as @{{login}}",
   "vxs.settings.github.connected.unnamed": "Connected to GitHub",
   "vxs.settings.github.write": "Setting up and starting runs requires write access to the repository.",
@@ -21,7 +23,8 @@ export const settingsGithub = {
   "vxs.settings.github.ready.rest": "on an issue or pull request, or start a run here.",
   "vxs.settings.github.run": "Run in GitHub",
   "vxs.settings.github.bind.title": "Bind this repository to your Vector account",
-  "vxs.settings.github.bind.warning": "Anyone with write access to a bound repository can start runs that use your plan.",
+  "vxs.settings.github.bind.warning":
+    "Anyone with write access to a bound repository can start runs that use your plan.",
   "vxs.settings.github.bind": "Bind repository",
   "vxs.settings.github.bind.waiting": "Waiting for GitHub…",
   "vxs.settings.github.unavailable.title": "Codium is unavailable for this binding",

@@ -19,6 +19,7 @@ async function open(
     settings?: "github" | "playbooks"
     step?: GithubStep
     runsOn?: GithubOptions["runsOn"]
+    workflow?: GithubOptions["workflow"]
     working?: boolean
     old?: boolean
     /** What the desktop answers a binding. */
@@ -38,6 +39,7 @@ async function open(
     settings: input.settings ?? "github",
     github: input.step,
     runsOn: input.runsOn,
+    workflow: input.workflow,
     working: input.working,
     old: input.old,
     bind: input.bind,
@@ -305,6 +307,82 @@ test("flag off: Run in GitHub opens above today's Settings and takes the keyboar
   await expect(settings.getByRole("button", { name: "Run in GitHub", exact: true })).toBeFocused()
 })
 
+test("flag off: Escape after a run that failed or started closes that window, not today's Settings", async ({
+  page,
+}) => {
+  await open(page, { on: false })
+  const settings = await today(page)
+  const opener = settings.getByRole("button", { name: "Run in GitHub", exact: true })
+  await opener.click()
+  const run = page.getByRole("dialog", { name: "Run in GitHub" })
+  const start = run.getByRole("button", { name: /^(Start run|Starting…)$/ })
+  const task = run.getByRole("textbox", { name: "What should Vector do?" })
+  // The desktop answers when the test says so.
+  await page.evaluate(() => {
+    const api = (window as unknown as { api: { githubAgents: { run: (input: unknown) => Promise<unknown> } } }).api
+    const answer = api.githubAgents.run
+    api.githubAgents.run = async (input) => {
+      const value = await answer(input)
+      const ok = await new Promise((done) => Object.assign(window, { finish: done }))
+      if (!ok) throw new Error("offline")
+      return value
+    }
+  })
+  const finish = (ok: boolean) =>
+    page.evaluate((ok) => (window as unknown as { finish: (ok: boolean) => void }).finish(ok), ok)
+
+  await task.fill("Fix the flaky test")
+  await start.press("Enter")
+  await expect(start).toHaveText("Starting…")
+  await expect(start).toBeDisabled()
+  await expect(start).toBeFocused()
+  // Pressed again, and Escape: neither does anything while it starts.
+  await page.keyboard.press("Enter")
+  await page.keyboard.press("Escape")
+  await expect(run).toBeVisible()
+  expect(await calls(page, "run")).toHaveLength(1)
+  await finish(false)
+  await expect(run.getByRole("alert")).toContainText("may be uncertain")
+  await expect(start).toBeFocused()
+  await expect(task).toHaveValue("Fix the flaky test")
+  await page.keyboard.press("Escape")
+  await expect(run).toHaveCount(0)
+  await expect(opener).toBeFocused()
+
+  await opener.click()
+  await task.fill("Fix the flaky test")
+  await start.press("Enter")
+  await expect(start).toHaveText("Starting…")
+  await finish(true)
+  await expect(run.getByText("Run dispatched.")).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(run).toHaveCount(0)
+  await expect(opener).toBeFocused()
+})
+
+test("flag off: Preview Brain keeps the keyboard, so Escape closes that window alone", async ({ page }) => {
+  await open(page, { on: false })
+  const settings = await today(page)
+  const opener = settings.getByRole("button", { name: "Run in GitHub", exact: true })
+  await opener.click()
+  const run = page.getByRole("dialog", { name: "Run in GitHub" })
+  await run.getByRole("checkbox", { name: "Include repository Brain for this run" }).check()
+  const preview = run.getByRole("button", { name: "Preview Brain" })
+  await page.evaluate(() => {
+    const api = (window as unknown as { api: { githubAgents: { previewBrain: () => Promise<unknown> } } }).api
+    api.githubAgents.previewBrain = () => new Promise((_, fail) => Object.assign(window, { finish: fail }))
+  })
+  await preview.press("Enter")
+  await expect(preview).toBeDisabled()
+  await expect(preview).toBeFocused()
+  await page.evaluate(() => (window as unknown as { finish: (error: Error) => void }).finish(new Error("offline")))
+  await expect(run.getByRole("alert")).toBeVisible()
+  await expect(preview).toBeFocused()
+  await page.keyboard.press("Escape")
+  await expect(run).toHaveCount(0)
+  await expect(opener).toBeFocused()
+})
+
 test("flag off: a pending binding says so and keeps its link too", async ({ page }) => {
   const runUrl = "https://github.com/example/vector/actions/runs/7"
   await open(page, { step: "bind", bind: { state: "pending", runUrl }, on: false })
@@ -460,7 +538,10 @@ test("a repository without a workflow previews it, then opens the pull request",
   await button(page, "Check again").click()
   await expect(mode).toContainText("Your own key")
   await root(page).getByRole("textbox", { name: "Provider/model" }).fill("company/coder-large")
-  await root(page).getByRole("textbox", { name: "Provider secret names, separated by commas" }).fill("COMPANY_API_KEY")
+  const secrets = root(page).getByRole("textbox", { name: "Provider secret names, separated by commas" })
+  await secrets.fill("")
+  await expect(button(page, "Preview workflow")).toBeDisabled()
+  await secrets.fill("COMPANY_API_KEY")
   await button(page, "Preview workflow").click()
   await expect(root(page).getByRole("heading", { name: ".github/workflows/vector.yml" })).toBeVisible()
   await button(page, "Open setup pull request").click()
@@ -488,10 +569,99 @@ for (const [runsOn, shown] of [
     await expect(mode).toContainText(shown)
   })
 
+for (const [provider, model] of [
+  ["amazon-bedrock", "anthropic.model-large"],
+  ["vector", "vector/codium-auto"],
+  ["company", "coder-large"],
+] as const)
+  test(`a workflow on ${provider} that names no secret can be changed without one`, async ({ page }) => {
+    await open(page, { step: "stale", runsOn: "own-key", workflow: { provider, model, keys: [] } })
+    const field = root(page).getByRole("textbox", { name: "Provider/model" })
+    const secrets = root(page).getByRole("textbox", { name: "Provider secret names, separated by commas" })
+    const preview = button(page, "Preview workflow")
+    await expect(field).toHaveValue(`${provider}/${model}`)
+    await expect(secrets).toHaveValue("")
+    await expect(preview).toBeEnabled()
+    await root(page).getByRole("checkbox", { name: "Review pull requests automatically" }).press("Space")
+    await expect(preview).toBeEnabled()
+    // Another provider needs its secret, unless it is one that never has any.
+    await field.fill("other/coder-large")
+    await expect(preview).toBeDisabled()
+    await secrets.fill("OTHER_API_KEY")
+    await expect(preview).toBeEnabled()
+    await secrets.fill("")
+    await field.fill("amazon-bedrock/anthropic.model-small")
+    await expect(preview).toBeEnabled()
+    await field.fill("vector/other")
+    await expect(preview).toBeEnabled()
+  })
+
+test("the setup of a repository on the person's own key opens with its settings, and keeps what is changed", async ({
+  page,
+}) => {
+  await open(page, {
+    step: "stale",
+    runsOn: "own-key",
+    workflow: {
+      provider: "company",
+      model: "team/coder-large",
+      keys: ["COMPANY_API_KEY", "SEARCH_KEY"],
+      autoReview: true,
+      share: true,
+    },
+  })
+  const model = root(page).getByRole("textbox", { name: "Provider/model" })
+  const secrets = root(page).getByRole("textbox", { name: "Provider secret names, separated by commas" })
+  const reviews = root(page).getByRole("checkbox", { name: "Review pull requests automatically" })
+  const share = root(page).getByRole("checkbox", { name: /share link/ })
+  const shown = async (name: string) => {
+    await expect(model).toHaveValue(name)
+    await expect(secrets).toHaveValue("COMPANY_API_KEY, SEARCH_KEY")
+    await expect(reviews).toBeChecked()
+    await expect(share).toBeChecked()
+  }
+  await shown("company/team/coder-large")
+  await button(page, "Check again").click()
+  await shown("company/team/coder-large")
+  // What the person typed stays, and the rest of the workflow with it.
+  await model.fill("company/other")
+  await button(page, "Check again").click()
+  await expect(button(page, "Preview workflow")).toBeEnabled()
+  await shown("company/other")
+  await button(page, "Preview workflow").click()
+  await expect
+    .poll(async () => (await calls(page, "preview")).at(-1))
+    .toMatchObject({
+      mode: "own-key",
+      model: "company/other",
+      keys: ["COMPANY_API_KEY", "SEARCH_KEY"],
+      autoReview: true,
+      share: true,
+    })
+})
+
+test("Codium picked for a repository on the person's own key stays after Check again", async ({ page }) => {
+  await open(page, { step: "stale", runsOn: "own-key" })
+  const mode = root(page).getByRole("button", { name: /^Run with/ })
+  await expect(mode).toContainText("Your own key")
+  await mode.click()
+  await page.getByRole("menuitemradio", { name: /^Codium/ }).click()
+  await expect(mode).toContainText("Codium")
+  await button(page, "Check again").click()
+  await expect(button(page, "Preview workflow")).toBeEnabled()
+  await expect(mode).toContainText("Codium")
+})
+
 test("signed out, the page offers the sign-in", async ({ page }) => {
   await open(page, { step: "signin" })
   await button(page, "Sign in to GitHub").click()
   await expect(root(page).getByText("Approve GitHub access to set up this repository's workflow.")).toBeVisible()
+  // The code comes at once, as in "Clone from GitHub", and the keyboard waits on what goes to GitHub.
+  await expect(root(page).getByText("WDJB-MJHT")).toBeVisible()
+  await expect(root(page).getByText("GitHub also asks to let Vector change workflow files.")).toBeVisible()
+  await expect(button(page, "Open GitHub")).toBeFocused()
+  await button(page, "Cancel").click()
+  await expect(root(page).getByText("WDJB-MJHT")).toHaveCount(0)
 })
 
 test("turning workflows off during work asks first", async ({ page }) => {

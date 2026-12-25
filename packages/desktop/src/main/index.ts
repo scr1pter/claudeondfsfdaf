@@ -1009,7 +1009,7 @@ function showMainWindow() {
 async function askToLeave(how: "Quit" | "Restart", work = "Agents are working", leaving: AbortSignal) {
   const options = (signal: AbortSignal): MessageBoxOptions => ({
     type: "question",
-    title: "Vector",
+    title: APP_NAMES[CHANNEL],
     message: `${how} while agents are working?`,
     detail: leavingStops(how, work),
     buttons: ["Keep working", `${how} and stop the work`],

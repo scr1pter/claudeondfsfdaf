@@ -115,6 +115,7 @@ function Launcher(props: OverlayProps) {
     const rest = found.servers.length - NAMED
     const names = rest > 0 ? ctx.t("vxs.launcher.unused.more", { names: first, count: rest }) : first
     return [
+      ...(found.settings ? [ctx.t("vxs.launcher.unused.settings")] : []),
       ...(found.plugins ? [ctx.t("vxs.launcher.unused.plugins")] : []),
       ...(found.servers.length ? [ctx.t("vxs.launcher.unused.servers", { names })] : []),
     ].join(" ")

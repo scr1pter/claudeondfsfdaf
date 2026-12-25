@@ -350,6 +350,32 @@ test.describe("Getting started", () => {
     expect(await flags(page)).not.toHaveProperty("tour-signature")
   })
 
+  test("Help has the focus again whatever was opened from its menu, and however it is left", async ({ page }) => {
+    await open(page)
+    const click = (surface: Locator, name: string) => surface.getByRole("button", { name, exact: true }).first().click()
+    const escape = () => page.keyboard.press("Escape")
+    const done = async () => {
+      for (const name of ["Start", "Next", "Next", "Next", "Done"])
+        await click(page.getByRole("dialog", { name: /tour/i }), name)
+    }
+    for (const [row, surface, leave] of [
+      ["Take the tour", tour(page), escape],
+      ["Take the tour", tour(page), () => click(tour(page), "Skip")],
+      ["Take the tour", tour(page), done],
+      ["Send feedback", feedback(page), escape],
+      ["Send feedback", feedback(page), () => click(feedback(page), "Cancel")],
+      ["Docs", help(page), escape],
+      ["Docs", help(page), () => click(help(page), "Close help")],
+    ] as const) {
+      await fromHelp(page, row)
+      await expect.poll(() => inside(surface), row).toBe(true)
+      await leave()
+      await expect(page.locator('[role="dialog"], [role="alertdialog"]'), row).toHaveCount(0)
+      await expect(help(page), row).toHaveCount(0)
+      await expect(helpButton(page), row).toBeFocused()
+    }
+  })
+
   test("a step that finishes hands its focus to the next one, and the last to the dialog", async ({ page }) => {
     await open(page, {
       flags: { tour: true },
@@ -1552,6 +1578,56 @@ test.describe("restart to update", () => {
     await expect.poll(() => installs(page)).toBe(1)
     await wait(page)
     expect(await installs(page)).toBe(1)
+  })
+
+  test("asked in Settings, its Escape and its Later leave Settings open and give the focus back", async ({ page }) => {
+    await open(page, { agents: 3, before: updater })
+    // The stand-in for the updater stands on every object, the page's sample as well: that one needs a state of its own.
+    await page.evaluate(([key, sample]) => localStorage.setItem(key, sample), [
+      SAMPLE_KEY,
+      JSON.stringify({ updater: { state: { status: "ready", version: "2.0.1" }, version: "2.0.0" } }),
+    ] as const)
+    await page.locator("[data-vxs-sidebar]").getByRole("button", { name: "Settings", exact: true }).click()
+    const place = page.locator('[data-vxs-place="settings"]')
+    await place.getByRole("button", { name: "Updates & about", exact: true }).click()
+    // The question stands still as it fades out, so what follows always comes in that time.
+    await page.emulateMedia({ reducedMotion: "no-preference" })
+    await page.addStyleTag({
+      content: `html[data-shell="signature"] [data-vxs][data-closed] { animation-play-state: paused !important }`,
+    })
+    const button = place.getByRole("button", { name: "Restart to update" })
+    const dialog = page.getByRole("dialog", { name: /^Restart to update/ })
+    const gone = page.locator('[data-vxs="dialog"][data-closed]')
+    const ask = async () => {
+      await button.press("Enter")
+      await expect.poll(() => inside(dialog)).toBe(true)
+      // Closed before its first frame it would go without a fade.
+      await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))
+    }
+    const finish = async () => {
+      await page.evaluate(() => document.getAnimations().forEach((animation) => animation.finish()))
+      await expect(page.locator('[data-vxs="dialog"], [data-vxs="scrim"]')).toHaveCount(0)
+    }
+    for (const leave of [
+      () => page.keyboard.press("Escape"),
+      () => dialog.getByRole("button", { name: "Later" }).press("Enter"),
+      () => dialog.getByRole("button", { name: "Later" }).click(),
+    ]) {
+      await ask()
+      await leave()
+      await expect(gone).toHaveCount(1)
+      await expect(button).toBeFocused()
+      await expect(place).toHaveCount(1)
+      await finish()
+      await expect(button).toBeFocused()
+    }
+    // The Escape right behind the question's own is that of Settings.
+    await ask()
+    await page.keyboard.press("Escape")
+    await expect(gone).toHaveCount(1)
+    await page.keyboard.press("Escape")
+    await expect(place).toHaveCount(0)
+    expect(await installs(page)).toBe(0)
   })
 
   test("a key pressed before the dialog has the focus is the dialog's", async ({ page }) => {

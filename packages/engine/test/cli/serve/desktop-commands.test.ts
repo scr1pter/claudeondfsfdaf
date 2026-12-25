@@ -114,9 +114,18 @@ describe.skipIf(process.platform === "win32")("vector serve started by the deskt
             "cd . && rm notes.txt",
             unread,
             "cd . && echo hello && git status --short || true",
+            `sh -c "rm 'notes.txt'"`,
+            "bash -c 'cat notes.txt | head -1'",
           ]),
         ).toEqual({
-          told: [refused('bash "git push origin main"'), refused('bash "rm notes.txt"'), UNREAD, "completed"],
+          told: [
+            refused('bash "git push origin main"'),
+            refused('bash "rm notes.txt"'),
+            UNREAD,
+            "completed",
+            refused(`bash "rm 'notes.txt'"`),
+            "completed",
+          ],
           files: ["notes.txt"],
         })
 
@@ -140,7 +149,6 @@ describe.skipIf(process.platform === "win32")("vector serve started by the deskt
         ).toEqual({ told: [folder, folder, lock, lock, UNREAD, "completed"], files: ["kept.txt", "notes.txt"] })
 
         // A folder is the same one from wherever the line names it, and so is a file.
-        const parent = asks(`external_directory "${path.join(home, "*")}"`)
         expect(
           yield* work(
             "moved",
@@ -148,32 +156,36 @@ describe.skipIf(process.platform === "win32")("vector serve started by the deskt
               permission: {
                 external_directory: { "~/private/*": "deny" },
                 edit: { "bun.lock": "deny" },
-                read: { "packages/api/.env": "deny" },
+                read: { "packages/api/.env": "deny", "packages/pl*": "deny" },
               },
             },
             [
               "cd ~ && cat private/a.txt",
-              "cat ~/priv*/a.txt",
               "cd ~/shared && cat ../private/a.txt",
               "cd packages && cp api/x.txt ../bun.lock",
               "cd packages && echo x > ../bun.lock",
               "cd packages/api && cat .env",
               'cat "$PWD/packages/api/.env"',
+              "cd packages && head plan.txt",
+              "cat ~/priv*/a.txt",
+              "grep -c x $HOME/private/a.txt",
               "cd packages && ls && cd ..",
               "cd packages && git commit -m \"$(cat <<'EOF'\nfix: nothing\nEOF\n)\" || true",
               "cat ~/shared/b.txt",
             ],
-            { files: ["packages/api/.env", "packages/api/x.txt"] },
+            { files: ["packages/api/.env", "packages/api/x.txt", "packages/plan.txt"] },
           ),
         ).toEqual({
           told: [
-            expect.stringContaining(path.join(home, "private", "*")),
-            parent,
-            expect.stringContaining(path.join(home, "private", "*")),
+            folder,
+            folder,
             lock,
             lock,
             refused('read "packages/api/.env"'),
             refused('read "packages/api/.env"'),
+            refused('read "packages/plan.txt"'),
+            folder,
+            folder,
             "completed",
             "completed",
             "completed",
@@ -182,21 +194,38 @@ describe.skipIf(process.platform === "win32")("vector serve started by the deskt
         })
         // A rule for the folder itself, or for a file in it, speaks for what a command opens there. One that allows a
         // folder says nothing of the others.
-        for (const [index, rules] of [{ "~/private": "deny" }, { "*": "allow", "~/private": "deny" }].entries())
+        for (const [index, rules] of [
+          { "~/private": "deny" },
+          { "*": "allow", "~/private/": "deny" },
+          { "~/shared": "deny", "~/shared/*": "allow", "~/private": "deny" },
+        ].entries())
           expect(
             yield* work(`folder-${index}`, { permission: { external_directory: rules } }, [
               "cat ~/private/a.txt",
               "cat ~/shared/b.txt",
             ]),
-          ).toEqual({
-            told: [refused(`external_directory "${path.join(home, "private")}"`), "completed"],
-            files: ["notes.txt"],
-          })
+          ).toEqual({ told: [folder, "completed"], files: ["notes.txt"] })
+        // So does one that a wildcard leads to, however wide the rule that allows the rest.
+        expect(
+          yield* work("wildcard", { permission: { external_directory: { "*": "allow", "~/private/*": "deny" } } }, [
+            "cat ~/priv*/a.txt",
+            "cp ~/p?iv*/a.txt a.txt",
+            "cat ~/sh*/b.txt",
+            "cd ~/priv* && cat a.txt",
+            "cat < ~/priv*/a.txt",
+          ]),
+        ).toEqual({
+          told: [folder, folder, "completed", folder, folder],
+          files: ["notes.txt"],
+        })
         expect(
           yield* work("file", { permission: { external_directory: { "~/private/a.txt": "deny" } } }, [
             "cat ~/private/a.txt",
           ]),
-        ).toEqual({ told: [asks(`external_directory "${path.join(home, "private", "*")}"`)], files: ["notes.txt"] })
+        ).toEqual({
+          told: [refused(`external_directory "${path.join(home, "private", "a.txt")}"`)],
+          files: ["notes.txt"],
+        })
         expect(
           yield* work("allowed", { permission: { external_directory: { "~/shared/*": "allow" } } }, [
             "cat ~/private/a.txt",
@@ -233,9 +262,19 @@ describe.skipIf(process.platform === "win32")("vector serve started by the deskt
             "echo $((1+2))",
             "git commit -m \"$(cat <<'EOF'\nfix(core): one (or two), {a, b}\nEOF\n)\" || true",
             "grep KEY .env",
+            `sh -c "cat '.env'"`,
+            "sh -c 'grep -rn process.env . | head'",
           ]),
         ).toEqual({
-          told: [refused('read ".ENV"'), "completed", "completed", "completed", refused('read ".env"')],
+          told: [
+            refused('read ".ENV"'),
+            "completed",
+            "completed",
+            "completed",
+            refused('read ".env"'),
+            refused('read ".env"'),
+            "completed",
+          ],
           files: ["notes.txt"],
         })
 

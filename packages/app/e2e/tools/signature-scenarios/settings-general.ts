@@ -34,8 +34,12 @@ const sites = { "https://vectordev.ai": "allow", "http://localhost": "allow", "h
 
 export default function scenario(options: Parameters<typeof settingsScenario>[0] = {}): Scenario {
   const inner = settingsScenario(options)
+  // A provider whose saved key is removed goes off the list, and the engine says that it was reloaded.
+  const gone = new Set<string>()
+  const events: unknown[] = []
   return {
     ...inner,
+    mock: { ...inner.mock, events: () => events.splice(0) },
     setup: async (page, baseURL) => {
       await inner.setup?.(page, baseURL)
       const config = {
@@ -50,8 +54,14 @@ export default function scenario(options: Parameters<typeof settingsScenario>[0]
           status: 200,
           contentType: "application/json",
           headers: { "access-control-allow-origin": "*" },
-          body: JSON.stringify(providers),
+          body: JSON.stringify({ ...providers, connected: providers.connected.filter((id) => !gone.has(id)) }),
         })
+      })
+      await page.route(/\/auth\/[^/?]+(?:\?|$)/, (route) => {
+        if (route.request().method() !== "DELETE") return route.fallback()
+        gone.add(new URL(route.request().url()).pathname.split("/").at(-1)!)
+        events.push({ directory: "global", payload: { type: "global.disposed", properties: {} } })
+        return route.fulfill(json(true))
       })
       // The repository's manifest and lock file, and the dev server they name.
       const json = (body: unknown) => ({
@@ -69,6 +79,12 @@ export default function scenario(options: Parameters<typeof settingsScenario>[0]
       await page.route(/^http:\/\/localhost:4321\//, (route) =>
         route.fulfill({ status: 200, headers: { "access-control-allow-origin": "*" }, body: "ok" }),
       )
+      // Starting it, in a terminal of its own.
+      const terminal = { id: "pty_site", title: manifest.name, command: "pnpm", args: ["run", "dev"], pid: 1 }
+      await page.route(/\/pty(?:\?|$)/, (route) => {
+        if (route.request().method() !== "POST") return route.fallback()
+        return route.fulfill(json({ ...terminal, cwd: "/", status: "running" }))
+      })
       await page.route(/\/global\/config(?:\?|$)/, (route) => {
         if (route.request().method() === "OPTIONS") return route.fallback()
         return route.fulfill({
