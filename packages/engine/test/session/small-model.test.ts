@@ -1,6 +1,6 @@
 import { afterEach, describe, expect } from "bun:test"
 import path from "node:path"
-import { Effect, Layer } from "effect"
+import { Effect, Fiber, Layer } from "effect"
 import { AppNodeBuilder } from "@vectordevai/core/effect/app-node-builder"
 import { LayerNode } from "@vectordevai/core/effect/layer-node"
 import { Global } from "@vectordevai/core/global"
@@ -10,12 +10,13 @@ import type { SessionV1 } from "@vectordevai/core/v1/session"
 import { WorkspaceTrust } from "@vectordevai/core/workspace-trust/workspace-trust"
 import { LSP } from "@/lsp/lsp"
 import { MCP } from "@/mcp"
+import { Permission } from "@/permission"
 import { SessionCompaction } from "@/session/compaction"
 import { SessionPrompt } from "@/session/prompt"
 import { Session } from "@/session/session"
 import { SessionSummary } from "@/session/summary"
 import { disposeAllInstances, TestInstance } from "../fixture/fixture"
-import { testEffect } from "../lib/effect"
+import { pollWithTimeout, testEffect } from "../lib/effect"
 
 // Vector's own instructions and tools can take most of a small model's window. A summary only shortens the
 // conversation, so it is no help there. The stand-in counts as a provider does: a fixed part with the tools, a small
@@ -81,7 +82,7 @@ const mcpLayer = Layer.succeed(
 )
 
 const it = testEffect(
-  AppNodeBuilder.build(LayerNode.group([SessionPrompt.node, Session.node, SessionCompaction.node]), [
+  AppNodeBuilder.build(LayerNode.group([SessionPrompt.node, Session.node, SessionCompaction.node, Permission.node]), [
     [SessionSummary.node, summaryLayer],
     [LSP.node, lspLayer],
     [MCP.node, mcpLayer],
@@ -179,7 +180,7 @@ const model = (id: "small" | "large") => ({
   modelID: ModelV2.ID.make(id),
 })
 
-const setup = Effect.fn("test.smallModel")(function* (input?: { compaction?: Json }) {
+const setup = Effect.fn("test.smallModel")(function* (input?: { compaction?: Json; permission?: Json }) {
   const instance = yield* TestInstance
   const fake = yield* provider
   const file = path.join(instance.directory, "vector.json")
@@ -202,7 +203,7 @@ const setup = Effect.fn("test.smallModel")(function* (input?: { compaction?: Jso
         $schema: "https://vectordev.ai/config.json",
         formatter: false,
         lsp: false,
-        permission: "allow",
+        permission: input?.permission ?? "allow",
         ...(input?.compaction ? { compaction: input.compaction } : {}),
         provider: {
           lmstudio: {
@@ -318,6 +319,26 @@ describe("a model whose window Vector's own instructions and tools almost fill",
         test.state.fixed = 60_000
         for (const index of [1, 2, 3])
           expect((yield* test.send(work(index))).sent.map((item) => item.asked)).toEqual([OUTPUT])
+      }),
+    { git: true },
+    60_000,
+  )
+
+  it.instance(
+    "a person's no ends the turn, also where a summary is due",
+    () =>
+      Effect.gen(function* () {
+        const test = yield* setup({ permission: { bash: "ask" } })
+        const permission = yield* Permission.Service
+        test.state.calls = [command("echo 1")]
+        const running = yield* test.send(work(1, 20_000)).pipe(Effect.forkChild)
+        const asked = yield* pollWithTimeout(
+          permission.list().pipe(Effect.map((items) => items[0])),
+          "the command was never asked for",
+        )
+        yield* permission.reply({ requestID: asked.id, reply: "reject" })
+        const { sent } = yield* Fiber.join(running)
+        expect(sent).toHaveLength(1)
       }),
     { git: true },
     60_000,
