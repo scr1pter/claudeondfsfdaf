@@ -14,8 +14,6 @@ import { useLanguage } from "@/context/language"
 import { useLayout, type LocalProject } from "@/context/layout"
 import { useNotification } from "@/context/notification"
 import { usePermission } from "@/context/permission"
-import { PermissionPolicy } from "@vectordevai/schema/permission-policy"
-import { readable } from "@/context/permission-policy"
 import { usePlatform } from "@/context/platform"
 import { isLoopbackServerUrl, ServerConnection, serverName, useServer } from "@/context/server"
 import { useServerSDK } from "@/context/server-sdk"
@@ -27,13 +25,13 @@ import { formatServerError } from "@/utils/server-errors"
 import { sessionHref } from "@/utils/session-route"
 import { showToast } from "@/utils/toast"
 import type { CloudHost } from "../../data/cloud-host"
-import { askedSite } from "../../composer/asked-site"
 import { projectFolders, useLiveItems } from "../../data/live-items"
 import { liveMark } from "../../data/live-marks"
 import { signatureSample } from "../../data/sample"
 import { pinNames } from "../../frame/pinned-store"
 import { sent } from "../../frame/sent"
 import { useShellPinned, useShellTree } from "../../frame/stores"
+import { askLine } from "./asks"
 import { createHold } from "./hold"
 import { onServer, useServerHosts } from "./server-hosts"
 import { drawLive, liveIDs, liveMore, liveRows, sameDrawn, type LiveDrawn } from "./live"
@@ -234,7 +232,6 @@ export function useTree(options: { archived?: () => boolean; cloud?: CloudHost; 
   const entry = (session: Session, directory: string): TreeSession => {
     const sync = serverSync()
     const ask = sync.session.data.permission[session.id]?.find((item) => !permission.autoResponds(item, directory))
-    const question = sync.session.data.question[session.id]?.[0]
     const unseen = marks().unseen(session.id)
     // Looking at a failure does not undo it: the row says so until a later turn went well (Chat 015).
     const last = sync.session.data.message[session.id]?.findLast((message) => message.role === "assistant")
@@ -252,15 +249,7 @@ export function useTree(options: { archived?: () => boolean; cloud?: CloudHost; 
       deletions: session.summary?.deletions,
       files: session.summary?.files,
       working: sync.session.data.session_working(session.id),
-      asks: ask
-        ? ask.permission === "bash" && ask.patterns?.[0]
-          ? language.t("vxs.tree.row.wants", { command: readable(PermissionPolicy.asked(ask)[0]) })
-          : askedSite(ask)
-            ? language.t("vxs.tree.row.wants.site", { host: askedSite(ask)! })
-            : language.t("vxs.tree.row.permission")
-        : question
-          ? language.t("vxs.tree.row.question")
-          : undefined,
+      asks: askLine(language, ask, sync.session.data.question[session.id]?.[0], sync.session.data.part),
       failed: failure ? (errorMessage(failure) ?? language.t("vxs.tree.row.failed")) : undefined,
       // A failure shows as the row's status; the unread dot is for a turn that finished unseen.
       unread: unseen.some((item) => item.type !== "error") || state.unread.includes(session.id),

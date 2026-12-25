@@ -1,0 +1,29 @@
+// The second line of a row whose session waits for the person: what it wants, in the words of the ask (Chat, Browser,
+// Brain and Research boards).
+import type { Part, PermissionRequest, QuestionRequest } from "@vectordevai/sdk/v2/client"
+import { PermissionPolicy } from "@vectordevai/schema/permission-policy"
+import type { useLanguage } from "@/context/language"
+import { readable } from "@/context/permission-policy"
+import { planCard, planPart } from "@/features/research/research-model"
+import { askedSite } from "../../composer/asked-site"
+
+export function askLine(
+  language: Pick<ReturnType<typeof useLanguage>, "t">,
+  ask: PermissionRequest | undefined,
+  question: QuestionRequest | undefined,
+  parts: Record<string, Part[] | undefined>,
+) {
+  if (ask) {
+    const first = ask.patterns?.[0]
+    if (ask.permission === "bash" && first)
+      return language.t("vxs.tree.row.wants", { command: readable(PermissionPolicy.asked(ask)[0]) })
+    if (ask.permission === "edit" && first && ask.patterns.length === 1)
+      return language.t("vxs.tree.row.wants.edit", { path: readable(first) })
+    const site = askedSite(ask)
+    return site ? language.t("vxs.tree.row.wants.site", { host: site }) : language.t("vxs.tree.row.permission")
+  }
+  if (!question) return undefined
+  const part = planPart(parts[question.tool?.messageID ?? ""], question.tool)
+  const plan = part && "metadata" in part.state && planCard(part.state.metadata)
+  return language.t(plan ? "vxs.research.plan.waiting" : "vxs.tree.row.question")
+}

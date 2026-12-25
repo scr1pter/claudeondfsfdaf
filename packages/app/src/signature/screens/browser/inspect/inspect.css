@@ -701,7 +701,10 @@ html[data-shell="signature"] [data-vxs-part="inspect-drawer"] [data-slot="act"] 
   transition: opacity 120ms;
 }
 
-html[data-shell="signature"] [data-vxs-part="inspect-drawer"] li:is(:hover, :focus-within) [data-slot="act"] {
+html[data-shell="signature"]
+  [data-vxs-part="inspect-drawer"]
+  li:is(:hover, :focus-visible, :has(:focus-visible))
+  [data-slot="act"] {
   opacity: 1;
 }
 
@@ -906,7 +909,7 @@ html[data-shell="signature"] [data-vxs-browser-servers] [data-slot="never"] {
 html[data-shell="signature"]
   [data-vxs-browser][data-inspect]
   [data-vxs-part="browser-tabs"]
-  [data-slot="page"][data-selected]:not(:hover, :focus-within)
+  [data-slot="page"][data-selected]:not(:hover, :focus-visible, :has(:focus-visible))
   > [data-slot="close"] {
   opacity: 0;
 }
@@ -1044,6 +1047,16 @@ html[data-shell="signature"]
   [data-vxs-composer="box"][data-layout="inline"]:has(> [data-slot="above"] > [data-slot="picks"]:only-child)
   > [data-slot="editor"] {
   flex-basis: 80px;
+}
+
+/* Two chips and more have a line of their own over the message, level with its words. */
+html[data-shell="signature"]
+  [data-vxs-composer="box"][data-layout="inline"]
+  > [data-slot="above"]:has(> [data-slot="picks"]:only-child > :nth-child(2)) {
+  order: 0;
+  flex: 0 0 100%;
+  max-width: none;
+  padding: 3px 0 1px 34px;
 }
 
 /* Where the line has no room left for them, the buttons stand at the end of the next one. */

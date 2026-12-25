@@ -396,7 +396,7 @@ html[data-shell="signature"] [data-vxs-composer="box"] [data-slot="tile"] > [dat
 }
 
 html[data-shell="signature"] [data-vxs-composer="box"] [data-slot="tile"]:hover > [data-slot="remove"],
-html[data-shell="signature"] [data-vxs-composer="box"] [data-slot="tile"]:focus-within > [data-slot="remove"] {
+html[data-shell="signature"] [data-vxs-composer="box"] [data-slot="tile"]:has(:focus-visible) > [data-slot="remove"] {
   opacity: 1;
 }
 
@@ -672,6 +672,19 @@ html[data-shell="signature"] [data-vxs-composer="box"] [data-slot="placeholder"]
 
 html[data-shell="signature"] [data-vxs-composer="box"] [data-slot="placeholder"][hidden] {
   display: none;
+}
+
+/* The same hint behind the Hands chip, on its line. */
+html[data-shell="signature"] [data-vxs-composer="box"] [data-component="prompt-input"][data-hint]::after {
+  content: attr(data-hint);
+  display: inline-block;
+  max-width: calc(100% - 120px);
+  overflow: hidden;
+  color: var(--vxs-text-3);
+  text-overflow: ellipsis;
+  vertical-align: top;
+  white-space: nowrap;
+  pointer-events: none;
 }
 
 html[data-shell="signature"] [data-vxs-composer="box"][data-layout="stacked"] [data-component="prompt-input"],

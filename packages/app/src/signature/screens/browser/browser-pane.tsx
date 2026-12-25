@@ -1102,6 +1102,18 @@ function Address(props: { browser: BrowserController; inspect: Inspect }) {
           <span>{t(props.browser.private() ? "vxs.browser.private" : "vxs.browser.shared")}</span>
         </button>
       </Show>
+      <Show when={props.inspect.framed()}>
+        {/* Pressing it must not take the focus from the field: the typed address goes with it. */}
+        <button
+          type="submit"
+          data-slot="go"
+          aria-label={t("vxs.browser.address.open")}
+          title={`${t("vxs.browser.address.open")}  ↵`}
+          onMouseDown={(event) => event.preventDefault()}
+        >
+          <GoGlyph />
+        </button>
+      </Show>
     </form>
   )
 }

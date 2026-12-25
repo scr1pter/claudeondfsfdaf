@@ -1281,7 +1281,7 @@ html[data-shell="signature"] [data-vxs-connections="dialog"] [data-part="late"] 
 
 html[data-shell="signature"]
   [data-vxs-connections="dialog"]
-  [data-part="card"]:is(:hover, :focus-within)
+  [data-part="card"]:is(:hover, :focus-visible, :has(:focus-visible))
   > [data-part="late"],
 html[data-shell="signature"] [data-vxs-connections="dialog"] [data-part="late"][data-kept] {
   opacity: 1;

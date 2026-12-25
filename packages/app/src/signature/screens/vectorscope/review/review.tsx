@@ -296,7 +296,10 @@ function Running(props: { state: VectorscopeState }) {
         <span title={model().checkout()?.mode === "in-place" ? model().checkout()?.label : undefined}>
           {model()
             .busy()
-            ?.replace(/ Codium\.$/, "") ?? language.t("vxs.vectorscope.review.running", { subject: "" }).trim()}
+            ?.replace(/ Codium\.$/, "")
+            // The step names a model by its id; the bar above says how people know it.
+            .replace(/[\w.-]+(\/[\w.:-]*\w)+/g, (name) => props.state.modelName(name)) ??
+            language.t("vxs.vectorscope.review.running", { subject: "" }).trim()}
         </span>
       </div>
       <div data-vxs-part="vs-track" aria-hidden="true">
