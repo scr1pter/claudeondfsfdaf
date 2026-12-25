@@ -420,6 +420,16 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
         return yield* new ForbiddenError({ message: UnattendedShell.FIXED })
       if (ctx.payload.title !== undefined) {
         yield* session.setTitle({ sessionID: ctx.params.sessionID, title: ctx.payload.title })
+        // A title that comes alone is a person's. One that is the name of the agent the session was made for would give
+        // way to the first message, so the mark lets go of it.
+        const mark = current.metadata?.vector
+        if (ctx.payload.metadata === undefined && isRecord(mark) && mark.kind === "agent-launch" && "name" in mark) {
+          const { name: _, ...rest } = mark
+          yield* SubagentLifecycle.setPublicMetadata(session, ctx.params.sessionID, {
+            ...current.metadata,
+            vector: rest,
+          }).pipe(Effect.catchTag("NotFoundError", (error) => Effect.fail(notFound(error.message))))
+        }
       }
       if (ctx.payload.metadata !== undefined) {
         yield* SubagentLifecycle.setPublicMetadata(session, ctx.params.sessionID, ctx.payload.metadata).pipe(
