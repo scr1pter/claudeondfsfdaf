@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, expect, mock, setSystemTime, test } from "bun:test"
+import { afterAll, afterEach, expect, mock, setSystemTime, test } from "bun:test"
 import { createRequire } from "node:module"
 import type { Component } from "solid-js"
 import { oneKey } from "./one-press"
@@ -21,8 +21,10 @@ const store: typeof import("solid-js/store") = await import(browserStore)
 mock.module("solid-js/store", () => store)
 
 const cleanups: (() => void)[] = []
+const forgotten: string[] = []
 
-beforeAll(() => {
+// At the top of the file, not in a hook or a test: a busy machine may need longer to load the app than those have.
+{
   Bun.plugin({
     name: "one press Solid DOM fixture",
     setup(build) {
@@ -48,7 +50,29 @@ beforeAll(() => {
     panels: {},
     places: {},
   }))
-})
+  mock.module("@/features/research/use-research-report", () => ({
+    useResearchReport: () => ({
+      runID: () => "run_1",
+      data: () => ({
+        run: { id: "run_1", session_id: "ses_1", question: "Which cache?", kept: true },
+        report: "# Caches\n\nOne.",
+        sources: [],
+      }),
+      guest: () => false,
+      busy: () => false,
+      forgotten: () => false,
+      forget: async () => void forgotten.push("run_1"),
+    }),
+  }))
+  // The report's own text, which needs Vite's worker for its code blocks, is not drawn here.
+  mock.module("@/features/research/report-article", () => ({ ResearchReportArticle: () => null, showCited() {} }))
+}
+const { RemoveButton } = await import("@/signature/screens/connections/mcp-dialog")
+const { SignatureReportCard } = await import("@/features/research/signature-report-card")
+const { MergeCard } = await import("@/signature/screens/vectorscope/review/pane")
+const { ReviewCard } = await import("@/signature/screens/vectorscope/review/review")
+const { MergeButton } = await import("@/features/cloud/ops/ops-settings")
+
 afterEach(() => {
   for (const cleanup of cleanups.splice(0)) cleanup()
   document.body.replaceChildren()
@@ -69,10 +93,9 @@ const click = (button: HTMLElement, detail: number) =>
   button.dispatchEvent(new window.MouseEvent("click", { bubbles: true, cancelable: true, detail }) as never)
 
 test("Remove on an MCP server or a plugin removes at the second press, not at a double click", async () => {
-  const module = await import("@/signature/screens/connections/mcp-dialog")
   const [confirming, setConfirming] = solid.createSignal(false)
   const removed: string[] = []
-  const button = show(module.RemoveButton, {
+  const button = show(RemoveButton, {
     name: "github",
     question: "Remove server?",
     get confirming() {
@@ -91,25 +114,7 @@ test("Remove on an MCP server or a plugin removes at the second press, not at a 
 })
 
 test("Forget in a report card forgets once its question was answered, not at a double click", async () => {
-  const forgotten: string[] = []
-  mock.module("@/features/research/use-research-report", () => ({
-    useResearchReport: () => ({
-      runID: () => "run_1",
-      data: () => ({
-        run: { id: "run_1", session_id: "ses_1", question: "Which cache?", kept: true },
-        report: "# Caches\n\nOne.",
-        sources: [],
-      }),
-      guest: () => false,
-      busy: () => false,
-      forgotten: () => false,
-      forget: async () => void forgotten.push("run_1"),
-    }),
-  }))
-  // The report's own text, which needs Vite's worker for its code blocks, is not drawn here.
-  mock.module("@/features/research/report-article", () => ({ ResearchReportArticle: () => null, showCited() {} }))
-  const module = await import("@/features/research/signature-report-card")
-  const button = show(module.SignatureReportCard, { input: {}, metadata: {}, onOpen() {}, onForgotten() {} } as never)
+  const button = show(SignatureReportCard, { input: {}, metadata: {}, onOpen() {}, onForgotten() {} } as never)
   click(button("vxs.research.report.forget"), 1)
   // The last button of the row is now the one that forgets, at the place of the first.
   click(button("vxs.research.report.forget"), 2)
@@ -126,7 +131,6 @@ test("Forget in a report card forgets once its question was answered, not at a d
 test("Merge in Vectorscope merges once its question was answered, not at a double click", async () => {
   const [confirming, setConfirming] = solid.createSignal(false)
   const merged: string[] = []
-  const { MergeCard } = await import("@/signature/screens/vectorscope/review/pane")
   const button = show(MergeCard, {
     state: {
       merge: async () => void merged.push("#7"),
@@ -154,7 +158,6 @@ test("Merge in Vectorscope merges once its question was answered, not at a doubl
 
 test("Approve and merge in Cloud operations merges at the second press, not at a double click", async () => {
   const merged: string[] = []
-  const { MergeButton } = await import("@/features/cloud/ops/ops-settings")
   const button = show(MergeButton, { label: "Approve and merge", busy: false, onMerge: () => merged.push("#7") })
   click(button("Approve and merge"), 1)
   click(button("Merge with my GitHub sign-in"), 2)
@@ -169,7 +172,6 @@ test("a double click on Review starts the review and does not stop it", async ()
   // Whatever else the card asks about has no answer yet.
   const quiet = (known: Record<string, unknown>) =>
     new Proxy(known, { get: (target, key) => target[String(key)] ?? (() => undefined) })
-  const { ReviewCard } = await import("@/signature/screens/vectorscope/review/review")
   const button = show(ReviewCard, {
     state: quiet({
       choice: () => ({ model: "provider/model", sends: [] }),
