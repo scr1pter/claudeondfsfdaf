@@ -1,10 +1,14 @@
+import { Wildcard } from "@vectordevai/core/util/wildcard"
+import { ConfigPermissionV1 } from "@vectordevai/core/v1/config/permission"
+import { PermissionPolicy } from "@vectordevai/schema/permission-policy"
 import type { Config, PermissionActionConfig } from "@vectordevai/sdk/v2/client"
+import { isDefined, pickBy } from "remeda"
 import { STRAY_COMMA, strayComma } from "./spend-limits-model"
 
 /*
  * Settings → Agents → Workflows (5.I.4, G.9): whether the agent may run declarative workflows, whether a plan within
  * your limits asks first, and the ceilings of one run. On or off is `permission.workflow: "deny"` (the engine also
- * reads `tools.workflow: false` as off); ask or allow is `permission.workflow`; the ceilings are `budget.workflow` in
+ * reads `tools.workflow: false` as off, before all of `permission`); ask or allow is `permission.workflow`; the ceilings are `budget.workflow` in
  * the engine's global config. A plan past these ceilings, after web or MCP content, or started under the agent marker
  * asks every time whatever is chosen here (I15).
  *
@@ -64,34 +68,54 @@ export type WorkflowSettings = {
   ceilings: Ceilings
 }
 
-const ACTIONS = new Set<string>(["ask", "allow", "deny"])
+type Rules = Pick<Config, "permission" | "tools">
 
 /**
- * What `permission` says for the workflow tool, as the engine reads it: the last rule matching "workflow" with
- * pattern "*" wins, a bare action applies to every tool, and nothing set leaves the default ask.
+ * What the config says for the workflow tool, as the engine reads it: the last rule that fits an ordinary run wins, the
+ * older `tools` come before all others, a bare action applies to every tool, and nothing set leaves the default ask.
  */
-export function workflowPermission(permission: Config["permission"]): PermissionActionConfig {
-  if (typeof permission === "string") return permission
-  let action: PermissionActionConfig = "ask"
-  for (const [key, value] of Object.entries(permission ?? {})) {
-    if (key !== "workflow" && key !== "*") continue
-    if (typeof value === "string") {
-      if (ACTIONS.has(value)) action = value as PermissionActionConfig
-      continue
-    }
-    const all = value?.["*"]
-    if (typeof all === "string" && ACTIONS.has(all)) action = all
-  }
-  return action
+export function workflowPermission(
+  permission: Config["permission"],
+  tools: Config["tools"] = {},
+): PermissionActionConfig {
+  const own = typeof permission === "string" ? { "*": permission } : pickBy(permission ?? {}, isDefined)
+  const words = Object.fromEntries(
+    Object.entries(tools).map(([tool, on]) => [tool, on ? ("allow" as const) : ("deny" as const)]),
+  )
+  const rule = Object.entries(ConfigPermissionV1.afterTools({ ...words, ...own }, own))
+    .filter(([key]) => Wildcard.match(PermissionPolicy.WORKFLOW, key))
+    .flatMap(([, rule]) => Object.entries(typeof rule === "string" ? { "*": rule } : rule))
+    .findLast(([pattern]) => Wildcard.match(RUN, pattern))
+  return rule?.[1] ?? "ask"
+}
+
+const RUN = PermissionPolicy.workflowPattern()
+
+/**
+ * Who decides on workflows in place of this page: the company, whose lock keeps `permission`, or rules in the settings
+ * file that a choice made here would not win over. Undefined where a choice takes effect and drops no rule.
+ */
+export function workflowFixed(
+  config: (Pick<Config, "permission"> & { locked?: readonly string[] }) | undefined,
+): "company" | "file" | undefined {
+  if (config?.locked?.includes("permission")) return "company"
+  if (typeof config?.permission === "string") return undefined
+  const rules = Object.entries(config?.permission ?? {})
+  const at = rules.findIndex(([key]) => key === PermissionPolicy.WORKFLOW)
+  if (at === -1) return undefined
+  if (rules.slice(at + 1).some(([key]) => Wildcard.match(PermissionPolicy.WORKFLOW, key))) return "file"
+  const own = rules[at]![1]
+  if (typeof own !== "object") return undefined
+  const [first, ...others] = Object.entries(own)
+  const kept = others.every(([pattern, action]) => action === "deny" && !Wildcard.match(RUN, pattern))
+  return !first || (first[0] === "*" && kept) ? undefined : "file"
 }
 
 const positive = (value: unknown) =>
   typeof value === "number" && Number.isFinite(value) && value > 0 ? value : undefined
 
-export function readWorkflowSettings(
-  config: Pick<Config, "permission" | "tools" | "budget"> | undefined,
-): WorkflowSettings {
-  const action = workflowPermission(config?.permission)
+export function readWorkflowSettings(config: (Rules & Pick<Config, "budget">) | undefined): WorkflowSettings {
+  const action = workflowPermission(config?.permission, config?.tools)
   const toolOff = config?.tools?.workflow === false
   const saved = config?.budget?.workflow ?? {}
   const ceilings: Ceilings = {}
@@ -99,25 +123,37 @@ export function readWorkflowSettings(
     const value = positive((saved as Record<string, unknown>)[field.key])
     if (value !== undefined) ceilings[field.key] = value
   }
-  return { enabled: action !== "deny" && !toolOff, mode: action === "allow" ? "allow" : "ask", toolOff, ceilings }
+  return { enabled: action !== "deny", mode: action === "allow" ? "allow" : "ask", toolOff, ceilings }
 }
 
 /**
  * The permission patch for one workflow action. A bare permission action ("allow" for every tool) becomes an object
- * that keeps it for every tool under "*", followed by the workflow rule, so the update does not drop it.
+ * that keeps it for every tool under "*", followed by the workflow rule, so the update does not drop it. In a list of
+ * its own the action goes under "*", which leaves what the list refuses. A new rule comes after those for more tools,
+ * so it says again what they refuse of the runs that follow web or MCP content.
  */
 function permissionPatch(config: Pick<Config, "permission"> | undefined, action: PermissionActionConfig): Config {
   const current = config?.permission
   if (typeof current === "string") return { permission: { "*": current, workflow: action } }
-  return { permission: { workflow: action } }
+  const own = current?.workflow
+  if (typeof own === "string") return { permission: { workflow: action } }
+  if (own && Object.keys(own).length > 0) return { permission: { workflow: { "*": action } } }
+  const refused = Object.entries(current ?? {})
+    .filter(([key]) => Wildcard.match(PermissionPolicy.WORKFLOW, key))
+    .flatMap(([, rule]) => (typeof rule === "object" ? Object.entries(rule) : []))
+    .filter(
+      ([pattern, said]) =>
+        said === "deny" &&
+        !Wildcard.match(RUN, pattern) &&
+        Wildcard.overlap(pattern, `${PermissionPolicy.AFTER_WEB}*`)?.length !== 0,
+    )
+  return {
+    permission: { workflow: refused.length > 0 ? { "*": action, ...Object.fromEntries(refused) } : action },
+  }
 }
 
 /** Turning workflows on (with the chosen mode) or off. On also clears `tools.workflow: false` when it is set. */
-export function workflowSwitchPatch(
-  config: Pick<Config, "permission" | "tools"> | undefined,
-  enabled: boolean,
-  mode: WorkflowMode,
-): Config {
+export function workflowSwitchPatch(config: Rules | undefined, enabled: boolean, mode: WorkflowMode): Config {
   if (!enabled) return permissionPatch(config, "deny")
   return {
     ...permissionPatch(config, mode),

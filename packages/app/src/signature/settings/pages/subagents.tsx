@@ -440,7 +440,7 @@ function Limits(props: {
 
 /** The switch and the question before a run, as the Playbooks page has them too; its limits are only there. */
 function Workflows(props: {
-  config: Config
+  config: Config & { locked?: readonly string[] }
   confirm: (title: string, apply: () => void) => void
   save: (patch: Config) => Promise<void>
 }) {
@@ -449,12 +449,20 @@ function Workflows(props: {
   keepFocusWhile(form.saving)
   return (
     <SettingsSection title="vxs.settings.agents.workflows" description={ctx.t("vxs.settings.agents.workflows.text")}>
+      <Show when={form.fixed()}>
+        {(by) => <SettingsNote kind="text">{ctx.t(`vxs.settings.playbooks.fixed.${by()}`)}</SettingsNote>}
+      </Show>
       <SettingsRow
         title={ctx.t("vxs.settings.playbooks.switch")}
         description={ctx.t("vxs.settings.playbooks.switch.text")}
       >
         {(row) => (
-          <SettingsSwitch {...row} checked={form.settings().enabled} disabled={form.saving()} onChange={form.toggle} />
+          <SettingsSwitch
+            {...row}
+            checked={form.settings().enabled}
+            disabled={form.saving() || !!form.fixed()}
+            onChange={form.toggle}
+          />
         )}
       </SettingsRow>
       <SettingsRow
@@ -478,7 +486,7 @@ function Workflows(props: {
               { value: "allow" as const, label: ctx.t("vxs.settings.agents.workflows.allow") },
             ]}
             menuWidth={220}
-            disabled={!form.settings().enabled}
+            disabled={!form.settings().enabled || !!form.fixed()}
             busy={form.saving()}
             onChange={form.pickMode}
           />

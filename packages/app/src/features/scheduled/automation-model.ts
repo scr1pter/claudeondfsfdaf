@@ -2,6 +2,7 @@ import { ModelPlanStatus } from "@vectordevai/core/model-plan-status"
 import type { useLanguage } from "@/context/language"
 import type { ModelKey } from "@/context/models"
 import { agentProviders, withheldProviders } from "@/features/agents/agent-models"
+import type { AutomationSession } from "./automations-api"
 
 type Provider = Parameters<typeof agentProviders>[0][number] & {
   models: Record<string, Parameters<typeof ModelPlanStatus.isLocked>[0] & { name: string }>
@@ -28,12 +29,42 @@ export function automationModel(recent: readonly ModelKey[], providers: readonly
   return { model: chosen?.key, name: chosen?.name, held: why && { ...why, model: last.name } }
 }
 
+/**
+ * What to say of a session whose own model agents cannot run: every run that continues it would fail. Nothing for a
+ * session without a model.
+ */
+export function chatHeld(
+  chat: Pick<AutomationSession, "title" | "model">,
+  providers: readonly Provider[],
+  t: ReturnType<typeof useLanguage>["t"],
+) {
+  if (!chat.model) return undefined
+  const key = { providerID: chat.model.providerID, modelID: chat.model.id }
+  const choice = automationModel([key], providers)
+  if (choice.model) return undefined
+  if (choice.held)
+    return t("vxs.automations.model.chat", {
+      chat: chat.title,
+      model: choice.held.model,
+      provider: choice.held.name,
+      why: heldWhy(choice.held, t),
+    })
+  const listed = providers.find((item) => item.id === key.providerID)?.models[key.modelID]
+  return t(listed ? "vxs.automations.model.chat.plan" : "vxs.automations.model.chat.gone", {
+    chat: chat.title,
+    model: listed?.name ?? key.modelID,
+  })
+}
+
+const heldWhy = (
+  held: NonNullable<ReturnType<typeof automationModel>["held"]>,
+  t: ReturnType<typeof useLanguage>["t"],
+) => (held.some ? t("vxs.models.withheld.some", { count: held.some }) : t(`vxs.models.withheld.${held.reason}`))
+
 /** What to say when the model used last cannot run it: the one it takes instead, or that there is none. */
 export function heldWords(choice: ReturnType<typeof automationModel>, t: ReturnType<typeof useLanguage>["t"]) {
   if (!choice.held) return undefined
-  const why = choice.held.some
-    ? t("vxs.models.withheld.some", { count: choice.held.some })
-    : t(`vxs.models.withheld.${choice.held.reason}`)
+  const why = heldWhy(choice.held, t)
   return choice.name
     ? t("vxs.automations.model.instead", {
         last: choice.held.model,

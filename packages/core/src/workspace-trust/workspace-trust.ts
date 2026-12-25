@@ -46,6 +46,8 @@ const unavailable = Symbol("WorkspaceTrust.unavailable")
 type StoredTrust = {
   path: string
   fingerprint: string
+  /** New with each approval of a workspace that has none, so one withdrawn in between is not taken for this one. */
+  id?: string
   /** The workspace this approval was copied from (inherit), whose revoke withdraws it too. */
   from?: string
 }
@@ -234,6 +236,8 @@ export async function hasApproval(stateDirectory: string, current: Snapshot) {
 export type Reading = {
   readonly trust: Snapshot
   readonly trusted: boolean
+  /** The approval they were read under (approvalID). */
+  readonly approval: string | undefined
   readonly workspace: string
   readonly inputs: readonly string[]
   /** The folder whose own settings files, and those of the folders above it in the workspace, were looked for. */
@@ -246,22 +250,15 @@ export type Reading = {
  * one that is neither for the files read nor for those there now was given in another folder and changes nothing here.
  */
 export function approvalWatch(stateDirectory: string, read: Reading) {
-  const seen = { withdrawn: false }
   return async () => {
     const stored = await approval(stateDirectory, read.trust)
-    if (stored === undefined) {
-      seen.withdrawn = read.trusted
-      return read.trusted
-    }
-    if (read.trusted && stored === read.trust.fingerprint) {
-      seen.withdrawn = false
-      return false
-    }
+    if (stored === undefined) return read.trusted
+    if (read.trusted && stored.fingerprint === read.trust.fingerprint) return false
     // Another folder's approval gives nothing back that was withdrawn here.
-    if (seen.withdrawn) return true
+    if (read.trusted && stored.id !== read.approval) return true
     const approved = (inputs: readonly string[]) =>
       snapshot(read.workspace, inputs).then(
-        (now) => now.fingerprint === stored,
+        (now) => now.fingerprint === stored.fingerprint,
         () => false,
       )
     if (await approved(read.inputs)) return true
@@ -304,10 +301,26 @@ async function newInputs(read: Pick<Reading, "workspace" | "inputs" | "directory
   return found.flat()
 }
 
-// The fingerprint the owner approved for the snapshot's workspace.
+/** Which approval the snapshot's files are under. Undefined without one, and for one an older Vector stored. */
+export async function approvalID(stateDirectory: string, current: Snapshot) {
+  const stored = await approval(stateDirectory, current)
+  return stored?.fingerprint === current.fingerprint ? stored.id : undefined
+}
+
+// What the owner approved for the snapshot's workspace.
 async function approval(stateDirectory: string, current: Snapshot) {
-  const stored = (await readStore(stateDirectory)).workspaces[key(current.workspace)]
-  return stored?.path === current.workspace ? stored.fingerprint : undefined
+  return own(await readStore(stateDirectory), current)
+}
+
+function own(store: Store, current: Snapshot) {
+  const stored = store.workspaces[key(current.workspace)]
+  return stored?.path === current.workspace ? stored : undefined
+}
+
+// The id of an approval given now. One that takes the place of another stays the same approval, of other files.
+function nextID(store: Store, current: Snapshot) {
+  const before = own(store, current)
+  return before ? before.id : crypto.randomUUID()
 }
 
 export async function approve(stateDirectory: string, current: Snapshot) {
@@ -318,9 +331,11 @@ export async function approve(stateDirectory: string, current: Snapshot) {
     target,
     async () => {
       const store = await readStore(stateDirectory)
+      const id = nextID(store, current)
       store.workspaces[key(current.workspace)] = {
         path: current.workspace,
         fingerprint: current.fingerprint,
+        ...(id && { id }),
       }
       await writeStore(stateDirectory, store)
     },
@@ -353,12 +368,14 @@ export async function inherit(
       const approved = store.workspaces[key(parent.workspace)]
       // Approval and revocation use this same lock: a stale in-memory trusted flag grants nothing here.
       if (approved?.path !== parent.workspace || approved.fingerprint !== parent.fingerprint) return false
-      const own = store.workspaces[key(read.workspace)]
+      const before = own(store, read)
       // The owner's own approval of the same files stands: as a copy it would go when the parent's is withdrawn.
-      if (own?.path === read.workspace && own.fingerprint === read.fingerprint && own.from === undefined) return true
+      if (before?.fingerprint === read.fingerprint && before.from === undefined) return true
+      const id = nextID(store, read)
       store.workspaces[key(read.workspace)] = {
         path: read.workspace,
         fingerprint: read.fingerprint,
+        ...(id && { id }),
         from: parent.workspace,
       }
       await writeStore(stateDirectory, store)

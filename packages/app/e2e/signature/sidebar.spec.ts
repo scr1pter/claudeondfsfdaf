@@ -701,6 +701,21 @@ test("Option Down goes on through the rows Show N more has opened once the sideb
   }
 })
 
+test("a session that failed after a Deny reads as failed, with its newest reason", async ({ page }) => {
+  const KEY = "vector.global.dat:notification"
+  await openTree(page, "expanded", (setup) => {
+    const { list } = JSON.parse(setup.storage![KEY]!) as { list: { session: string; type: string; error?: object }[] }
+    const real = list.find((item) => item.session === "ses_packaging")!
+    const failed = (message: string) => ({ ...real, error: { name: "UnknownError", data: { message } } })
+    const denied = failed("The user rejected permission to use this specific tool call.")
+    const next = [...list.filter((item) => item !== real), denied, failed("The model went away"), real, denied]
+    return { ...setup, storage: { ...setup.storage, [KEY]: JSON.stringify({ list: next }) } }
+  })
+  await expect
+    .poll(() => names(page, LISTED_ROWS))
+    .toContain("Give the packaging dry-run a Windows-sized limit, Failed: Checks failed · 3")
+})
+
 test("Option Up and Down in the terminal go to its shell, not to another session", async ({ page }) => {
   const pty = { id: "pty_keys", title: "Terminal 1" }
   const listed: (typeof pty)[] = []

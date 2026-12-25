@@ -16,6 +16,8 @@ export const settingsPlaybooks = {
     "Let the agent run workflows, and let you start saved ones with /workflow. Off removes the workflow tool.",
   "vxs.settings.playbooks.before": "Before a run",
   "vxs.settings.playbooks.before.text": "Whether a plan within these limits waits for your approval.",
+  "vxs.settings.playbooks.fixed.company": "Your organization manages these settings.",
+  "vxs.settings.playbooks.fixed.file": "Rules in your settings file decide this. To change it, edit permission there.",
   "vxs.settings.playbooks.limits": "Workflow limits",
   "vxs.settings.playbooks.reset": "Reset to defaults",
   "vxs.settings.playbooks.reset.keeps": "Reset to defaults keeps your spend and token limits.",

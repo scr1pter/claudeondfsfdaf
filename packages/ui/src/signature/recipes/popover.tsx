@@ -57,7 +57,7 @@ const stops = (surface: HTMLElement) =>
   )
 
 export function VxsPopoverContent(props: VxsPopoverContentProps) {
-  const [local, rest] = splitProps(props, ["width", "flush", "portal", "style", "children", "onOpenAutoFocus", "onCloseAutoFocus", "onKeyDown", "ref"])
+  const [local, rest] = splitProps(props, ["width", "flush", "portal", "style", "children", "onOpenAutoFocus", "onCloseAutoFocus", "onEscapeKeyDown", "onKeyDown", "ref"])
   const context = usePopoverContext()
   // True from a click on the trigger made with the pointer until the popover closes. A click made by a key has no
   // click count; a popover opened from code has no click at all.
@@ -121,6 +121,11 @@ export function VxsPopoverContent(props: VxsPopoverContentProps) {
         if (event.defaultPrevented || !back) return
         event.preventDefault()
         context.triggerRef()?.focus(NO_RING)
+      }}
+      // The Escape that takes back a word being written with an input method is not the popover's.
+      onEscapeKeyDown={(event: KeyboardEvent) => {
+        local.onEscapeKeyDown?.(event)
+        if (event.isComposing) event.preventDefault()
       }}
       onKeyDown={(event: KeyboardEvent & { currentTarget: HTMLDivElement; target: Element }) => {
         if (typeof local.onKeyDown === "function") local.onKeyDown(event)
