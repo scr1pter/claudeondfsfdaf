@@ -987,6 +987,21 @@ test("the shortcut works while the page itself has the keyboard", async ({ page 
   await expect(button(page, "Pick an element")).toHaveAttribute("aria-pressed", "false")
 })
 
+test("a field that is never read says why the click on it added nothing, and picking goes on", async ({ page }) => {
+  await open(page)
+  await button(page, "Pick an element").click()
+  await page.locator("#fake-native-view[data-picking]").waitFor()
+  await tell(page, { type: "refused" })
+  const said = page.locator('[data-vxs="toast"]').filter({ hasText: "Can’t add password, code or card fields" })
+  await expect(said).toContainText("Pick the element around it.")
+  await tell(page, { type: "refused" })
+  await expect(said).toHaveCount(1)
+  await expect(chips(page)).toHaveCount(0)
+  await expect(button(page, "Pick an element")).toHaveAttribute("aria-pressed", "true")
+  await page.locator("#fake-native-view[data-picking] .plan-card.pro").click()
+  await expect(chips(page)).toHaveCount(1)
+})
+
 test("a pick made in shell mode goes as a message", async ({ page }) => {
   const { prompts } = await open(page)
   await composer(page).click()

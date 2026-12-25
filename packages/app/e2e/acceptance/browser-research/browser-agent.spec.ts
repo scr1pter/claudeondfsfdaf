@@ -3,6 +3,7 @@ import {
   messagesOf,
   newSession,
   openProject,
+  questionTakesAnswer,
   restartEngine,
   sendPrompt,
   test,
@@ -207,14 +208,16 @@ test("handoff asks the user to finish in the browser; Continue and Cancel each r
   await sendPrompt(page, "Sign me in to the shop")
   const sessionID = await openSessionID(page)
 
-  const dock = page.locator('[data-component="dock-prompt"][data-kind="question"]')
+  const dock = page.locator('[data-component="dock-prompt"][data-kind="question"], [data-vxs-composer="question"]')
   await expect(dock).toBeVisible()
   await expect(dock).toContainText("Sign in to your shop account")
   await expect(dock).toContainText("Sign in or get past the paywall yourself in Preview, then press Continue.")
+  await questionTakesAnswer(page)
   await dock.getByRole("radio", { name: /^Continue/ }).click()
   await dock.getByRole("button", { name: "Submit", exact: true }).click()
 
   await expect(dock).toContainText("Check out")
+  await questionTakesAnswer(page)
   await dock.getByRole("radio", { name: /^Cancel/ }).click()
   await dock.getByRole("button", { name: "Submit", exact: true }).click()
   await waitForReply(page, "Handoffs done.")
