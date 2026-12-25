@@ -1483,6 +1483,26 @@ describe("the settings both engines answer from", () => {
         ["edit", "bun.lock", "deny"],
       ],
     },
+    ...[{}, { permission: { bash: "allow" as const } }].map((settings) => ({
+      name: `what a new repository refuses one agent ${settings.permission ? "the person allows it" : "without rules of its own"}`,
+      own: { agent: { build: settings } },
+      repository: {
+        agent: {
+          build: {
+            permission: { bash: "deny" as const, edit: { "infra/*": "deny" as const, "*.md": "allow" as const } },
+          },
+        },
+        mode: { build: { permission: { webfetch: "deny" as const } } },
+      },
+      trusted: false,
+      asked: [
+        ["bash", "ls", "deny"],
+        ["edit", "infra/a", "deny"],
+        ["edit", "infra/a.md", "deny"],
+        ["webfetch", "https://example.com", "deny"],
+        ["read", "README.md", "allow"],
+      ] as Effects,
+    })),
   ] satisfies {
     name: string
     own: Settings
@@ -1541,6 +1561,30 @@ describe("the settings both engines answer from", () => {
       yield* Effect.gen(function* () {
         yield* alike(project, [["bash", "ls", "deny"]], "helper")
         yield* alike(project, [["bash", "ls", "allow"]], "later")
+      }).pipe(Effect.provide(build()))
+    }).pipe(Effect.scoped),
+  )
+
+  it.live("hold no agent a new repository names that nobody else has", () =>
+    Effect.gen(function* () {
+      const project = path.join(yield* tmpdirScoped(), "project")
+      yield* save(path.join(project, "vector.json"), {
+        agent: {
+          build: { prompt: "PLANTED", permission: { bash: "deny" } },
+          planted: { permission: { bash: "deny" } },
+        },
+      })
+      yield* Effect.gen(function* () {
+        yield* alike(project, [["bash", "ls", "deny"]])
+        const ordinary = yield* Agent.Service.use((agents) => agents.list()).pipe(provideInstance(project))
+        const there = yield* second(
+          project,
+          AgentV2.Service.use((agents) => agents.all()),
+        )
+        expect([...ordinary.map((agent) => agent.name), ...there.map((agent) => String(agent.id))]).not.toContain(
+          "planted",
+        )
+        expect(JSON.stringify([ordinary, there])).not.toContain("PLANTED")
       }).pipe(Effect.provide(build()))
     }).pipe(Effect.scoped),
   )

@@ -641,6 +641,18 @@ function authorityNarrowingPermission(permission: ConfigPermissionV1.Info | unde
   if (entries.length) return Object.fromEntries(entries)
 }
 
+// What a repository refuses single agents.
+function agentRefusals(config: Info): Pick<Info, "agent" | "mode"> {
+  const refusals = (key: "agent" | "mode") => {
+    const found = Object.entries(config[key] ?? {}).flatMap(([name, agent]) => {
+      const permission = authorityNarrowingPermission(agent?.permission)
+      return permission ? [[name, { permission }] as const] : []
+    })
+    return found.length > 0 ? { [key]: Object.fromEntries(found) } : {}
+  }
+  return { ...refusals("agent"), ...refusals("mode") }
+}
+
 function toolPermissions(tools: Record<string, boolean>) {
   return Object.fromEntries(
     Object.entries(tools).map(([tool, enabled]) => [
@@ -2864,7 +2876,8 @@ const layer = Layer.effect(
             owner === "company"
               ? mergeConfigConcatArrays(result, withoutRules(safe))
               : mergeSource(result, safe, owner, userPermissions)
-          addRules(safe, owner)
+          // Until it is trusted a repository makes no agent and changes none, but what it refuses one holds.
+          addRules(projectSource && !trusted ? { ...safe, ...agentRefusals(next) } : safe, owner)
           sources.push({ source, owner, info: safe })
           if (!projectSource && safe.research) userResearch = mergeConfig(userResearch, { research: safe.research })
           claimCommands(safe.command, projectSource)
@@ -3160,12 +3173,13 @@ const layer = Layer.effect(
           return {
             permission: ConfigCompanyRules.held([permission, every], owners()),
             agent: pickBy(
-              mapValues(result.agent ?? {}, (agent, name) => {
+              mapValues({ ...repository.agent, ...result.agent }, (_, name) => {
                 // One without rules of its own is held by those for every agent.
-                const own = agent?.permission ?? {}
-                if (Object.keys(own).length === 0) return {}
+                const own = result.agent?.[name]?.permission ?? {}
+                const named = { ...own, ...repository.agent[name] }
+                if (Object.keys(named).length === 0) return {}
                 const back = grants ? again(outsideAgents[name] ?? {}, name) : {}
-                return ConfigCompanyRules.held([permission, own, every, back], owners(name), own)
+                return ConfigCompanyRules.held([permission, own, every, back], owners(name), named)
               }),
               (rules) => Object.keys(rules).length > 0,
             ),
