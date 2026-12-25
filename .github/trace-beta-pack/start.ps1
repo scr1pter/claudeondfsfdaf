@@ -1,0 +1,128 @@
+# Temporary (packing rehearsal): the published Vector and the packed Vector Beta on one Windows, in PowerShell 5.1.
+param([string]$Look, [string]$Beta = "")
+$ErrorActionPreference = "Continue"
+$ProgressPreference = "SilentlyContinue"
+New-Item -ItemType Directory -Force $Look | Out-Null
+Start-Transcript "$Look\steps.txt" | Out-Null
+"PowerShell $($PSVersionTable.PSVersion), $((Get-CimInstance Win32_OperatingSystem).Caption)"
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+Add-Type @"
+using System; using System.Text; using System.Collections.Generic; using System.Runtime.InteropServices;
+public class Win {
+  delegate bool Each(IntPtr h, IntPtr p);
+  [DllImport("user32.dll")] static extern bool EnumWindows(Each e, IntPtr p);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")] static extern int GetWindowThreadProcessId(IntPtr h, out int pid);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+  [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c);
+  [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+  [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr a, int x, int y, int w, int t, uint f);
+  public struct RECT { public int L, T, R, B; }
+  public class Found { public IntPtr H; public int Pid; public string Title; public int X, Y, W, T; }
+  public static List<Found> All() { var l = new List<Found>(); EnumWindows((h, p) => { int id; GetWindowThreadProcessId(h, out id); RECT r; GetWindowRect(h, out r);
+    var s = new StringBuilder(300); GetWindowText(h, s, 300); if (IsWindowVisible(h) && r.R - r.L > 200 && r.B - r.T > 100) l.Add(new Found { H = h, Pid = id, Title = s.ToString(), X = r.L, Y = r.T, W = r.R - r.L, T = r.B - r.T }); return true; }, IntPtr.Zero); return l; }
+}
+"@
+[Win]::SetProcessDPIAware() | Out-Null
+$programs = "$env:LOCALAPPDATA\Programs"
+$names = @{ Vector = "$programs\vector-desktop"; Beta = "$programs\vector-desktop-beta" }
+$bad = New-Object System.Collections.ArrayList
+function Check($ok, $text) { if ($ok) { "  OK   $text" } else { "  BAD  $text"; [void]$bad.Add($text) } }
+function Shot($name) {
+  $b = [System.Windows.Forms.SystemInformation]::VirtualScreen
+  $i = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+  $g = [System.Drawing.Graphics]::FromImage($i); $g.CopyFromScreen($b.X, $b.Y, 0, 0, $i.Size); $i.Save("$Look\$name.png"); $g.Dispose(); $i.Dispose()
+}
+function Procs($which) { @(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($names[$which] + "\", "CurrentCultureIgnoreCase") }) }
+function Ids($which) { (Procs $which | ForEach-Object ProcessId | Sort-Object) -join "," }
+function Windows($which) { $ids = @(Procs $which | ForEach-Object ProcessId); @([Win]::All() | Where-Object { $ids -contains $_.Pid }) }
+function Exe($which) { (Get-ChildItem $names[$which] -Filter *.exe -ErrorAction SilentlyContinue | Where-Object { $_.Name -notlike "Uninstall*" -and $_.Name -ne "elevate.exe" } | Select-Object -First 1).FullName }
+function Install($which, $file) {
+  $t = Get-Date; $p = Start-Process $file -ArgumentList "/S" -PassThru -Wait
+  "  installer ended with $($p.ExitCode) after $([int]((Get-Date) - $t).TotalSeconds) s"
+  Check (Test-Path (Exe $which)) "$which is installed: $((Exe $which) -replace [regex]::Escape($env:USERPROFILE), '~')"
+}
+function Open($which) {
+  $exe = Exe $which; if (-not $exe) { Check $false "$which cannot be started: no program"; return }
+  # As a person starts it: the desktop's own shell opens it, not this script.
+  Start-Process explorer.exe -ArgumentList "`"$exe`""
+  $w = @(); for ($i = 0; $i -lt 90 -and $w.Count -eq 0; $i++) { Start-Sleep 1; $w = @(Windows $which) }
+  Check ($w.Count -gt 0) "$which shows a window after $i s: $(($w | ForEach-Object { "'$($_.Title)' $($_.W)x$($_.T) at $($_.X),$($_.Y)" }) -join '; ')"
+  Start-Sleep 12
+}
+function Front($which) { $w = @(Windows $which) | Select-Object -First 1; if ($w) { [Win]::ShowWindow($w.H, 9) | Out-Null; [Win]::SetWindowPos($w.H, [IntPtr](-1), 0, 0, 0, 0, 3) | Out-Null; [Win]::SetForegroundWindow($w.H) | Out-Null; Start-Sleep 2; [Win]::SetWindowPos($w.H, [IntPtr](-2), 0, 0, 0, 0, 3) | Out-Null } }
+function Shut($which) { Procs $which | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }; for ($i = 0; $i -lt 20 -and (Procs $which).Count; $i++) { Start-Sleep 1 } }
+$mine = @("$env:APPDATA\ai.vector.app", "$env:LOCALAPPDATA\Programs\vector-desktop", "$env:LOCALAPPDATA\vector-desktop-updater", "$env:USERPROFILE\.vector", "$env:USERPROFILE\.config\vector", "$env:USERPROFILE\.local\share\vector", "$env:USERPROFILE\.local\state\vector", "$env:USERPROFILE\.cache\vector")
+function Snapshot { $s = @{}; foreach ($d in $mine) { if (Test-Path $d) { Get-ChildItem $d -Recurse -File -Force -ErrorAction SilentlyContinue | ForEach-Object { $s[$_.FullName] = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256 -ErrorAction SilentlyContinue).Hash } } }; $s }
+function Changed($a, $b) { @(@($a.Keys) + @($b.Keys) | Sort-Object -Unique | Where-Object { $a[$_] -ne $b[$_] }) }
+function Entries { Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*", "HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*" -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -like "Vector*" } | ForEach-Object { "  $($_.DisplayName) | $($_.DisplayVersion) | $($_.InstallLocation)" -replace [regex]::Escape($env:USERPROFILE), "~" } }
+function Shortcuts { Get-ChildItem "$env:APPDATA\Microsoft\Windows\Start Menu", "$env:USERPROFILE\Desktop" -Recurse -Filter "Vector*.lnk" -ErrorAction SilentlyContinue | ForEach-Object { "  $($_.FullName)" -replace [regex]::Escape($env:USERPROFILE), "~" } }
+function Links { "  vector:// opens: " + ((Get-ItemProperty "HKCU:\Software\Classes\vector\shell\open\command" -ErrorAction SilentlyContinue)."(default)" -replace [regex]::Escape($env:USERPROFILE), "~") }
+
+"`n1. The published Vector"
+curl.exe -fsSL -o "$env:TEMP\published.exe" https://github.com/scr1pter/claudeondfsfdaf/releases/download/v1.99.110/vector-desktop-1.99.110-win.exe
+Install Vector "$env:TEMP\published.exe"
+Entries; Shortcuts
+Open Vector; Front Vector; Shot "1-vector"; Links
+if (-not $Beta) { "`nProbe: only the published Vector"; "  processes: $((Procs Vector).Count)"; Shut Vector; Get-ChildItem "$env:APPDATA\ai.vector.app" | ForEach-Object { "  $($_.Name)" }; Stop-Transcript | Out-Null; exit $bad.Count }
+
+"`n2. Vector Beta beside it, with Vector closed"
+Shut Vector
+[IO.File]::WriteAllText("$env:APPDATA\ai.vector.app\mine.txt", "written by the person")
+$before = Snapshot; "  $($before.Count) files of Vector remembered"
+Check (Test-Path $Beta) "the packed installer is here: $((Get-Item $Beta -ErrorAction SilentlyContinue).Length) bytes"
+Install Beta $Beta
+Entries; Shortcuts
+$exe = Exe Beta; $v = (Get-Item $exe).VersionInfo
+"  program: $($v.ProductName) | $($v.FileDescription) | $($v.ProductVersion) | $((Get-AuthenticodeSignature $exe).Status)"
+"  build: $(Get-Content "$($names.Beta)\resources\vector-build.json" -Raw)"
+Check ($v.ProductName -eq "Vector Beta") "its name is Vector Beta"
+Open Beta; Front Beta; Shot "2-beta"; Links
+"  its processes: $((Procs Beta | ForEach-Object Name | Sort-Object -Unique) -join ', ')"
+$log = Get-ChildItem "$env:APPDATA\ai.vector.app.beta\logs" -Recurse -Filter main.log -ErrorAction SilentlyContinue | Sort-Object LastWriteTime | Select-Object -Last 1
+if ($log) { Copy-Item $log.FullName "$Look\beta-main-log.txt"; Get-Content $log.FullName | Select-String "updat|practice" | Select-Object -First 12 | ForEach-Object { "  log: $_" } }
+Check (Test-Path "$env:APPDATA\ai.vector.app.beta") "its own data folder ai.vector.app.beta"
+"  folders with vector in the name:"; Get-ChildItem $env:APPDATA, $env:LOCALAPPDATA, $env:USERPROFILE, "$env:USERPROFILE\.config", "$env:USERPROFILE\.local\share", "$env:USERPROFILE\.local\state", "$env:USERPROFILE\.cache" -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -like "*vector*" } | ForEach-Object { "    $($_.FullName)" -replace [regex]::Escape($env:USERPROFILE), "~" }
+Shut Beta
+$diff = Changed $before (Snapshot)
+Check ($diff.Count -eq 0) "nothing of Vector changed while Beta was installed and used ($($diff.Count) files)"
+$diff | Select-Object -First 15 | ForEach-Object { "    $_" -replace [regex]::Escape($env:USERPROFILE), "~" }
+
+"`n3. Both at once"
+Open Vector; Open Beta
+Shot "3-both"
+$vec = Ids Vector; $bet = Ids Beta
+Check ($vec -and $bet) "both run: Vector $vec; Beta $bet"
+"`n4. Vector Beta is installed again while both run"
+Install Beta $Beta; Start-Sleep 5
+Check ((Ids Vector) -and -not (Compare-Object @(($vec -split ",")[0]) @((Ids Vector) -split "," | Where-Object { $_ -eq ($vec -split ",")[0] }))) "Vector keeps running: before $vec; now $(Ids Vector)"
+Check (@(Windows Vector).Count -gt 0) "Vector still shows its window"
+"  Beta now: $(Ids Beta)"
+Shot "4-beta-again"
+"`n5. Vector Beta is removed while Vector runs"
+if (-not (Ids Beta)) { Open Beta }
+$vec = Ids Vector
+Start-Process "$($names.Beta)\Uninstall Vector Beta.exe" -ArgumentList "/S" -Wait
+for ($i = 0; $i -lt 60 -and (Test-Path (Join-Path $names.Beta "vector-desktop-beta.exe")); $i++) { Start-Sleep 1 }; Start-Sleep 3
+Check (-not (Ids Beta)) "Beta is closed"
+Check (-not (Test-Path $names.Beta)) "its folder is gone"
+Check ((Ids Vector) -eq $vec) "Vector keeps running: before $vec; now $(Ids Vector)"
+Entries; Shortcuts; Links
+"  Beta's data stay: $(Test-Path "$env:APPDATA\ai.vector.app.beta")"
+Shot "5-beta-removed"
+"`n6. The published Vector afterwards"
+Shut Vector
+Check ((Get-Content "$env:APPDATA\ai.vector.app\mine.txt" -Raw) -eq "written by the person") "the person's own file is there"
+$gone = @($before.Keys | Where-Object { -not (Test-Path -LiteralPath $_) })
+"  files of the first snapshot that are gone (Vector itself ran in between): $($gone.Count)"; $gone | Select-Object -First 10 | ForEach-Object { "    $_" -replace [regex]::Escape($env:USERPROFILE), "~" }
+$app = @(Changed $before (Snapshot) | Where-Object { $_ -like "$($names.Vector)\*" }); Check ($app.Count -eq 0) "its program files are the same ($($app.Count) differ)"
+Open Vector; Front Vector; Shot "6-vector-after"; Links
+"`n7. For the record: the published installer of today, run again while both run (its question is the old one)"
+Install Beta $Beta; if (-not (Ids Beta)) { Open Beta }
+$bet = Ids Beta; Install Vector "$env:TEMP\published.exe"; Start-Sleep 5
+"  Beta before $bet; now $(Ids Beta)"
+"`nBAD: $($bad.Count)"; $bad
+Stop-Transcript | Out-Null
+exit $bad.Count
