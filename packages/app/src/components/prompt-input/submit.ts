@@ -202,7 +202,7 @@ type FollowupSendInput = {
   stop?: AbortSignal
 }
 
-const draftText = (prompt: Prompt) => prompt.map((part) => ("content" in part ? part.content : "")).join("")
+export const draftText = (prompt: Prompt) => prompt.map((part) => ("content" in part ? part.content : "")).join("")
 
 const runsPlan = (op: SessionPlan.Op | undefined) => op?.op === "approve" || op?.op === "continue"
 

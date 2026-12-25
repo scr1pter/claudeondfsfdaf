@@ -681,6 +681,13 @@ describe("follow-up drainer", () => {
     drain.dispose()
   })
 
+  test("a message waits for what runs and asks in its folder; only one that may be a command waits for their names", () => {
+    const needs = ["status", "permission", "question", "agent", "config"] as const
+    expect(queue.folderNeeds(queue.queuedItem(draft("fix the header")))).toEqual([...needs])
+    expect(queue.folderNeeds(queue.queuedItem(draft("/review the diff")))).toEqual([...needs, "command"])
+    expect(queue.folderNeeds(queue.queuedItem(draft("/usr/bin/env", { shell: true })))).toEqual([...needs])
+  })
+
   test("a queued /review waits for the commands to load and is sent as a command", async () => {
     const store = createFollowupStore({ backend: memoryBackend() })
     const fake = engine()

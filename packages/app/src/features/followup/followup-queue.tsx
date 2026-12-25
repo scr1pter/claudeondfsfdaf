@@ -16,8 +16,9 @@ import {
 } from "solid-js"
 import { Option } from "effect"
 import { createStore, produce } from "solid-js/store"
-import { sendFollowupDraft, showComputerRefusal, type FollowupDraft } from "@/components/prompt-input/submit"
+import { draftText, sendFollowupDraft, showComputerRefusal, type FollowupDraft } from "@/components/prompt-input/submit"
 import { useGlobal } from "@/context/global"
+import type { FolderNeed } from "@/context/global-sync/types"
 import { directoryKey } from "@/context/global-sync/utils"
 import { useLanguage } from "@/context/language"
 import { PermissionProvider, usePermission } from "@/context/permission"
@@ -83,7 +84,7 @@ import type { UnreadQueue } from "./unread"
 
 /** What a drainer needs from the server it drains; the app wires it to the server sync, the tests to fakes. */
 export type DrainEnv = {
-  /** The directory bootstrap (agents, commands, config, session statuses) has loaded and the server answers health. */
+  /** The engine has answered what the item needs of its folder (`folderNeeds`), and answers health. */
   ready(item: FollowupItem): boolean
   /** Loads the session (`serverSync.session.sync`); rejects with a not-found error when the session is gone. */
   sync(sessionID: string): Promise<void>
@@ -364,6 +365,16 @@ export async function sendQueued(input: {
   })
 }
 
+/**
+ * What has to be known of its folder before an item goes out by itself: what runs and what waits for an answer there,
+ * and the agent and the budget it runs with. One that begins like a command waits for their names too, as without them
+ * it would go out as words. Nothing else of the folder holds it: its branch or its project say nothing to a message.
+ */
+export function folderNeeds(item: Pick<FollowupItem, "prompt" | "shell">): FolderNeed[] {
+  const needs: FolderNeed[] = ["status", "permission", "question", "agent", "config"]
+  return !item.shell && draftText(item.prompt).startsWith("/") ? [...needs, "command"] : needs
+}
+
 /** The item a draft becomes when it is queued: always mid-session, so it is marked replied (no repository file map). */
 export function queuedItem(draft: FollowupDraft, id = Identifier.ascending("message")): FollowupItem {
   // A message that was sent from the queue still says which message it was: the next send is another one.
@@ -584,6 +595,9 @@ export function pausedText(reason: PauseReason, t: (key: string) => string) {
 }
 
 const ZDR_RETRY_MS = 30_000
+/** The pause before a folder is asked again for what it has not answered. Each one is twice as long, up to a minute. */
+const READ_AGAIN_MS = 5_000
+const READ_AGAIN_MAX_MS = 60_000
 
 /** One server's drainer, mounted under that server's SDK and sync providers. */
 function ServerDrain() {
@@ -613,7 +627,8 @@ function ServerDrain() {
       // This window's own setting is the mode of a conversation that has none yet.
       if (!permission.ready()) return false
       if (!global.servers.health[server as ServerConnection.Key]?.healthy) return false
-      return directoryOf(item.sessionDirectory)?.status === "complete"
+      const known = directoryOf(item.sessionDirectory)?.data.known
+      return folderNeeds(item).every((need) => known?.[need])
     },
     sync: (sessionID) => serverSync().session.sync(sessionID),
     working: (sessionID) => serverSync().session.data.session_working(sessionID),
@@ -808,6 +823,31 @@ function ServerDrain() {
         onCleanup(() => {
           if (directories.get(key) === sync) directories.delete(key)
           setHeld((count) => count + 1)
+        })
+        const missing = () => {
+          const known = sync.data.known
+          return [
+            ...new Set(
+              sessions()
+                .flatMap((session) => followups.items(server, session))
+                .filter((item) => item.sessionDirectory === path)
+                .flatMap(folderNeeds),
+            ),
+          ].filter((need) => !known?.[need])
+        }
+        const waits = createMemo(() => (!followups.locked || holding()) && missing().length > 0)
+        // One request that failed, or that nobody answered, would hold the queue for as long as the window is open.
+        createEffect(() => {
+          if (!waits()) return
+          const next: { timer?: ReturnType<typeof setTimeout> } = {}
+          const again = (pause: number) => {
+            next.timer = setTimeout(() => {
+              void untrack(serverSync).project.readAgain(path, untrack(missing))
+              again(Math.min(pause * 2, READ_AGAIN_MAX_MS))
+            }, pause)
+          }
+          again(READ_AGAIN_MS)
+          onCleanup(() => clearTimeout(next.timer))
         })
         return null
       }}
