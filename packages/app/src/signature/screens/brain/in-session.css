@@ -12,25 +12,29 @@ html[data-shell="signature"] [data-brain-session="turn"] {
 }
 
 html[data-shell="signature"] [data-vxs-transcript] [data-component="knowledge-footer"] {
-  margin-top: 4px;
-  font: 400 12px/18px var(--vxs-font-ui);
+  margin-top: 14px;
+  font: 400 13px/20px var(--vxs-font-ui);
   letter-spacing: 0;
   color: var(--vxs-text-2);
 }
 
+/* What was used stands behind the name, or whole under it where it is too long for the line. */
 html[data-shell="signature"]
   [data-vxs-transcript]
   [data-component="knowledge-footer"]
   [data-slot="knowledge-footer-trigger"] {
+  position: relative;
   display: inline-flex;
-  align-items: center;
-  max-width: 100%;
-  min-height: 24px;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+  max-width: calc(100% + 6px);
+  min-height: 28px;
   box-sizing: border-box;
   margin-left: -6px;
-  padding: 4px 6px;
-  border-radius: 6px;
-  font: 400 12px/16px var(--vxs-font-ui);
+  padding: 4px 8px 4px 26px;
+  border-radius: 7px;
+  font: 400 13px/20px var(--vxs-font-ui);
   color: var(--vxs-text-2);
   vertical-align: top;
   cursor: default;
@@ -58,7 +62,9 @@ html[data-shell="signature"]
   [data-component="knowledge-footer"]
   [data-slot="knowledge-footer-trigger"]
   > svg {
-  flex: none;
+  position: absolute;
+  top: 8px;
+  left: 6px;
   width: 12px;
   height: 12px;
   color: var(--vxs-text-3);
@@ -97,8 +103,33 @@ html[data-shell="signature"]
   [data-slot="knowledge-footer-items"] {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  margin: 4px 0 0 18px;
+  gap: 18px;
+  margin: 10px 0 14px 20px;
+}
+
+html[data-shell="signature"]
+  [data-vxs-transcript]
+  [data-component="knowledge-footer"]
+  [data-slot="knowledge-footer-item-head"] {
+  gap: 2px 10px;
+}
+
+html[data-shell="signature"]
+  [data-vxs-transcript]
+  [data-component="knowledge-footer"]
+  [data-slot="knowledge-footer-item-label"] {
+  font-weight: 500;
+}
+
+html[data-shell="signature"]
+  [data-vxs-transcript]
+  [data-component="knowledge-footer"]
+  [data-slot="knowledge-footer-text"],
+html[data-shell="signature"]
+  [data-vxs-transcript]
+  [data-component="knowledge-footer"]
+  [data-slot="knowledge-footer-reason"] {
+  margin-top: 4px;
 }
 
 html[data-shell="signature"]
@@ -115,8 +146,15 @@ html[data-shell="signature"]
 html[data-shell="signature"]
   [data-vxs-transcript]
   [data-component="knowledge-footer"]
+  [data-slot="knowledge-footer-reason"] {
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"]
+  [data-vxs-transcript]
+  [data-component="knowledge-footer"]
   [data-slot="knowledge-footer-id"] {
-  font: 400 11px/16px var(--vxs-font-mono);
+  font: 400 12px/20px var(--vxs-font-mono);
   color: var(--vxs-text-3);
 }
 
