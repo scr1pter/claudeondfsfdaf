@@ -570,7 +570,7 @@ const layer = Layer.effect(
       // Inside an untrusted project the project's own files would take a server from the user's config over: its
       // node_modules and .npmrc steer npx, and python -m imports from the working directory. So until the project is
       // trusted the server starts in an empty directory of Vector's instead.
-      const baseDir = (yield* cfgSvc.trust()).trusted
+      const baseDir = (yield* cfgSvc.running()).trusted
         ? yield* InstanceState.directory
         : yield* Effect.promise(async () => {
             const directory = path.join(Global.Path.state, "mcp", "untrusted-workspace")

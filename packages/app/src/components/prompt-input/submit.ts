@@ -1,3 +1,4 @@
+import { madeForLaunch } from "@/signature/data/session-title"
 import { completionPolicy } from "@/features/judge/verified-completion"
 import type { Message, Part, Session } from "@vectordevai/sdk/v2/client"
 import { showToast } from "@/utils/toast"
@@ -203,7 +204,7 @@ type FollowupSendInput = {
   stop?: AbortSignal
 }
 
-const draftText = (prompt: Prompt) => prompt.map((part) => ("content" in part ? part.content : "")).join("")
+export const draftText = (prompt: Prompt) => prompt.map((part) => ("content" in part ? part.content : "")).join("")
 
 const runsPlan = (op: SessionPlan.Op | undefined) => op?.op === "approve" || op?.op === "continue"
 
@@ -414,6 +415,17 @@ export async function sendFollowupDraft(input: FollowupSendInput) {
       if (!(await goes(place, await wait()))) {
         setIdle()
         return false
+      }
+      // Only a message writes its agent and model into the session. A command would leave one that was made for an
+      // agent's launch out of the lists.
+      const session = input.sync.session.get(input.draft.sessionID)
+      if (madeForLaunch(session)) {
+        const { vector: _, ...metadata } = session?.metadata ?? {}
+        await input.client.session.update({ sessionID: input.draft.sessionID, metadata }).catch(() => undefined)
+        if (input.stop?.aborted) {
+          setIdle()
+          return false
+        }
       }
       const running = input.client.session.shell({
         sessionID: input.draft.sessionID,

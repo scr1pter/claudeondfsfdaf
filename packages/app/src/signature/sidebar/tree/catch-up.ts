@@ -35,7 +35,11 @@ export function useCatchUp() {
           sync.project
             .readRoots(directory, () => readRootSessions(client, directory, true))
             .then(() => [])
-            .catch((error: unknown) => (isFolderGoneError(error) && sync.project.lose(directory) ? [] : [directory])),
+            .catch((error: unknown) => {
+              // An agent's folder is gone for good. A worktree may be back in a moment, so it is tried again.
+              if (isFolderGoneError(error) && sync.project.lose(directory) && sync.project.gone(directory)) return []
+              return [directory]
+            }),
         ),
       )
       const left = failed.flat()

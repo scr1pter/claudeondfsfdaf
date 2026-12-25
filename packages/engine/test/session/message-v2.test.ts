@@ -1710,6 +1710,44 @@ describe("session.message-v2.fromError", () => {
   })
 })
 
+describe("session.message-v2.asRead", () => {
+  const ids = ["msg_1", "msg_2", "msg_3", "msg_4", "msg_5", "msg_6", "msg_7"].map((id) => MessageID.make(id))
+  const user = (id: MessageID): SessionV1.WithParts => ({ info: userInfo(id), parts: [] })
+  const reply = (id: MessageID, to: MessageID): SessionV1.WithParts => ({ info: assistantInfo(id, to), parts: [] })
+  const order = (messages: SessionV1.WithParts[]) => MessageV2.asRead(messages).map((message) => message.info.id)
+
+  test("a message that came while a reply to an earlier one was being written stands behind it", () => {
+    const written = [user(ids[0]), user(ids[1]), user(ids[2]), reply(ids[3], ids[0])]
+    expect(order(written)).toEqual([ids[0], ids[3], ids[1], ids[2]])
+    // Its own reply changes nothing before it, so what the model was sent stays the start of what it is sent next.
+    expect(order([...written, reply(ids[4], ids[2]), user(ids[5]), reply(ids[6], ids[5])])).toEqual([
+      ids[0],
+      ids[3],
+      ids[1],
+      ids[2],
+      ids[4],
+      ids[5],
+      ids[6],
+    ])
+  })
+
+  test("a conversation in turns, a summary before its tail and a reply to a message that is gone keep their order", () => {
+    const turns = [user(ids[0]), reply(ids[1], ids[0]), user(ids[2]), user(ids[3]), reply(ids[4], ids[3])]
+    expect(order(turns)).toEqual(turns.map((message) => message.info.id))
+    const compacted = [
+      user(ids[4]),
+      reply(ids[5], ids[4]),
+      user(ids[0]),
+      reply(ids[1], ids[0]),
+      reply(ids[2], ids[0]),
+      user(ids[6]),
+    ]
+    expect(order(compacted)).toEqual(compacted.map((message) => message.info.id))
+    const cut = [user(ids[4]), reply(ids[5], ids[0]), user(ids[6])]
+    expect(order(cut)).toEqual(cut.map((message) => message.info.id))
+  })
+})
+
 describe("session.message-v2.latest", () => {
   const TAIL_USER = MessageID.make("msg_001")
   const OVERFLOW_ASSISTANT = MessageID.make("msg_002")

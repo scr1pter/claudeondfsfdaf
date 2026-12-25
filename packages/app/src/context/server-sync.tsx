@@ -35,6 +35,7 @@ import {
   coveredByBootstrap,
   clearProviderRev,
   fetchLatest,
+  forgetFolder,
   loadAgentsQuery,
   loadCommandsQuery,
   loadGlobalConfigQuery,
@@ -42,6 +43,7 @@ import {
   loadProjectsQuery,
   loadProvidersQuery,
   loadReferencesQuery,
+  readFolderAgain,
 } from "./global-sync/bootstrap"
 import { createChildStoreManager } from "./global-sync/child-store"
 import { askingHelpers } from "./global-sync/asking-helpers"
@@ -56,19 +58,19 @@ import {
 import { trimSessions } from "./global-sync/session-trim"
 import { isInternalSession } from "@/utils/internal-sessions"
 import { readSignatureMirror } from "@/signature/flag"
-import type { ProjectMeta, State } from "./global-sync/types"
+import type { FolderNeed, ProjectMeta, State } from "./global-sync/types"
 import { SESSION_RECENT_LIMIT } from "./global-sync/types"
 import { formatServerError, isFolderGoneError, isPassingError } from "@/utils/server-errors"
 import { queryOptions, useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/solid-query"
 import { createRefreshQueue } from "./global-sync/queue"
-import { directoryKey } from "./global-sync/utils"
+import { directoryKey, type DirectoryKey } from "./global-sync/utils"
 import { PathKey } from "@/utils/path-key"
 import { createDirSyncContext } from "./directory-sync"
 import { createSimpleContext } from "@vectordevai/ui/context"
 import { NormalizedProviderListResponse } from "@vectordevai/session-ui/context"
 import { createRefCountMap } from "@/utils/refcount"
 import { useGlobal } from "./global"
-import { ServerConnection, useServer } from "./server"
+import { isManagedAgentWorkspacePath, ServerConnection, useServer } from "./server"
 import { retry } from "@vectordevai/core/util/retry"
 import type { ServerScope } from "@/utils/server-scope"
 import { persisted } from "@/utils/persist"
@@ -153,14 +155,30 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
   // and those whose activity it has read.
   const watched = new Map<string, number>()
   const activityRead = new Set<string>()
-  // Folders the engine says are not there, as those of merged agents. Until the connection comes back nothing asks for
-  // them again. A repository itself is not among them: its drive can come back, and the person should hear of it.
+  // The folders that were started (bootstrapInstance). A worktree or copy that only has rows in the sidebar is not.
+  const started = new Set<string>()
+  // Agents' own folders the engine says are not there, as those of merged agents. Until the connection comes back nothing
+  // asks for them again. No other folder is among them: its drive can come back, and the person should hear of it.
   const [gone, setGone] = createStore<Record<string, boolean | undefined>>({})
+  // Every folder a project ever named as one of its worktrees, and those the engine says are not there. One is often
+  // deleted outside the app, which is nothing to tell, and the engine lists it until it looks. A reload of the engine
+  // asks for them no more, but what a person opens does: they can be back at any time.
+  const worktrees = new Set<string>()
+  const away = new Set<string>()
   const lose = (directory: string) => {
     const key = directoryKey(directory)
-    if (globalStore.project.some((project) => directoryKey(project.worktree) === key)) return false
-    setGone(key, true)
+    if (isManagedAgentWorkspacePath(directory)) {
+      setGone(key, true)
+      return true
+    }
+    if (!worktrees.has(key) || globalStore.project.some((project) => directoryKey(project.worktree) === key))
+      return false
+    away.add(key)
     return true
+  }
+  /** The engine read the folder: what it was not asked for while it was away is read now, if it had started up. */
+  const found = (key: DirectoryKey) => {
+    if (away.delete(key) && children.children[key]?.[0].status !== "loading") queue.push(key)
   }
   // The folders the engine may have more sessions for than `sessionCount` says, or never answered for.
   const [uncounted, setUncounted] = createStore<Record<string, boolean | undefined>>({})
@@ -229,6 +247,9 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
 
   const setProjects = (next: Project[] | ((draft: Project[]) => Project[])) => {
     setGlobalStore("project", next)
+    untrack(() => globalStore.project.flatMap((project) => project.sandboxes ?? [])).forEach((directory) =>
+      worktrees.add(directoryKey(directory)),
+    )
   }
 
   const setBootStore = ((...input: unknown[]) => {
@@ -277,9 +298,14 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
 
   // A read already on its way may have started before the servers changed, so it starts over.
   function loadCommands(directory: string, setStore: SetStoreFunction<State>) {
+    if (untrack(() => gone[directoryKey(directory)])) return
     void fetchLatest(queryClient, queryOptionsApi.commands(directoryKey(directory)), true)
-      .then((commands) => setStore("command", commands))
+      .then((commands) => {
+        setStore("command", commands)
+        setStore("known", { command: true })
+      })
       .catch((err) => {
+        if (isFolderGoneError(err) && lose(directory)) return
         showToast({
           variant: "error",
           title: language.t("toast.project.reloadFailed.title", { project: getFilename(directory) }),
@@ -305,6 +331,7 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
       sessionMeta.delete(key)
       watched.delete(key)
       activityRead.delete(key)
+      started.delete(key)
       setUncounted(key, undefined)
       sdkCache.delete(key)
       estimated.delete(key)
@@ -349,6 +376,7 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
     reading.add(changed)
     const read = load()
       .then((rows) => {
+        found(directoryKey(directory))
         if (connection === untrack(reconnects)) applyRoots(directory, rows, changed)
         return { rows, changed }
       })
@@ -383,7 +411,9 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
 
   /** The session store's read of one session, tried twice more when the server is busy or away. */
   const resolveAgain: typeof session.resolve = (id, options) =>
-    retry(() => session.resolve(id, options), { retryIf: isPassingError })
+    retry(() => session.resolve(id, options), {
+      retryIf: (error) => !options?.signal?.aborted && isPassingError(error),
+    })
 
   // Sessions that this window only knows by their id, as the one above a helper.
   const lookedUp = new Set<string>()
@@ -499,6 +529,7 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
                 setStore("session", reconcile(next, { key: "id" }))
               })
               sessionMeta.set(key, { limit })
+              found(key)
             })
             .catch((err) => {
               if (!sessionMeta.has(key) && !active.has(key)) setUncounted(key, true)
@@ -537,7 +568,7 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
     const key = directoryKey(directory)
     const [store] = children.child(directory, { bootstrap: false })
     if (!store.session.length || activityRead.has(key) || booting.has(key) || store.status !== "loading") return
-    if (untrack(() => gone[key])) return
+    if (untrack(() => gone[key]) || away.has(key)) return
     activityRead.add(key)
     await loadFolderActivity({ sdk: sdkFor(directory), session }).catch((err) => {
       activityRead.delete(key)
@@ -570,7 +601,10 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
     const pending = booting.get(key)
     if (pending) return pending
 
+    // One that is still away tells so again.
+    away.delete(key)
     children.pin(key)
+    started.add(key)
     const promise = Promise.resolve().then(async () => {
       const child = children.ensureChild(directory)
       const cache = children.vcsCache.get(key)
@@ -608,6 +642,26 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
       children.unpin(key)
     })
     return promise
+  }
+
+  /**
+   * A folder that only has rows, with nothing running or waiting in it. A reload of the engine changes nothing there,
+   * and starting each one, as for a new provider, holds up what the person waits for.
+   */
+  const resting = (directory: string) => {
+    const key = directoryKey(directory)
+    if (!watched.has(key) || started.has(key)) return false
+    return untrack(
+      () =>
+        !Object.values(session.data.info).some(
+          (info) =>
+            info &&
+            directoryKey(info.directory) === key &&
+            (session.data.session_working(info.id) ||
+              !!session.data.permission[info.id]?.length ||
+              !!session.data.question[info.id]?.length),
+        ),
+    )
   }
 
   const unsub = serverSDK.event.listen((e) => {
@@ -652,14 +706,27 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
         if (connected) {
           lookedUp.clear()
           setGone(reconcile({}))
+          away.clear()
           setReconnects((count) => count + 1)
         }
         connected = true
       }
       if (event.type === "server.connected" || event.type === "global.disposed") {
         if (recent) return
-        for (const directory of Object.keys(children.children)) {
-          if (event.type === "global.disposed" || reconnected) reloaded.add(directoryKey(directory))
+        for (const [directory, [store, setStore]] of Object.entries(children.children)) {
+          if (event.type === "global.disposed" || reconnected) {
+            reloaded.add(directoryKey(directory))
+            forgetFolder({ store, setStore })
+          }
+          if (away.has(directoryKey(directory))) continue
+          if (!reconnected && resting(directory)) {
+            // What began there before the first connection was told by no event.
+            if (event.type === "server.connected") {
+              activityRead.delete(directoryKey(directory))
+              void loadActivity(directory)
+            }
+            continue
+          }
           queue.push(directory)
         }
       }
@@ -672,6 +739,7 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
       // It can be made where a deleted one was.
       queue.rejoin(directory)
       setGone(key, undefined)
+      away.delete(key)
     }
     if (event.type === "worktree.failed")
       Worktree.failed(serverSDK.scope, directory, event.properties.message ?? language.t("common.requestFailed"))
@@ -679,8 +747,11 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
     const existing = children.children[key]
     if (!existing) return
     children.mark(key)
-    if (event.type === "server.instance.disposed") reloaded.add(key)
     const [store, setStore] = existing
+    if (event.type === "server.instance.disposed") {
+      reloaded.add(key)
+      forgetFolder({ store, setStore })
+    }
     // To answer, the engine would load a folder it is deleting anew, and fail. One that stays is read whole again.
     const unlessLeft = (read: () => void) => () => {
       if (!queue.left(directory)) read()
@@ -690,7 +761,9 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
       directory,
       store,
       setStore,
-      push: queue.push,
+      push: (folder) => {
+        if (!resting(folder)) queue.push(folder)
+      },
       retainedLimit: sessionMeta.get(key)?.limit,
       sessionContent: false,
       permission: session.data.permission,
@@ -751,9 +824,26 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
     uncounted: (directory: string) => uncounted[directoryKey(directory)] ?? false,
     /** Whether a folder's sessions were read, or could not be: until then its empty list says nothing. */
     listed: (directory: string) => uncounted[directoryKey(directory)] !== undefined,
-    /** Whether the engine said this folder is not there any more. `lose` tells of it. */
+    /** Whether the engine said this agent's folder is not there any more, which is for good. */
     gone: (directory: string) => gone[directoryKey(directory)] ?? false,
+    /** The engine said this folder is not there. True when that is nothing to tell the person: see `gone` and `away`. */
     lose,
+    /** Asks again for what the engine has not answered about a folder that starts up. */
+    async readAgain(directory: string, needs: readonly FolderNeed[]) {
+      const key = directoryKey(directory)
+      if (gone[key]) return
+      const [store, setStore] = children.ensureChild(directory)
+      await readFolderAgain({
+        directory,
+        scope: serverSDK.scope,
+        sdk: sdkFor(directory),
+        store,
+        setStore,
+        queryClient,
+        session: { ...session, resolve: resolveAgain },
+        needs,
+      })
+    },
     readRoots,
     /** Deletes a workspace of the project at `root`. The engine disposes its instance, which must not load it again. */
     async removeWorkspace(root: string, directory: string) {
@@ -865,7 +955,11 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
     providersSettled: (directory: string) => settled(directory, (store) => store.provider_ready),
     /** The same for the project's agents. */
     agentsSettled: (directory: string) =>
-      settled(directory, (store) => store.agent_read === true || store.agent.length > 0),
+      settled(
+        directory,
+        // Nothing asks for those of a folder that is gone: a message sent there fails with words instead of waiting.
+        (store) => store.agent_read === true || store.agent.length > 0 || gone[directoryKey(directory)] === true,
+      ),
     // bootstrap,
     updateConfig: updateConfigMutation.mutateAsync,
     project: projectApi,

@@ -544,9 +544,7 @@ function settledDocuments(settled: ConfigSettled.Settings) {
 }
 
 function ceiling(rules: ConfigSettled.Rules | undefined, agent: string) {
-  const all = [...(rules?.every ?? []), ...(rules?.agents[agent] ?? [])]
-  const first = all.findIndex((rule) => rule.effect === "deny")
-  return first === -1 ? [] : all.slice(first)
+  return [...(rules?.every ?? []), ...(rules?.agents[agent] ?? [])]
 }
 
 const decodeProviderLists = Schema.decodeUnknownOption(

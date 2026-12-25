@@ -36,9 +36,15 @@ function running() {
   ]
 }
 
-async function busySession(page: Page, settings: Record<string, unknown> = {}, before?: () => Promise<unknown>) {
+async function busySession(
+  page: Page,
+  settings: Record<string, unknown> = {},
+  before?: () => Promise<unknown>,
+  sessions?: ReturnType<typeof session>[],
+) {
   const status: Status = { [rootID]: { type: "busy" } }
-  const app = await setup(page, { status: () => status, messages: { [rootID]: running() }, settings })
+  const messages: Record<string, unknown[]> = { [rootID]: running() }
+  const app = await setup(page, { status: () => status, messages, settings, sessions })
   await before?.()
   await app.open()
   // Stop shows while the turn runs and the composer is empty.
@@ -47,7 +53,13 @@ async function busySession(page: Page, settings: Record<string, unknown> = {}, b
     status[rootID] = { type: "idle" }
     await app.send("session.status", { sessionID: rootID, status: { type: "idle" } })
   }
-  return { app, idle }
+  /** The connection is lost, `missed` comes to pass, and the connection comes back. No event tells of it. */
+  const reconnect = async (missed: { status: Status[string]; messages?: unknown[] }) => {
+    status[rootID] = missed.status
+    if (missed.messages) messages[rootID] = missed.messages
+    await app.send("server.connected", {}, "global")
+  }
+  return { app, idle, reconnect }
 }
 
 async function type(page: Page, text: string) {
@@ -260,6 +272,106 @@ test("a queue that pauses while another page is open is told in a notice, which 
   await expect(notice).toBeVisible()
   expect(posts(app.capture.session, prompt)).toHaveLength(0)
   await notice.getByRole("button", { name: "Resume", exact: true }).click()
+  await expect.poll(() => posts(app.capture.session, prompt).length, { timeout: 15_000 }).toBe(1)
+})
+
+for (const [ending, error, reason] of [
+  [
+    "a spend stop",
+    { name: "BudgetStopError", data: { reason: "cap", message: "Stopped.", spentUsd: 5, capUsd: 5 } },
+    "the last run hit its spend limit",
+  ],
+  ["an error", { name: "UnknownError", data: { message: "The provider failed." } }, "the last run ended with an error"],
+] as const)
+  test(`a queue of a closed page pauses when its run ended in ${ending} while no events came`, async ({ page }) => {
+    const { app, reconnect } = await busySession(page, { followup: "queue" })
+    await type(page, "Then summarise what changed")
+    await page.keyboard.press("Enter")
+    await expect(row(page)).toContainText("Then summarise what changed")
+    await leaveSession(page)
+    // The first of a window is no reconnect.
+    await app.send("server.connected", {}, "global")
+
+    // The first time it is asked how the run ended, the engine cannot say.
+    const reads = { failed: 0 }
+    await page.route(
+      (url) => url.port === "4096" && url.pathname === `/session/${rootID}/message`,
+      (route) => {
+        if (reads.failed > 0 || route.request().method() !== "GET") return route.fallback()
+        reads.failed++
+        return route.fulfill({
+          status: 500,
+          json: { name: "UnknownError" },
+          headers: { "access-control-allow-origin": "*" },
+        })
+      },
+    )
+    await reconnect({
+      status: { type: "idle" },
+      messages: [
+        userMessage(rootID, "msg_0001_user", "Rewrite the parser and keep the old tests green"),
+        { info: assistantInfo(rootID, ASSISTANT, "msg_0001_user", { error }), parts: [] },
+      ],
+    })
+    await expect(toast(page, `Queue paused: ${reason}`)).toBeVisible({ timeout: 15_000 })
+    expect(reads.failed).toBe(1)
+    expect(posts(app.capture.session, prompt)).toHaveLength(0)
+  })
+
+test("a queue of a closed page waits for the questions that were asked while no events came", async ({ page }) => {
+  const helper = { ...session("ses_helper", "Reads the parser"), parentID: rootID }
+  const { app, reconnect } = await busySession(page, { followup: "queue" }, undefined, [helper])
+  await type(page, "Then summarise what changed")
+  await page.keyboard.press("Enter")
+  await expect(row(page)).toContainText("Then summarise what changed")
+  await leaveSession(page)
+  await app.send("server.connected", {}, "global")
+
+  // The first time it is asked for the open questions, the engine cannot say.
+  const asked = { count: 0 }
+  await page.route(
+    (url) => url.port === "4096" && url.pathname === "/question",
+    (route) => {
+      asked.count++
+      return route.fulfill({
+        status: asked.count === 1 ? 500 : 200,
+        json:
+          asked.count === 1
+            ? { name: "UnknownError" }
+            : [
+                {
+                  id: "que_1",
+                  sessionID: helper.id,
+                  questions: [{ question: "Which?", header: "Which", options: [] }],
+                },
+              ],
+        headers: { "access-control-allow-origin": "*" },
+      })
+    },
+  )
+  await reconnect({ status: { type: "idle" } })
+  await expect.poll(() => asked.count, { timeout: 15_000 }).toBeGreaterThan(1)
+  await page.waitForTimeout(1500)
+  expect(posts(app.capture.session, prompt)).toHaveLength(0)
+
+  await app.send("question.replied", { sessionID: helper.id, requestID: "que_1", answers: [] })
+  await expect.poll(() => posts(app.capture.session, prompt).length, { timeout: 15_000 }).toBe(1)
+})
+
+test("a queue of a closed page goes on when its run ended well while no events came", async ({ page }) => {
+  const { app, reconnect } = await busySession(page, { followup: "queue" })
+  await type(page, "Then summarise what changed")
+  await page.keyboard.press("Enter")
+  await expect(row(page)).toContainText("Then summarise what changed")
+  await leaveSession(page)
+  await app.send("server.connected", {}, "global")
+  await reconnect({
+    status: { type: "idle" },
+    messages: [
+      userMessage(rootID, "msg_0001_user", "Rewrite the parser and keep the old tests green"),
+      { info: assistantInfo(rootID, ASSISTANT, "msg_0001_user"), parts: [] },
+    ],
+  })
   await expect.poll(() => posts(app.capture.session, prompt).length, { timeout: 15_000 }).toBe(1)
 })
 
