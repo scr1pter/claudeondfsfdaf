@@ -1,4 +1,4 @@
-import { madeForLaunch } from "@/signature/data/session-title"
+import { leftOutForLaunch } from "@/signature/data/session-title"
 import { completionPolicy } from "@/features/judge/verified-completion"
 import type { Message, Part, Session } from "@vectordevai/sdk/v2/client"
 import { showToast } from "@/utils/toast"
@@ -419,7 +419,7 @@ export async function sendFollowupDraft(input: FollowupSendInput) {
       // Only a message writes its agent and model into the session. A command would leave one that was made for an
       // agent's launch out of the lists.
       const session = input.sync.session.get(input.draft.sessionID)
-      if (madeForLaunch(session)) {
+      if (leftOutForLaunch(session)) {
         const { vector: _, ...metadata } = session?.metadata ?? {}
         await input.client.session.update({ sessionID: input.draft.sessionID, metadata }).catch(() => undefined)
         if (input.stop?.aborted) {
@@ -2616,7 +2616,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       clearInput()
       inTurn(() => {
         // As for a queued one: a command would leave a session made for an agent's launch out of the lists.
-        if (madeForLaunch(session)) {
+        if (leftOutForLaunch(session)) {
           const { vector: _, ...metadata } = session.metadata ?? {}
           void client.session.update({ sessionID: session.id, metadata }).catch(() => undefined)
         }

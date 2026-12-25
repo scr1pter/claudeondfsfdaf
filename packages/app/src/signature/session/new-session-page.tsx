@@ -33,6 +33,7 @@ import type { KeptSettings } from "../composer/kept-settings"
 import { draftPicksKey, leavePicks, leftPicks } from "../composer/left-picks"
 import { withFirstEffort } from "./first-effort"
 import { lacksSize, modelReady, modelsKeptOff } from "@/features/local/local-model"
+import { useLocalStatus } from "@/features/local/use-local"
 import { SignatureNewSession } from "./new-session"
 import { missing, setupSteps, showsSetup } from "./new-session-model"
 import { createOffline } from "./offline"
@@ -198,7 +199,11 @@ export function SignatureNewSessionPage(props: {
     if (JSON.stringify(untrack(() => prompt.current())) === kept.words) props.onAutoSubmit(true)
   })
 
+  // With Vector Local on, neither Vector's services nor a cloud provider's key would bring a model.
+  const localMode = useLocalStatus({ sdk: serverSDK })
+  const localOn = () => localMode.status()?.policy.enabled === true
   const connect = async () => {
+    if (localOn()) return hostModels()
     const directory = sdk().directory
     const { DialogConnectModel } = await import("../screens/onboarding/dialog-connect")
     void dialog.show(() => <DialogConnectModel directory={() => directory} />)
@@ -363,6 +368,15 @@ export function SignatureNewSessionPage(props: {
           modelsRead={sync().data.provider_loaded && !props.controls.model.loading}
           project={folder()}
           host={host()}
+          local={
+            localOn()
+              ? language.t(
+                  hostName(serverSDK().server).mac
+                    ? "vxs.onboarding.connect.local.mac"
+                    : "vxs.onboarding.connect.local.computer",
+                )
+              : undefined
+          }
           onOwnKey={() => void connect()}
           onHost={hostModels}
           onFolder={() => fresh.add()}

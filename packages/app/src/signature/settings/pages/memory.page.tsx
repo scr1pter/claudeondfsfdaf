@@ -5,19 +5,19 @@ import { useServer } from "@/context/server"
 import { defineSettingsPage } from "../../registry/settings-pages"
 import { changes } from "../../screens/brain/count"
 import { BRAIN_SECTIONS } from "../../screens/brain/tabs"
-import { provideSettingsCount, useSettingsRepository } from "../page-data"
+import { provideSettingsCount, useSettingsFolder } from "../page-data"
 import { settingsEntry } from "../search-index"
 
 // What waits for the user's review: memory and skill drafts together, as the page's two tabs count them.
 provideSettingsCount("memory", () => {
   const global = useGlobal()
   const server = useServer()
-  const directory = useSettingsRepository()
+  const folder = useSettingsFolder()
   const [count, setCount] = createSignal<number>()
   createEffect(() => {
     changes()
-    if (!server.current) return
-    const dir = directory()
+    if (!server.current || folder.state() === "loading") return
+    const dir = folder.folder()
     const current = { live: true }
     onCleanup(() => (current.live = false))
     void global

@@ -307,7 +307,7 @@ export function useServerHosts(input: {
         updated: session.time.updated ?? session.time.created,
         additions: session.summary?.additions,
         deletions: session.summary?.deletions,
-        files: filesToReview(session),
+        files: filesToReview(key, session),
         working: data.session_working(session.id),
         asks: askLine(language, ask, data.question[session.id]?.[0], data.part),
         failed: failedLine(language, unseen),

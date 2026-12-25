@@ -1338,6 +1338,10 @@ console.log(JSON.stringify(await Effect.runPromise(read.pipe(Effect.provide(Laye
         [Array.from({ length: 300 }, (_, i) => `cd a${i} && cat ../b${i}/c.txt`).join("\n"), EngineCommandScan.UNREAD],
         [Array.from({ length: 60 }, (_, i) => `PATH="$PATH:/opt/${i}"`).join("; ") + "; npm test", undefined],
         ["f() { f $@ $1; cat $@$@/x; }; " + Array.from({ length: 60 }, (_, i) => `f a${i}`).join("; "), undefined],
+        [
+          Array.from({ length: 60 }, (_, i) => `ln -s l${i % 3}/x l${(i + 1) % 3}`).join("; ") + "; cat l0/a",
+          undefined,
+        ],
       ] as const) {
         // The time of this process alone, whatever else the computer does.
         const start = process.cpuUsage()
@@ -2071,6 +2075,7 @@ console.log(JSON.stringify(await Effect.runPromise(read.pipe(Effect.provide(Laye
         'f() { (cd "$1" && grep -r x); }; f ..; ls',
         'cd "$(dirname ../open)" && cd src; cd - && grep -r x',
         `f() { cd "$1"; grep -r x; }; ${Array.from({ length: 30 }, (_, index) => `f src${index}; `).join("")}f ..`,
+        "f() { env -C $1 sh -c 'cat private/b.txt'; }; f ..",
         'run() { "$@"; }; run grep -r x ..',
         // Those of `set`.
         "set -- private; cat ../$1/b.txt",
@@ -2093,6 +2098,7 @@ console.log(JSON.stringify(await Effect.runPromise(read.pipe(Effect.provide(Laye
         'f() { ls "$1"; }; f ..',
         'f() { grep -rn "$1" "$2"; }; f x src',
         'f() { cd "packages/$1" && grep -rn x; }; f ui; f app',
+        "f() { env -C packages/$1 sh -c 'cat package.json'; }; f ui",
         // A folder counts for what is run in it, and not behind the brackets or once the line is back.
         'f() { (cd "$1" && ls); }; f ..; grep -rn x',
         '(cd "$(dirname ../open)" && ls); grep -rn x',
@@ -2113,6 +2119,158 @@ console.log(JSON.stringify(await Effect.runPromise(read.pipe(Effect.provide(Laye
         "ls packages | xargs -I{} sh -c 'cd packages/{} && grep -rn x'",
       ],
     }),
+  )
+
+  // `{outside}` is a folder outside with a denied folder `private` in it, which the line names in another way.
+  it.live("a loop goes on from the folder it has come to, each time round", () =>
+    Effect.gen(function* () {
+      const above = yield* Effect.flatMap(tmpdirScoped(), (made) => Effect.promise(() => fs.realpath(made)))
+      const folder = path.join(above, "a/b/c/project")
+      yield* Effect.promise(async () => {
+        for (const file of ["held/private/a.txt", "a/b/c/project/private/a.txt", "a/b/c/project/open/a.txt"])
+          await Bun.write(path.join(above, file), "Nothing.\n")
+      })
+      const scan = yield* CommandScan.Service
+      const rule = `${above}/held/private/*`
+      const outcome = (line: string) =>
+        scan
+          .read({
+            command: line,
+            cwd: folder,
+            shell: "/bin/bash",
+            directory: folder,
+            worktree: folder,
+            git: true,
+            names: true,
+          })
+          .pipe(
+            Effect.map((read) => ({
+              line,
+              held: read.names.some((name) => CommandScan.namesAsked(name, [rule], [rule]).length > 0),
+              far: read.directories.filter((dir) => !dir.startsWith(path.dirname(path.dirname(folder)))),
+            })),
+          )
+      const held = [
+        "for i in 1 2 3 4; do cd ..; done; cat held/private/a.txt",
+        "while [ ! -d held ]; do cd ..; done && cat held/private/a.txt",
+        "until [ -d held ]; do cd ..; done; cd held && cat private/a.txt",
+        "while cd ..; do cat held/private/a.txt; done",
+        "for ((i = 0; i < 9; i++)); do cd ..; done; cat held/private/a.txt",
+        "cd open; while [ ! -d held ]; do cd ../open/../..; done; cat held/private/a.txt",
+        "(while [ ! -d held ]; do cd ..; done; cat held/private/a.txt)",
+        "bash -c 'while [ ! -d held ]; do cd ..; done; cat held/private/a.txt'",
+      ]
+      const free = [
+        "for d in open private; do cd $d; cat a.txt; cd ..; done; cat private/a.txt",
+        "for d in open private; do (cd ../$d && cat held/private/a.txt); done",
+        "for d in {a..z} {A..Z}; do mkdir -p $d; cd $d; touch a.txt; cd ..; done",
+        "for i in 1 2 3 4; do ls; done; cat held/private/a.txt",
+        `for d in ${Array.from({ length: 60 }, (_, index) => `p${index}`).join(" ")}; do cd $d; cat a.txt; cd ..; done`,
+      ]
+      // For a rule alone: what the line asks about is one round, as a loop often comes back to where it began.
+      expect(yield* Effect.forEach([...held, ...free], outcome)).toEqual([
+        ...held.map((line) => ({ line, held: true, far: [] })),
+        ...free.map((line) => ({ line, held: false, far: [] })),
+      ])
+    }),
+  )
+
+  it.live(
+    "a folder counts however the line gives it: as the home folder, a link, a descriptor or the one make runs in",
+    () =>
+      Effect.gen(function* () {
+        const folder = yield* Effect.flatMap(tmpdirScoped(), (made) => Effect.promise(() => fs.realpath(made)))
+        const outside = yield* Effect.flatMap(tmpdirScoped(), (made) => Effect.promise(() => fs.realpath(made)))
+        yield* Effect.promise(async () => {
+          for (const place of [folder, outside])
+            for (const file of ["private/a.txt", "open/a.txt"]) await Bun.write(path.join(place, file), "Nothing.\n")
+        })
+        const scan = yield* CommandScan.Service
+        const outcome = (line: string) =>
+          scan
+            .read({
+              command: line.replaceAll("{outside}", outside),
+              cwd: folder,
+              shell: "/bin/bash",
+              directory: folder,
+              worktree: folder,
+              git: true,
+              names: true,
+            })
+            .pipe(
+              Effect.map((read) => ({
+                line,
+                held: read.names.some(
+                  (name) => CommandScan.namesAsked(name, [`${outside}/private/*`], [`${outside}/private/*`]).length > 0,
+                ),
+              })),
+            )
+        const held = [
+          // The home folder a line sets is the one `~` and `cd` alone lead to from then on.
+          "HOME={outside}; cat ~/private/a.txt",
+          "HOME={outside}\ncd\ncat private/a.txt",
+          "d={outside}; HOME=$d; cat ~/private/a.txt",
+          "HOME={outside}; HOME=$HOME/open; cat ~/../private/a.txt",
+          "export HOME={outside}; cat ~/private/a.txt",
+          "HOME={outside} bash -c 'cat ~/private/a.txt'",
+          "HOME={outside} bash -c 'cd; cat private/a.txt'",
+          "env HOME={outside} bash -c 'cat ~/private/a.txt'",
+          "env HOME={outside} bash -c 'cd && cat private/a.txt'",
+          "env HOME={outside} bash -c 'cat $HOME/private/a.txt'",
+          "eval 'HOME={outside}'; cat ~/private/a.txt",
+          "HOME={outside}; for f in ~/private/*; do cat $f; done",
+          "HOME={outside}; cp ~/private/a.txt b.txt",
+          // `cd` looks for a folder in those of CDPATH too.
+          "CDPATH={outside}; cd open; cat ../private/a.txt",
+          "CDPATH={outside} cd open > /dev/null; cat ../private/a.txt",
+          "export CDPATH=.:{outside}; cd private && cat a.txt",
+          "CDPATH={outside}; pushd open; cat ../private/a.txt",
+          "CDPATH={outside} bash -c 'cd private; cat a.txt'",
+          "cdpath=(. {outside}); cd open; cat ../private/a.txt",
+          // A link that the line makes first.
+          "ln -s {outside} p; cat p/private/a.txt",
+          "ln -s {outside} p && cat p/pri*/a.txt",
+          "ln -sfn {outside} ./p; cd open; cat ../p/private/a.txt",
+          "ln -s {outside} open; cat open/{name}/private/a.txt",
+          "ln -s {outside}; cat {name}/private/a.txt",
+          "ln -st open {outside}; cat open/{name}/private/a.txt",
+          "ln -s {outside}/open p; cat p/../private/a.txt; cd p; cat ../private/a.txt",
+          "ln -s {outside} p; bash -c 'cat p/private/a.txt'",
+          // The rules on the line itself run in the folder make goes to.
+          "make -C {outside} -f /dev/stdin <<< 'all: ; cat private/a.txt'",
+          "make -C {outside} -f - <<'EOF'\nall:\n\tcat private/a.txt\nEOF",
+          "make --directory={outside} --eval 'all: ; cat private/a.txt'",
+          "timeout 5 gmake -C {outside} --eval='all: ; cat private/a.txt'",
+          // One that is only timed is made all the same.
+          "time cd {outside}; cat private/a.txt",
+          "time -p command cd {outside} && cat private/a.txt",
+          // What goes on behind a descriptor starts at the folder it was opened for.
+          "exec 3<{outside}; cat /dev/fd/3/private/a.txt",
+          "cat /dev/fd/3/private/a.txt 3<{outside}",
+          "exec 3<{outside}; cat /proc/self/fd/3/private/a.txt",
+          "exec 3<{outside}; cd /proc/$$/fd/3; cat private/a.txt",
+          "cd {outside}; cat /proc/$$/cwd/private/a.txt",
+        ].map((line) => line.replace("{name}", path.basename(outside)))
+        const free = [
+          "time cat private/a.txt",
+          "HOME={outside}; cat ~/open/a.txt",
+          "HOME=$PWD npm test",
+          "env HOME=/tmp npm ci",
+          "CDPATH=.; cd open; cat ../private/a.txt",
+          "ln -s {outside} p; cat p/open/a.txt",
+          "ln -s private p; cat p/a.txt",
+          "ln -s ../private/a.txt open/b.txt; cat open/b.txt",
+          "make -C {outside} build",
+          "make -C {outside}/open -f - <<'EOF'\nall:\n\tcat private/a.txt\nEOF",
+          "make -f - <<'EOF'\nall:\n\tcat private/a.txt\nEOF",
+          "exec 3<private/a.txt; cat <&3",
+          "exec 3<private/a.txt; cat /dev/fd/3",
+        ]
+        expect(yield* Effect.forEach([...held, ...free], outcome)).toEqual([
+          ...held.map((line) => ({ line, held: true })),
+          ...free.map((line) => ({ line, held: false })),
+        ])
+      }),
   )
 
   // One test for each shell: together they take about 30 s on a loaded Windows machine.

@@ -254,20 +254,23 @@ describe("a process killed while it takes, holds or gives back a lock", () => {
       taken: path.join(tmp.path, "taken"),
     }
     const input = { key: "crash:random", dir: path.join(tmp.path, "locks"), loop }
-    const slot = async (index: number, until: number) => {
+    const taken = async () => (await fs.readFile(loop.taken, "utf8").catch(() => "")).split("\n").length
+    // Ten seconds, and on a machine too busy to take it often enough in them, as long as that needs.
+    const until = Date.now() + 10_000
+    const on = async () => Date.now() < until || (Date.now() < until + 50_000 && (await taken()) <= 20)
+    const slot = async (index: number) => {
       const kind = kinds[index % 2]
       const run = start({ ...input, kind })
       await Bun.sleep(400 + Math.random() * 1_200)
       run.proc.kill("SIGKILL")
       expect(await run.ended).toEqual({ code: null, signal: "SIGKILL", stderr: "" })
-      if (Date.now() < until) await slot(index, until)
+      if (await on()) await slot(index)
     }
-    const until = Date.now() + 10_000
-    await Promise.all([0, 1, 2, 3, 4, 5].map((index) => slot(index, until)))
+    await Promise.all([0, 1, 2, 3, 4, 5].map(slot))
 
     expect(await fs.readFile(loop.clash, "utf8").catch(() => "")).toBe("")
     // Both implementations got through, many times.
-    expect((await fs.readFile(loop.taken, "utf8")).split("\n").length).toBeGreaterThan(20)
+    expect(await taken()).toBeGreaterThan(20)
     // The last ones were killed too: whatever they left, the next one gets the lock at once.
     await fs.rm(loop.active, { force: true })
     expect(await take(input.dir, input.key)).toBeLessThan(LockFs.OWNERLESS_MS / 2)

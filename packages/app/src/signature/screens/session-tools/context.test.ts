@@ -183,6 +183,7 @@ test.each([
   [{ context: 200_000, output: 64_000 }, {}, { max_context: 300_000 }, 168_000],
   [{ context: 60_000, output: 8_000 }, {}, { max_context: 50_000 }, 52_000],
   [{ context: 32_000 }, {}, undefined, 24_000],
+  [{ context: 40_960, output: 40_960 }, {}, undefined, 30_720],
   [{ context: 32_000, output: 8_000 }, {}, { reserved: 40_000 }, 0],
   [{ context: 0 }, {}, undefined, 0],
 ])("a model of %o that costs %o, with %o, is compacted where the engine does it", (limit, cost, config, at) => {

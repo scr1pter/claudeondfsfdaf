@@ -310,6 +310,9 @@ const layer = Layer.effect(
         ...untrustedChildEnvironment(process.env, input.env),
         TERM: "xterm-256color",
         VECTOR_TERMINAL: "1",
+        // `cd -` leads to a folder that this terminal has been in, not to one Vector was in. Left out, it may still come
+        // from this process.
+        OLDPWD: "",
         ...(process.platform === "win32" ? { LC_ALL: "C.UTF-8", LC_CTYPE: "C.UTF-8", LANG: "C.UTF-8" } : {}),
       }
       yield* Effect.logInfo("creating session", { id, cmd: command, args, cwd })
