@@ -50,13 +50,13 @@ html[data-vector-native-chrome] [data-vector-floating-sidebar-toggle] {
 
 html[data-vector-native-chrome] [data-vector-codespace]:not([data-embedded="true"]),
 html[data-vector-native-chrome] [data-vector-pull-requests],
-html[data-vector-native-chrome] [data-component="dialog-v2"],
-html[data-vector-native-chrome] [data-component="dialog-overlay"] {
+html[data-vector-native-chrome] [data-component="dialog-v2"] {
   top: var(--vector-native-chrome-height) !important;
 }
 
-/* The new design's launcher is one of its own dialogs. */
-html[data-vector-native-chrome]:not([data-shell="signature"]) [data-vector-agent-launcher-overlay] {
+/* In the new design a dialog's shade covers the strip as well, and the launcher is one of its own dialogs. */
+html[data-vector-native-chrome]:not([data-shell="signature"])
+  :is([data-component="dialog-overlay"], [data-vector-agent-launcher-overlay]) {
   top: var(--vector-native-chrome-height) !important;
 }
 

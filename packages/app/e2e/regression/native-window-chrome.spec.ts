@@ -26,7 +26,7 @@ for (const os of ["macos", "windows"] as const) {
       <style>*{box-sizing:border-box}html,body{margin:0;height:100%}
         [data-vector-shell]{height:100%;display:flex;flex-direction:column}
         [data-vector-navigation]{position:fixed;inset:0 auto 0 0;width:280px;padding-top:48px}
-        [data-vector-codespace],[data-component=dialog-v2],[data-vector-agent-launcher-overlay],[data-vector-pull-requests]{position:fixed;inset:0}
+        [data-vector-codespace],[data-component=dialog-v2],[data-component=dialog-overlay],[data-vector-agent-launcher-overlay],[data-vector-pull-requests]{position:fixed;inset:0}
         [data-vector-agent-launcher-overlay]{display:flex;align-items:center;padding:20px}
         [data-vector-agent-launcher]{height:100vh;overflow:auto}
         [data-vector-floating-sidebar-toggle]{position:fixed;top:11px}
@@ -52,6 +52,7 @@ for (const os of ["macos", "windows"] as const) {
       '<div data-component="dialog-v2" data-variant="settings"><div data-slot="dialog-container"><div data-slot="dialog-content" class="settings-v2-dialog">Settings</div></div></div>',
       "<div data-vector-agent-launcher-overlay><form data-vector-agent-launcher>Launch agent</form></div>",
       "<div data-vector-pull-requests>Vectorscope</div>",
+      '<div data-component="dialog-overlay"></div>',
     ]) {
       await page.locator("body").evaluate((body, html) => body.insertAdjacentHTML("beforeend", html), surface)
       const overlay = page.locator("body > div").last()
@@ -85,6 +86,7 @@ for (const [os, zoom] of [
     await page.setContent(`
       <html data-shell="signature" data-vector-native-chrome="${os}" style="--vector-native-chrome-height:${layout.height}px">
       <style>*{box-sizing:border-box}html,body{margin:0;height:100%}[data-vxs-shell]{height:100%;display:flex;flex-direction:column}
+        [data-component=dialog-overlay]{position:fixed;inset:0}
         ${signature}${stylesheet}</style>
       <div data-vector-native-window-chrome></div>
       <div data-vxs-shell>
@@ -96,7 +98,8 @@ for (const [os, zoom] of [
         <section class="vxs-runs">Runs</section>
         <div class="vxs-rv-frame">Review</div>
         <div data-vxs-screen="engine-stopped">Stopped</div>
-      </div></html>`)
+      </div>
+      <div data-component="dialog-overlay"></div></html>`)
     const top = async (selector: string) => (await page.locator(selector).boundingBox())!.y
     expect((await page.locator("[data-vector-native-window-chrome]").boundingBox())!.height).toBe(layout.height)
     for (const part of [
@@ -110,7 +113,8 @@ for (const [os, zoom] of [
     ])
       expect([part, await top(part)]).toEqual([part, layout.height])
     expect(await top("[data-vxs-header]")).toBeGreaterThanOrEqual(layout.height)
-    // Its menus, drawers and dialogs lie over the strip; the shell does not.
+    // Its menus, drawers and dialogs lie over the strip, and so does the shade under them; the shell does not.
+    expect(await top('[data-component="dialog-overlay"]')).toBe(0)
     await expect(page.locator("[data-vector-native-window-chrome]")).toHaveCSS("z-index", "1")
   })
 }
