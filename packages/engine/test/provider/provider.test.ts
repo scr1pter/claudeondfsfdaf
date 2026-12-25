@@ -1205,6 +1205,33 @@ it.instance(
 )
 
 it.instance(
+  "a config entry keeps the efforts the catalog lists for the same model",
+  Effect.gen(function* () {
+    yield* set("OPENROUTER_API_KEY", "test-api-key")
+    const providers = yield* list
+    const models = providers[ProviderV2.ID.openrouter].models
+    expect(models["openai/gpt-5"].efforts).toEqual(["minimal", "low", "medium", "high"])
+    expect(models["openai/gpt-5"].options.store).toBe(false)
+    expect(models["mine"].efforts).toEqual(["minimal", "low", "medium", "high"])
+    expect(models["acme/own"].efforts).toBeUndefined()
+  }),
+  {
+    trusted: true,
+    config: {
+      provider: {
+        openrouter: {
+          models: {
+            "openai/gpt-5": { options: { store: false } },
+            mine: { id: "openai/gpt-5" },
+            "acme/own": { name: "Own", reasoning: true },
+          },
+        },
+      },
+    },
+  },
+)
+
+it.instance(
   "a config entry's own over-200k rate prices its long contexts",
   Effect.gen(function* () {
     yield* set("ANTHROPIC_API_KEY", "test-api-key")
