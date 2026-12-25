@@ -87,7 +87,8 @@ test("does not pull a keyboard-scrolled user during shell remeasurement", async 
     const view = element.getBoundingClientRect()
     return [...element.querySelectorAll<HTMLElement>("[data-timeline-key]")].find((row) => {
       const rect = row.getBoundingClientRect()
-      return rect.top >= view.top + 40 && rect.bottom <= view.bottom - 40
+      // The gap between two turns is a row without a height in the new design.
+      return rect.height > 0 && rect.top >= view.top + 40 && rect.bottom <= view.bottom - 40
     })?.dataset.timelineKey
   })
   expect(anchor).toBeTruthy()

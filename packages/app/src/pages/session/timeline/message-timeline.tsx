@@ -493,9 +493,9 @@ export function MessageTimeline(props: {
       // Expose the computed range before core writes an anchor correction so the browser does not clamp it to the old height.
       if (virtualContent) virtualContent.style.height = `${instance.getTotalSize()}px`
       const root = instance.scrollElement
-      const before = root?.scrollTop ?? 0
+      if (!glide || !root) return elementScroll(offset, options, instance)
+      const before = root.scrollTop
       elementScroll(offset, options, instance)
-      if (!glide || !root) return
       if (options.adjustments === undefined) return endGlide()
       glide.top = glide.home ? 0 : Math.max(0, glide.top + root.scrollTop - before)
       root.scrollTo({ top: glide.top, behavior: "smooth" })
