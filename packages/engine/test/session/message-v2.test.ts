@@ -1746,6 +1746,33 @@ describe("session.message-v2.asRead", () => {
     const cut = [user(ids[4]), reply(ids[5], ids[0]), user(ids[6])]
     expect(order(cut)).toEqual(cut.map((message) => message.info.id))
   })
+
+  test("what a summary keeps is told apart before the message a reply names is cut away", () => {
+    const compaction = (id: MessageID, tail: MessageID): SessionV1.WithParts => ({
+      info: userInfo(id),
+      parts: [{ ...basePart(id, "compaction"), type: "compaction", auto: true, tail_start_id: tail }],
+    })
+    const summary = (id: MessageID, to: MessageID): SessionV1.WithParts => {
+      const info = assistantInfo(id, to)
+      return { info: { ...info, summary: true, finish: "stop" }, parts: [] }
+    }
+    const kept = (messages: SessionV1.WithParts[]) => order(MessageV2.filterCompacted(messages.toReversed()))
+    // The second message came while the reply to the first was being written; the summary covers the first alone.
+    expect(
+      kept([
+        user(ids[0]),
+        user(ids[1]),
+        reply(ids[2], ids[0]),
+        compaction(ids[3], ids[1]),
+        summary(ids[4], ids[3]),
+        user(ids[5]),
+      ]),
+    ).toEqual([ids[3], ids[4], ids[2], ids[1], ids[5]])
+    // One that came as the summary began.
+    expect(
+      kept([user(ids[0]), reply(ids[1], ids[0]), compaction(ids[2], ids[0]), user(ids[3]), summary(ids[4], ids[2])]),
+    ).toEqual([ids[2], ids[4], ids[0], ids[1], ids[3]])
+  })
 })
 
 describe("session.message-v2.latest", () => {

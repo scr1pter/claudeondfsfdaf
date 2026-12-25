@@ -3360,6 +3360,62 @@ it.instance("a message stored while a reply was being prepared is asked behind t
   }),
 )
 
+it.instance("a message sent as a summary began is asked behind the turns the summary keeps", () =>
+  Effect.gen(function* () {
+    const { llm } = yield* useServerConfig(providerCfg)
+    const prompt = yield* SessionPrompt.Service
+    const sessions = yield* Session.Service
+    const compaction = yield* SessionCompaction.Service
+    const chat = yield* sessions.create({ title: "Pinned" })
+    // The summary covers the first turn and keeps the two after it.
+    for (const text of ["zero", "one", "two"]) {
+      yield* llm.text(`reply ${text}`)
+      yield* prompt.prompt({ sessionID: chat.id, agent: "build", model: ref, parts: [{ type: "text", text }] })
+    }
+    let go = () => {}
+    yield* llm.push(
+      raw({
+        head: [{ choices: [{ delta: { content: "the summary" } }] }],
+        wait: new Promise<void>((resolve) => (go = resolve)),
+        tail: [{ choices: [{ delta: {}, finish_reason: "stop" }] }],
+      }),
+    )
+    yield* compaction.create({ sessionID: chat.id, agent: "build", model: ref, auto: false })
+    const running = yield* prompt.loop({ sessionID: chat.id }).pipe(Effect.forkChild)
+    yield* llm.wait(4)
+    const asked = (yield* sessions.messages({ sessionID: chat.id })).findLast((message) => message.info.role === "user")!
+    const sent = yield* sessions.updateMessage({ ...asked.info, id: MessageID.make(`${asked.info.id}z`) })
+    yield* sessions.updatePart({
+      id: PartID.ascending(),
+      messageID: sent.id,
+      sessionID: chat.id,
+      type: "text",
+      text: "and stop at two",
+    })
+    yield* llm.text("stopped")
+    go()
+    yield* Fiber.join(running)
+
+    const inputs = yield* llm.inputs
+    expect(inputs).toHaveLength(5)
+    const wire = (inputs[4]!.messages as { role: string; content: unknown }[]).filter(
+      (message) => message.role !== "system",
+    )
+    expect(JSON.stringify(wire[1])).toContain("the summary")
+    expect(wire.map((message) => message.role)).toEqual([
+      "user",
+      "assistant",
+      "user",
+      "assistant",
+      "user",
+      "assistant",
+      "user",
+    ])
+    expect(JSON.stringify(wire[5])).toContain("reply two")
+    expect(JSON.stringify(wire[6])).toContain("and stop at two")
+  }),
+)
+
 // Message IDs hold 36 bits of the time and started over on 2026-08-14, so every new one sorts before those of a
 // conversation from before that day.
 const julyConversation = Effect.fn("PromptTest.julyConversation")(function* (parts = Date.now()) {

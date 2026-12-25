@@ -691,10 +691,11 @@ export const get = Effect.fn("MessageV2.get")(function* (input: { sessionID: Ses
 })
 
 export function filterCompacted(msgs: Iterable<WithParts>) {
+  const all = [...msgs]
   const result = [] as WithParts[]
   const completed = new Set<string>()
   let retain: MessageID | undefined
-  for (const msg of msgs) {
+  for (const msg of all) {
     result.push(msg)
     if (retain) {
       if (msg.info.id === retain) break
@@ -734,9 +735,15 @@ export function filterCompacted(msgs: Iterable<WithParts>) {
     : -1
   const tailIndex = part?.tail_start_id ? result.findIndex((msg) => msg.info.id === part.tail_start_id) : -1
   if (tailIndex >= 0 && tailIndex < compactionIndex && summaryIndex > compactionIndex) {
+    // The kept messages in the order the model read them, told while the messages their replies name are at hand. One
+    // that came before the summary began stands behind them: ahead of them, a request to answer it would end with a
+    // reply.
+    const kept = new Set(result.slice(tailIndex, compactionIndex))
     return [
-      ...result.slice(compactionIndex, summaryIndex + 1),
-      ...result.slice(tailIndex, compactionIndex),
+      result[compactionIndex]!,
+      result[summaryIndex]!,
+      ...asRead(all.toReversed()).filter((msg) => kept.has(msg)),
+      ...result.slice(compactionIndex + 1, summaryIndex),
       ...result.slice(summaryIndex + 1),
     ]
   }
