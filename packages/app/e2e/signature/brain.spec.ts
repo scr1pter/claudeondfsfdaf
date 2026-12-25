@@ -462,6 +462,22 @@ test("documents: the focus stays with a record that is forgotten, and with the l
   await expect(count > 1 ? links.first() : page.getByRole("tab", { name: "Code links" })).toBeFocused()
 })
 
+test("documents: a link that goes only after a slow answer still hands the focus on", async ({ page }) => {
+  await open(page, { tab: "Documents" })
+  await brain(page).getByRole("button", { name: "Codium tiers v3.pdf", exact: true }).click()
+  await page.getByRole("tab", { name: "Code links" }).click()
+  const links = brain(page).getByRole("button", { name: "Unlink" })
+  await expect(links).toHaveCount(1)
+  // Longer than a changed row waits before it takes the next press.
+  await page.route(/\/memory\/documents\/[^/?]+(\?|$)/, async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 4_000))
+    await route.fallback()
+  })
+  await links.press("Enter")
+  await expect(links).toHaveCount(0)
+  await expect(page.getByRole("tab", { name: "Code links" })).toBeFocused()
+})
+
 test("documents: by keyboard, Replace asks for a file, and a control that is used up hands the focus on", async ({
   page,
 }) => {
