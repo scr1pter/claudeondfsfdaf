@@ -448,16 +448,19 @@ function Pane(props: { tasks: BackgroundTasks }) {
           <VxsIconButton label={t("vxs.tasks.race")} title={t("vxs.tasks.race")} name="runs" onClick={race} />
         </Show>
         {/* The names are today's, which tests and people's scripts use; the tooltips are the board's. */}
-        <VxsIconButton
-          label={pane.floating() ? "Dock background tasks" : "Pop out background tasks"}
-          title={t(pane.floating() ? "vxs.tasks.dock" : "vxs.tasks.popOut")}
-          aria-pressed={pane.floating()}
-          onClick={() => pane.setFloating(!pane.floating())}
-        >
-          <Show when={pane.floating()} fallback={<PopOutGlyph />}>
-            <DockGlyph />
-          </Show>
-        </VxsIconButton>
+        {/* Without room beside the chat there is nothing to dock to. */}
+        <Show when={!pane.crowded()}>
+          <VxsIconButton
+            label={pane.floating() ? "Dock background tasks" : "Pop out background tasks"}
+            title={t(pane.floating() ? "vxs.tasks.dock" : "vxs.tasks.popOut")}
+            aria-pressed={pane.floating()}
+            onClick={() => pane.setFloating(!pane.floating())}
+          >
+            <Show when={pane.floating()} fallback={<PopOutGlyph />}>
+              <DockGlyph />
+            </Show>
+          </VxsIconButton>
+        </Show>
         <Show when={!pane.floating()}>
           <VxsIconButton
             label={pane.expanded() ? "Collapse panel" : "Expand panel"}

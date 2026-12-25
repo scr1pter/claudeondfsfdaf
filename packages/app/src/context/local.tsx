@@ -504,6 +504,9 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
         reset() {
           setStore({ draft: undefined, promoting: undefined })
         },
+        /** What was chosen for the draft, and the same given back to its page when that is built again. */
+        draft: () => clone(store.draft),
+        resume: (draft: State) => setStore("draft", clone(draft)),
         /** The draft's choices as they are now, for a session that is made after its page was left. */
         keep() {
           const next = clone(snapshot())

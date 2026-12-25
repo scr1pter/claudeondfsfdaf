@@ -21,6 +21,8 @@ import { usePlan } from "./use-plan"
 const OPENS_FROM = 1100
 // Requests the pane has answered by opening: once each, so it stays closed after the person closes it.
 const opened = new Set<string>()
+// Sessions whose plan waited, or was being written, when they were last on screen.
+const waited = new Set<string>()
 // Nor where it would lie over the chat, whose message box the person may be writing in.
 const fits = () => {
   const row = document.querySelector<HTMLElement>("[data-vector-session-split]")?.offsetWidth
@@ -67,6 +69,13 @@ export function PlanDock(props: {
     if (!props.sessionID || view().state === "empty" || visited.session === props.sessionID) return
     visited.session = props.sessionID
     if (view().state === "ready" || view().state === "drafting") planMode.setEnabled(true)
+    // Plan mode comes back from Settings with the session (plan-mode.tsx), but its plan can have been approved meanwhile.
+    if (view().approved && waited.has(props.sessionID)) planMode.setEnabled(false)
+  })
+  createEffect(() => {
+    if (!props.sessionID || view().state === "empty") return
+    if (view().state === "ready" || view().state === "drafting") return void waited.add(props.sessionID)
+    waited.delete(props.sessionID)
   })
 
   // Approved in another window: this composer's next message belongs to the run, not to a new plan. The approval itself

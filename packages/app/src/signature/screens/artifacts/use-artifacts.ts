@@ -219,7 +219,7 @@ export function useArtifacts(ctx: PanelContext, options: { quiet?: boolean } = {
       const revert = known.get(session)?.revert
       const since = undoneSince(session, family)
       return partRows(family.messages(session), family.parts).filter(
-        (row) => !undone(row, revert) && (since === undefined || row.messageID < since),
+        (row) => !undone(row, revert) && (since === undefined || row.at < since),
       )
     })
     return SessionArtifacts.collect(

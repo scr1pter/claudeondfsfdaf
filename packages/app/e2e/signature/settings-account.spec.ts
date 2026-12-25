@@ -66,7 +66,7 @@ test("plan buttons ask today's billing window for today's requests", async ({ pa
 test("a scheduled change offers Keep my plan, and a paused plan its card or its payment", async ({ page }) => {
   await open(page, { codium: "downgrade" })
   await expect(view(page).getByText("Switches to Pro on Dec 1.")).toBeVisible()
-  await expect(view(page).getByText("Starts Dec 1")).toBeVisible()
+  await expect(view(page).getByText("Starts Dec 1", { exact: true })).toBeVisible()
   await button(page, "Keep my plan").click()
   expect(await billed(page)).toEqual([{ kind: "keep" }])
 
