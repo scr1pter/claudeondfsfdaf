@@ -46,6 +46,7 @@ import type { PermissionV1 } from "@vectordevai/core/v1/permission"
 import { LocalCommand } from "@vectordevai/core/local-mode/command"
 import { ProcessIsolation } from "@vectordevai/core/process-isolation"
 import { ComputerCommand } from "@vectordevai/core/util/computer-command"
+import { which } from "@vectordevai/core/util/which"
 import { Wildcard } from "@vectordevai/core/util/wildcard"
 import { Hands } from "@vectordevai/schema/hands"
 import { ComputerSession } from "@/computer/session"
@@ -2429,6 +2430,8 @@ const scanner = Effect.gen(function* () {
       NetworkPath.elsewhere(file, []) ? path.resolve(file) : FSUtil.normalizePath(file)
     const known = mounted.get(key)
     if (known) return spelled(known)
+    // A shell that is not there tells nothing, and Windows takes long to say so.
+    if (path.isAbsolute(shell) && !(yield* fs.existsSafe(shell)) && !which(shell)) return
     const lines = yield* spawner
       .lines(ChildProcess.make(shell, ["-lc", 'cygpath -w -- "$1"', "_", text]))
       .pipe(Effect.catch(() => Effect.succeed([] as string[])))
