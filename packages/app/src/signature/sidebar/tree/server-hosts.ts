@@ -24,7 +24,7 @@ import { pathKey } from "@/utils/path-key"
 import { isPassingError } from "@/utils/server-errors"
 import { sessionHref } from "@/utils/session-route"
 import { projectFolders } from "../../data/live-items"
-import { askLine } from "./asks"
+import { askLine, failLine } from "./asks"
 import { hostCounts, orderProjects, rowState, type TreeSession, type ViewOptions } from "./model"
 import type { TreeGroup, TreeHost } from "./use-tree"
 
@@ -296,7 +296,6 @@ export function useServerHosts(input: {
       const ask = data.permission[session.id]?.[0]
       const unseen = marks.unseen(session.id)
       const failure = unseen.find((item) => item.type === "error")
-      const message = failure?.type === "error" ? failure.error?.data : undefined
       return {
         id: onServer(key, session.id),
         title: session.title,
@@ -310,11 +309,7 @@ export function useServerHosts(input: {
         files: session.summary?.files,
         working: data.session_working(session.id),
         asks: askLine(language, ask, data.question[session.id]?.[0], data.part),
-        failed: failure
-          ? message && "message" in message && typeof message.message === "string"
-            ? message.message
-            : language.t("vxs.tree.row.failed")
-          : undefined,
+        failed: failure?.type === "error" ? failLine(language, failure.error ?? {}) : undefined,
         unread: unseen.some((item) => item.type !== "error"),
         href: sessionHref(key, session.id),
       }

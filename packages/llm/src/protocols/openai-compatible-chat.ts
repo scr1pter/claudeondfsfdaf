@@ -1,4 +1,4 @@
-import { Effect, Schema } from "effect"
+import { Effect, Schema, Struct } from "effect"
 import { Route, type RouteRoutedModelInput } from "../route/client"
 import { Endpoint } from "../route/endpoint"
 import { Framing } from "../route/framing"
@@ -9,13 +9,20 @@ const ADAPTER = "openai-compatible-chat"
 
 export type OpenAICompatibleChatModelInput = RouteRoutedModelInput
 
-const OpenAICompatibleChatBody = Schema.StructWithRest(Schema.Struct(OpenAIChat.bodyFields), [
-  Schema.Record(Schema.String, Schema.Any),
-])
-export type OpenAICompatibleChatBody = Schema.Schema.Type<typeof OpenAICompatibleChatBody>
-
 // What makes the request the conversation it is. No option replaces it.
-const OWN = new Set(["model", "messages", "system", "tools", "tool_choice", "stream", "stream_options"])
+const own = Struct.pick(OpenAIChat.bodyFields, [
+  "model",
+  "messages",
+  "tools",
+  "tool_choice",
+  "stream",
+  "stream_options",
+])
+const OWN = new Set([...Object.keys(own), "system"])
+
+// Every other field is the server's to judge: some take shapes that OpenAI's own API does not.
+const OpenAICompatibleChatBody = Schema.StructWithRest(Schema.Struct(own), [Schema.Record(Schema.String, Schema.Any)])
+export type OpenAICompatibleChatBody = Schema.Schema.Type<typeof OpenAICompatibleChatBody>
 
 /**
  * `OpenAIChat.protocol`, and `providerOptions.compatible`: request fields as the server spells them. Many compatible

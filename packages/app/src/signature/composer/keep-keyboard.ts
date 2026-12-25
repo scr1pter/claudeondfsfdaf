@@ -3,14 +3,19 @@ import { onCleanup } from "solid-js"
 /** How long an ask stands before it can be answered: the wait an ask to use the computer has had all along. */
 export const WAIT_MS = 700
 
-/**
- * Puts the focus on the message box. An Enter or Space right after it was the second press for the button that had the
- * focus, so it must not send what is half written there, nor may a third. The next other key, words that come without one
- * (dictation, a paste with the mouse), or the wait, ends that.
- */
+/** Puts the focus on the message box, guarded (`guardBox`). */
 export function giveToBox(box: HTMLElement | null | undefined) {
   if (!box) return
   box.focus({ preventScroll: true })
+  guardBox(box)
+}
+
+/**
+ * For a message box that has the focus from a button, or is about to get it. An Enter or Space right after was the
+ * second press for that button, so it must not send what is half written there, nor may a third. The next other key,
+ * words that come without one (dictation, a paste with the mouse), or the wait, ends that.
+ */
+export function guardBox(box: HTMLElement) {
   // Told by when a key went down, not by when the page got to it: a page that was busy must not let the second one by.
   const end = { at: performance.now() + WAIT_MS }
   const over = new AbortController()

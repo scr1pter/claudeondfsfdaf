@@ -1,3 +1,4 @@
+import { areaPart } from "@/signature/screens/browser/inspect/report"
 import { describe, expect, test } from "bun:test"
 import { PreviewReport } from "@vectordevai/core/preview-report"
 import type { ImageAttachmentPart, Prompt } from "@/context/prompt"
@@ -60,6 +61,15 @@ describe("attachments from Preview", () => {
     ])
     expect(sent.every((part) => !("shot" in part))).toBe(true)
     expect(foldShots(sent)).toEqual([picture, element, errors])
+    // An area picked in the Browser panel is a pick as well.
+    const area = areaPart({
+      page: "http://localhost:3000/",
+      rect: { x: 1, y: 2, width: 30, height: 40 },
+      size: { width: 375, height: 812 },
+      shot: shot.dataUrl,
+    })
+    expect(withShots([area])).toHaveLength(2)
+    expect(foldShots(withShots([area]))).toEqual([area])
     // An image that only follows an element is not its picture.
     expect(foldShots([withShots([element])[0]!, picture])).toHaveLength(2)
   })

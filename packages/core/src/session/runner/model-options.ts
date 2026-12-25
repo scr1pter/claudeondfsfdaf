@@ -12,6 +12,8 @@ export interface Lowered {
   readonly providerOptions?: Record<string, Record<string, unknown>>
   /** What is left for `http.body`: only fields the protocol does not write itself. */
   readonly body: Record<string, unknown>
+  /** The names Anthropic wants in anthropic-beta beside these options. */
+  readonly betas?: readonly string[]
 }
 
 /**
@@ -23,21 +25,49 @@ export function lower(model: ModelV2.Info, body: Body, known?: ConfigSettled.Mod
   const own = Object.fromEntries(Object.entries(body).filter(([key]) => HttpTransport.isProtocolField(key)))
   const rest = Object.fromEntries(Object.entries(body).filter(([key]) => !HttpTransport.isProtocolField(key)))
   const name = model.api.type === "aisdk" ? model.api.package : undefined
-  const sampled = { ...own, temperature: agent.temperature ?? own.temperature, top_p: agent.top_p ?? own.top_p }
-  if (name === "@ai-sdk/anthropic") return { ...anthropic(model.api.id, sampled, known), body: rest }
+  const sampled = {
+    temperature: agent.temperature ?? own.temperature ?? known?.defaults.temperature,
+    top_p: agent.top_p ?? own.top_p ?? known?.defaults.topP,
+    top_k: own.top_k ?? known?.defaults.topK,
+  }
+  if (name === "@ai-sdk/anthropic")
+    return {
+      ...anthropic(model.api.id, { ...own, ...sampled }, known),
+      body: Object.fromEntries(Object.entries(rest).filter(([key]) => key !== "anthropic_beta")),
+      betas: [
+        ...array(rest.anthropic_beta).filter((beta) => typeof beta === "string"),
+        ...BETAS.filter(([, asked]) => asked(rest)).map(([beta]) => beta),
+      ],
+    }
   if (name === "@ai-sdk/openai") return openai(sampled, rest, known)
   // A compatible server is told what the settings say of the model as they say it, before what the agent says.
   return {
     generation: {
-      temperature: known?.temperature === false ? undefined : number(agent.temperature),
-      topP: number(agent.top_p),
+      temperature: known?.temperature === false ? undefined : number(sampled.temperature),
+      topP: number(sampled.top_p),
     },
     providerOptions: { compatible: own },
     body: rest,
   }
 }
 
-function anthropic(id: string, own: Body, known: ConfigSettled.Model | undefined): Omit<Lowered, "body"> {
+// The names a chat's package adds for each option.
+const BETAS: readonly (readonly [beta: string, asked: (body: Body) => boolean])[] = [
+  ["mcp-client-2025-04-04", (body) => array(body.mcp_servers).length > 0],
+  ["context-management-2025-06-27", (body) => body.context_management !== undefined],
+  [
+    "compact-2026-01-12",
+    (body) => array(record(body.context_management).edits).some((edit) => record(edit).type === "compact_20260112"),
+  ],
+  ["code-execution-2025-08-25", (body) => array(record(body.container).skills).length > 0],
+  ["skills-2025-10-02", (body) => array(record(body.container).skills).length > 0],
+  ["files-api-2025-04-14", (body) => array(record(body.container).skills).length > 0],
+  ["task-budgets-2026-03-13", (body) => record(body.output_config).task_budget !== undefined],
+  ["fast-mode-2026-02-01", (body) => body.speed === "fast"],
+  ["server-side-fallback-2026-06-01", (body) => array(body.fallbacks).length > 0],
+]
+
+function anthropic(id: string, own: Body, known: ConfigSettled.Model | undefined): Omit<Lowered, "body" | "betas"> {
   const thinking = thinkingOf(own.thinking)
   if (thinking) return { generation: {}, providerOptions: { anthropic: { thinking } } }
   // These take no sampling field, and the Claude models before them no top_p beside a temperature.
@@ -79,4 +109,5 @@ function openai(own: Body, rest: Record<string, unknown>, known: ConfigSettled.M
 const ENCRYPTED = "reasoning.encrypted_content"
 
 const array = (value: unknown): readonly unknown[] => (Array.isArray(value) ? value : [])
+const record = (value: unknown): Body => (typeof value === "object" && value !== null ? { ...value } : {})
 const number = (value: unknown) => (typeof value === "number" ? value : undefined)

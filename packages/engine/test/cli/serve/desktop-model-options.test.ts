@@ -14,9 +14,25 @@ type Case = {
   /** The key as it is sent, where it is not the one below. */
   readonly signed?: string
   readonly query?: Record<string, string>
+  /** The names in the request's anthropic-beta. */
+  readonly beta?: readonly string[]
 }
 
 const limit = { context: 200_000, output: 64_000 }
+
+// Options Anthropic takes only from a request that names what each of them is part of.
+const early = {
+  limit,
+  options: {
+    anthropicBeta: ["context-1m-2025-08-07"],
+    container: { skills: [{ type: "anthropic", skillId: "pdf" }] },
+    contextManagement: { edits: [{ type: "compact_20260112" }, { type: "clear_tool_uses_20250919" }] },
+    fallbacks: [{ model: "claude-opus-4-1" }],
+    mcpServers: [{ type: "url", name: "notes", url: "https://notes.invalid", authorizationToken: "t" }],
+    speed: "fast",
+    taskBudget: { type: "tokens", total: 20_000 },
+  },
+}
 
 const settings = (baseURL: string) => ({
   agent: {
@@ -29,10 +45,14 @@ const settings = (baseURL: string) => ({
       reasoningEffort: "low",
       options: { textVerbosity: "low", extra: 2 },
     },
+    signed: { mode: "primary", headers: { "x-agent": "1" }, options: { headers: { "x-agent": "2" } } },
   },
   provider: {
-    // One the catalog lists, with its models.
-    anthropic: { options: { baseURL, apiKey: "k" } },
+    // One the catalog lists, with its models. Its key is in the environment.
+    anthropic: { options: { baseURL } },
+    zai: { options: { baseURL, apiKey: "k" } },
+    "alibaba-cn": { options: { baseURL, apiKey: "k" } },
+    baseten: { options: { baseURL, apiKey: "k" } },
     compatible: {
       npm: "@ai-sdk/openai-compatible",
       options: { baseURL, apiKey: "k" },
@@ -51,6 +71,11 @@ const settings = (baseURL: string) => ({
           },
         },
         reasons: { limit, reasoning: true },
+        loose: {
+          limit,
+          temperature: true,
+          options: { stop: "###", max_tokens: null, temperature: "0.3", store: null },
+        },
         "glm-5.2": { limit, reasoning: true },
         own: {
           limit,
@@ -59,6 +84,9 @@ const settings = (baseURL: string) => ({
         },
         plain: { limit },
         warm: { limit, temperature: true },
+        "gpt-5.1": { limit, reasoning: true },
+        "qwen3-coder": { limit, temperature: true },
+        "minimax-m2.5": { limit, temperature: true },
       },
     },
     gateway: {
@@ -85,7 +113,12 @@ const settings = (baseURL: string) => ({
         },
         reasons: { limit, reasoning: true },
         warm: { limit, temperature: true, options: { sendReasoning: true, extra: 1 } },
+        early,
         "claude-opus-4-8": { limit, reasoning: true },
+        "kimi-k2.5": { limit, reasoning: true, temperature: true },
+        "kimi-k2.6": { limit, reasoning: true, options: { thinking: { type: "disabled" } } },
+        "minimax-m2.5": { limit, temperature: true },
+        "minimax-m3": { limit, reasoning: true },
         "claude-opus-4-1": { limit: { context: 200_000, output: 32_000 }, reasoning: true },
       },
     },
@@ -96,15 +129,46 @@ const settings = (baseURL: string) => ({
         tuned: { limit, options: { reasoningEffort: "low", textVerbosity: "low", temperature: 0.2 } },
         reasons: { limit, reasoning: true },
         warm: { limit, temperature: true, options: { strictJsonSchema: true, extra: 1 } },
+        "gpt-5.1": { limit, reasoning: true },
+        "gpt-5.2": { limit, reasoning: true, options: { reasoningSummary: "detailed", textVerbosity: "high" } },
       },
     },
     signed: {
       npm: "@ai-sdk/anthropic",
-      options: { baseURL, apiKey: "k", headers: { "X-Api-Key": "own" } },
-      models: { plain: { limit } },
+      options: { baseURL, apiKey: "k", headers: { "X-Api-Key": "own", "Anthropic-Beta": "own-2025-01-01" } },
+      models: { plain: { limit }, early },
     },
   },
 })
+
+// The name of a model can have slashes of its own.
+const parts = (model: string) => ({
+  providerID: model.split("/")[0],
+  id: model.slice(model.indexOf("/") + 1),
+})
+
+const begun = {
+  max_tokens: 32_000,
+  container: { skills: [{ type: "anthropic", skill_id: "pdf" }] },
+  context_management: { edits: [{ type: "compact_20260112" }, { type: "clear_tool_uses_20250919" }] },
+  fallbacks: [{ model: "claude-opus-4-1" }],
+  mcp_servers: [{ type: "url", name: "notes", url: "https://notes.invalid", authorization_token: "t" }],
+  speed: "fast",
+  output_config: { task_budget: { type: "tokens", total: 20_000 } },
+}
+const listed = ["fine-grained-tool-streaming-2025-05-14", "interleaved-thinking-2025-05-14"]
+const names = [
+  "code-execution-2025-08-25",
+  "compact-2026-01-12",
+  "context-1m-2025-08-07",
+  "context-management-2025-06-27",
+  "fast-mode-2026-02-01",
+  "files-api-2025-04-14",
+  "mcp-client-2025-04-04",
+  "server-side-fallback-2026-06-01",
+  "skills-2025-10-02",
+  "task-budgets-2026-03-13",
+]
 
 const encrypted = { include: ["reasoning.encrypted_content"] }
 
@@ -179,6 +243,7 @@ const cases: Record<string, Case> = {
     model: "anthropic/claude-sonnet-4-5",
     variant: "high",
     sent: { max_tokens: 48_000, thinking: { type: "enabled", budget_tokens: 16_000 } },
+    beta: listed,
   },
   "the level of an agent on its own model": {
     model: "compatible/reasons",
@@ -243,6 +308,7 @@ const cases: Record<string, Case> = {
     model: "anthropic/claude-sonnet-4-5",
     agent: "tuned",
     sent: { max_tokens: 32_000, temperature: 0.3 },
+    beta: listed,
   },
   "options of an agent on an Anthropic model that thinks": {
     model: "messages/tuned",
@@ -260,6 +326,84 @@ const cases: Record<string, Case> = {
       ...encrypted,
     },
   },
+  "headers of an agent, which no request has": {
+    model: "messages/warm",
+    agent: "signed",
+    sent: { max_tokens: 32_000 },
+  },
+  "the defaults of a GPT-5 model": {
+    model: "responses/gpt-5.1",
+    sent: {
+      max_output_tokens: 32_000,
+      store: false,
+      reasoning: { effort: "medium", summary: "auto" },
+      text: { verbosity: "low" },
+      ...encrypted,
+    },
+  },
+  "the defaults of a GPT-5 model below its settings and the chosen level": {
+    model: "responses/gpt-5.2",
+    variant: "high",
+    sent: {
+      max_output_tokens: 32_000,
+      store: false,
+      reasoning: { effort: "high", summary: "auto" },
+      text: { verbosity: "high" },
+      ...encrypted,
+    },
+  },
+  "the defaults of a GPT-5 model below an agent's options": {
+    model: "responses/gpt-5.2",
+    agent: "tuned",
+    sent: {
+      max_output_tokens: 32_000,
+      store: false,
+      reasoning: { effort: "low", summary: "detailed" },
+      text: { verbosity: "low" },
+      ...encrypted,
+    },
+  },
+  "the defaults of a GPT-5 model on a compatible server": {
+    model: "compatible/gpt-5.1",
+    sent: { max_tokens: 32_000, reasoning_effort: "medium", verbosity: "low" },
+  },
+  "the default temperature of a model": {
+    model: "compatible/qwen3-coder",
+    sent: { max_tokens: 32_000, temperature: 0.55, top_p: 1 },
+  },
+  "the default temperature of a model below an agent's": {
+    model: "compatible/minimax-m2.5",
+    agent: "tuned",
+    sent: { max_tokens: 32_000, temperature: 0.3, top_p: 0.8, reasoning_effort: "low", verbosity: "low", extra: 2 },
+  },
+  "the default sampling of a model with Anthropic's API": {
+    model: "messages/minimax-m2.5",
+    sent: { max_tokens: 32_000, temperature: 1, top_p: 0.95, top_k: 40 },
+  },
+  "thinking by default with Anthropic's API": {
+    model: "messages/kimi-k2.5",
+    sent: { max_tokens: 48_000, thinking: { type: "enabled", budget_tokens: 16_000 } },
+  },
+  "thinking by default that the settings turn off": {
+    model: "messages/kimi-k2.6",
+    sent: { max_tokens: 32_000 },
+  },
+  "adaptive thinking by default": {
+    model: "messages/minimax-m3",
+    sent: { max_tokens: 32_000, thinking: { type: "adaptive" } },
+  },
+  "thinking by default at zai": {
+    model: "zai/glm-4.7",
+    sent: { max_tokens: 32_000, temperature: 1, thinking: { type: "enabled", clear_thinking: false } },
+  },
+  "thinking by default at alibaba-cn": {
+    model: "alibaba-cn/kimi-k2.5",
+    sent: { max_tokens: 32_000, temperature: 1, top_p: 0.95, enable_thinking: true },
+  },
+  "thinking by default at baseten": {
+    model: "baseten/zai-org/GLM-4.7",
+    sent: { max_tokens: 32_000, temperature: 1, chat_template_args: { enable_thinking: true } },
+  },
   "a gateway with a query and a header of its own": {
     model: "gateway/plain",
     signed: "Token t",
@@ -270,6 +414,18 @@ const cases: Record<string, Case> = {
     model: "signed/plain",
     signed: "own",
     sent: { max_tokens: 32_000 },
+    beta: ["own-2025-01-01"],
+  },
+  "options Anthropic takes only beside their names": { model: "messages/early", sent: begun, beta: names },
+  "those names beside the ones the settings write": {
+    model: "signed/early",
+    signed: "own",
+    sent: begun,
+    beta: [...names, "own-2025-01-01"].toSorted(),
+  },
+  "options a compatible server takes in another shape": {
+    model: "compatible/loose",
+    sent: { stop: "###", max_tokens: null, temperature: "0.3", store: null },
   },
   "options of an OpenAI model": {
     model: "responses/tuned",
@@ -292,6 +448,12 @@ const cases: Record<string, Case> = {
 const wire = (request: Recorded) => ({
   signed: request.headers.authorization ?? request.headers["x-api-key"],
   query: request.query,
+  marked: request.headers["x-agent"] ?? "",
+  // Without the one a chat's tools bring.
+  beta: (request.headers["anthropic-beta"] ?? "")
+    .split(",")
+    .filter((name) => name !== "" && name !== "structured-outputs-2025-11-13")
+    .toSorted(),
   body: omit(request.body, [
     "messages",
     "input",
@@ -317,7 +479,7 @@ describe("a model's options and effort levels", () => {
           await Bun.write(path.join(home, ".config", "vector", "vector.json"), JSON.stringify(settings(server.url)))
         })
         const app = yield* vector.serve({
-          env: { VECTOR_CONFIG_CONTENT: "{}", VECTOR_AUTH_CONTENT: "" },
+          env: { VECTOR_CONFIG_CONTENT: "{}", VECTOR_AUTH_CONTENT: "", ANTHROPIC_API_KEY: "k" },
           readyTimeoutMs: 60_000,
         })
         const post = (route: string, body?: unknown) =>
@@ -343,7 +505,7 @@ describe("a model's options and effort levels", () => {
 
         const results = yield* Effect.forEach(Object.entries(cases), ([name, item]) =>
           Effect.gen(function* () {
-            const [providerID, id] = item.model.split("/")
+            const { providerID, id } = parts(item.model)
             const chat = yield* recorded(
               Effect.gen(function* () {
                 const session = yield* post(`/session${at}`, { title: "one" })
@@ -373,10 +535,12 @@ describe("a model's options and effort levels", () => {
         expect(Object.fromEntries(results)).toEqual(
           Object.fromEntries(
             Object.entries(cases).map(([name, item]) => {
-              const [providerID, id] = item.model.split("/")
+              const { providerID, id } = parts(item.model)
               const sent = {
                 signed: item.signed ?? (["messages", "anthropic"].includes(providerID) ? "k" : "Bearer k"),
                 query: item.query ?? {},
+                marked: "",
+                beta: [...(item.beta ?? [])],
                 body: { model: id, ...item.sent },
               }
               return [name, { chat: [sent], agent: [sent] }]

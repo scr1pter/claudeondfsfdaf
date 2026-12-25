@@ -49,6 +49,7 @@ const PASSED: Readonly<Record<string, readonly string[]>> = {
   ],
   "@ai-sdk/anthropic": [
     ...SAMPLING,
+    "anthropicBeta",
     "cacheControl",
     "container",
     "contextManagement",

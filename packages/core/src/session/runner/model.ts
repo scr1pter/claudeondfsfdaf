@@ -330,7 +330,7 @@ const withDefaults = (
   return routed.with({
     provider: model.providerID,
     endpoint: model.api.url === undefined ? undefined : { baseURL: model.api.url },
-    headers: headersOf(model),
+    headers: options.betas?.length ? AnthropicMessages.withBetas(headersOf(model), options.betas) : headersOf(model),
     generation: options.generation,
     providerOptions: options.providerOptions,
     http: { body: options.body, query: queryOf(model) },
@@ -442,15 +442,19 @@ const spoken = (model: ModelV2.Info, options: Readonly<Record<string, unknown>>)
 // An agent's sampling fields have a place of their own (ModelOptions.lower), and an agent names no key and no address.
 const NOT_MERGED = ["temperature", "top_p", "apiKey", "baseURL"]
 
-const withAgent = (model: ModelV2.Info, agent: Asked["agent"]) =>
+// Each of these wins over the ones before it: what a chat says by default, the model's own options, the agent's.
+const withOptions = (model: ModelV2.Info, asked: Asked) =>
   produce(model, (draft) => {
     Object.assign(
       draft.request.body,
       mergeJsonRecords(
+        spoken(model, asked.known?.defaults.options ?? {}),
         model.request.body,
         spoken(
           model,
-          Object.fromEntries(Object.entries(agent?.request.body ?? {}).filter(([key]) => !NOT_MERGED.includes(key))),
+          Object.fromEntries(
+            Object.entries(asked.agent?.request.body ?? {}).filter(([key]) => !NOT_MERGED.includes(key)),
+          ),
         ),
       ),
     )
@@ -555,7 +559,7 @@ export const resolve = (
   providers?: readonly ProviderV2.Info[],
   asked: Asked = {},
 ) =>
-  withVariant(withAgent(model, asked.agent), session.model?.variant, asked.known).pipe(
+  withVariant(withOptions(model, asked), session.model?.variant, asked.known).pipe(
     Effect.flatMap((model) =>
       fromCatalogModel(
         model,
@@ -663,13 +667,24 @@ export const locationLayer = Layer.effect(
         const answers = agent ?? (yield* agents?.select(session.agent) ?? Effect.succeed(undefined))?.info
         const selected = yield* select(catalog, session, answers)
         yield* allowedInLocal(selected, holds)
+        const known =
+          config?.model && selected.api.type === "aisdk"
+            ? yield* config.model({
+                providerID: selected.providerID,
+                id: selected.id,
+                api: selected.api,
+                output: selected.limit.output,
+              })
+            : undefined
+        // Vector's own models take the sampling fields and no other option, as in a chat.
+        const sampling = ModelOptions.lower(selected, {}, known, answers?.request.body).generation
         if (selected.providerID === ModelPlans.PROVIDER_ID)
-          return withPricing(modelPlanRoute(selected, modelPlans, freeCredentials), selected.cost)
+          return withPricing(modelPlanRoute(selected, modelPlans, freeCredentials, sampling), selected.cost)
         // Configuration can overwrite API metadata or add a free ID after catalog validation.
         // Free intent always crosses the final eligibility and zero-price request guard.
         if (requiresFreeRoute(selected))
           return withFreeRoute(
-            freeModelRoute(selected, freeModels, freeCredentials, guests.marked(session.id)),
+            freeModelRoute(selected, freeModels, freeCredentials, guests.marked(session.id), sampling),
             selected.freeModel,
           )
         const provider = yield* catalog.provider.get(selected.providerID)
@@ -691,15 +706,6 @@ export const locationLayer = Layer.effect(
               name: provider?.name || selected.providerID,
             })
         }
-        const known =
-          config?.model && selected.api.type === "aisdk"
-            ? yield* config.model({
-                providerID: selected.providerID,
-                id: selected.id,
-                api: selected.api,
-                output: selected.limit.output,
-              })
-            : undefined
         const own = answers?.model
         // The answering agent's own level is for its own model. A session stored without a level reads "default".
         const level =

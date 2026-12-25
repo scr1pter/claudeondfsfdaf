@@ -66,14 +66,6 @@ const modelOutput = (output: Output) => {
   return `${warnings.trimStart()}${warnings ? "\n\n" : ""}Command exited with code ${output.exit}.`
 }
 
-// What a rule may refuse of a line, in the words the agent and the person read.
-const REFUSED: Record<string, string | undefined> = {
-  [name]: "this command",
-  edit: "changing this file",
-  read: "reading this file",
-  external_directory: "this folder",
-}
-
 const isTimeout = (error: AppProcess.AppProcessError) =>
   error.cause instanceof Error && error.cause.message === "Timed out"
 
@@ -123,6 +115,36 @@ const configuredShell = Effect.fnUntraced(
   },
   Effect.orElseSucceed(() => undefined),
 )
+
+// The rules of the settings that name a resource, and those that deny it or ask about it whatever they name.
+const naming = (action: string, resource: string, rules: PermissionV2.Ruleset) =>
+  rules.some((rule) => Wildcard.match(action, rule.action) && Wildcard.match(resource, rule.resource))
+const holding = (action: string, rules: PermissionV2.Ruleset) =>
+  rules.flatMap((rule) => (rule.effect !== "allow" && Wildcard.match(action, rule.action) ? [rule.resource] : []))
+
+// What is asked about a folder outside, given as `folder/*`: the folder where a rule names it, or holds something in it,
+// and a rule's own folder (`~/private`) where that is the one or lies above it.
+const foldersAsked = (folder: string, rules: PermissionV2.Ruleset) => {
+  const held = holding("external_directory", rules)
+  return [
+    ...held.filter((rule) => !Wildcard.match(folder, rule) && Wildcard.match(folder, `${rule}/*`)),
+    ...(naming("external_directory", folder, rules) || held.some((rule) => Wildcard.match(rule, folder))
+      ? [folder]
+      : []),
+  ]
+}
+
+// The same for a file a command reads. One whose name only the shell completes (`$PWD/.env`) may be any that fits, so it
+// is asked about wherever a rule holds a file, together with the files of the rules it may be.
+const EXPANSION = /\$\([^)]*\)?|\$\{[^}]*\}?|\$\w+|`[^`]*`?/g
+const readsAsked = (file: string, rules: PermissionV2.Ruleset) => {
+  const held = /[$`*?]/.test(file) ? holding("read", rules) : []
+  const open = file.replace(EXPANSION, "*").replaceAll("*/", "*")
+  return [
+    ...held.filter((rule) => Wildcard.match(rule, open)),
+    ...(naming("read", file, rules) || held.length > 0 ? [file] : []),
+  ]
+}
 
 const layer = Layer.effectDiscard(
   Effect.gen(function* () {
@@ -212,8 +234,6 @@ const layer = Layer.effectDiscard(
                 ...documents.flatMap((document) => document.info.agents?.[context.agent]?.permissions ?? []),
                 ...(config.ceiling?.(context.agent) ?? []),
               ]
-              const named = (action: string) => (resource: string) =>
-                rules.some((rule) => Wildcard.match(action, rule.action) && Wildcard.match(resource, rule.resource))
               if (
                 line.unread !== undefined &&
                 rules.some(
@@ -241,7 +261,7 @@ const layer = Layer.effectDiscard(
                   // Every agent starts with a question about the folders outside and the files that hold secrets. For a
                   // command only the person's own rules count there: the rest is told as a warning, as nobody may be
                   // there to answer.
-                  { action: "external_directory", resources: outside.filter(named("external_directory")) },
+                  { action: "external_directory", resources: outside.flatMap((folder) => foldersAsked(folder, rules)) },
                   { action: "edit", resources: line.writes, save: ["*"] },
                   {
                     action: name,
@@ -249,7 +269,8 @@ const layer = Layer.effectDiscard(
                     // An "always" is for one command as it is written, never for the parts of a longer line.
                     save: commands.every((command) => command === input.command) ? [input.command] : [],
                   },
-                  { action: "read", resources: line.reads.filter(named("read")) },
+                  { action: "read", resources: line.reads.flatMap((file) => readsAsked(file, rules)) },
+                  ...line.asks.map((item) => ({ action: item.action, resources: [item.resource], save: [] })),
                 ].filter((asked) => asked.resources.length > 0),
                 (asked) =>
                   permission.assert({
@@ -331,18 +352,11 @@ const layer = Layer.effectDiscard(
                 ...(warnings.length ? { warnings } : {}),
               }
             }).pipe(
-              Effect.mapError((error) => {
-                if (error instanceof ToolFailure) return error
-                const refused =
-                  error instanceof PermissionV2.DeniedError &&
-                  error.resource !== undefined &&
-                  REFUSED[error.action ?? ""]
-                return Tool.failure(
-                  refused
-                    ? `Not run, because the rules for this agent do not allow ${refused}: ${error.resource}`
-                    : `Unable to execute command: ${input.command}`,
-                )(error)
-              }),
+              Effect.mapError((error) =>
+                error instanceof ToolFailure
+                  ? error
+                  : Tool.failure(`Unable to execute command: ${input.command}`)(error),
+              ),
             ),
         }),
       })

@@ -305,7 +305,7 @@ const lowerMessages = Effect.fn("BedrockConverse.lowerMessages")(function* (
 ) {
   const messages: BedrockMessage[] = []
 
-  for (const message of request.messages) {
+  for (const message of ProviderShared.withSignedReasoning(request.messages, reasoningSignature)) {
     if (message.role === "system") {
       const part = yield* ProviderShared.wrappedSystemUpdate("Bedrock Converse", message)
       const content = textWithCache(breakpoints, part.text, part.cache)

@@ -1080,7 +1080,7 @@ html[data-shell="signature"]
 html[data-shell="signature"]
   [data-vxs-composer="box"][data-layout="inline"]
   > [data-slot="above"]:has(> [data-slot="picks"]:not(:only-child) > :only-child)
-  > * {
+  > :is([data-slot="context"], [data-slot="attachments"]) {
   order: 0;
   flex: 0 0 100%;
   margin-bottom: 8px;

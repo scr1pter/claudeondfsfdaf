@@ -31,7 +31,7 @@ import { signatureSample } from "../../data/sample"
 import { pinNames } from "../../frame/pinned-store"
 import { sent } from "../../frame/sent"
 import { useShellPinned, useShellTree } from "../../frame/stores"
-import { askLine } from "./asks"
+import { askLine, failLine } from "./asks"
 import { createHold } from "./hold"
 import { onServer, useServerHosts } from "./server-hosts"
 import { drawLive, liveIDs, liveMore, liveRows, sameDrawn, type LiveDrawn } from "./live"
@@ -109,13 +109,6 @@ const [restored, setRestored] = createSignal<ReadonlyMap<string, string>>(new Ma
 const told = new Set<string>()
 // The closed groups of the other hosts, kept the same way; this host's are in the layout's project list.
 const [closed, setClosed] = createSignal<string[]>([])
-
-const errorMessage = (error: unknown) => {
-  if (!error || typeof error !== "object" || !("data" in error)) return
-  const data = error.data
-  if (!data || typeof data !== "object" || !("message" in data)) return
-  return typeof data.message === "string" ? data.message : undefined
-}
 
 /**
  * `archived`: whether the caller lists rows now. While it does not (the rail), "Show archived" reads nothing for it.
@@ -250,7 +243,7 @@ export function useTree(options: { archived?: () => boolean; cloud?: CloudHost; 
       files: session.summary?.files,
       working: sync.session.data.session_working(session.id),
       asks: askLine(language, ask, sync.session.data.question[session.id]?.[0], sync.session.data.part),
-      failed: failure ? (errorMessage(failure) ?? language.t("vxs.tree.row.failed")) : undefined,
+      failed: failLine(language, failure),
       // A failure shows as the row's status; the unread dot is for a turn that finished unseen.
       unread: unseen.some((item) => item.type !== "error") || state.unread.includes(session.id),
       marked: state.unread.includes(session.id),

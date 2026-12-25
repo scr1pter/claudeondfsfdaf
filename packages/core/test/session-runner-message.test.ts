@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test"
-import { Message, Model } from "@vectordevai/llm"
+import { LLM, Message, Model } from "@vectordevai/llm"
+import { AnthropicMessages } from "@vectordevai/llm/protocols"
 import * as OpenAIChat from "@vectordevai/llm/protocols/openai-chat"
+import { LLMClient, RequestExecutor } from "@vectordevai/llm/route"
 import { ModelV2 } from "@vectordevai/core/model"
 import { ProviderV2 } from "@vectordevai/core/provider"
 import { SessionMessage } from "@vectordevai/core/session/message"
@@ -8,7 +10,7 @@ import { AgentAttachment, FileAttachment } from "@vectordevai/core/session/promp
 import { toLLMMessages } from "@vectordevai/core/session/runner/to-llm-message"
 import { SessionRunnerModel } from "@vectordevai/core/session/runner/model"
 import { SessionV2 } from "@vectordevai/core/session"
-import { DateTime } from "effect"
+import { DateTime, Effect, Layer } from "effect"
 
 const created = DateTime.makeUnsafe(0)
 const id = (value: string) => SessionMessage.ID.make(`msg_${value}`)
@@ -480,6 +482,99 @@ Continue from where the conversation left off. If the last [User] message in <re
       },
     ])
   })
+
+  const stopped = (name: string, said: SessionMessage.Assistant["content"]) =>
+    SessionMessage.Assistant.make({
+      id: id(name),
+      type: "assistant",
+      agent: "build",
+      model: { id: ModelV2.ID.make("model"), providerID: ProviderV2.ID.make("provider") },
+      content: [
+        SessionMessage.AssistantReasoning.make({
+          type: "reasoning",
+          id: `${name}-thought`,
+          text: "Thought",
+          providerMetadata: { anthropic: { signature: "sig_1" } },
+        }),
+        ...said,
+      ],
+      finish: "error",
+      error: { type: "unknown", message: "Provider turn interrupted" },
+      time: { created, completed: created },
+    })
+  const asked = (text: string) => SessionMessage.User.make({ id: id(text), type: "user", text, time: { created } })
+  const thinking = { type: "thinking", thinking: "Thought", signature: "sig_1" }
+
+  for (const [name, route, sent] of [
+    [
+      "Anthropic's API",
+      AnthropicMessages.route,
+      [
+        { role: "user", content: [{ type: "text", text: "one" }] },
+        { role: "user", content: [{ type: "text", text: "two" }] },
+        { role: "assistant", content: [thinking, { type: "text", text: "Half an answer" }] },
+        { role: "user", content: [{ type: "text", text: "three" }] },
+        { role: "assistant", content: [thinking, { type: "tool_use", id: "call", name: "read", input: {} }] },
+        { role: "user", content: [{ type: "tool_result", tool_use_id: "call" }] },
+        { role: "user", content: [{ type: "text", text: "four" }] },
+      ],
+    ],
+    [
+      "a compatible server",
+      OpenAIChat.route,
+      [
+        { role: "user", content: "one" },
+        { role: "user", content: "two" },
+        { role: "assistant", content: "Half an answer", reasoning_content: "Thought" },
+        { role: "user", content: "three" },
+        { role: "assistant", content: null, reasoning_content: "Thought", tool_calls: [{ id: "call" }] },
+        { role: "tool", tool_call_id: "call" },
+        { role: "user", content: "four" },
+      ],
+    ],
+  ] as const)
+    test(`turns that were stopped leave the next request to ${name} whole`, async () => {
+      const next = Model.make({
+        id: "model",
+        provider: "provider",
+        route: route.with({ endpoint: { baseURL: "http://127.0.0.1:1" } }),
+      })
+      const messages = toLLMMessages(
+        [
+          asked("one"),
+          stopped("thinking", [SessionMessage.AssistantText.make({ type: "text", id: "empty", text: "" })]),
+          asked("two"),
+          stopped("answering", [
+            SessionMessage.AssistantText.make({ type: "text", id: "half", text: "Half an answer" }),
+          ]),
+          asked("three"),
+          stopped("working", [
+            SessionMessage.AssistantTool.make({
+              type: "tool",
+              id: "call",
+              name: "read",
+              state: SessionMessage.ToolStateError.make({
+                status: "error",
+                input: {},
+                error: { type: "unknown", message: "Tool execution interrupted" },
+                content: [],
+                structured: {},
+              }),
+              time: { created, completed: created },
+            }),
+          ]),
+          asked("four"),
+        ],
+        next,
+      )
+      const prepared = await Effect.runPromise(
+        LLMClient.prepare<{ messages: readonly unknown[] }>(LLM.request({ model: next, messages, cache: "none" })).pipe(
+          Effect.provide(LLMClient.layer.pipe(Layer.provide(RequestExecutor.fetchLayer))),
+        ),
+      )
+      expect(prepared.body.messages).toMatchObject([...sent])
+      expect(prepared.body.messages).toHaveLength(sent.length)
+    })
 
   test("drops provider-native continuation metadata after a model switch", () => {
     const messages = toLLMMessages(
