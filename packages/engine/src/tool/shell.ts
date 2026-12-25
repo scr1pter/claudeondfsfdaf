@@ -2862,9 +2862,11 @@ const scanner = Effect.gen(function* () {
       if (!moved) continue
       const goes = win ? item.cmd : bashWord(moved[0].text)
       if (moved.length === 1 && goes !== "popd") places.lost = true
-      // On its own it goes to the home folder, but for cmd's, which prints where it is.
+      // On its own it goes to the home folder, but for cmd's, which prints where it is and has one option, `/d`.
       const args =
-        moved.length === 1 && goes === "cd" && shellKind !== "cmd" ? ["~"] : pathArgs(moved, ps, shellKind === "cmd")
+        moved.length === 1 && goes === "cd" && shellKind !== "cmd"
+          ? ["~"]
+          : pathArgs(shellKind === "cmd" ? moved.filter((item) => !/^\/d$/i.test(item.text)) : moved, ps)
       for (const written of args) {
         for (const arg of complete(written)) {
           if (arg.startsWith(UNKNOWN)) places.unknown = true
