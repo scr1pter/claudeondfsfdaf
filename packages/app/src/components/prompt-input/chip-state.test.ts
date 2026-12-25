@@ -268,7 +268,7 @@ describe("speed", () => {
   describe("a speed kept for a conversation whose page is built again", () => {
     // `at`: when the engine wrote it, else the number in its ID.
     type Said = { id: string; agent: string; size?: string; parts?: unknown[]; at?: number }
-    const conversation = (said: Said[], read = () => true) => {
+    const conversation = (said: Said[], read = () => true, on = true) => {
       const kept: { pick?: SpeedPick } = {}
       const open = (sessionID?: string) =>
         createSpeed({
@@ -287,8 +287,8 @@ describe("speed", () => {
           shell: () => false,
           storage: () => undefined,
           left: {
-            on: () => true,
-            get: () => kept.pick,
+            on: () => on,
+            get: () => (on ? kept.pick : undefined),
             set: (pick) => (kept.pick = pick),
             parts: (id) => {
               const item = said.find((message) => message.id === id)
@@ -433,6 +433,35 @@ describe("speed", () => {
       expect(chat.open().value()).toBe("research")
       said.push({ id: "msg_2", agent: "build" })
       expect(chat.open().value()).toBe("normal")
+    })
+
+    // Today's design keeps nothing for a page built again.
+    for (const [first, next] of [
+      ["research", "build"],
+      ["normal", "research"],
+    ] as const)
+      test(`today's design: a conversation started in ${first} follows a newer message in ${next}`, () => {
+        const said: Said[] = []
+        const chat = conversation(said, () => true, false)
+        const draft = chat.draft()
+        draft.set(first)
+        draft.begin("ses_kept")
+        sendsHere("msg_1")
+        said.push({ id: "msg_1", agent: first === "research" ? "research" : "build" })
+        expect(chat.open().value()).toBe(first)
+        said.push({ id: "msg_2", agent: next })
+        expect(chat.open().value()).toBe(next === "research" ? "research" : "normal")
+      })
+
+    test("today's design: Quick holds after the first message that it started a conversation with", () => {
+      const said: Said[] = []
+      const chat = conversation(said, () => true, false)
+      const draft = chat.draft()
+      draft.set("quick")
+      draft.begin("ses_kept")
+      sendsHere("msg_1")
+      said.push({ id: "msg_1", agent: "quick", size: "chat" })
+      expect(chat.open().value()).toBe("quick")
     })
   })
 })

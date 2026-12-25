@@ -277,10 +277,12 @@ export function createSpeed(input: {
   // A phone or another window can go on in the conversation. Its newer message then says whether this is Deep research,
   // which runs long and costs more than an answer, and not what was picked here before it.
   const chosen = () => {
-    const pick = picked[key()] ?? input.left?.get() ?? begun.get(key())
+    const made = picked[key()] ?? input.left?.get()
+    const pick = made ?? begun.get(key())
     const sessionID = input.sessionID()
     const left = input.left
-    if (pick?.after === undefined || !sessionID || !left?.on()) return pick?.speed
+    // Today's design holds what was picked on the page. The speed a conversation was started with gives way in both.
+    if (pick?.after === undefined || !sessionID || !left || (made && !left.on())) return pick?.speed
     const after = pick.after
     // Its parts come after a message: until then nothing says who wrote it.
     const newer = modeMessage(
