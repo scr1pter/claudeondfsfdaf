@@ -227,6 +227,35 @@ for (const target of TARGETS)
     })
   })
 
+test("a session the app's list does not have says that it loads until its server answers", async ({ page }) => {
+  const id = "ses_elsewhere"
+  const { setup, read } = await open(page, id)
+  read.answer.resolve()
+  const answer = Promise.withResolvers<void>()
+  await page.route(new RegExp(`/session/${id}(?:\\?|$)`), async (route) => {
+    await answer.promise
+    const known = setup.mock.sessions.find((item) => item.id === READY.id)
+    await route.fulfill({
+      headers: { "access-control-allow-origin": "*" },
+      json: { ...known, id, title: "Made on another computer" },
+    })
+  })
+  await page.evaluate(
+    (to) => {
+      history.pushState({}, "", to)
+      dispatchEvent(new PopStateEvent("popstate"))
+    },
+    setup.paths.session.replace(WARN_ID, id),
+  )
+  await expect(loading(page)).toBeVisible()
+  await expect(title(page)).toBeVisible()
+  await expect(title(page)).not.toContainText(WARN_TITLE)
+  answer.resolve()
+  await expect(title(page)).toContainText("Made on another computer")
+  await expect(question(page, LAST)).toBeVisible()
+  await expect(loading(page)).toHaveCount(0)
+})
+
 test("a read that is refused at once is said too, coming from a session that still loads", async ({ page }) => {
   await open(page, TARGETS[0]!.id)
   await page.route(new RegExp(`/session/${READY.id}/message(?:\\?|$)`), (route) =>

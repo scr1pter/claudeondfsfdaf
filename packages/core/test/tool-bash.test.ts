@@ -821,6 +821,11 @@ describe("BashTool", () => {
             ["bash", ["cat $PWD/API/.ENV .e*"], []],
             ["read", ["api/.env", "$PWD/API/.ENV", ".e*"], ["api/.env", "$PWD/API/.ENV"]],
           ])
+          // A rule's own folder is asked about by the rule's name for it.
+          expect(yield* run("ls", { directories: ["/x/private"] }, deny("external_directory", "/x/p?ivate"))).toEqual([
+            ["external_directory", ["/x/p?ivate"], []],
+            ["bash", ["ls"], ["ls"]],
+          ])
           // A folder of the checkout is not outside, whatever leads to it.
           expect(yield* run("ls", { directories: [link] }, deny("external_directory", "*"))).toEqual([
             ["bash", ["ls"], ["ls"]],

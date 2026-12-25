@@ -216,6 +216,8 @@ const getBase = (appId: string, executableName: string): Configuration => ({
     perMachine: false,
     installerIcon: `resources/icons/icon.ico`,
     installerHeaderIcon: `resources/icons/icon.ico`,
+    // Closes the Vector of this installer's folder, and no other channel's beside it.
+    include: "installer.nsh",
   },
   linux: {
     icon: `resources/icons`,

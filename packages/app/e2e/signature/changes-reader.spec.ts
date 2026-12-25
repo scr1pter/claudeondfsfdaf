@@ -209,6 +209,40 @@ test("flag on: the arrow keys walk on through the lines a fold bar opened, and s
   await expect(page.locator('.vector-review-diff [data-column-number][tabindex="0"]')).toHaveCount(1)
 })
 
+test("flag on: a line keeps the keyboard while a long file is drawn anew under it, and gives it up once left", async ({
+  page,
+}) => {
+  await open(page, true)
+  await page.getByRole("button", { name: "More actions" }).click()
+  await page.getByRole("menuitemcheckbox", { name: "Show full file" }).click()
+  await expect(folds(page)).toHaveCount(0)
+  const on = (number: number) => page.getByRole("button", { name: `Comment on line ${number}`, exact: true })
+  await toTop(page)
+  // A marked row that is gone was drawn anew.
+  const mark = (number: number) => on(number).evaluate((row) => row.setAttribute("data-marked", ""))
+  const drawnAnew = () => expect(page.locator("[data-marked]")).toHaveCount(0)
+  await on(1).focus()
+  await mark(1)
+  for (const number of Array.from({ length: 80 }, (_, index) => index + 2)) {
+    await page.keyboard.press("ArrowDown")
+    await expect(on(number)).toBeFocused()
+  }
+  await drawnAnew()
+
+  // Left for nothing in particular, the line does not take the keyboard back when it is drawn anew.
+  await page.evaluate(() => {
+    const inner = document.activeElement?.shadowRoot?.activeElement
+    if (inner instanceof HTMLElement) inner.blur()
+  })
+  await mark(81)
+  const scroll = slot(page, "diff-scroll")
+  await scroll.evaluate((node) => node.scrollTo(0, node.scrollHeight))
+  await drawnAnew()
+  await scroll.evaluate((node) => node.scrollTo(0, 80 * 20 - 200))
+  await expect(on(81)).toBeVisible()
+  await expect(page.locator("body")).toBeFocused()
+})
+
 test("flag on: in a split diff, left and right go to the other side, and the comment is on the side shown", async ({
   page,
 }) => {
@@ -221,6 +255,9 @@ test("flag on: in a split diff, left and right go to the other side, and the com
   await page.getByRole("menuitemcheckbox", { name: "Split view" }).click()
   const side = (name: string, number: number) =>
     page.locator(`.vector-review-diff [data-code][data-${name}] [data-column-number="${number}"]`)
+  // The choice closes the menu, and the focus is back on its button first.
+  await expect(page.getByRole("menu")).toHaveCount(0)
+  await expect(page.getByRole("button", { name: "More actions" }).last()).toBeFocused()
   await side("deletions", 143).focus()
   await page.keyboard.press("ArrowLeft")
   await expect(side("deletions", 143)).toBeFocused()

@@ -13,6 +13,7 @@ import { useLanguage } from "@/context/language"
 import { showAsk } from "../composer/ask-on-screen"
 import { useLiveItems } from "../data/live-items"
 import { useFrameContext } from "../frame/frame-context"
+import { handToPage } from "../frame/hand-focus"
 import { liveRequests } from "../frame/nav-order"
 import { useShellSidebar } from "../frame/stores"
 import { windowCovered } from "../frame/window-cover"
@@ -175,7 +176,11 @@ function LivePillButton(props: { anchor: () => HTMLElement | undefined }) {
                       picked = item().state === "needs" ? href : undefined
                       after = item().open
                       setOpen(false)
-                      if (href) navigate(href)
+                      if (!href) return
+                      // An ask takes the focus by itself (above).
+                      if (picked) return navigate(href)
+                      // From Settings this list goes with the page it was on.
+                      handToPage(() => navigate(href))
                     }}
                   >
                     <span data-vxs-part="live-row-glyph">

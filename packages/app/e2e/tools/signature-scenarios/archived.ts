@@ -152,8 +152,9 @@ export function archiveServer() {
     reconnected: () => send("server.connected", "global", {}),
     async install(page: Page, baseURL: string) {
       let told = 0
-      // The engine greets each window that connects; only a second greeting is a reconnect.
-      let greet = true
+      // The engine greets each window that connects; only a second greeting is a reconnect. `installScenario` reads the
+      // events once before there is a window, and hands them to it.
+      let greet = false
       page.on("load", () => (greet = true))
       const events = () => {
         const greeting = greet ? [{ directory: "global", payload: { type: "server.connected", properties: {} } }] : []

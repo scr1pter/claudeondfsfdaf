@@ -12,10 +12,18 @@ export async function draftSession<T extends { id: string; directory: string }>(
   tabs: ReturnType<typeof useTabs>
   draft: DraftTab
   scope: ServerScope
-  create: () => Promise<T | undefined>
+  /** `empty`: nothing stands in the draft's box. */
+  create: (empty: boolean) => Promise<T | undefined>
 }) {
   const taken = takeDraft(input.draft.draftID)
   if (!taken) throw new Error("Your message is still being sent. Try again when its session is open.")
+  const written = async () => {
+    const box = createTabPromptState(input.tabs, input.draft, input.scope, { draftID: input.draft.draftID })
+    await box.ready.promise
+    return (
+      box.context.items().length > 0 || box.current().some((part) => part.type !== "text" || part.content.trim() !== "")
+    )
+  }
   const carry = async (session: T | undefined) => {
     if (!session) return undefined
     if (taken.give) {
@@ -39,5 +47,9 @@ export async function draftSession<T extends { id: string; directory: string }>(
     return session
   }
   // A step that throws at once must release the draft too.
-  return Promise.resolve().then(input.create).then(carry).finally(taken.release)
+  return Promise.resolve()
+    .then(written)
+    .then((words) => input.create(!words))
+    .then(carry)
+    .finally(taken.release)
 }

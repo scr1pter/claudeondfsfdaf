@@ -133,13 +133,16 @@ export namespace FSUtil {
         })
       })
 
+      // Windows writes one folder with either slash, so the two are compared as paths, not as text.
+      const isStop = (folder: string, stop?: string) => !!stop && pathResolve(folder) === pathResolve(stop)
+
       const findUp = Effect.fn("FileSystem.findUp")(function* (target: string, start: string, stop?: string) {
         const result: string[] = []
         let current = start
         while (true) {
           const search = join(current, target)
           if (yield* fs.exists(search)) result.push(search)
-          if (stop === current) break
+          if (isStop(current, stop)) break
           const parent = dirname(current)
           if (parent === current) break
           current = parent
@@ -155,7 +158,7 @@ export namespace FSUtil {
             const search = join(current, target)
             if (yield* fs.exists(search)) result.push(search)
           }
-          if (options.stop === current) break
+          if (isStop(current, options.stop)) break
           const parent = dirname(current)
           if (parent === current) break
           current = parent
@@ -172,7 +175,7 @@ export namespace FSUtil {
           )
           // By name: a folder lists its files in another order on every disk.
           result.push(...matches.toSorted())
-          if (stop === current) break
+          if (isStop(current, stop)) break
           const parent = dirname(current)
           if (parent === current) break
           current = parent

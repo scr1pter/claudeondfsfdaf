@@ -8,6 +8,7 @@ import { legacySessionHref } from "@/utils/session-route"
 import { provideLiveSource } from "../data/live-items"
 import { provideLiveMarks } from "../data/live-marks"
 import { defineFeed } from "../registry/feeds"
+import { shownTitle } from "../data/session-title"
 import { planWaits } from "../screens/plan/use-plan"
 
 export default defineFeed({
@@ -29,7 +30,7 @@ export default defineFeed({
     provideLiveSource(() =>
       ready().map((session) => ({
         key: session.id,
-        title: session.title,
+        title: shownTitle(session.title, ctx.t("vxs.frame.newSession")),
         state: "needs",
         created: session.time.created,
         updated: session.time.updated ?? session.time.created,

@@ -168,6 +168,7 @@ export const settingsGeneral = {
   "vxs.settings.providers.from.api": "Your key, stored in Vector\u2019s credential vault",
   "vxs.settings.providers.from.config": "Set up in your config file",
   "vxs.settings.providers.from.custom": "A provider you added",
+  "vxs.settings.providers.notConnected": "Not connected",
   "vxs.settings.providers.popular": "Popular providers",
   "vxs.settings.providers.popular.text":
     "Connect with a key from the provider. Keys stay in Vector's encrypted credential vault.",
