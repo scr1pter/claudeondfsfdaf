@@ -1,0 +1,275 @@
+import { describe, expect } from "bun:test"
+import { mkdir } from "node:fs/promises"
+import path from "node:path"
+import { Effect } from "effect"
+import { omit } from "remeda"
+import { cliIt } from "../../lib/cli-process"
+import { modelRecorder, type Recorded } from "../../lib/model-recorder"
+
+type Case = {
+  readonly model: string
+  readonly agent?: string
+  readonly variant?: string
+  readonly sent: Record<string, unknown>
+}
+
+const limit = { context: 200_000, output: 64_000 }
+
+const settings = (baseURL: string) => ({
+  agent: {
+    careful: { mode: "primary", model: "compatible/reasons", variant: "high" },
+    mistaken: { mode: "primary", model: "compatible/plain", variant: "high" },
+  },
+  provider: {
+    // One the catalog lists, with its models.
+    anthropic: { options: { baseURL, apiKey: "k" } },
+    compatible: {
+      npm: "@ai-sdk/openai-compatible",
+      options: { baseURL, apiKey: "k" },
+      models: {
+        tuned: {
+          limit,
+          options: {
+            thinking: { type: "enabled", budget_tokens: 16_000 },
+            temperature: 0.2,
+            top_k: 20,
+            top_p: 0.5,
+            seed: 3,
+            max_tokens: 40_000,
+            response_format: { type: "text" },
+            extra: { nested: 1 },
+          },
+        },
+        reasons: { limit, reasoning: true },
+        "glm-5.2": { limit, reasoning: true },
+        own: {
+          limit,
+          reasoning: true,
+          variants: { high: { reasoningEffort: "medium" }, low: { disabled: true }, turbo: { extra: 1 } },
+        },
+        plain: { limit },
+      },
+    },
+    messages: {
+      npm: "@ai-sdk/anthropic",
+      options: { baseURL, apiKey: "k" },
+      models: {
+        tuned: {
+          limit,
+          reasoning: true,
+          temperature: true,
+          options: { thinking: { type: "enabled", budgetTokens: 16_000 }, temperature: 0.2, top_k: 20 },
+        },
+        reasons: { limit, reasoning: true },
+        "claude-opus-4-8": { limit, reasoning: true },
+        "claude-opus-4-1": { limit: { context: 200_000, output: 32_000 }, reasoning: true },
+      },
+    },
+    responses: {
+      npm: "@ai-sdk/openai",
+      options: { baseURL, apiKey: "k" },
+      models: {
+        tuned: { limit, options: { reasoningEffort: "low", textVerbosity: "low", temperature: 0.2 } },
+        reasons: { limit, reasoning: true },
+      },
+    },
+  },
+})
+
+const encrypted = { include: ["reasoning.encrypted_content"] }
+
+const cases: Record<string, Case> = {
+  "options of a compatible model": {
+    model: "compatible/tuned",
+    sent: {
+      max_tokens: 40_000,
+      temperature: 0.2,
+      top_p: 0.5,
+      top_k: 20,
+      seed: 3,
+      thinking: { type: "enabled", budget_tokens: 16_000 },
+      response_format: { type: "text" },
+      extra: { nested: 1 },
+    },
+  },
+  "options of an Anthropic model": {
+    model: "messages/tuned",
+    sent: { max_tokens: 48_000, thinking: { type: "enabled", budget_tokens: 16_000 } },
+  },
+  "High on a compatible model": {
+    model: "compatible/reasons",
+    variant: "high",
+    sent: { max_tokens: 32_000, reasoning_effort: "high" },
+  },
+  "Max on a compatible model": {
+    model: "compatible/glm-5.2",
+    variant: "max",
+    sent: { max_tokens: 32_000, reasoning_effort: "max" },
+  },
+  "High as the settings change it": {
+    model: "compatible/own",
+    variant: "high",
+    sent: { max_tokens: 32_000, reasoning_effort: "medium" },
+  },
+  "a level of the person's own": {
+    model: "compatible/own",
+    variant: "turbo",
+    sent: { max_tokens: 32_000, extra: 1 },
+  },
+  "a level the settings turn off": {
+    model: "compatible/own",
+    variant: "low",
+    sent: { max_tokens: 32_000 },
+  },
+  "High on a model that has no levels": {
+    model: "compatible/plain",
+    variant: "high",
+    sent: { max_tokens: 32_000 },
+  },
+  "High on an Anthropic model": {
+    model: "messages/reasons",
+    variant: "high",
+    sent: { max_tokens: 48_000, thinking: { type: "enabled", budget_tokens: 16_000 } },
+  },
+  "High on an Anthropic model that sizes its own thinking": {
+    model: "messages/claude-opus-4-8",
+    variant: "high",
+    sent: {
+      max_tokens: 32_000,
+      thinking: { type: "adaptive", display: "summarized" },
+      output_config: { effort: "high" },
+    },
+  },
+  "High on an Anthropic model with less room": {
+    model: "messages/claude-opus-4-1",
+    variant: "high",
+    sent: { max_tokens: 32_000, thinking: { type: "enabled", budget_tokens: 15_999 } },
+  },
+  "High on a model of the catalog": {
+    model: "anthropic/claude-sonnet-4-5",
+    variant: "high",
+    sent: { max_tokens: 48_000, thinking: { type: "enabled", budget_tokens: 16_000 } },
+  },
+  "the level of an agent on its own model": {
+    model: "compatible/reasons",
+    agent: "careful",
+    sent: { max_tokens: 32_000, reasoning_effort: "high" },
+  },
+  "the level of an agent on another model": {
+    model: "compatible/glm-5.2",
+    agent: "careful",
+    sent: { max_tokens: 32_000 },
+  },
+  "an agent's level that its model does not have": {
+    model: "compatible/plain",
+    agent: "mistaken",
+    sent: { max_tokens: 32_000 },
+  },
+  "options of an OpenAI model": {
+    model: "responses/tuned",
+    sent: {
+      max_output_tokens: 32_000,
+      store: false,
+      reasoning: { effort: "low" },
+      text: { verbosity: "low" },
+      ...encrypted,
+    },
+  },
+  "High on an OpenAI model": {
+    model: "responses/reasons",
+    variant: "high",
+    sent: { max_output_tokens: 32_000, store: false, reasoning: { effort: "high", summary: "auto" }, ...encrypted },
+  },
+}
+
+// What a chat and an agent say differently in every request: the words, the tools and the key of the prompt cache.
+const wire = (request: Recorded) =>
+  omit(request.body, [
+    "messages",
+    "input",
+    "system",
+    "instructions",
+    "tools",
+    "tool_choice",
+    "stream",
+    "stream_options",
+    "prompt_cache_key",
+  ])
+
+describe("a model's options and effort levels", () => {
+  cliIt.live(
+    "reach the model server the same from a chat and from an agent in its own workspace",
+    ({ vector, home }) =>
+      Effect.gen(function* () {
+        const workspace = path.join(home, "workspace")
+        const server = yield* modelRecorder
+        yield* Effect.promise(async () => {
+          await mkdir(workspace, { recursive: true })
+          await Bun.write(path.join(home, ".config", "vector", "vector.json"), JSON.stringify(settings(server.url)))
+        })
+        const app = yield* vector.serve({
+          env: { VECTOR_CONFIG_CONTENT: "{}", VECTOR_AUTH_CONTENT: "" },
+          readyTimeoutMs: 60_000,
+        })
+        const post = (route: string, body?: unknown) =>
+          Effect.promise(async () => {
+            const response = await fetch(new URL(route, app.url), {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+            })
+            const text = await response.text()
+            expect(response.ok, `${route}: ${text.slice(0, 500)}`).toBe(true)
+            return text ? JSON.parse(text) : undefined
+          })
+        // What reached the server while `ask` ran.
+        const recorded = <E, R>(ask: Effect.Effect<unknown, E, R>) =>
+          Effect.gen(function* () {
+            const before = server.requests.length
+            yield* ask
+            return server.requests.slice(before).map(wire)
+          })
+        const at = `?${new URLSearchParams({ directory: workspace })}`
+        const text = "Fix the login bug in src/auth.ts and add a test."
+
+        const results = yield* Effect.forEach(Object.entries(cases), ([name, item]) =>
+          Effect.gen(function* () {
+            const [providerID, id] = item.model.split("/")
+            const chat = yield* recorded(
+              Effect.gen(function* () {
+                const session = yield* post(`/session${at}`, { title: "one" })
+                yield* post(`/session/${session.id}/message${at}`, {
+                  model: { providerID, modelID: id },
+                  agent: item.agent,
+                  variant: item.variant,
+                  parts: [{ type: "text", text }],
+                })
+              }),
+            )
+            const agent = yield* recorded(
+              Effect.gen(function* () {
+                const session = (yield* post("/api/session", {
+                  location: { directory: workspace },
+                  model: { providerID, id, variant: item.variant },
+                  agent: item.agent,
+                })).data
+                yield* post(`/api/session/${session.id}/prompt`, { prompt: { text } })
+                yield* post(`/api/session/${session.id}/wait`)
+              }),
+            )
+            return [name, { chat, agent }] as const
+          }),
+        )
+
+        expect(Object.fromEntries(results)).toEqual(
+          Object.fromEntries(
+            Object.entries(cases).map(([name, item]) => {
+              const sent = { model: item.model.split("/")[1], ...item.sent }
+              return [name, { chat: [sent], agent: [sent] }]
+            }),
+          ),
+        )
+      }),
+    240_000,
+  )
+})

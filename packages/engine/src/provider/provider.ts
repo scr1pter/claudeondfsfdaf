@@ -1809,6 +1809,17 @@ function fromModelCatalogModel(provider: ModelCatalog.Provider, model: ModelCata
   }
 }
 
+/** A model's effort levels with the person's own over them, and without the ones they turned off. */
+export function configuredVariants(
+  known: NonNullable<Model["variants"]>,
+  configured: Readonly<Record<string, Record<string, any>>> = {},
+) {
+  return mapValues(
+    pickBy(mergeDeep(known, configured), (v) => !v.disabled),
+    (v) => omit(v, ["disabled"]),
+  )
+}
+
 export function fromModelCatalogProvider(provider: ModelCatalog.Provider): Info {
   const models: Record<string, Model> = {}
   for (const [key, model] of Object.entries(provider.models)) {
@@ -2289,11 +2300,7 @@ const layer = Layer.effect(
               release_date: model.release_date ?? existingModel?.release_date ?? "",
               variants: {},
             }
-            const merged = mergeDeep(ProviderTransform.variants(parsedModel), model.variants ?? {})
-            parsedModel.variants = mapValues(
-              pickBy(merged, (v) => !v.disabled),
-              (v) => omit(v, ["disabled"]),
-            )
+            parsedModel.variants = configuredVariants(ProviderTransform.variants(parsedModel), model.variants)
             parsed.models[modelID] = parsedModel
           }
           database.set(providerID, parsed)
@@ -2474,13 +2481,7 @@ const layer = Layer.effect(
             }
 
             const configVariants = configProvider?.models?.[modelID]?.variants
-            if (configVariants && model.variants) {
-              const merged = mergeDeep(model.variants, configVariants)
-              model.variants = mapValues(
-                pickBy(merged, (v) => !v.disabled),
-                (v) => omit(v, ["disabled"]),
-              )
-            }
+            if (configVariants && model.variants) model.variants = configuredVariants(model.variants, configVariants)
           }
 
           // Keep a connected free account visible when discovery or filters leave it empty.

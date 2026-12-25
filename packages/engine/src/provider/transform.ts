@@ -867,7 +867,7 @@ function wrapInSapModelParams(variants: Record<string, Record<string, any>>): Re
   return Object.fromEntries(Object.entries(variants).map(([k, v]) => [k, { modelParams: v }]))
 }
 
-function googleThinkingVariants(model: Provider.Model): Record<string, Record<string, any>> {
+function googleThinkingVariants(model: Pick<Leveled, "api">): Record<string, Record<string, any>> {
   const id = model.api.id.toLowerCase()
   if (id.includes("2.5")) {
     return {
@@ -885,7 +885,17 @@ function googleThinkingVariants(model: Provider.Model): Record<string, Record<st
   )
 }
 
-export function variants(model: Provider.Model): Record<string, Record<string, any>> {
+/** What decides a model's effort levels. */
+type Leveled = {
+  readonly id: string
+  readonly providerID: string
+  readonly api: Pick<Provider.Model["api"], "id" | "npm">
+  readonly capabilities: Pick<Provider.Model["capabilities"], "reasoning">
+  readonly release_date: string
+  readonly limit: Pick<Provider.Model["limit"], "output">
+}
+
+export function variants(model: Leveled): Record<string, Record<string, any>> {
   if (!model.capabilities.reasoning) return {}
 
   const id = model.id.toLowerCase()
