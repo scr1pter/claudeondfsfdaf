@@ -113,9 +113,13 @@ const LIMITS = {
   // Listed with a reply as long as its window, as several open models are.
   square: { context: 40_960, output: 40_960 },
   middle: { context: 64_000, output: OUTPUT },
+  wide: { context: 64_000, output: 64_000 },
+  tall: { context: 65_536, output: 65_536 },
   large: { context: 200_000, output: OUTPUT },
+  usual: { context: 200_000, output: 64_000 },
 }
 type Name = keyof typeof LIMITS
+const names = Object.keys(LIMITS) as Name[]
 
 const provider = Effect.acquireRelease(
   Effect.sync(() => {
@@ -123,6 +127,10 @@ const provider = Effect.acquireRelease(
     const state = {
       /** What the instructions and tools of an agent that works through tools take, as this provider counts. */
       fixed: FIXED,
+      /** How many characters make a token here. */
+      rate: 4,
+      /** What a picture or a file takes, whatever the length of its data. */
+      file: 1_000,
       /** Refuse a request whose prompt and reply limit together pass the window. */
       strict: false,
       /** Requests for this model that it refuses as too long, whatever they hold. */
@@ -139,7 +147,9 @@ const provider = Effect.acquireRelease(
         const talk = (body.messages as Json[]).filter((message) => message.role !== "system")
         const text = JSON.stringify(talk)
         const tools = (body.tools ?? []).length
-        const count = (tools > 5 ? state.fixed : SMALL) + Math.ceil(text.length / 4)
+        const files = text.match(/data:[a-z]+\/[a-z]+;base64,[^"]*/g) ?? []
+        const length = text.length - files.reduce((total, file) => total + file.length, 0)
+        const count = (tools > 5 ? state.fixed : SMALL) + Math.ceil(length / state.rate) + files.length * state.file
         const summary = JSON.stringify(talk.at(-1)).includes("anchored summary")
         const asked = body.max_tokens ?? 0
         const window = LIMITS[body.model as Name].context
@@ -199,7 +209,13 @@ const model = (id: Name) => ({
   modelID: ModelV2.ID.make(id),
 })
 
-const setup = Effect.fn("test.smallModel")(function* (input?: { compaction?: Json; permission?: Json; agent?: Json }) {
+const setup = Effect.fn("test.smallModel")(function* (input?: {
+  compaction?: Json
+  permission?: Json
+  agent?: Json
+  /** A cloud API, which nothing but the request itself fits a reply to. */
+  cloud?: boolean
+}) {
   const instance = yield* TestInstance
   const fake = yield* provider
   const file = path.join(instance.directory, "vector.json")
@@ -207,7 +223,7 @@ const setup = Effect.fn("test.smallModel")(function* (input?: { compaction?: Jso
     id,
     name: id,
     attachment: true,
-    modalities: { input: ["text", "pdf"], output: ["text"] },
+    modalities: { input: ["text", "image", "pdf"], output: ["text"] },
     reasoning: false,
     temperature: false,
     tool_call: true,
@@ -232,8 +248,13 @@ const setup = Effect.fn("test.smallModel")(function* (input?: { compaction?: Jso
             id: "lmstudio",
             env: [],
             npm: "@ai-sdk/openai-compatible",
-            options: { apiKey: "test-key", baseURL: fake.url, concurrency: 64 },
-            models: { small: entry("small"), square: entry("square"), middle: entry("middle"), large: entry("large") },
+            options: {
+              apiKey: "test-key",
+              baseURL: fake.url,
+              concurrency: 64,
+              ...(input?.cloud ? { preconnect: "https://api.cloud.invalid" } : {}),
+            },
+            models: Object.fromEntries(names.map((id) => [id, entry(id)])),
           },
         },
       }),
@@ -260,12 +281,13 @@ const setup = Effect.fn("test.smallModel")(function* (input?: { compaction?: Jso
     text: string,
     use: Name = "small",
     files: SessionPrompt.PromptInput["parts"] = [],
+    agent = "build",
   ) {
     const from = fake.seen.length
     const reply = yield* prompt.prompt({
       sessionID: chat.id,
       model: model(use),
-      agent: "build",
+      agent,
       parts: [{ type: "text", text }, ...files],
     })
     return { reply, sent: fake.seen.slice(from) }
@@ -676,7 +698,6 @@ describe("a request the provider refuses as too long", () => {
         yield* test.send(work(1))
         test.state.refuses = (request) => request.model === "small" && !request.summary
         const { reply, sent } = yield* test.send(work(2))
-        expect(summaries(sent)).toBe(1)
         expect(sent.length).toBeLessThanOrEqual(4)
         expect(failure(reply)).toBeDefined()
         expect(failure(reply)).not.toContain("needs about")
@@ -709,6 +730,148 @@ describe("a request the provider refuses as too long", () => {
         const output = task?.state.status === "completed" ? task.state.output : ""
         expect(output).toContain('state="error"')
         expect(output).toContain("too long for the model")
+      }),
+    { git: true },
+    60_000,
+  )
+})
+
+const PICTURE = {
+  type: "file" as const,
+  mime: "image/png",
+  filename: "screen.png",
+  url: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+}
+
+describe("a cloud API that counts the reply it is asked for, on a model whose reply may be as long as its window", () => {
+  it.instance(
+    "summarises a conversation of long messages, and every one of them is answered",
+    () =>
+      Effect.gen(function* () {
+        const test = yield* setup({ cloud: true })
+        test.state.fixed = 12_000
+        test.state.strict = true
+        for (const index of Array.from({ length: 14 }, (_, index) => index))
+          expect(failure((yield* test.send(work(index, 16_000), "tall")).reply)).toBeUndefined()
+        expect(summaries(test.seen)).toBeGreaterThan(0)
+        expect(test.seen.filter((item) => item.refused)).toHaveLength(0)
+        expect(test.told).toEqual([])
+      }),
+    { git: true },
+    60_000,
+  )
+
+  it.instance(
+    "summarises in the middle of the work, and the work goes on",
+    () =>
+      Effect.gen(function* () {
+        const test = yield* setup({ cloud: true })
+        test.state.fixed = 18_000
+        test.state.strict = true
+        test.state.calls = Array.from({ length: 16 }, (_, index) => command(`printf '%07500d' ${index}`))
+        const { reply, sent } = yield* test.send(work(1), "square")
+        expect(failure(reply)).toBeUndefined()
+        expect(summaries(sent)).toBeGreaterThan(0)
+        expect(sent.filter((item) => item.refused)).toHaveLength(0)
+      }),
+    { git: true },
+    60_000,
+  )
+
+  it.instance(
+    "asks once more for a short summary where the first request for one was refused all the same",
+    () =>
+      Effect.gen(function* () {
+        const test = yield* setup({ cloud: true })
+        yield* test.send(work(1), "tall")
+        yield* test.send(work(2, 100_000), "tall")
+        // It counts far more than we do.
+        test.state.rate = 2
+        test.state.strict = true
+        const { reply, sent } = yield* test.send(work(3), "tall")
+        expect(failure(reply)).toBeUndefined()
+        const asked = sent.filter((item) => item.summary)
+        expect(asked.map((item) => item.refused)).toEqual([true, false])
+        expect(asked[1]!.asked).toBe(4_096)
+        // The same reply shows both, so nothing of the refused one is left in the conversation.
+        const stored = yield* test.sessions.messages({ sessionID: test.chat.id })
+        expect(stored.filter((message) => message.info.role === "assistant" && message.info.summary)).toHaveLength(1)
+        expect(test.told).toEqual([])
+      }),
+    { git: true },
+    60_000,
+  )
+
+  for (const change of ["agent", "model"] as const)
+    it.instance(
+      `answers a message with a picture behind a change of ${change}, which nothing has been counted for yet`,
+      () =>
+        Effect.gen(function* () {
+          const test = yield* setup({ cloud: true })
+          test.state.strict = true
+          yield* test.send(work(1, 52_000), change === "model" ? "large" : "wide", [], "plan")
+          const { reply, sent } = yield* test.send(work(2), "wide", [PICTURE], change === "agent" ? "build" : "plan")
+          expect(failure(reply)).toBeUndefined()
+          expect(sent.map((item) => [item.summary, item.refused])).toEqual([[false, false]])
+          expect(sent[0]!.count).toBeGreaterThan(38_000)
+          expect(sent[0]!.text).toContain("data:image/png")
+        }),
+      { git: true },
+      60_000,
+    )
+
+  it.instance(
+    "answers a long message behind a change of model that leaves room for a short reply",
+    () =>
+      Effect.gen(function* () {
+        const test = yield* setup({ cloud: true })
+        test.state.strict = true
+        yield* test.send(work(1), "large")
+        const { reply, sent } = yield* test.send(work(2, 20_000), "square")
+        expect(failure(reply)).toBeUndefined()
+        expect(sent[0]!.count).toBeGreaterThan(30_000)
+        expect(summaries(sent)).toBe(0)
+        expect(sent.at(-1)!.text).toContain("x".repeat(20_000))
+      }),
+    { git: true },
+    60_000,
+  )
+
+  it.instance(
+    "is not refused a step because it counts more tokens in a command's output than we do",
+    () =>
+      Effect.gen(function* () {
+        const test = yield* setup({ cloud: true })
+        test.state.strict = true
+        test.state.rate = 3.2
+        test.state.calls = Array.from({ length: 3 }, (_, index) => command(`printf '%012000d' ${index}`))
+        const { reply, sent } = yield* test.send(work(1), "wide")
+        expect(failure(reply)).toBeUndefined()
+        expect(sent.map((item) => [item.summary, item.refused])).toEqual(Array(4).fill([false, false]))
+      }),
+    { git: true },
+    60_000,
+  )
+
+  it.instance(
+    "keeps a file whose pages we count higher than it does",
+    () =>
+      Effect.gen(function* () {
+        const test = yield* setup({ cloud: true })
+        test.state.strict = true
+        yield* test.send(work(1, 350_000), "usual")
+        test.state.file = 60_000
+        const pages = Array.from(
+          { length: 30 },
+          (_, index) => `${index} 0 obj << /Type /Page /Parent 1 0 R >> endobj\n`,
+        )
+        const url = `data:application/pdf;base64,${Buffer.from(`%PDF-1.4\n${pages.join("")}`).toString("base64")}`
+        const { reply, sent } = yield* test.send(work(2), "usual", [
+          { type: "file", mime: "application/pdf", filename: "report.pdf", url },
+        ])
+        expect(failure(reply)).toBeUndefined()
+        expect(sent.map((item) => [item.summary, item.refused])).toEqual([[false, false]])
+        expect(sent[0]!.text).toContain("data:application/pdf")
       }),
     { git: true },
     60_000,

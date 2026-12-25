@@ -3446,7 +3446,7 @@ const layer = Layer.effect(
       let closing: "due" | "done" | undefined
       // Steps in a row that the provider refused as too long, each behind a new summary.
       let overflows = 0
-      // The next step asks for a short reply, since the last one was refused as too long before anything was counted.
+      // The next step asks for the shortest reply, since the last one was refused as too long with a longer one.
       let short = false
       // The latest compaction that failed in this run with a message behind it.
       let passed: MessageID | undefined
@@ -4454,13 +4454,27 @@ const layer = Layer.effect(
           const reviews = session.internal?.startsWith(VECTORSCOPE) === true
           const room = reviews
             ? undefined
-            : short
-              ? HEADROOM
-              : yield* SessionCompaction.room({ messages: history, agent: stepAgent.name, model })
+            : yield* SessionCompaction.room({
+                messages: history,
+                agent: stepAgent.name,
+                model,
+                fixed: SessionProcessor.fixedTokens({
+                  tools,
+                  agent: warm?.agent ?? stepAgent,
+                  model,
+                  stableSystem: warm ? warm.stableSystem : env.stable,
+                  system: warm?.system ?? system,
+                  user: lastUser,
+                }),
+              })
           wrote = { id: handle.message.id, model: lastUser.model, selected: lastUser.selected }
+          const asks = { cut: false, shortest: true }
           const result = yield* handle.process({
             user: lastUser,
-            ...(room === undefined ? {} : { room }),
+            ...(short ? { room: HEADROOM } : room?.reply),
+            limited: (reply) => {
+              Object.assign(asks, reply)
+            },
             agent: warm?.agent ?? stepAgent,
             explore: warm ? warm.explore : explore,
             effort: warm ? warm.effort : sizedEffort,
@@ -4572,13 +4586,11 @@ const layer = Layer.effect(
               if (msg.info.id !== lastUser.id) return msg.parts.some((part) => part.type === "compaction")
               return !msg.parts.some((part) => part.type === "file" && MessageV2.isMedia(part.mime))
             })
-          // Some providers count the whole reply a request asks for. Until they have counted a request it asks for the
-          // model's longest, so one behind which a summary would find little to shorten goes out again with a short one.
+          // Some providers count the whole reply a request asks for, and count more than we estimate. A refused request
+          // costs nothing, where a summary does and leaves out pictures. So one whose reply was already cut to the room
+          // that was left goes out once more with the shortest, as does one behind which a summary finds little.
           short =
-            refused &&
-            !reviews &&
-            room === undefined &&
-            (yield* SessionCompaction.brief({ messages: history, model, alone }))
+            refused && !asks.shortest && room?.fits === true && (asks.cut || alone || room.little)
           if (short) return "continue" as const
           overflows = refused ? overflows + 1 : 0
           // A second summary can still help, since the first keeps recent turns word for word. A third would not. A review
