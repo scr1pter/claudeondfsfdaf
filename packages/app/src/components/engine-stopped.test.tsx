@@ -55,6 +55,7 @@ const cleanups: (() => void)[] = []
       return null
     },
   }))
+  mock.module("./native-window-chrome", () => ({ NativeWindowChrome: () => null }))
   mock.module("@vectordevai/ui/logo", () => ({ Splash: () => null }))
   const button = (props: { onClick?: () => void; children?: JSX.Element }) => {
     const element = document.createElement("button")
