@@ -1478,6 +1478,17 @@ function spellings(word: string) {
 function asked(file: string) {
   const name = file.slice(Math.max(file.lastIndexOf("/"), file.lastIndexOf("\\")) + 1)
   const hidden = /(?:^|[\\/])(\.[^.\\/][^\\/]*[\\/].*)$/s.exec(file)?.[1]
+  // A long line names a file of one name in thousands of folders, and the rules are many.
+  const key = `${name}\0${hidden ?? ""}`
+  if (!ASKED.has(key)) {
+    if (ASKED.size >= 1_000) ASKED.clear()
+    ASKED.set(key, askedAs(name, hidden))
+  }
+  return ASKED.get(key)
+}
+
+const ASKED = new Map<string, "file" | "word" | undefined>()
+function askedAs(name: string, hidden?: string) {
   const asks = (rules: typeof AgentV2.readDefaults) =>
     [name, hidden].some((part) => {
       const rule = part && PermissionV2.evaluate("read", part, rules)
@@ -1714,13 +1725,13 @@ function variableUse(node: Node) {
   return { read: true, write: false }
 }
 
-function dynamic(text: string, ps: boolean, cmd: boolean) {
+function dynamic(text: string, ps: boolean, shell: string) {
   if (text.startsWith("(") || text.startsWith("@(")) return true
   if (text.includes("$(") || text.includes("${") || text.includes("`")) return true
   if (ps) return /\$(?!env:)/i.test(text)
   // cmd expands `%USERPROFILE%` (and `!NAME!` under delayed expansion) before the program sees the word, so
   // `%USERPROFILE%\.ssh\id_rsa` would otherwise pass for a path inside the project. Its `^` escapes are already gone.
-  if (cmd && /[%!]/.test(text)) return true
+  if (/[%!]/.test(text) && Shell.name(shell) === "cmd") return true
   // Left over from home(): bash expands `~root`, `~+` and `~-` to directories the scan does not know.
   return text.includes("$") || text.startsWith("~")
 }
@@ -2157,7 +2168,7 @@ function lookups(instance: Pick<ScanPlace, "directory" | "worktree">) {
     away,
     reached,
     // What is there under a name, links followed.
-    kind: (file: string) => (away(file) ? "away" : kindOf(file)),
+    kind: (file: string) => (away(file) ? "away" : found.there(file) ? kindOf(file) : undefined),
     // A path as Windows spells what is there. One that a link leads to another computer is its place there, by its name
     // alone, as the link itself may lie in the project.
     spelled: (file: string) =>
@@ -2185,9 +2196,14 @@ function belongings(instance: ScanPlace, lands: (file: string) => string | undef
     const parent = path.dirname(at)
     return parent === at ? file : rebased(file, parent)
   }
+  const names = new Map<string, string>()
   const own = (file: string) => {
+    const before = names.get(file)
+    if (before !== undefined) return before
     const target = containsPath(file, instance) ? undefined : lands(file)
-    return target !== undefined && containsPath(target, folder) ? rebased(file, file) : file
+    const name = target !== undefined && containsPath(target, folder) ? rebased(file, file) : file
+    names.set(file, name)
+    return name
   }
   return { folder, own }
 }
@@ -3212,7 +3228,7 @@ const scanner = Effect.gen(function* () {
   ) {
     // The `?` of Windows' long form (`\\?\UNC\host\share`) is no wildcard.
     const file = text && prefix(NetworkPath.short(text))
-    if (!file || dynamic(file, ps, Shell.name(shell) === "cmd")) return
+    if (!file || dynamic(file, ps, shell)) return
     const next = ps ? provider(file) : file
     if (!next) return
     return yield* resolve(next, cwd, shell)
@@ -3809,8 +3825,20 @@ const scanner = Effect.gen(function* () {
     }
     // As the shell names it: `cd ..` goes back over a link by the way it came.
     const towards = (to: string, from: string) => wordPath(shellWord(to, from, ps, shell), from, ps, shell, namedPath)
-    // As resolvePath, for the many names of a long line.
-    const spelledPath: typeof namedPath = (text, root, shell) => namedPath(text, root, shell).pipe(Effect.map(noted))
+    // As resolvePath, for the many names of a long line, which says the same one in the same folder over and over.
+    const spelledNames = new Map<string, string>()
+    const spelledPath: typeof namedPath = (text, root, shell) => {
+      const key = `${root}\0${text}`
+      const before = spelledNames.get(key)
+      if (before !== undefined) return Effect.succeed(before)
+      return namedPath(text, root, shell).pipe(
+        Effect.map((file) => {
+          const found = noted(file)
+          spelledNames.set(key, found)
+          return found
+        }),
+      )
+    }
     const reachedPath: typeof namedPath = (text, root, shell) =>
       process.platform === "win32" ? namedPath(text, root, shell) : Effect.succeed(reached(text, root))
     const directories = new Map<string, FSUtil.DirEntry[]>()

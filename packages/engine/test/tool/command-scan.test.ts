@@ -2228,6 +2228,7 @@ console.log(JSON.stringify(await Effect.runPromise(read.pipe(Effect.provide(Laye
         const start = process.cpuUsage()
         expect((yield* line(command)).unread).toBe(unread)
         const spent = process.cpuUsage(start)
+        console.log("COST", command.length, Math.round((spent.user + spent.system) / 1000), "ms")
         expect(spent.user + spent.system).toBeLessThan(5_000_000)
       }
       // A wildcard is what it opens, and nothing else.

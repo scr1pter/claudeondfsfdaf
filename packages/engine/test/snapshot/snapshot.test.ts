@@ -1773,6 +1773,78 @@ it.instance(
   { git: true },
 )
 
+// Git takes a file for unchanged by its time and size alone once it is older than the index.
+const committed = Effect.fnUntraced(function* (dir: string, files: Record<string, string>) {
+  const past = new Date(Date.now() - 60_000)
+  yield* Effect.forEach(Object.entries(files), ([name, text]) =>
+    write(path.join(dir, name), text).pipe(
+      Effect.andThen(Effect.promise(() => fs.utimes(path.join(dir, name), past, past))),
+    ),
+  )
+  yield* exec(dir, ["git", "add", "--force", "."])
+  yield* exec(dir, ["git", "commit", "-qm", "files"])
+})
+
+for (const turns of ["true", "input"])
+  it.instance(
+    `keeps the line ends on disk where the project's git turns them (core.autocrlf=${turns})`,
+    Effect.gen(function* () {
+      const dir = (yield* TestInstance).directory
+      const files = {
+        ".gitignore": "built/\n",
+        "a.txt": "one\r\ntwo\r\nthree\r\n",
+        "gone ü.txt": "one\r\ntwo",
+        "mixed.txt": "one\r\ntwo\n",
+        "plain.txt": "one\ntwo\n",
+        "built/kept.txt": "one\r\n",
+        // Too large for a snapshot of its own, but the project's git has it already.
+        "long.txt": "long\r\n".repeat(400_000),
+      }
+      yield* exec(dir, ["git", "config", "core.autocrlf", turns])
+      yield* exec(dir, ["git", "config", "core.safecrlf", "false"])
+      yield* committed(dir, files)
+      const snapshot = yield* Snapshot.Service
+      const before = yield* snapshot.track()
+      yield* write(path.join(dir, "a.txt"), "one\r\nTWO\r\nthree\r\n")
+      yield* Effect.forEach(["gone ü.txt", "mixed.txt", "plain.txt", "long.txt", ".gitignore"], (name) =>
+        rm(path.join(dir, name)),
+      )
+      const after = yield* snapshot.track()
+      const diffs = yield* snapshot.diffFull(before!, after!)
+      expect(diffs.find((item) => item.file === "a.txt")).toMatchObject({ additions: 1, deletions: 1 })
+      // Committed although it is ignored: the turn did not make it, so nothing takes it away.
+      expect(diffs.map((item) => item.file)).not.toContain("built/kept.txt")
+      yield* snapshot.revert([yield* snapshot.patch(before!)])
+      for (const [name, text] of Object.entries(files))
+        expect({ name, same: (yield* readText(path.join(dir, name))) === text }).toEqual({ name, same: true })
+    }),
+    { git: true },
+  )
+
+it.instance(
+  "in another work tree, only what a step changed is its change",
+  Effect.gen(function* () {
+    const dir = (yield* TestInstance).directory
+    const files = { ".gitignore": "built/\n", "a.txt": "one\ntwo\n", "built/kept.txt": "kept\n" }
+    yield* exec(dir, ["git", "config", "core.autocrlf", "false"])
+    yield* committed(dir, files)
+    const worktree = `${dir}-worktree`
+    yield* exec(dir, ["git", "worktree", "add", worktree, "HEAD"])
+    yield* Effect.addFinalizer(() => cleanupWorktree(dir, worktree))
+    yield* Effect.gen(function* () {
+      const snapshot = yield* Snapshot.Service
+      const before = yield* snapshot.track()
+      yield* rm(path.join(worktree, ".gitignore"))
+      yield* write(path.join(worktree, "a.txt"), "one\nTWO\n")
+      const patch = yield* snapshot.patch(before!)
+      expect(patch.files.toSorted()).toEqual([".gitignore", "a.txt"].map((name) => fwd(worktree, name)))
+      yield* snapshot.revert([patch])
+      for (const [name, text] of Object.entries(files)) expect(yield* readText(path.join(worktree, name))).toBe(text)
+    }).pipe(provideInstance(worktree))
+  }),
+  { git: true },
+)
+
 const gitOutput = (gitdir: string, args: string[]) =>
   Effect.promise(async () => {
     const proc = Bun.spawn(["git", "--git-dir", gitdir, ...args], { stdout: "pipe", stderr: "ignore" })

@@ -52,7 +52,8 @@ const slice = 256
 const settle = 1000
 const limit = 2 * 1024 * 1024
 const core = ["-c", "core.longpaths=true", "-c", "core.symlinks=true"]
-const cfg = ["-c", "core.autocrlf=false", ...core]
+// A snapshot takes every line end as it is, where the person's git may refuse to turn one that would not turn back.
+const cfg = ["-c", "core.autocrlf=false", "-c", "core.safecrlf=false", ...core]
 const quote = [...cfg, "-c", "core.quotepath=false"]
 // The shadow repo's own settings. untrackedCache, manyFiles and the index settings tune very large worktrees so the
 // first add stays bounded.
@@ -449,7 +450,39 @@ const layer: Layer.Layer<
           const sourceIndex = path.join(source, "index")
           if (yield* exists(sourceIndex)) {
             yield* fs.copyFile(sourceIndex, path.join(state.gitdir, "index")).pipe(Effect.catch(() => Effect.void))
+            yield* reread()
+            // In another work tree every file is newer than that index says. Git compares them all here, so that only
+            // those that differ are listed as changed.
+            yield* git([...cfg, ...args(["update-index", "-q", "--refresh"])], { cwd: state.worktree })
           }
+        })
+
+        // Where the project's git turns line ends (`core.autocrlf`, on by default on Windows), its index holds a file
+        // with LF that has CRLF on disk, and takes the two for one. A snapshot holds the bytes on disk, or a restore
+        // would bring back others and the first edit would show every line as changed. So such files are read again. Only
+        // in a new shadow repo: next to the snapshots an older one holds, every file would look changed.
+        const reread = Effect.fnUntraced(function* () {
+          if (process.platform !== "win32") {
+            const turns = yield* git(["config", "--get", "core.autocrlf"], { cwd: state.worktree })
+            if (turns.code !== 0 || ["false", "no", "off", "0"].includes(turns.text.trim().toLowerCase())) return
+          }
+          const listed = yield* git([...quote, ...args(["ls-files", "--stage", "--eol", "-z"])], {
+            cwd: state.worktree,
+          })
+          const other = listed.text.split("\0").flatMap((line) => {
+            const found = /^(\d+ \w+ 0)\ti\/(?:lf|mixed) +w\/(?:crlf|mixed) [^\t]*\t(.+)$/s.exec(line)
+            // A name that is not text would come back as that of another file.
+            return found && !found[2].includes("\ufffd") ? [{ entry: found[1], file: found[2] }] : []
+          })
+          if (!other.length) return
+          // Git reads no file again that it takes for unchanged, so the index first forgets when it last saw these.
+          const forgotten = yield* git([...cfg, ...args(["update-index", "-z", "--index-info"])], {
+            cwd: state.worktree,
+            stdin: encodeNulTerminatedPaths(other.map((item) => `${item.entry}\t${item.file}`)),
+          })
+          const result = forgotten.code === 0 ? yield* update(other.map((item) => item.file)) : forgotten
+          if (result.code !== 0)
+            yield* Effect.logWarning("failed to read files with other line ends again", { stderr: result.stderr })
         })
 
         const add = Effect.fnUntraced(function* () {

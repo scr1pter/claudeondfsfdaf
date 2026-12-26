@@ -1,0 +1,83 @@
+# Temporary: the scan's cost and the snapshots' line ends on GitHub's Windows machine. It is taken out again and joined nowhere.
+name: Windows scan cost (temporary)
+
+on:
+  push:
+    branches: [trace-scan]
+    paths: [.github/workflows/trace-scan.yml]
+
+permissions:
+  contents: read
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
+
+jobs:
+  # The name windows-holder-ci.ts knows the test job by.
+  engine-windows:
+    runs-on: windows-2025
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "24"
+
+      # The compiler's environment stays in this step, so the tests run without it, as they do in test.yml.
+      - name: Compile the holder and pin its manifest
+        id: build
+        timeout-minutes: 10
+        shell: cmd
+        env:
+          VECTOR_WINDOWS_HOLDER_PRODUCER: "1"
+          VECTOR_WINDOWS_HOLDER_SOURCE_REVISION: ${{ github.sha }}
+          VECTOR_WINDOWS_HOLDER_TARGETS: x64
+        run: |
+          for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvars64.bat"
+          node packages/engine/script/build-windows-holder-bundle.mjs
+
+      - name: Setup Bun
+        uses: ./.github/actions/setup-bun
+
+      - name: Install ripgrep
+        timeout-minutes: 5
+        uses: ./.github/actions/install-ripgrep-windows
+
+      - name: Configure git identity
+        run: |
+          git config --global user.email "bot@vectordev.ai"
+          git config --global user.name "Vector"
+
+      - name: Build Engine test dependencies
+        timeout-minutes: 20
+        run: GITHUB_ACTIONS=false bun turbo run build --filter='@vectordevai/engine^...' --log-order=stream
+
+      - name: Warm Windows PowerShell's C# compiler
+        timeout-minutes: 5
+        shell: powershell
+        run: Add-Type -TypeDefinition 'public static class VectorCompilerWarmup { public static int Run() { return 0; } }' -ReferencedAssemblies System.Web.Extensions
+
+      - name: Run the scan three times, and the snapshots
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 25
+        working-directory: packages/engine
+        run: |
+          status=0
+          for i in 1 2 3; do GITHUB_ACTIONS=false bun test --preload=./script/windows-holder-ci.ts --timeout 30000 ./test/tool/command-scan.test.ts -t "names what lies outside for each word" || status=1; done
+          GITHUB_ACTIONS=false bun test --preload=./script/windows-holder-ci.ts --timeout 30000 ./test/tool/command-scan.test.ts ./test/tool/as-windows.test.ts || status=1
+          for i in 1 2 3; do GITHUB_ACTIONS=false bun test --preload=./script/windows-holder-ci.ts --timeout 30000 ./test/project/file-undo.test.ts || status=1; done
+          GITHUB_ACTIONS=false bun test --preload=./script/windows-holder-ci.ts --timeout 30000 ./test/snapshot || status=1
+          exit $status
+        env:
+          VECTOR_WINDOWS_HOLDER_BUILD_RUN: ${{ steps.build.outputs.build_run_id }}
+          VECTOR_WINDOWS_HOLDER_REVISION: ${{ steps.build.outputs.source_revision }}
+          VECTOR_WINDOWS_HOLDER_MANIFEST_SHA256: ${{ steps.build.outputs.manifest_digest }}
+          VECTOR_EXPERIMENTAL_DISABLE_FILEWATCHER: "true"
