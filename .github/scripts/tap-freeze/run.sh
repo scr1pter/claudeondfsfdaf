@@ -192,9 +192,12 @@ helper) # name, folder with VectorComputer.app and tests/VectorComputerCaller, i
     # The first task comes right after the hello, so three starts also show whether a young helper bears that.
     grant "$id" "$hex"
     sleep 1
-    for start in 1 2 3; do
+    for start in 1 2 3 4 5; do
       node "$HERE/serve.mjs" "$app/Contents/MacOS/VectorComputerCaller" "$4" "$OUT/$2-$start.$4.jsonl" "$LAB"
       cat "$OUT/$2-$start.$4.jsonl"
+      if grep -q '"event":"closed","code":[1-9]' "$OUT/$2-$start.$4.jsonl"; then
+        log show --last 1m --style compact --predicate 'process == "VectorComputer" OR eventMessage CONTAINS "VectorComputer"' | tail -80 || true
+      fi
       if [[ "$4" == control ]]; then break; fi
     done
     exit 0

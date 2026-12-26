@@ -113,9 +113,10 @@ problems.push(
   ...list("control").filter((run) => checks.filter((item) => item.run.startsWith(`${run}-`) && item.ok).length !== 8).map((run) => `${run}: a person's hand did not do all it must.`),
 )
 const reproduced = results.flatMap((item) => item.rows.filter((entry) => entry.phase !== "free" && entry.frozen).map((entry) => `${item.run} (${entry.phase})`))
-const crashes = path.join(homedir(), "Library/Logs/DiagnosticReports")
-for (const name of existsSync(crashes) ? readdirSync(crashes).filter((name) => /^VectorComputer.*\.ips$/.test(name)).sort() : []) {
-  const report = JSON.parse(readFileSync(path.join(crashes, name), "utf8").split("\n").slice(1).join("\n"))
+const crashes = [homedir(), "/"].map((root) => path.join(root, "Library/Logs/DiagnosticReports")).filter(existsSync)
+  .flatMap((folder) => readdirSync(folder).filter((name) => /^VectorComputer.*\.ips$/.test(name)).sort().map((name) => path.join(folder, name)))
+for (const name of crashes) {
+  const report = JSON.parse(readFileSync(name, "utf8").split("\n").slice(1).join("\n"))
   console.log(`::error::${name}: ${JSON.stringify({ exception: report.exception, termination: report.termination, said: report.asi })}`)
   for (const [index, thread] of report.threads.entries())
     console.log([`${index === report.faultingThread ? "ended by" : "beside"} thread ${index} ${thread.name ?? thread.queue ?? ""}`,

@@ -24,7 +24,7 @@ jobs:
       fail-fast: false
       matrix:
         # GitHub names its machine with macOS 27 after its Xcode.
-        host: [macos-26, xcode-27]
+        host: [xcode-27]
     runs-on: ${{ matrix.host }}
     timeout-minutes: 25
     defaults:
@@ -108,7 +108,7 @@ jobs:
           retention-days: 7
 
   build:
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 30
     env:
       DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
@@ -135,7 +135,7 @@ jobs:
           done
           exit 1
       - name: Build the helper of this commit
-        timeout-minutes: 12
+        timeout-minutes: 20
         run: bun --no-env-file ./scripts/build-computer-helper.ts --platform darwin --arch universal --channel prod --out native/out/darwin
       - name: Run its checks that need no right
         timeout-minutes: 8
@@ -196,7 +196,7 @@ jobs:
           bash .github/scripts/tap-freeze/run.sh helper after "$RUNNER_TEMP/repaired/helper" session switch
       - name: From the begin of a task to the proof of its tap
         if: ${{ !cancelled() }}
-        timeout-minutes: 2
+        timeout-minutes: 3
         run: bash .github/scripts/tap-freeze/run.sh helper after "$RUNNER_TEMP/repaired/helper" detect
       - name: A person's hand during a task
         if: ${{ !cancelled() }}

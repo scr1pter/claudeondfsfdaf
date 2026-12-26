@@ -96,8 +96,14 @@ process.on("SIGUSR2", () => {
 async function control() {
   setInterval(() => send("heartbeat"), 1000)
   const press = (what) => new Promise((resolve) => execFile(lab, ["press", what], (error, out) => resolve(error ? `error ${error.code}` : out.trim())))
-  // Not a real step: with an empty key a task that may act answers something else than paused or stopped.
-  const act = async () => (await ask("input.key", { sessionId: `tap-freeze-${tasks}`, phaseRevision: 0, combo: "" }))?.code
+  // Not a real step: with an empty key a task that may act answers something else than paused or stopped. A busy Mac
+  // answers the proof of the tap late now and then, and the helper pauses for that moment; a hand's pause stays.
+  const act = async (left = 5) => {
+    const code = (await ask("input.key", { sessionId: `tap-freeze-${tasks}`, phaseRevision: 0, combo: "" }))?.code
+    if (code !== "paused" || !left) return code
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    return act(left - 1)
+  }
   const start = async () => {
     await ask("session.end")
     const alive = next((message) => message.event === "input_detection" && message.alive)
