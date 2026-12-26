@@ -412,7 +412,7 @@ func runEventTapTests() throws -> Int {
         f.native.bind(UUID()); f.check(250)
         try eventTapCheck(f.standing == 1, "A right that was missing from the start is no loss.")
         f.rights = EventTapRights(accessibility: true, postEvent: true); f.allowed = false; f.check(250); f.native.recover()
-        try eventTapCheck(f.standing == 0 && f.ports.count == 3, "When macOS refuses a new tap the right is gone, although every answer still says yes.")
+        try eventTapCheck(f.standing == 0 && f.ports.count == 3 && f.native.ending() == "refused", "When macOS refuses a new tap the right is gone, although every answer still says yes.")
     }
     try test {
         let f = EventTapNativeFixture(); f.rights = EventTapRights(accessibility: false, postEvent: false); f.start(); f.native.bind(UUID())

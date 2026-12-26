@@ -895,6 +895,30 @@ func runInputTests() throws -> Int {
     }
 
     try test {
+        var main: [() -> Void] = [], onMain = false, layout: String? = "first", readings = 0, elsewhere = 0
+        let reader = MainThreadReader<String>(read: { readings += 1; if !onMain { elsewhere += 1 }; return layout },
+            isMain: { onMain }, onMain: { main.append($0) })
+        func turn() { onMain = true; while !main.isEmpty { main.removeFirst()() }; onMain = false }
+        try inputCheck(reader.last() == nil && reader.last() == nil && main.count == 1 && readings == 0,
+                       "Without a wait only an earlier answer counts, and the main thread is asked once for the next one")
+        turn(); layout = "second"
+        try inputCheck(reader.last() == "first" && main.count == 1, "The last answer stands until the main thread has read again")
+        turn()
+        try inputCheck(reader.last() == "second", "A changed layout is known after the next reading")
+        turn(); layout = nil; _ = reader.last(); turn()
+        try inputCheck(reader.last() == nil, "A layout that can no longer be read is not remembered as known")
+        turn(); layout = "third"
+        try inputCheck(reader.fresh(milliseconds: 1) == nil && main.count == 1, "A main thread that does not answer in time gives no layout")
+        onMain = true
+        try inputCheck(reader.fresh() == "third" && reader.last() == "third" && main.count == 1, "The main thread itself reads at once")
+        onMain = false; turn()
+        try inputCheck(elsewhere == 0, "No other thread ever reads the layout, because HIToolbox ends a process where two do so at once")
+        let waiting = MainThreadReader<String>(read: { Thread.isMainThread ? nil : "there" }, isMain: { false },
+            onMain: { body in DispatchQueue.global(qos: .userInteractive).async(execute: body) })
+        try inputCheck(waiting.fresh(milliseconds: 5000) == "there", "Another thread gets the new answer as soon as it is there")
+    }
+
+    try test {
         let shift = CGEventFlags.maskShift.rawValue
         let command = CGEventFlags.maskCommand.rawValue
         let french = InputNative.resolvePrintable("a", flags: 0) { code, flags in

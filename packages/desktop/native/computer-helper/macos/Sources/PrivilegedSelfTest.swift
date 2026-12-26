@@ -411,8 +411,9 @@ private final class PrivilegedRuntime {
         _ = capture; _ = accessibility; _ = input; _ = watchdog; _ = dispatcher; _ = tap
     }
 
+    private let nativeTap = NativeEventTap()
     lazy var tap: EventTapMonitor = {
-        let native = EventTapBackend.system
+        let native = EventTapBackend.system(self.nativeTap)
         let observed = EventTapBackend(start: { [weak self] callback, status in
             native.start({ sample in
                 self?.observe(sample)
@@ -578,6 +579,12 @@ private final class PrivilegedRuntime {
         lock.lock(); defer { lock.unlock() }
         return (ownEscapes, foreignEscapes, events.filter { $0.value["event"]?.stringValue == "stop" }.count, foreignStops)
     }
+    /// Counts and states only, beside a check that failed.
+    func state() -> String {
+        let status = tap.status(), escapes = escapeEvidence()
+        let ready = dispatcher.sessionSnapshot().map(watchdog.foregroundReady) == true
+        return "tap=\(status.installed && status.enabled) generation=\(status.generation) ended=\(nativeTap.ending()) ready=\(ready) own=\(escapes.own) foreign=\(escapes.foreign) stops=\(escapes.stops)"
+    }
     func expectForeign(_ expected: Bool) { lock.lock(); expectedForeign = expected; lock.unlock() }
     var interrupted: Bool { lock.lock(); defer { lock.unlock() }; return physical || cancelled }
     func cancel() {
@@ -618,12 +625,15 @@ final class PrivilegedHelperSelfTest {
         let name = PrivilegedCheckCatalog.names[index]
         results[name] = PrivilegedCheckResult(name: name, ok: false, skipped: true, detail: reason)
     }
+    /// Beside the report, which has fixed words only. The runner of this test keeps none of it.
+    private func note(_ text: String) { FileHandle.standardError.write(Data((text + "\n").utf8)) }
     private func check(_ index: Int, missing: String? = nil, _ body: () throws -> Bool) {
         if let missing { skip(index, missing); return }
         let name = PrivilegedCheckCatalog.names[index]
         do {
             try current()
             let passed = try body()
+            if !passed { note("\(name): \(runtime?.state() ?? "")") }
             if results[name] == nil { results[name] = PrivilegedCheckResult(name: name, ok: passed, detail: passed ? nil : "assertion_failed") }
         } catch PrivilegedTestFailure.interrupted {
             lock.lock(); let expired = deadlineExceeded; lock.unlock()
@@ -633,7 +643,7 @@ final class PrivilegedHelperSelfTest {
         catch PrivilegedTestFailure.timeout { results[name] = PrivilegedCheckResult(name: name, ok: false, detail: "deadline_exceeded") }
         catch PrivilegedTestFailure.target(let stage) { results[name] = PrivilegedCheckResult(name: name, ok: false, detail: stage.rawValue) }
         catch {
-            FileHandle.standardError.write(Data("\(name): \((error as? ServerFailure)?.code ?? "unknown")\n".utf8))
+            note("\(name): \((error as? ServerFailure)?.code ?? "unknown") \(runtime?.state() ?? "")")
             results[name] = PrivilegedCheckResult(name: name, ok: false, detail: "native_operation_failed")
         }
     }

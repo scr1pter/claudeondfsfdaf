@@ -101,15 +101,18 @@ struct EventTapBackend {
     let cursor: () -> CGPoint?
     let chord: (String) -> EventTapChord?
 
-    static var system: EventTapBackend {
-        let native = NativeEventTap()
-        return EventTapBackend(start: native.start, bind: native.bind, execute: native.execute, recover: native.recover,
+    static func system(_ native: NativeEventTap = NativeEventTap()) -> EventTapBackend {
+        EventTapBackend(start: { callback, changed in
+                // The helper starts on the main thread, so the layout is known before the first task asks for it.
+                _ = InputNative.keyboard.last()
+                native.start(callback, changed)
+            }, bind: native.bind, execute: native.execute, recover: native.recover,
             probe: native.probe, close: native.close, cursor: { CGEvent(source: nil)?.location }, chord: { raw in
-                guard let before = InputNative.keyboardFingerprint(),
-                      let chord = EventTapChord.parse(raw, layout: before, code: InputNative.physicalKeyCode,
-                        resolve: { InputNative.resolveKey($0, flags: $1) }),
-                      InputNative.keyboardFingerprint() == before else { return nil }
-                return chord
+                // Asked on the tap's thread, where input can wait: so never more than what is known already.
+                guard let keyboard = InputNative.keyboard.last() else { return nil }
+                return EventTapChord.parse(raw, layout: keyboard.fingerprint, code: InputNative.physicalKeyCode) { key, flags in
+                    keyboard.representable ? InputNative.resolveKey(key, flags: flags, translate: keyboard.translate) : nil
+                }
             })
     }
 }
@@ -143,7 +146,7 @@ final class EventTapMonitor {
          stop: @escaping (String, ServerSession) -> Bool, status: @escaping (EventTapStatus) -> Void,
          backend: EventTapBackend? = nil, ownPID: pid_t = getpid(), tag: Int64 = InputNative.eventTag) {
         self.session = session; self.input = input; self.stop = stop; statusChanged = status
-        self.backend = backend ?? .system; self.ownPID = ownPID; self.tag = tag
+        self.backend = backend ?? .system(); self.ownPID = ownPID; self.tag = tag
     }
 
     /// What this helper is built to do, never whether the tap works now: desktop main keeps its first hello, which
@@ -420,14 +423,18 @@ final class NativeEventTap {
     /// Since when the loop has been busy. While it is, macOS holds every event back.
     private var heldSince: UInt64?
     private var generation: UInt64 = 0
+    private var lastEnd = "none"
 
     init(system: EventTapSystem = .system) { self.system = system }
+
+    /// Why the last tap ended. For the helper's own checks only; nobody else is told.
+    func ending() -> String { lock.lock(); defer { lock.unlock() }; return lastEnd }
 
     func start(_ callback: @escaping (EventTapSample) -> Bool, _ changed: @escaping (EventTapStatus) -> Void) {
         lock.lock()
         guard !closed, !started else { lock.unlock(); return }
         started = true; self.callback = callback; self.changed = changed; lock.unlock()
-        let stop = system.notice { [weak self] in self?.withdraw() }
+        let stop = system.notice { [weak self] in self?.withdraw("notice") }
         lock.lock(); let keep = !closed; if keep { unobserve = stop }; lock.unlock()
         guard keep else { stop?(); return }
         system.startLoop()
@@ -437,7 +444,7 @@ final class NativeEventTap {
         lock.lock()
         guard !closed, self.task != task else { lock.unlock(); return }
         self.task = task; spent = false; renewedAt = nil
-        let taken = task == nil ? take() : nil
+        let taken = task == nil ? take("task") : nil
         lock.unlock()
         end(taken)
         if task != nil { recover() }
@@ -453,7 +460,7 @@ final class NativeEventTap {
             guard let self else { return }
             self.lock.lock(); let current = self.port; self.lock.unlock()
             guard let current else { self.install(); return }
-            if current.working() { self.publish() } else { self.renew() }
+            if current.working() { self.publish() } else { self.renew("off") }
         }
     }
 
@@ -463,7 +470,7 @@ final class NativeEventTap {
         lock.lock()
         guard !closed else { lock.unlock(); return }
         closed = true; task = nil; callback = nil; changed = nil
-        let taken = take(), stop = unobserve; unobserve = nil; lock.unlock()
+        let taken = take("close"), stop = unobserve; unobserve = nil; lock.unlock()
         end(taken)
         system.stopLoop(); stop?()
     }
@@ -475,10 +482,10 @@ final class NativeEventTap {
     }
 
     /// The tap held input for too long, by macOS's measure or by ours. One new tap may follow, at most once a minute.
-    func renew() {
+    func renew(_ why: String = "timeout") {
         let time = system.now()
         lock.lock()
-        guard let taken = take() else { lock.unlock(); return }
+        guard let taken = take(why) else { lock.unlock(); return }
         let again = renewedAt.map { time >= $0 && time - $0 >= 60_000_000_000 } ?? true
         if again { renewedAt = time } else { spent = true }
         lock.unlock()
@@ -487,8 +494,8 @@ final class NativeEventTap {
     }
 
     /// A right changed. Whose it was is not asked first: macOS can go on answering yes to a program that has lost it.
-    private func withdraw() {
-        lock.lock(); spent = true; let taken = take(); lock.unlock()
+    private func withdraw(_ why: String) {
+        lock.lock(); spent = true; let taken = take(why); lock.unlock()
         end(taken)
     }
 
@@ -519,18 +526,19 @@ final class NativeEventTap {
     private func checkLoop() {
         let time = system.now()
         lock.lock(); let late = heldSince.map { time >= $0 && time - $0 > 500_000_000 } == true; lock.unlock()
-        if late { renew() }
+        if late { renew("held") }
     }
 
     private func checkRights() {
         let rights = system.rights(), allowed = rights.accessibility && system.allowed()
         lock.lock(); let lost = port != nil && (!allowed || granted.postEvent && !rights.postEvent); lock.unlock()
-        if lost { withdraw() }
+        if lost { withdraw(allowed || !rights.accessibility ? "right" : "refused") }
     }
 
     /// With the lock held. From here on the tap counts as gone, and the caller has to end it.
-    private func take() -> EventTapPort? {
+    private func take(_ why: String) -> EventTapPort? {
         guard let taken = port else { return nil }
+        lastEnd = why
         port = nil; generation &+= 1
         checks.forEach { $0() }; checks = []
         return taken

@@ -7,6 +7,44 @@ import Darwin
 import Dispatch
 import Foundation
 
+/// Asks something that only the main thread may ask, for every other thread.
+final class MainThreadReader<Value> {
+    private let lock = NSLock()
+    private let read: () -> Value?
+    private let isMain: () -> Bool
+    private let onMain: (@escaping () -> Void) -> Void
+    private var known: Value?
+    private var asked = false
+
+    init(read: @escaping () -> Value?, isMain: @escaping () -> Bool = { Thread.isMainThread },
+         onMain: @escaping (@escaping () -> Void) -> Void = { DispatchQueue.main.async(execute: $0) }) {
+        self.read = read; self.isMain = isMain; self.onMain = onMain
+    }
+
+    /// A new answer. The wait is short, because the caller can hold a lock that the main thread waits for.
+    func fresh(milliseconds: Int = 200) -> Value? {
+        if isMain() { return renew() }
+        let answered = DispatchSemaphore(value: 0)
+        var value: Value?
+        onMain { value = self.renew(); answered.signal() }
+        return answered.wait(timeout: .now() + .milliseconds(milliseconds)) == .success ? value : nil
+    }
+
+    /// The last answer, without any wait. The main thread is asked for the next one.
+    func last() -> Value? {
+        if isMain() { return renew() }
+        lock.lock(); let value = known, ask = !asked; asked = true; lock.unlock()
+        if ask { onMain { _ = self.renew(); self.lock.lock(); self.asked = false; self.lock.unlock() } }
+        return value
+    }
+
+    private func renew() -> Value? {
+        let value = read()
+        lock.lock(); known = value; lock.unlock()
+        return value
+    }
+}
+
 /// One native adapter per worker. Construction does not inspect or post any input.
 final class InputNative {
     /// Fixed, positive 64-bit tag shared with M8's own-event filter; never sent over the protocol.
@@ -52,15 +90,15 @@ final class InputNative {
                 return observation.target
             },
             resolve: { combo in
-                let snapshot = try KeyboardSnapshot()
+                let snapshot = try layout()
                 guard snapshot.representable else { throw InputNative.unavailable }
                 let result = try resolveCombo(combo, layout: snapshot.fingerprint,
                     resolve: { key, flags in resolveKey(key, flags: flags, translate: snapshot.translate) }, translate: snapshot.translate)
-                guard let current = try? KeyboardSnapshot(), current.fingerprint == snapshot.fingerprint else { throw InputNative.changed }
+                guard let current = try? layout(), current.fingerprint == snapshot.fingerprint else { throw InputNative.changed }
                 native.sourceLock.lock(); native.resolvedLayout = snapshot.fingerprint; native.sourceLock.unlock()
                 return result
             },
-            layout: { try? KeyboardSnapshot().fingerprint }, post: { try native.post($0) }, release: native.release,
+            layout: { try? layout().fingerprint }, post: { try native.post($0) }, release: native.release,
             reconcile: native.reconcile)
         backend.menus = native.menus
         if let accessibility { backend.backgroundType = accessibility.insertText }
@@ -383,7 +421,7 @@ final class InputNative {
                 let foreground = descriptor.foreground ?? destination
                 guard HelperLifecycle.processIdentity(foreground.pid) == foreground,
                       NSWorkspace.shared.frontmostApplication?.processIdentifier == foreground.pid else { return false }
-                let layout = try KeyboardSnapshot()
+                let layout = try Self.layout()
                 source.keyboardType = layout.keyboardType
                 generatedLayout = layout.fingerprint
                 if descriptor.kind == .keyDown {
@@ -430,7 +468,7 @@ final class InputNative {
                 let foreground = descriptor.foreground ?? destination
                 guard HelperLifecycle.processIdentity(foreground.pid) == foreground,
                       NSWorkspace.shared.frontmostApplication?.processIdentifier == foreground.pid,
-                      let generatedLayout, let current = try? KeyboardSnapshot(), current.fingerprint == generatedLayout,
+                      let generatedLayout, let current = try? Self.layout(), current.fingerprint == generatedLayout,
                       current.keyboardType == source.keyboardType else { return false }
                 if descriptor.kind == .keyDown {
                     sourceLock.lock(); let expected = resolvedLayout; sourceLock.unlock()
@@ -654,7 +692,7 @@ final class InputNative {
 
     /// Current public wire shape has no Command-specific level. Such layouts are omitted rather than guessed.
     static func layoutWire() -> [String: JSONValue]? {
-        guard let snapshot = try? KeyboardSnapshot(), snapshot.representable else { return nil }
+        guard let snapshot = try? layout(), snapshot.representable else { return nil }
         let physical = physicalKeys()
         var keys: [String: JSONValue] = [:]
         for name in physical.keys.sorted() {
@@ -672,7 +710,7 @@ final class InputNative {
             }
             keys[name] = .object(levels)
         }
-        guard let current = try? KeyboardSnapshot(), current.fingerprint == snapshot.fingerprint else { return nil }
+        guard let current = try? layout(), current.fingerprint == snapshot.fingerprint else { return nil }
         return ["platform": .string("macos"), "keys": .object(keys)]
     }
 
@@ -680,14 +718,24 @@ final class InputNative {
     private static var changed: ServerFailure { ServerFailure(code: "changed", message: "The native input target or keyboard layout changed.") }
     private static var stale: ServerFailure { ServerFailure(code: "stale_ref", message: "The native input element changed.") }
 
-    private struct KeyboardSnapshot {
-        let selected: TISInputSource
-        let source: TISInputSource
+    /// HIToolbox ends a process in which two threads ask for the keyboard layout at once, and AppKit asks by itself on
+    /// the main one: when the helper starts, and whenever the person switches the layout. So nobody else may ask.
+    static let keyboard = MainThreadReader<KeyboardSnapshot>(read: { try? KeyboardSnapshot() })
+
+    private static func layout() throws -> KeyboardSnapshot {
+        guard let snapshot = keyboard.fresh() else { throw unavailable }
+        return snapshot
+    }
+
+    /// Plain data once it is read, for any thread.
+    struct KeyboardSnapshot {
         let data: CFData
         let keyboardType: UInt32
         let fingerprint: String
+        /// A selected input method may compose a different character from its underlying keyboard table.
+        let representable: Bool
 
-        init() throws {
+        fileprivate init() throws {
             guard let selectedCopy = TISCopyCurrentKeyboardInputSource(),
                   let layoutCopy = TISCopyCurrentKeyboardLayoutInputSource() else { throw InputNative.unavailable }
             let selected = selectedCopy.takeRetainedValue(), source = layoutCopy.takeRetainedValue()
@@ -700,19 +748,14 @@ final class InputNative {
                   CFDataGetLength(data) <= 1_048_576 else { throw InputNative.unavailable }
             let kind = UInt32(LMGetKbdType())
             let digest = SHA256.hash(data: data as Data).map { String(format: "%02x", $0) }.joined()
-            self.selected = selected; self.source = source; self.data = data; keyboardType = kind
+            self.data = data; keyboardType = kind
+            representable = selectedType == (kTISTypeKeyboardLayout as String) && selectedID == sourceID
             let identity = try JSONEncoder().encode([selectedID, selectedType, sourceID, String(kind), digest])
             fingerprint = SHA256.hash(data: identity).map { String(format: "%02x", $0) }.joined()
         }
 
-        var representable: Bool {
-            // A selected input method may compose a different character from its underlying keyboard table.
-            InputNative.inputSourceString(selected, kTISPropertyInputSourceType) == (kTISTypeKeyboardLayout as String) &&
-                InputNative.inputSourceString(selected, kTISPropertyInputSourceID) == InputNative.inputSourceString(source, kTISPropertyInputSourceID)
-        }
-
         func translate(_ code: UInt16, _ flags: UInt64) -> String? {
-            withExtendedLifetime((selected, source, data)) { () -> String? in
+            withExtendedLifetime(data) { () -> String? in
                 guard let bytes = CFDataGetBytePtr(data), Int(bitPattern: bytes) % MemoryLayout<UCKeyboardLayout>.alignment == 0 else { return nil }
                 let keyboard = UnsafeRawPointer(bytes).assumingMemoryBound(to: UCKeyboardLayout.self)
                 var dead: UInt32 = 0
@@ -735,17 +778,10 @@ final class InputNative {
         return AccessibilityNative.completeString(value, limit: 256)
     }
 
-    /// Physical code aliases stay physical. Only a bare character uses reverse layout translation.
-    static func resolveKey(_ name: String, flags: UInt64) -> (code: UInt16, flags: UInt64)? {
-        guard let snapshot = try? KeyboardSnapshot(), snapshot.representable else { return nil }
-        return resolveKey(name, flags: flags, translate: snapshot.translate)
-    }
-
-    /// M8 shares the observed keyboard table without constructing a posting source or remapping physical codes.
-    static func keyboardFingerprint() -> String? { try? KeyboardSnapshot().fingerprint }
     static func physicalKeyCode(_ name: String) -> UInt16? { namedKey(name) }
     static func menuKeyName(_ code: UInt16) -> String? { semanticControl(code) }
 
+    /// Physical code aliases stay physical. Only a bare character uses reverse layout translation.
     static func resolveKey(_ name: String, flags: UInt64,
                            translate: (UInt16, UInt64) -> String?) -> (code: UInt16, flags: UInt64)? {
         if let named = namedKey(name) { return (named, flags) }
