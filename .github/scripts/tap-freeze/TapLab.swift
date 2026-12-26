@@ -377,6 +377,53 @@ final class Meter {
     }
 }
 
+final class Seen { var kinds: [String] = [] }
+
+/** One act of a person's hand, posted by another process than the helper, and whether it reached the apps. */
+func press(_ what: String) -> Int32 {
+    let source = CGEventSource(stateID: .hidSystemState)
+    let here = CGEvent(source: nil)?.location ?? .zero
+    func key(_ code: CGKeyCode, _ flags: CGEventFlags = []) -> [CGEvent?] {
+        [true, false].map { down in
+            let event = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: down)
+            event?.flags = flags
+            return event
+        }
+    }
+    func move(_ way: CGFloat) -> [CGEvent?] {
+        [CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: CGPoint(x: here.x + way, y: here.y), mouseButton: .left)]
+    }
+    let events: [CGEvent?]
+    switch what {
+    case "escape": events = key(53)
+    case "chord": events = key(53, [.maskControl, .maskAlternate, .maskShift])
+    case "key": events = key(80)
+    case "nudge": events = move(3)
+    case "push": events = move(12)
+    default: return 2
+    }
+    let seen = Seen()
+    let mark: Int64 = 0x5441_5100_0000
+    let types: [CGEventType] = [.keyDown, .keyUp, .mouseMoved]
+    guard let port = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .tailAppendEventTap, options: .listenOnly,
+        eventsOfInterest: types.reduce(CGEventMask(0)) { $0 | (CGEventMask(1) << $1.rawValue) }, callback: { _, type, event, context in
+            if let context, event.getIntegerValueField(.eventSourceUserData) == 0x5441_5100_0000 {
+                Unmanaged<Seen>.fromOpaque(context).takeUnretainedValue().kinds.append(type == .keyDown ? "down" : type == .keyUp ? "up" : "move")
+            }
+            return Unmanaged.passUnretained(event)
+        }, userInfo: Unmanaged.passUnretained(seen).toOpaque()),
+        let loop = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, port, 0) else { return 3 }
+    CFRunLoopAddSource(CFRunLoopGetMain(), loop, .commonModes)
+    for event in events {
+        event?.setIntegerValueField(.eventSourceUserData, value: mark)
+        event?.post(tap: .cghidEventTap)
+        CFRunLoopRunInMode(.defaultMode, 0.05, false)
+    }
+    CFRunLoopRunInMode(.defaultMode, 0.5, false)
+    print(withExtendedLifetime(seen) { seen.kinds.joined(separator: " ") })
+    return 0
+}
+
 /** Becomes the given program, answering for its own rights. The process id stays. */
 func launch(_ arguments: [String]) -> Int32 {
     typealias Disclaim = @convention(c) (UnsafeMutableRawPointer?, Int32) -> Int32
@@ -410,6 +457,9 @@ case "meter" where arguments.count == 3:
     hardStop(after: Int(arguments[1]) ?? 60)
     let meter = Meter(log: Log(arguments[2]))
     Darwin.exit(withExtendedLifetime(meter) { meter.run() })
+case "press" where arguments.count == 2:
+    hardStop(after: 10)
+    Darwin.exit(press(arguments[1]))
 case "launch" where arguments.count > 1:
     Darwin.exit(launch(Array(arguments.dropFirst())))
 default:

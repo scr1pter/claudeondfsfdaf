@@ -1,11 +1,12 @@
 // Starts the real helper the way desktop main does: its verified caller, one duplex channel on descriptor 3. It says
 // hello and asks for the rights twice a second. SIGUSR2 begins a foreground task in session mode; in idle mode there is none.
+// control plays a person who takes over, presses Escape and presses the stop keys, and looks whether the task lets go.
 // detect begins five paused tasks one after the other, as desktop main begins each, and measures until the tap is proven.
-import { spawn } from "node:child_process"
+import { execFile, spawn } from "node:child_process"
 import { appendFileSync, writeFileSync } from "node:fs"
 
-const [caller, mode, file] = process.argv.slice(2)
-if (process.env.GITHUB_ACTIONS !== "true" || !caller || !["idle", "session", "detect"].includes(mode) || !file) process.exit(2)
+const [caller, mode, file, lab] = process.argv.slice(2)
+if (process.env.GITHUB_ACTIONS !== "true" || !caller || !["idle", "session", "detect", "control"].includes(mode) || !file) process.exit(2)
 writeFileSync(file, "")
 const log = (event, more = {}) => appendFileSync(file, `${JSON.stringify({ at: Date.now(), event, ...more })}\n`)
 
@@ -19,6 +20,7 @@ child.on("close", (code, signal) => {
 channel.on("error", (error) => log("channel", { code: error.code }))
 
 const sent = new Map()
+const waiting = new Set()
 let id = 0
 const send = (op, args = {}) => {
   const body = Buffer.from(JSON.stringify({ id: ++id, op, ...args }))
@@ -26,6 +28,17 @@ const send = (op, args = {}) => {
   head.writeUInt32BE(body.length)
   sent.set(id, op)
   if (!channel.destroyed) channel.write(Buffer.concat([head, body]))
+  return id
+}
+const next = (match) =>
+  new Promise((resolve) => {
+    const entry = (message) => match(message) && waiting.delete(entry) && resolve(message)
+    waiting.add(entry)
+    setTimeout(() => waiting.delete(entry) && resolve(undefined), 2000)
+  })
+const ask = (op, args) => {
+  const mine = send(op, args)
+  return next((message) => message.id === mine)
 }
 
 let rights = ""
@@ -36,6 +49,7 @@ channel.on("data", (bytes) => {
     const size = rest.readUInt32BE(0)
     const message = JSON.parse(rest.subarray(4, 4 + size).toString())
     rest = rest.subarray(4 + size)
+    for (const entry of [...waiting]) entry(message)
     // Every posted event comes back as user_input; that it arrives is counted elsewhere.
     if (message.event === "user_input") continue
     const op = sent.get(message.id)
@@ -78,6 +92,52 @@ process.on("SIGUSR2", () => {
   begin(false)
   if (tasks === 1) setInterval(() => send("heartbeat"), 1000)
 })
+
+async function control() {
+  setInterval(() => send("heartbeat"), 1000)
+  const press = (what) => new Promise((resolve) => execFile(lab, ["press", what], (error, out) => resolve(error ? `error ${error.code}` : out.trim())))
+  // Not a real step: with an empty key a task that may act answers something else than paused or stopped.
+  const act = async () => (await ask("input.key", { sessionId: `tap-freeze-${tasks}`, phaseRevision: 0, combo: "" }))?.code
+  const start = async () => {
+    await ask("session.end")
+    const alive = next((message) => message.event === "input_detection" && message.alive)
+    begin(false)
+    return !!(await alive)
+  }
+  const check = (name, ok, found) => log("check", { name, ok, found })
+  const free = await press("escape")
+  check("without a task Escape reaches the apps", free === "down up", free)
+  const proven = await start()
+  const open = await act()
+  check("a task may act once its tap is proven", proven && !["paused", "stopped", undefined].includes(open), open)
+  await press("nudge")
+  const nudged = await act()
+  check("a hand that trembles takes nothing over", nudged === open, nudged)
+  const moved = next((message) => message.event === "user_input" && message.kind === "pointer")
+  await press("push")
+  const pushed = await act()
+  check("a push of the mouse pauses the task", pushed === "paused" && !!(await moved), pushed)
+  await start()
+  const seen = await press("key")
+  const typed = await act()
+  check("a key pauses the task and reaches the apps", typed === "paused" && seen === "down up", [typed, seen])
+  await start()
+  const escape = next((message) => message.event === "stop")
+  const swallowed = await press("escape")
+  const stopped = await act()
+  check("Escape stops the task and reaches no app", (await escape)?.by === "esc" && stopped === "stopped" && !swallowed.includes("down"), [stopped, swallowed])
+  await start()
+  const chord = next((message) => message.event === "stop")
+  await press("chord")
+  const ended = await act()
+  const by = (await chord)?.by
+  check("the stop keys stop the task", by === "chord" && ended === "stopped", [ended, by])
+  await ask("session.end")
+  const after = await press("escape")
+  check("after the task Escape reaches the apps again", after === "down up", after)
+  finish()
+}
+if (mode === "control") next((message) => message.permissions).then(control)
 
 function finish() {
   channel.destroy()

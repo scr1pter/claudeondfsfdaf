@@ -152,12 +152,14 @@ PLIST
   codesign --force --sign - --options runtime --timestamp=none --identifier "$HOLDER_ID" "$HOLDER"
   codesign --verify --strict "$HOLDER"
   "$LSREGISTER" -f "$HOLDER"
+  heard=$("$LAB" press key || true)
+  if [[ "$heard" != "down up" ]]; then echo "::error::This Mac does not hear its own keys ($heard), so nothing can be measured here."; exit 3; fi
   ;;
 lab) # mode, delete|switch
   measure "lab-$2-$3" "$HOLDER_ID" "$(requirement "$HOLDER")" "$3" \
     "$LAB" launch "$HOLDER/Contents/MacOS/TapHolder" hold "$2" 60 "$OUT/lab-$2-$3.holder.jsonl"
   ;;
-helper) # name, folder with VectorComputer.app and tests/VectorComputerCaller, idle|session|detect|privileged, delete|switch
+helper) # name, folder with VectorComputer.app and tests/VectorComputerCaller, idle|session|detect|control|privileged, delete|switch
   app="$OUT/$2/Vector.app"
   if [[ ! -d "$app" ]]; then
     mkdir -p "$app/Contents/MacOS" "$app/Contents/Helpers"
@@ -185,12 +187,16 @@ helper) # name, folder with VectorComputer.app and tests/VectorComputerCaller, i
     tccutil reset All "$id" || true
     exit 0
   fi
-  if [[ "$4" == detect ]]; then
-    # How long a task waits for the proof that its tap works, without any input beside it.
+  if [[ "$4" == detect || "$4" == control ]]; then
+    # Without any input beside it: how long a task waits for the proof that its tap works, or whether a hand stops it.
+    # The first task comes right after the hello, so three starts also show whether a young helper bears that.
     grant "$id" "$hex"
     sleep 1
-    node "$HERE/serve.mjs" "$app/Contents/MacOS/VectorComputerCaller" detect "$OUT/$2.detect.jsonl"
-    cat "$OUT/$2.detect.jsonl"
+    for start in 1 2 3; do
+      node "$HERE/serve.mjs" "$app/Contents/MacOS/VectorComputerCaller" "$4" "$OUT/$2-$start.$4.jsonl" "$LAB"
+      cat "$OUT/$2-$start.$4.jsonl"
+      if [[ "$4" == control ]]; then break; fi
+    done
     exit 0
   fi
   # The second half of the report: a grant that belongs to an older build stands in the list, switched on, and counts for nothing.
@@ -207,7 +213,7 @@ helper) # name, folder with VectorComputer.app and tests/VectorComputerCaller, i
     node "$HERE/serve.mjs" "$app/Contents/MacOS/VectorComputerCaller" "$4" "$OUT/$run.holder.jsonl"
   ;;
 *)
-  echo "facts | build | lab <helper|bare|listen|guarded|notice|stuck> <delete|switch> | helper <name> <folder> <idle|session|detect|privileged> [delete|switch]" >&2
+  echo "facts | build | lab <helper|bare|listen|guarded|notice|stuck> <delete|switch> | helper <name> <folder> <idle|session|detect|control|privileged> [delete|switch]" >&2
   exit 2
   ;;
 esac

@@ -24,7 +24,7 @@ jobs:
       fail-fast: false
       matrix:
         # GitHub names its machine with macOS 27 after its Xcode.
-        host: [macos-15-intel, macos-26, xcode-27]
+        host: [macos-26, xcode-27]
     runs-on: ${{ matrix.host }}
     timeout-minutes: 25
     defaults:
@@ -71,6 +71,12 @@ jobs:
           for file in "$RUNNER_TEMP"/before/computer-helper-darwin-*/*.tar; do tar -xpf "$file" -C "$RUNNER_TEMP/before/helper"; done
           bash .github/scripts/tap-freeze/run.sh helper before "$RUNNER_TEMP/before/helper" idle
           bash .github/scripts/tap-freeze/run.sh helper before "$RUNNER_TEMP/before/helper" session
+      - name: A person's hand during a task of today's helper, and its first task
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        run: |
+          bash .github/scripts/tap-freeze/run.sh helper before "$RUNNER_TEMP/before/helper" control
+          bash .github/scripts/tap-freeze/run.sh helper before "$RUNNER_TEMP/before/helper" detect
       - name: Active, never touched again
         if: ${{ !cancelled() }}
         timeout-minutes: 2
@@ -190,8 +196,12 @@ jobs:
           bash .github/scripts/tap-freeze/run.sh helper after "$RUNNER_TEMP/repaired/helper" session switch
       - name: From the begin of a task to the proof of its tap
         if: ${{ !cancelled() }}
-        timeout-minutes: 1
+        timeout-minutes: 2
         run: bash .github/scripts/tap-freeze/run.sh helper after "$RUNNER_TEMP/repaired/helper" detect
+      - name: A person's hand during a task
+        if: ${{ !cancelled() }}
+        timeout-minutes: 1
+        run: bash .github/scripts/tap-freeze/run.sh helper after "$RUNNER_TEMP/repaired/helper" control
       - name: A callback that stands still
         if: ${{ !cancelled() }}
         timeout-minutes: 2
@@ -205,7 +215,7 @@ jobs:
         if: ${{ always() }}
         timeout-minutes: 1
         run: >-
-          node .github/scripts/tap-freeze/summary.mjs --tapless=after-idle-delete
+          node .github/scripts/tap-freeze/summary.mjs --tapless=after-idle-delete --control=after
           --session=after-session-delete,after-session-switch --free=after-idle-delete,after-session-delete,after-session-switch,lab-stuck-delete
       - name: Keep the measurements
         if: ${{ always() }}

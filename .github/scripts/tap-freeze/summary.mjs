@@ -2,6 +2,7 @@
 // --free=<runs> fails when one of them held input back, --tapless=<runs> when one of them ever had an active tap at the
 // hardware end, --session=<runs> when one had a tap outside its task or kept it 500 ms after the right was gone.
 import { appendFileSync, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
+import { homedir } from "node:os"
 import path from "node:path"
 
 const out = path.join(process.env.RUNNER_TEMP, "tap-freeze")
@@ -84,6 +85,9 @@ writeFileSync(path.join(out, "summary.json"), JSON.stringify(results, (_, value)
 
 for (const name of readdirSync(out).filter((name) => name.endsWith(".detect.jsonl")).sort())
   console.log(`${name}: from the begin of a task to the proof of its tap: ${lines(path.join(out, name)).filter((item) => item.event === "proven").map((item) => `${item.ms} ms`).join(", ") || "never"}`)
+const checks = readdirSync(out).filter((name) => name.endsWith(".control.jsonl")).sort()
+  .flatMap((name) => lines(path.join(out, name)).filter((item) => item.event === "check").map((item) => ({ ...item, run: name.slice(0, -14) })))
+for (const item of checks) console.log(`${item.run}: ${item.ok ? "ok" : "NOT OK"} ${item.name} (${item.found})`)
 
 const find = (run) => results.find((item) => item.run === run)
 const row = (run, phase) => find(run)?.rows.find((item) => item.phase === phase)
@@ -105,7 +109,18 @@ const problems = [
   ...list("session").filter((run) => (find(run)?.goneAfter ?? Infinity) > 1000 || (row(run, "revoked")?.lastLate ?? 0) > 1000)
     .map((run) => `${run}: the tap or held input outlived the right.`),
 ]
+problems.push(
+  ...list("control").filter((run) => checks.filter((item) => item.run.startsWith(`${run}-`) && item.ok).length !== 8).map((run) => `${run}: a person's hand did not do all it must.`),
+)
 const reproduced = results.flatMap((item) => item.rows.filter((entry) => entry.phase !== "free" && entry.frozen).map((entry) => `${item.run} (${entry.phase})`))
+const crashes = path.join(homedir(), "Library/Logs/DiagnosticReports")
+for (const name of existsSync(crashes) ? readdirSync(crashes).filter((name) => /^VectorComputer.*\.ips$/.test(name)).sort() : []) {
+  const report = JSON.parse(readFileSync(path.join(crashes, name), "utf8").split("\n").slice(1).join("\n"))
+  console.log(`::error::${name}: ${JSON.stringify({ exception: report.exception, termination: report.termination, said: report.asi })}`)
+  for (const [index, thread] of report.threads.entries())
+    console.log([`${index === report.faultingThread ? "ended by" : "beside"} thread ${index} ${thread.name ?? thread.queue ?? ""}`,
+      ...thread.frames.slice(0, index === report.faultingThread ? 40 : 12).map((frame) => `    ${report.usedImages[frame.imageIndex]?.name} ${frame.symbol ?? frame.imageOffset}`)].join("\n"))
+}
 console.log(reproduced.length ? `::notice::Input froze in: ${reproduced.join(", ")}` : "::warning::No run froze the input.")
 for (const problem of problems) console.log(`::error::${problem}`)
 process.exit(problems.length ? 1 : 0)
