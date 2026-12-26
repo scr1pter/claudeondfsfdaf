@@ -660,7 +660,8 @@ async function warm(url: string, config: FullConfig) {
   const deadline = Date.now() + 300_000
   await page.goto(url, { waitUntil: "commit", timeout: 300_000 })
   await page
-    .locator("[data-vector-home]")
+    // Home is today's design; the new one shows its frame.
+    .locator("[data-vector-home], [data-vxs-shell]")
     .first()
     .waitFor({ timeout: Math.max(deadline - Date.now(), 1) })
   await browser.close()
