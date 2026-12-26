@@ -183,7 +183,10 @@ helper) # name, folder with VectorComputer.app and tests/VectorComputerCaller, i
       grant ai.vector.computer.test-target "$(requirement "$target")" "$service"
     done
     "$app/Contents/MacOS/VectorComputerCaller" --probe --json
-    "$app/Contents/MacOS/VectorComputerCaller" --self-test=privileged --target "$target" | tee "$OUT/$2.privileged.json" || true
+    for turn in 1 2 3; do
+      sleep 2
+      "$app/Contents/MacOS/VectorComputerCaller" --self-test=privileged --target "$target" > "$OUT/$2.privileged-$turn.json" || true
+    done
     tccutil reset All "$id" || true
     exit 0
   fi

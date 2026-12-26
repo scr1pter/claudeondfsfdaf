@@ -70,8 +70,12 @@ const text = [
   "",
   ...results.map((result) => `- ${result.run}: tap gone ${show(result.goneAfter)} after the start of revoked; ${result.names.join(", ") || "no messages of the owner of the tap"}`),
   "",
-  ...readdirSync(out).filter((name) => /\.(stale|fresh|privileged)\.json$/.test(name)).sort()
+  ...readdirSync(out).filter((name) => /\.(stale|fresh)\.json$/.test(name)).sort()
     .map((name) => `- ${name}: ${readFileSync(path.join(out, name), "utf8").trim()}`),
+  ...readdirSync(out).filter((name) => /\.privileged-\d\.json$/.test(name)).sort().flatMap((name) => lines(path.join(out, name)).map((report) => {
+    const names = (of) => report.checks.filter(of).map((check) => check.name).join(", ") || "none"
+    return `- ${name}: ok ${names((check) => check.ok)}; failed ${names((check) => !check.ok && !check.skipped)}; skipped ${names((check) => check.skipped)}`
+  })),
   "",
 ].join("\n")
 console.log(text)

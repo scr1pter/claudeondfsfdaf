@@ -206,11 +206,21 @@ jobs:
         if: ${{ !cancelled() }}
         timeout-minutes: 2
         run: bash .github/scripts/tap-freeze/run.sh lab stuck delete
-      - name: The helper's own checks that need real rights
+      - name: The helper's own checks that need real rights, the unchanged helper first
         if: ${{ always() }}
         continue-on-error: true
-        timeout-minutes: 4
-        run: bash .github/scripts/tap-freeze/run.sh helper after "$RUNNER_TEMP/repaired/helper" privileged
+        timeout-minutes: 8
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE_RUN: "51950063720"
+        run: |
+          mkdir -p "$RUNNER_TEMP/before/helper"
+          gh run download "$BEFORE_RUN" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/before" \
+            --pattern 'computer-helper-darwin-pr-*' --pattern 'computer-helper-darwin-tests-pr-*'
+          for file in "$RUNNER_TEMP"/before/computer-helper-darwin-*/*.tar; do tar -xpf "$file" -C "$RUNNER_TEMP/before/helper"; done
+          bash .github/scripts/tap-freeze/run.sh helper before "$RUNNER_TEMP/before/helper" privileged
+          bash .github/scripts/tap-freeze/run.sh helper after "$RUNNER_TEMP/repaired/helper" privileged
+          bash .github/scripts/tap-freeze/run.sh helper before "$RUNNER_TEMP/before/helper" detect
       - name: Put the measurements together
         if: ${{ always() }}
         timeout-minutes: 1
