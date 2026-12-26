@@ -969,11 +969,11 @@ jobs:
   engine-windows:
     needs: [validate-dispatch, windows-holder-build]
     if: github.event_name != 'workflow_dispatch' || (!inputs.desktop_engine_node && !inputs.computer_helper && !inputs.hands_ui && !inputs.hands_benchmark && !inputs.release_evidence && !inputs.production_benchmark && !inputs.offline_footprint)
-    name: engine (windows, shard ${{ matrix.shard }}/18)
+    name: engine (windows, shard ${{ matrix.shard }}/20)
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]
     runs-on: windows-latest
     defaults:
       run:
@@ -1036,10 +1036,13 @@ jobs:
         # limit in shard 7/12 with every test passing. In green run 44968700872 the twelve shards took 5.3-25.9 min of
         # test time (isolation.test.ts alone 17.7); replaying that run's per-file times over Bun's round-robin gives a
         # largest shard of 20.9 min and a next-largest of 12.5 min at 18 shards. The limit and deadlines stay as they are.
+        # Twenty shards since 26 December 2026: with 788 files, shard 8/18 held isolation.test.ts (18.8 min) and
+        # github.agent-codium.test.ts (9.6 min) and took 40.3 min in run 51903710083. The same replay gives a largest
+        # shard of 27.3 min at 20 shards, and 44.4 min at 19. The limit and deadlines stay as they are.
         timeout-minutes: 45
         working-directory: packages/engine
         # Whole-file shards retain the configured preloads and per-test deadlines; print passes to locate any stall.
-        run: GITHUB_ACTIONS=false bun test --preload=./script/windows-holder-ci.ts --timeout 30000 --shard=${{ matrix.shard }}/18
+        run: GITHUB_ACTIONS=false bun test --preload=./script/windows-holder-ci.ts --timeout 30000 --shard=${{ matrix.shard }}/20
         env:
           VECTOR_WINDOWS_HOLDER_BUILD_RUN: ${{ needs.windows-holder-build.outputs.run }}
           VECTOR_WINDOWS_HOLDER_REVISION: ${{ needs.windows-holder-build.outputs.revision }}
