@@ -276,9 +276,10 @@ describe("no request goes without a row", () => {
       file,
       `import { parentPort } from "node:worker_threads"
 import { Egress } from ${source}
-parentPort.on("message", () => {
-  void fetch("${target}", { signal: AbortSignal.timeout(50) }).catch(() => undefined)
-  parentPort.postMessage(Egress.zdr().enabled)
+parentPort.on("message", async () => {
+  const enabled = Egress.zdr().enabled
+  await fetch("${target}", { signal: AbortSignal.timeout(50) }).catch(() => undefined)
+  parentPort.postMessage(enabled)
 })
 parentPort.postMessage(Egress.zdr().enabled)
 `,
@@ -294,11 +295,15 @@ parentPort.postMessage(Egress.zdr().enabled)
     await until(() => queue.length > 0)
     expect(queue.shift()).toBe(false)
     Egress.configureZdr(ZDR)
-    // The channel and the Worker's own port are not ordered between them, so it is asked until it has heard.
-    await until(() => {
+    // The channel and the Worker's own port are not ordered between them, so it is asked until it has heard. It is
+    // asked again only once its last request has ended: Bun can crash when a Worker stops with a request under way.
+    const heard = async (left = 50): Promise<void> => {
       thread.postMessage("send")
-      return queue.includes(true) && listed().length > 0
-    })
+      await until(() => queue.length > 0)
+      if ((queue.shift() && listed().length > 0) || left <= 1) return
+      return heard(left - 1)
+    }
+    await heard()
     await thread.terminate()
     expect(listed()[0]).toMatchObject({ source: "unlabelled", zdr: { rule: "unlabelled" } })
 
