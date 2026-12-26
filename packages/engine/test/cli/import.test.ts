@@ -233,13 +233,16 @@ cliIt.live(
       expect(imported.exitCode, imported.stderr).toBe(0)
       const importedID = imported.stdout.match(/Imported session: (ses_\S+)/)?.[1]
       expect(importedID).toBeDefined()
-      const local = yield* vector.spawn(["export", importedID!], { env })
+      // At the same time: each only reads the session, and one after the other they were three of the four cold CLI
+      // processes on this test's 30 s, which a Windows runner at half its usual speed went past (test.yml job 160620646366).
+      const [local, portable, sanitized] = yield* Effect.all(
+        [[], ["--public"], ["--sanitize"]].map((flags) => vector.spawn(["export", ...flags, importedID!], { env })),
+        { concurrency: "unbounded" },
+      )
       expect(local.exitCode, local.stderr).toBe(0)
       expect(JSON.parse(local.stdout).privacy).toBe("owner-only")
-      const portable = yield* vector.spawn(["export", "--public", importedID!], { env })
       expect(portable.exitCode).not.toBe(0)
       expect(portable.stdout + portable.stderr).toContain("cannot be exported in the portable format")
-      const sanitized = yield* vector.spawn(["export", "--sanitize", importedID!], { env })
       const native = "engine" in JSON.parse(local.stdout)
       if (native) expect(sanitized.exitCode).not.toBe(0)
       else {
