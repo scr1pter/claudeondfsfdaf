@@ -345,6 +345,59 @@ describe("independent overlay source admission", () => {
     expect(refresh).toContain("current = observe_stop(uia, diagnostic, window, request, stage);")
     expect(driver.match(/observe_stop\(/g)).toHaveLength(3)
   })
+  test("the 50 ms before the click count from a last look at the same button, as in the shipped helper", async () => {
+    const native = path.join(fileURLToPath(new URL("../", import.meta.url)), "native/computer-helper/windows/src")
+    const driver = await readFile(path.join(native, "overlay_driver.cpp"), "utf8")
+    const shipped = await readFile(path.join(native, "uia_native.cpp"), "utf8")
+    expect(shipped).toContain(
+      "if (!backend_.belongs(element, window)) unavailable();\n  const auto sampled = now_(); const auto state = backend_.security(element);",
+    )
+    const refresh = driver.slice(
+      driver.indexOf("uint64_t refresh_stop("),
+      driver.indexOf("OverlayDriverResult click_stop("),
+    )
+    const steps = [
+      "const auto current = observe_stop(uia, diagnostic, window, request, stage);",
+      "require(uia.equal(current.root, expected.root) && uia.equal(current.element, expected.element) && current.name.text == expected.name.text);",
+      "looked = GetTickCount64(); last = uia.security(current.element);",
+      "require(same_button(last, expected.security) && GetTickCount64() - looked < 50);",
+      "return looked;",
+    ]
+    const places = steps.map((step) => refresh.indexOf(step))
+    expect(places).not.toContain(-1)
+    expect(places).toEqual(places.toSorted((left, right) => left - right))
+    // The click itself still has the same limit, from that same moment.
+    expect(driver.match(/GetTickCount64\(\) - prepared (?:<|>=) 50/g)).toHaveLength(2)
+    const same = driver.slice(driver.indexOf("bool same_button("), driver.indexOf("void connect_accessibility("))
+    const facts = [...same.matchAll(/left\.(\w+) == right\.(\w+)/g)]
+    expect(facts.map((match) => match[1])).toEqual(facts.map((match) => match[2]))
+    const header = await readFile(path.join(native, "uia_native.h"), "utf8")
+    const struct = header.slice(header.indexOf("struct UiaSecurity {"), header.indexOf("bool editable() const"))
+    // The role is the control type in words. Whether the button has the keyboard focus, or can have it, is no fact of Stop.
+    expect(
+      [...struct.matchAll(/(\w+)(?: = \w+)?(?=[,;])/g)]
+        .map((match) => match[1])
+        .filter((name) => !["role", "focused", "keyboard_focusable"].includes(name))
+        .toSorted(),
+    ).toEqual(facts.map((match) => match[1]).toSorted())
+  })
+  test("a client of its own asks the window once before the proof, and nothing of it is kept", async () => {
+    const native = path.join(fileURLToPath(new URL("../", import.meta.url)), "native/computer-helper/windows/src")
+    const driver = await readFile(path.join(native, "overlay_driver.cpp"), "utf8")
+    const call = "connect_accessibility(window.surface, point(*request), life->deadline - std::chrono::seconds(8));"
+    expect(driver.match(/connect_accessibility\(/g)).toHaveLength(2)
+    expect(driver).toContain(`\n  ${call}\n`)
+    // Only the window that was just proved to be Stop's is asked, and the first observation comes after it.
+    expect(driver.indexOf("stage = Stage::window_observe;")).toBeLessThan(driver.indexOf(call))
+    expect(driver.indexOf(call)).toBeLessThan(driver.indexOf("observe_first_uia("))
+    const body = driver.slice(driver.indexOf("void connect_accessibility("), driver.indexOf("uint64_t refresh_stop("))
+    expect([...body.matchAll(/client->(\w+)\(/g)].map((match) => match[1])).toEqual([
+      "ElementFromHandle",
+      "ElementFromPoint",
+    ])
+    expect(body).not.toMatch(/Invoke|SetFocus|SetValue|SendInput|SendMessage|PostMessage/)
+    expect(await readFile(path.join(native, "uia_native.cpp"), "utf8")).not.toContain("connect_accessibility")
+  })
   test("only the Stop driver retries a first root, and never beside an actor that has not exited", async () => {
     const native = path.join(fileURLToPath(new URL("../", import.meta.url)), "native/computer-helper/windows/src")
     const users = async (name: string) =>
@@ -581,7 +634,7 @@ describe("independent overlay source admission", () => {
     expect(guard).not.toMatch(/children\(|\.name\(|\.value\(|sleep|wait_for|deadline\s*=/)
     expect(driver).toContain("return uia.overlay_hit(root, point(request));")
     expect(driver).not.toMatch(/uia\.hit\(/)
-    expect(driver).toContain("GetTickCount64() - started < 50")
+    expect(driver).toContain("GetTickCount64() - looked < 50")
     expect(driver.replace(/\s+/g, " ")).toContain(
       'name.text == L"Stop" && uia.overlay_belongs && look(Stage::stop_belongs, Call::belongs, [&] { return uia.overlay_belongs(element, window, point(request)); }));',
     )
