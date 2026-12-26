@@ -217,7 +217,7 @@ export const connections = {
   "vxs.connections.browser.open.label": "Open the browser",
   "vxs.connections.browser.open.tip": "Opens Vector’s browser",
   "vxs.connections.browser.desktop": "It needs the Vector desktop app",
-  "vxs.connections.browser.reached": "More › Browser, the browser tool",
+  "vxs.connections.browser.reached": "Panels › Browser, the browser tool",
 
   "vxs.connections.hands": "Vector Hands",
   "vxs.connections.hands.text": "Uses apps on your computer",

@@ -24,6 +24,8 @@ export type SidebarFacts = {
   vectorscopeOpen?: number
   /** The connected workspace is on (the engine reports `connections`). */
   connected?: boolean
+  /** This computer keeps a Vercel or Supabase account that an earlier version connected, or cannot tell. */
+  accounts?: boolean
   /** Coordinated runs, when the shell bridge is not the source (dev sample). */
   runs?: { total: number; running: number }
 }

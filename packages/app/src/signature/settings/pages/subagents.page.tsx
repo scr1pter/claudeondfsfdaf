@@ -1,5 +1,6 @@
 import { lazy } from "solid-js"
 import { defineSettingsPage } from "../../registry/settings-pages"
+import { settingsShown } from "../facts"
 import { settingsEntry } from "../search-index"
 
 export default defineSettingsPage({
@@ -13,7 +14,16 @@ export default defineSettingsPage({
       section: "vxs.settings.agents.list",
       keywords: ["explore", "review", "test", "debug", "security", "performance", "judge", "migration"],
     },
-    { section: "vxs.settings.page.review", keywords: ["code review", "reviews"] },
+    {
+      section: "vxs.settings.page.review",
+      keywords: ["code review", "reviews"],
+      visible: () => settingsShown("reviewSettings"),
+    },
+    {
+      section: "vxs.settings.playbooks.tools",
+      keywords: ["mcp", "connections"],
+      visible: () => settingsShown("connectedTools"),
+    },
     { section: "vxs.settings.agents.limits", keywords: ["parallel"] },
     { section: "vxs.settings.agents.limits", row: "vxs.settings.agents.running", keywords: ["parallel", "how many"] },
     { section: "vxs.settings.agents.limits", row: "vxs.settings.agents.request", keywords: ["how many"] },

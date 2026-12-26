@@ -113,14 +113,6 @@ export function DialogConnectModel(props: { directory?: Accessor<string | undefi
           <Box>
             <Row
               mark={<VectorGlyph />}
-              title={language.t("vxs.onboarding.connect.codium")}
-              detail={language.t("vxs.onboarding.connect.codium.detail")}
-              action={language.t("vxs.onboarding.connect.signIn")}
-              label={language.t("vxs.onboarding.connect.codium.signIn")}
-              onAction={start}
-            />
-            <Row
-              mark={<VectorGlyph />}
               title={language.t("vxs.onboarding.connect.free")}
               detail={language.t("vxs.onboarding.connect.free.detail")}
               action={language.t("vxs.onboarding.connect.signIn")}

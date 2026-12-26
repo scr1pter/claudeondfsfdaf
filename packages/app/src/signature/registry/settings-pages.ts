@@ -9,6 +9,8 @@ export type SettingsSearchEntry = {
   /** A row of that section, found by its own name. Its address is the section's. */
   row?: VxsKey
   keywords: string[]
+  /** False: no search result, because its page does not draw it for this person (settings/facts.ts). */
+  visible?(): boolean
 }
 
 export type SettingsPageDefinition = {
@@ -35,6 +37,9 @@ export function defineSettingsPage(def: SettingsPageDefinition): SettingsPageDef
 export function visibleSettingsPages(pages: readonly SettingsPageDefinition[], ctx: FrameContext) {
   return pages.filter((page) => page.visible?.(ctx) ?? true)
 }
+
+/** What of a page this person can find. Search and the navigation's filter both ask this. */
+export const searchable = (page: SettingsPageDefinition) => page.search.filter((entry) => entry.visible?.() ?? true)
 
 export type SettingsNavGroup = { group: VxsKey; pages: SettingsPageDefinition[] }
 
@@ -71,7 +76,7 @@ export function searchSettings(
   if (!words.length) return []
   const hits: SettingsSearchHit[] = []
   for (const page of pages) {
-    for (const entry of page.search) {
+    for (const entry of searchable(page)) {
       const haystack = searchWords(
         [t(page.label), t(entry.section), entry.row ? t(entry.row) : "", ...entry.keywords].join(" "),
       )

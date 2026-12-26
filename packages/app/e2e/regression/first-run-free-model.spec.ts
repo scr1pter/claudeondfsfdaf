@@ -241,7 +241,7 @@ test.describe("the new design", () => {
     const card = page.getByRole("region", { name: "Get set up" })
     await expect(card).toBeVisible()
     const model = card.getByRole("listitem").filter({ hasText: "Connect a model" })
-    await expect(model).toContainText("Use your Codium plan, free models, your own key or models you host.")
+    await expect(model).toContainText("Use free models, your own key or models you host.")
     await model.getByRole("button", { name: "Sign in to Vector" }).click()
     const told = page.getByText(signIn, { exact: true })
     await expect(told).toBeVisible()

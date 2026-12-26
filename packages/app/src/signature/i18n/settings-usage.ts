@@ -8,7 +8,7 @@ export const settingsUsage = {
     "Coding models included in your {{plan}} plan. Usage shows as a share of this month.",
   "vxs.settings.usage.codium.none": "Coding models included in a Vector Codium plan. Vector itself stays free.",
   "vxs.settings.usage.codium.loading": "Loading Codium usage…",
-  "vxs.settings.usage.codium.signin": "Sign in to Vector to see your Codium plan and use Codium models.",
+  "vxs.settings.usage.codium.signin": "Sign in to Vector to see the usage of your Codium plan, if you have one.",
   "vxs.settings.usage.codium.account": "Open Account",
   "vxs.settings.usage.codium.retry": "Try again",
   "vxs.settings.usage.codium.name": "Codium {{plan}}",

@@ -1,6 +1,7 @@
 // The Memory page's tabs, and the parts of each that Search and the address can open. Pure: the page file reads it at
 // start, before the page itself is loaded.
 import type { VxsKey } from "../../i18n"
+import { settingsShown } from "../../settings/facts"
 
 export type BrainTab = "memory" | "skills" | "insights" | "documents" | "backup"
 
@@ -18,6 +19,8 @@ export const BRAIN_SECTIONS: readonly {
   keywords: string[]
   /** The settings of the section, each found by its own name. */
   rows?: VxsKey[]
+  /** False: the page does not draw it for this person, and Search does not find it. */
+  visible?(): boolean
 }[] = [
   {
     section: "vxs.brain.section.memory",
@@ -45,6 +48,7 @@ export const BRAIN_SECTIONS: readonly {
     section: "vxs.brain.section.review",
     tab: "memory",
     keywords: ["review memory", "vectorscope", "checks"],
+    visible: () => settingsShown("reviewMemory"),
   },
   { section: "vxs.brain.section.transfer", tab: "memory", keywords: ["export", "import", "markdown", "json"] },
   { section: "vxs.brain.section.erase", tab: "memory", keywords: ["tidy", "erase", "duplicates", "forget"] },

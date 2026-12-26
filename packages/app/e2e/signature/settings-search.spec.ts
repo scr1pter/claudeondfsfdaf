@@ -71,7 +71,8 @@ async function open(page: Page) {
   const sample = settingsSample("more").storage!
   const [[key, value]] = Object.entries(sample) as [[string, string]]
   const every = JSON.parse(value)
-  for (const id of ["everywhere", "zdr", "permissions"]) every.settings.pages[id] = true
+  const parts = ["codiumModels", "connectedTools", "githubAgents", "phoneAlerts", "reviewMemory", "reviewSettings"]
+  for (const id of ["everywhere", "zdr", "permissions", ...parts]) every.settings.pages[id] = true
   await page.setViewportSize({ width: 1360, height: 900 })
   await installScenario(page, setup, test.info().project.use.baseURL!)
   await seedSignature(page, { on: true, storage: { ...setup.storage, ...sample, [key]: JSON.stringify(every) } })

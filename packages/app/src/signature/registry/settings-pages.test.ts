@@ -41,3 +41,21 @@ test("a page's own rule is asked with the frame context", () => {
   expect(visibleSettingsPages([page], ctx)).toEqual([page])
   expect(visibleSettingsPages([page], { ...ctx })).toEqual([])
 })
+
+test("a part of a page this person does not have is not found, and the page itself still is", () => {
+  const page = defineSettingsPage({
+    ...pages[0]!,
+    search: [
+      { section: "vxs.settings.search", keywords: ["zebra"] },
+      { section: "vxs.settings.title", keywords: ["okapi"], visible: () => settingsShown("phoneAlerts") },
+    ],
+  })
+  const found = (query: string) => searchSettings([page], query, t).map((hit) => hit.page)
+  expect(found("okapi")).toEqual([])
+  expect(found("zebra")).toEqual(["trust"])
+  createRoot((dispose) => {
+    provideSettingsFacts({ available: () => true })
+    expect(found("okapi")).toEqual(["trust"])
+    dispose()
+  })
+})

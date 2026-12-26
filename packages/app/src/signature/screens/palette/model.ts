@@ -6,7 +6,7 @@ import { paletteGlyph, slashCatalogue, slashKeyboardOnly, type IconName } from "
 import { hasWord, matchSlash, type SlashRow } from "../../commands/slash-model"
 import type { PaletteArtifact } from "../../data/artifacts"
 import type { VxsKey } from "../../i18n"
-import { searchWords, type SettingsPageDefinition } from "../../registry/settings-pages"
+import { searchable, searchWords, type SettingsPageDefinition } from "../../registry/settings-pages"
 import { settingsCatalogue, settingsRest, settingsRow, type SettingsRow } from "../../settings/search-index"
 import type { RowState } from "../../sidebar/tree/model"
 
@@ -194,7 +194,7 @@ export function findSettings(
     // A page inside another one (Vectorscope, Playbooks) has no row of its own.
     if (!rows.some((item) => item.id === settingsRow(page.id, rows))) return []
     return (
-      page.search
+      searchable(page)
         // A section named as its page is that page, which may be listed already.
         .filter(
           (entry) =>

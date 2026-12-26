@@ -34,6 +34,7 @@ import {
 } from "@/components/settings-v2/memory-model"
 import { clearOutcomes } from "@/features/economics/economics-repository"
 import { sessionHref } from "@/utils/session-route"
+import { settingsShown } from "../../settings/facts"
 import { SettingsSegmented, SettingsSwitch } from "../../settings/parts"
 import { useBrain, type Brain } from "./brain"
 import { days, memoryGroups, memorySource, shortDate, typographic } from "./format"
@@ -236,7 +237,7 @@ export default function MemoryTab() {
         </Show>
       </Gate>
 
-      <Show when={scope() === "repository" && inUse() && !search()}>
+      <Show when={scope() === "repository" && inUse() && !search() && settingsShown("reviewMemory")}>
         <ReviewMemory />
       </Show>
       <Show when={scope() === "personal" && view.filter() !== "review"}>

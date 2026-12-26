@@ -23,6 +23,8 @@ type Setup = {
   size?: { width: number; height: number }
   local?: boolean
   connections?: boolean
+  /** The dev sample's word that the connected workspace is on; false leaves it to the engine. */
+  sample?: boolean
   /** The engine's reviews of this repository. */
   runs?: unknown[]
   /** Nothing works, so saving a review setting asks nothing. */
@@ -118,7 +120,7 @@ async function open(page: Page, input: Setup = {}) {
         ? { "vector.global.dat:server": JSON.stringify({ projects: { local: [] }, lastProject: {} }) }
         : {}),
       [SAMPLE_KEY]: JSON.stringify({
-        more: { connected: true },
+        more: input.sample === false ? undefined : { connected: true },
         connections: input.catalog ? { ...connections, plugins: undefined, available: undefined } : connections,
       }),
       [SIDEBAR_KEY]: JSON.stringify({ mode: "expanded", width: input.sidebar ?? 383 }),
@@ -1465,6 +1467,45 @@ test("an old Vercel or Supabase connection is there to see and to disconnect, as
   await expect(page.getByText("remove Vector or its token in Supabase’s own settings")).toBeVisible()
   await expect(page.getByRole("heading", { name: "Connected tools", exact: true })).toBeFocused()
   expect(await asked(page)).toEqual(["vercel", "supabase"])
+})
+
+test.describe("where the connected workspace is off, as it is for everyone", () => {
+  const off = { connections: false, sample: false }
+  const more = async (page: Page) => {
+    await page.locator("[data-vxs-sidebar]").getByRole("button", { name: "More", exact: true }).click()
+    await expect(page.getByRole("menuitem", { name: /^MCP/ })).toBeVisible()
+    return page.getByRole("menuitem", { name: /^Connected tools/ })
+  }
+
+  test("More leads to Connected tools for as long as an old account is there", async ({ page }) => {
+    await accounts(page)
+    await open(page, off)
+    await (await more(page)).click()
+    await expect(screen(page).getByRole("heading", { level: 1, name: "Connected tools" })).toBeVisible()
+    for (const name of ["Vercel", "Supabase"]) {
+      await screen(page)
+        .getByRole("button", { name: `Disconnect ${name}`, exact: true })
+        .click()
+      await screen(page)
+        .getByRole("button", { name: `Disconnect ${name}?`, exact: true })
+        .click()
+      await expect(page.getByText(`${name} is disconnected`)).toBeVisible()
+    }
+    expect(await asked(page)).toEqual(["vercel", "supabase"])
+    await expect(screen(page).getByRole("heading", { level: 1, name: "Connected tools" })).toBeVisible()
+    await expect(await more(page)).toHaveCount(0)
+  })
+
+  test("More leads there also when the accounts cannot be read", async ({ page }) => {
+    await accounts(page, { unreadable: true })
+    await open(page, off)
+    await expect(await more(page)).toBeVisible()
+  })
+
+  test("More has no Connected tools without an account", async ({ page }) => {
+    await open(page, off)
+    await expect(await more(page)).toHaveCount(0)
+  })
 })
 
 test("an account being disconnected still says so when the page is left and opened again", async ({ page }) => {
