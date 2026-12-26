@@ -2,6 +2,7 @@
 #include "overlay-driver-identity.h"
 #include "build-config.h"
 #include "availability.h"
+#include "zz_log.h"
 #include "input.h"
 #include "input_guardian.h"
 #include "privileged_self_test.h"
@@ -285,6 +286,19 @@ OverlayDriverResult click_stop(const OverlayDriverOptions& options, const std::s
   require(writer.write(response_success(0, ready)), L"control_invalid"); stage = Stage::envelope_read; const auto envelope = PrivateReader{}.read(input, life);
   stage = Stage::envelope_shape; require(keys(envelope, {L"id", L"ok", L"stop"}) && safe_integer(field(envelope, L"id")) == 1 && envelope.GetNamedBoolean(L"ok"), L"control_invalid");
   stage = Stage::request; const auto request = parse_overlay_stop_request(envelope.GetNamedObject(L"stop")); require(request && request->parent == options.parent && request->nonce == options.nonce && request->parent_created == life->birth && request->source_digest == widen(overlay_driver_identity::kSourceDigest), L"control_invalid");
+  zz_log("driver has the request");
+  // Asks the window's own thread every 15 ms, apart from accessibility, how long it takes to answer.
+  std::thread([banner = request->banner] {
+    for (int turn = 0; turn < 900; ++turn) {
+      const auto begin = zz_now(); DWORD_PTR result = 0;
+      const auto answered = SendMessageTimeoutW(banner, WM_NULL, 0, 0, SMTO_NORMAL, 10000, &result);
+      const auto took = zz_now() - begin;
+      if (!answered) { zz_log("window did not answer", took); return; }
+      if (took > 15) zz_log("window answered after", took);
+      if (turn % 40 == 0) zz_log("window asked", static_cast<double>(turn));
+      Sleep(15);
+    }
+  }).detach();
   stage = Stage::foreground; DWORD foreground = 0; if (!GetWindowThreadProcessId(GetForegroundWindow(), &foreground) || foreground != options.parent) throw DriverSkip{L"foreground_unavailable"};
   stage = Stage::probe_mode; const auto move_probe = read_move_probe_mode(); require(move_probe.has_value(), L"control_invalid");
   stage = Stage::guardian_create; const auto guardian_diagnostic = std::make_shared<InputGuardianDiagnostic>(); auto guardian = InputGuardian::native(guardian_diagnostic); stage = Stage::backend_create; auto backend = InputBackend::system({}, guardian); stage = Stage::uia_create; auto uia_diagnostic = std::make_shared<WindowsUiaDiagnostic>(); auto uia = WindowsUiaBackend::system(uia_diagnostic, life->deadline);
@@ -301,6 +315,7 @@ OverlayDriverResult click_stop(const OverlayDriverOptions& options, const std::s
       element = observe_stop(actor, diagnostic, window, *request, stage); stage = Stage::window_current;
     });
   } catch (...) { sample_stop(uia, uia_diagnostic, OverlayDriverLookup::first, stage, uia_failure); throw; }
+  zz_log("first observation is there");
   auto observed_request = *request; observed_request.stop_bounds = *element.security.bounds;
   if (!valid_overlay_stop_request(observed_request)) { stage = Stage::window_current_request; invalid(); }
   require(window_current(observed_request, parent, window, life, &stage));
@@ -323,8 +338,10 @@ OverlayDriverResult click_stop(const OverlayDriverOptions& options, const std::s
       require(backend.post({InputEventKind::move, *selected, {}, 0, 0, backend.tag}, current) == InputPostResult::accepted, L"input_post_failed");
     }
     stage = Stage::refresh; const auto prepared = refresh_stop(uia, window, observed_request, element, stage, uia_diagnostic, uia_failure);
-    require(files.current() && windows_owner_current(bootstrap) && window_current(observed_request, parent, window, life) && backend.quiet() && guardian->alive() && GetTickCount64() - prepared < 50); stage = Stage::post;
+    require(files.current() && windows_owner_current(bootstrap) && window_current(observed_request, parent, window, life) && backend.quiet() && guardian->alive() && GetTickCount64() - prepared < 50); stage = Stage::post; zz_log("before post, since prepared", static_cast<double>(GetTickCount64() - prepared));
     const auto outcome = backend.post({InputEventKind::button_down, point(observed_request), release, 0, 0, backend.tag}, [&] {
+      const bool zz_files = files.current(), zz_owner = windows_owner_current(bootstrap), zz_window = window_current(observed_request, parent, window, life), zz_alive = guardian->alive();
+      zz_log("in post, since prepared", static_cast<double>(GetTickCount64() - prepared)); zz_log("in post, all current", zz_files && zz_owner && zz_window && zz_alive ? 1.0 : 0.0);
       if (!files.current() || !windows_owner_current(bootstrap) || !window_current(observed_request, parent, window, life) || !guardian->alive() || GetTickCount64() - prepared >= 50) return false;
       attempted = true; return true;
     });

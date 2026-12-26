@@ -7,6 +7,7 @@
 #include "uia_native.h"
 #include "windows_com.h"
 #include "availability.h"
+#include "zz_log.h"
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -221,6 +222,7 @@ class NativeUia final : public std::enable_shared_from_this<NativeUia> {
   }
   void prepare() {
     current_call(); note(WindowsUiaPhase::prepare_desktop); desktop_ready(); if (automation_) return;
+    zz_log("prepare begin"); const auto zz_begin = zz_now(); struct Took { double at; ~Took() { zz_log("prepare took", zz_now() - at); } } zz_took{zz_begin};
     winrt::com_ptr<IUIAutomation> automation;
     winrt::com_ptr<IUIAutomationTreeWalker> walker;
     winrt::com_ptr<IUIAutomationCacheRequest> structural;
@@ -267,6 +269,7 @@ class NativeUia final : public std::enable_shared_from_this<NativeUia> {
       }
       if (const auto live = weak.lock()) { live->structural_ = nullptr; live->walker_ = nullptr; live->automation_ = nullptr; }
       if (SUCCEEDED(initialized)) CoUninitialize();
+      zz_log("actor ends");
       { std::lock_guard lock(actor->mutex); actor->thread = 0; actor->exited = true; actor->condition.notify_all(); }
     }).detach();
     return self;
@@ -312,7 +315,7 @@ class NativeUia final : public std::enable_shared_from_this<NativeUia> {
       }); if (actor_->diagnostic) actor_->diagnostic->ticket_queued.store(true, std::memory_order_relaxed); actor_->condition.notify_one(); }
     const auto deadline = std::chrono::steady_clock::time_point(std::chrono::milliseconds(ticket->deadline));
     if (result.wait_until(deadline) != std::future_status::ready || now_ms() >= ticket->deadline) {
-      note(WindowsUiaPhase::actor_expired, WindowsUiaExpiry::caller_wait); ticket->cancelled.store(true); actor_->revoked.store(true); DWORD thread = 0; std::deque<std::function<void()>> discarded;
+      zz_log("ticket ran out in the caller"); note(WindowsUiaPhase::actor_expired, WindowsUiaExpiry::caller_wait); ticket->cancelled.store(true); actor_->revoked.store(true); DWORD thread = 0; std::deque<std::function<void()>> discarded;
       { std::lock_guard lock(actor_->mutex); actor_->quarantined = true; discarded.swap(actor_->jobs); thread = actor_->thread; actor_->condition.notify_all(); }
       if (thread) (void)CoCancelCall(thread, 0); unavailable();
     }
@@ -389,7 +392,10 @@ class NativeUia final : public std::enable_shared_from_this<NativeUia> {
     winrt::com_ptr<IUIAutomationElement> root;
     note(WindowsUiaPhase::root_element); current_call();
     // Failure path only: keep the first failing status for the driver's closed bucket. The thrown code is unchanged.
-    if (const auto status = automation_->ElementFromHandleBuildCache(window.surface, structural_.get(), root.put()); FAILED(status)) {
+    zz_log("element-from-handle begin"); const auto zz_begin = zz_now();
+    const auto zz_status = automation_->ElementFromHandleBuildCache(window.surface, structural_.get(), root.put());
+    zz_log("element-from-handle took", zz_now() - zz_begin); zz_log("element-from-handle status", static_cast<double>(zz_status));
+    if (const auto status = zz_status; FAILED(status)) {
       if (actor_->diagnostic) actor_->diagnostic->note_root_element_status(static_cast<int32_t>(status));
       unavailable();
     }

@@ -790,6 +790,21 @@ async function controllerChecks() {
         .then(() => banner.webContents.executeJavaScript(COMPUTER_SMOKE_STOP_EFFECT_LISTENER))
         .catch(() => undefined)
     controllerStep("native-proof")
+    // Temporary: how long this thread stands still, and in what.
+    const zzNow = () => Number(process.hrtime.bigint()) / 1e6
+    const zzLines: string[] = [`${zzNow().toFixed(3)} main proof begins`]
+    const zzLast = { at: zzNow() }
+    const zzTimer = setInterval(() => {
+      const now = zzNow()
+      if (now - zzLast.at > 40) zzLines.push(`${now.toFixed(3)} main stood still for ${(now - zzLast.at).toFixed(1)}`)
+      zzLast.at = now
+    }, 10)
+    const zzInspector = await import("node:inspector")
+    const zzSession = new zzInspector.Session()
+    zzSession.connect()
+    zzSession.post("Profiler.enable")
+    zzSession.post("Profiler.setSamplingInterval", { interval: 1000 })
+    zzSession.post("Profiler.start")
     const proof = await runComputerNativeOverlayProof({
       root,
       nonce,
@@ -798,6 +813,13 @@ async function controllerChecks() {
       glow: records
         .filter((record) => !record.window.isDestroyed() && record.window !== banner)
         .map((record) => record.window),
+    })
+    clearInterval(zzTimer)
+    zzLines.push(`${zzNow().toFixed(3)} main proof ended ${JSON.stringify(proof.stop)}`)
+    const zzFs = await import("node:fs")
+    zzFs.appendFileSync("C:\\zz\\main.txt", zzLines.join("\n") + "\n")
+    zzSession.post("Profiler.stop", (_error, value) => {
+      zzFs.writeFileSync(`C:\\zz\\main-${process.pid}.cpuprofile`, JSON.stringify(value.profile))
     })
     if (proof.stop.skipped) skip("native-os-stop", proof.stop.reason)
     else {

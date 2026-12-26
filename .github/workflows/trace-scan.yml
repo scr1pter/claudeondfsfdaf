@@ -1,0 +1,121 @@
+# Temporary: why does Windows sometimes not answer the first question about the Stop button? It is taken out again and
+# joined nowhere.
+name: Windows scan cost (temporary)
+
+on:
+  push:
+    branches: [trace-scan]
+    paths: [.github/workflows/trace-scan.yml]
+
+permissions:
+  contents: read
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
+  VECTOR_CHANNEL: prod
+
+defaults:
+  run:
+    shell: pwsh
+    working-directory: packages/desktop
+
+jobs:
+  build:
+    name: stage
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "24"
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+      - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1
+        with:
+          arch: x64
+      - working-directory: .
+        run: bun install --frozen-lockfile --ignore-scripts
+      - name: Build the helper
+        timeout-minutes: 20
+        env:
+          CMAKE_BUILD_PARALLEL_LEVEL: "2"
+        run: |
+          bun --no-env-file ./scripts/build-computer-helper.ts --platform win32 --arch x64 --channel prod --out native/out/win32
+          if ($LASTEXITCODE -ne 0) { throw "helper" }
+      - run: node node_modules/electron/install.js
+      - name: Build the stage
+        timeout-minutes: 20
+        run: |
+          bun --no-env-file ./scripts/diagnose-build-computer-overlay-smoke.ts --platform win32 --helper native/out/win32/x64 --out native/out/overlay-win32
+          if ($LASTEXITCODE -ne 0) { throw "stage" }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: zz-stage
+          path: packages/desktop/native/out/overlay-win32
+          retention-days: 1
+  stop:
+    name: stop (${{ matrix.machine }})
+    needs: build
+    runs-on: windows-2025
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        machine: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "24"
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+      - working-directory: .
+        run: bun install --frozen-lockfile --ignore-scripts
+      - run: node node_modules/electron/install.js
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: zz-stage
+          path: packages/desktop/native/out/overlay-win32
+      - run: bun --no-env-file ./scripts/computer-overlay-smoke-region-warm.ts
+      - run: bun --no-env-file ./scripts/computer-overlay-smoke.ts
+      - name: Ask again and again
+        timeout-minutes: 15
+        env:
+          VECTOR_COMPUTER_TEST_ISOLATED: "1"
+        run: |
+          New-Item -ItemType Directory -Force C:\zz | Out-Null
+          icacls C:\zz /grant "*S-1-1-0:(OI)(CI)F" | Out-Null
+          foreach ($turn in 1..6) {
+            Remove-Item C:\zz\driver.txt, C:\zz\main.txt -ErrorAction SilentlyContinue
+            $text = bun --no-env-file ./scripts/computer-overlay-smoke.ts --native-stage native/out/overlay-win32 --require-native 2>&1 | Out-String
+            $status = $LASTEXITCODE
+            Write-Output "TURN $turn exit $status"
+            ($text -split "`r?`n") | Where-Object { $_ -match "computer-smoke-native|computer-smoke-failure|computer-smoke-unavailable" } | ForEach-Object { Write-Output "TURN $turn $_" }
+            if (Test-Path C:\zz\driver.txt) { Get-Content C:\zz\driver.txt | ForEach-Object { Write-Output "TURN $turn D $_" } }
+            if (Test-Path C:\zz\main.txt) { Get-Content C:\zz\main.txt | ForEach-Object { Write-Output "TURN $turn M $_" } }
+            New-Item -ItemType Directory -Force "C:\zz\keep\$turn-$status" | Out-Null
+            Get-ChildItem C:\zz\*.cpuprofile -ErrorAction SilentlyContinue | Move-Item -Destination "C:\zz\keep\$turn-$status"
+          }
+      - name: Say what the main thread did in the turns that failed
+        if: always()
+        run: |
+          node -e '
+            const fs = require("fs"), path = require("path");
+            const root = "C:\\zz\\keep"; if (!fs.existsSync(root)) process.exit(0);
+            for (const turn of fs.readdirSync(root)) for (const file of fs.readdirSync(path.join(root, turn))) {
+              const p = JSON.parse(fs.readFileSync(path.join(root, turn, file), "utf8"));
+              const nodes = new Map(p.nodes.map((n) => [n.id, n])), up = new Map();
+              for (const n of p.nodes) for (const c of n.children ?? []) up.set(c, n.id);
+              const spans = []; let last;
+              p.samples.forEach((id, i) => { const d = p.timeDeltas[i] / 1000; if (d > 40) spans.push([d, p.samples[i - 1] ?? id, id]); if (last && last.id === id) last.ms += d; else { last = { id, ms: d }; (spans.runs ??= []).push(last); } });
+              const say = (id) => { const out = []; for (let at = id; at !== undefined; at = up.get(at)) { const f = nodes.get(at).callFrame; out.push((f.functionName || "?") + "@" + f.url.split("/").pop() + ":" + f.lineNumber); } return out.slice(0, 8).join(" < "); };
+              for (const [d, a, b] of spans) console.log("PROFILE " + turn + " gap " + d.toFixed(0) + " ms: " + say(a) + " THEN " + say(b));
+              for (const r of (spans.runs ?? []).filter((r) => r.ms > 40 && !/\(idle\)/.test(nodes.get(r.id).callFrame.functionName))) console.log("PROFILE " + turn + " busy " + r.ms.toFixed(0) + " ms: " + say(r.id));
+            }'
