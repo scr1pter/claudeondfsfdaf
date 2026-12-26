@@ -346,7 +346,9 @@ final class WatchdogService {
             bind(current, time: time)
             var actions: [() -> Void] = []
             accept(status, time: time, actions: &actions)
-            if !sampleBusy && (sampledAt == nil || age(time, sampledAt!) >= 250_000_000) {
+            // Counted from the question, not from its answer: counted from the answer, every second turn would come a
+            // moment too early to ask, the facts would run out before the next one, and the task would pause for nothing.
+            if !sampleBusy && (sampledAt == nil || age(time, sampleStarted) >= 250_000_000) {
                 sampleBusy = true; sampleTicket &+= 1; sampleStarted = time
                 let ticket = sampleTicket, life = lifetime
                 cancelSample = schedule(500) { [weak self] in self?.sampleExpired(ticket, lifetime: life) }

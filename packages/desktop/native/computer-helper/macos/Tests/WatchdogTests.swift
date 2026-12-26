@@ -11,6 +11,8 @@ private final class WatchdogTestTimer {
     init(due: UInt64, work: @escaping () -> Void) { self.due = due; self.work = work }
 }
 private final class WatchdogTestState {
+    /// Real timers come late.
+    var late = 0
     var clock: UInt64 = 1_000_000_000
     var current: ServerSession? = ServerSession(id: "watchdog-task", revision: 1, mode: "foreground", paused: false,
         approved: [], vectorPids: [], vectorWindowIds: [], overlayWindowIds: [], escStops: true,
@@ -45,7 +47,7 @@ private final class WatchdogTestState {
             clock = next.due; next.canceled = true; next.work()
             if drain { self.drain() }
         }
-        clock = target
+        clock = max(clock, target)
     }
     var detection: [Event] { events.filter { $0.value["event"]?.stringValue == "input_detection" } }
     var lockEvents: [Bool] { events.filter { $0.value["event"]?.stringValue == "locked" }.compactMap { $0.value["locked"]?.boolValue } }
@@ -78,7 +80,7 @@ private final class WatchdogFixture {
             }), environmentChanged: { state.environments.append($0) },
             execute: { if inline { $0() } else { state.work.append($0) } },
             schedule: { milliseconds, work in
-                let timer = WatchdogTestTimer(due: state.clock + UInt64(milliseconds) * 1_000_000, work: work)
+                let timer = WatchdogTestTimer(due: state.clock + UInt64(milliseconds + state.late) * 1_000_000, work: work)
                 state.timers.append(timer); return { timer.canceled = true }
             }, now: { state.clock })
     }
@@ -370,6 +372,13 @@ func runWatchdogTests() throws -> Int {
         fake.state.advance(250); fake.reply()
         try watchdogCheck(fake.service.availability() == .available && fake.state.reads == 2,
                           "Only after the occupied worker returns can one fresh native sample recover availability")
+    }
+    try test {
+        let fake = WatchdogFixture(); fake.state.late = 5; fake.automaticReplies()
+        fake.state.onSample = { fake.state.clock += 8_000_000 }
+        fake.start(healthy: false); fake.state.advance(20_000)
+        try watchdogCheck(fake.state.pauseReasons.isEmpty && fake.state.detection.count == 1 && fake.service.foregroundReady(fake.state.current!),
+                          "Timers and answers that come a few milliseconds late never pause a healthy task")
     }
     try test {
         let fake = WatchdogFixture(); fake.start(); let before = fake.state.events.count
