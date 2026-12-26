@@ -1132,6 +1132,9 @@ describe("BrainCode cross-check", () => {
 // "Unhandled error between tests" with an empty stderr (Windows shard 12, job 133679953818). The default limit leaves
 // room under the 30 s deadline for the scratch directory and script writes, and sits far above the slowest Windows
 // child seen (1.6 s). Each mark is a synchronous write, so a mark made before a kill reaches the pipe.
+//
+// Last, the child stays 0.3 s. Bun 1.3.14 goes on compiling a grammar in the background after its first parse, and on
+// Windows a program that ends meanwhile hangs in about 2 of 100 runs (47 of 3,000 there, and none of 1,500 that stayed).
 async function child(body: string, prepare?: (repo: string) => Promise<void>, limit = 20_000) {
   await using tmp = await tmpdir()
   const repo = tmp.path
@@ -1157,6 +1160,7 @@ async function child(body: string, prepare?: (repo: string) => Promise<void>, li
       `process.on("exit", () => mark("exiting"))`,
       body,
       `mark("ran")`,
+      `await Bun.sleep(300)`,
     ].join("\n"),
   )
   const started = performance.now()
