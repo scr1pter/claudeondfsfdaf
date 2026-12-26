@@ -97,6 +97,7 @@ export function locked(field: Field, settings: Settings): boolean {
   if (field === "enabled") return settings.policy.enabled !== true
   if (field === "mode") return settings.policy.background !== true
   if (field === "keepAwake") return settings.policy.keepAwake !== true
+  if (field === "training") return settings.policy.managed === true
   return false
 }
 
@@ -120,6 +121,7 @@ const WRITABLE = new Set<Field>([
   "retention",
   "stopChord",
   "unblocked",
+  "training",
 ])
 
 /** Whether Settings may send this patch: only its own fields, none a company sets, and `enabled` only as false. */

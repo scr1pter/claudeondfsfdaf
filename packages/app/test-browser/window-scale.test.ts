@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, jest, test } from "bun:test"
 import { createRoot, createSignal } from "solid-js"
-import { keepWindowScale } from "@/signature/ui-scale"
+import { signatureZoom } from "@/signature/default.js"
+import { keepWindowScale, windowScale } from "@/signature/ui-scale"
 
 beforeEach(() => jest.useFakeTimers())
 afterEach(() => jest.useRealTimers())
@@ -82,4 +83,25 @@ test("a window that only follows another one's zoom saves nothing and sends noth
   expect([app.zoom(), app.scale()]).toEqual([1.25, 1])
   expect(app.asked).toEqual([1])
   app.dispose()
+})
+
+test("at 100 % the window has the design's normal size, and a reset is 100 %", () => {
+  const [zoom, set] = createSignal(1)
+  const asked: (number | undefined)[] = []
+  const scale = windowScale({
+    webviewZoom: zoom,
+    setWebviewZoom(value) {
+      asked.push(value)
+      set(value ?? 1)
+    },
+  })!
+  scale.setZoom(1)
+  expect([asked, scale.scale()]).toEqual([[signatureZoom], 1])
+  scale.setZoom(1.25)
+  expect(scale.scale()).toBeCloseTo(1.25)
+  expect(asked.at(-1)).toBeCloseTo(1.25 * signatureZoom)
+  // Leaving the new design leaves its size with it.
+  scale.setZoom(undefined)
+  expect(asked.at(-1)).toBeUndefined()
+  expect(windowScale({})).toBeUndefined()
 })

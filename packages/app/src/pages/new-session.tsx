@@ -63,8 +63,8 @@ export default function NewSessionPage() {
     send?: string
     mention?: string
   }>()
-  // The prompt to send once models load, when one arrives with send (a Fix
-  // this deploy handoff, for example). `true` sends what the composer holds: a
+  // The prompt to send once models load, when one arrives with send (a finding
+  // to fix, for example). `true` sends what the composer holds: a
   // message that waited for its project to be chosen (Signature).
   const [autoSubmit, setAutoSubmit] = createSignal<string | true>()
 

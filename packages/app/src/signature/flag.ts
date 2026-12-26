@@ -4,14 +4,13 @@ import { signatureByDefault } from "./default.js"
 
 /** localStorage mirror read by public/vector-theme-preload.js before first paint. */
 export const SIGNATURE_MIRROR_KEY = "vector.signature.v1"
-const byDefault = signatureByDefault(import.meta.env.VITE_VECTOR_CHANNEL)
 
 export function readSignatureMirror(storage: Pick<Storage, "getItem"> | undefined = safeStorage()): boolean {
   try {
     const saved = storage?.getItem(SIGNATURE_MIRROR_KEY)
-    return saved ? saved === "1" : byDefault
+    return saved ? saved === "1" : signatureByDefault
   } catch {
-    return byDefault
+    return signatureByDefault
   }
 }
 
@@ -21,7 +20,7 @@ export function writeSignatureMirror(
 ) {
   try {
     // Off is stored only where a missing mirror reads as on.
-    if (on || byDefault) storage?.setItem(SIGNATURE_MIRROR_KEY, on ? "1" : "0")
+    if (on || signatureByDefault) storage?.setItem(SIGNATURE_MIRROR_KEY, on ? "1" : "0")
     else storage?.removeItem(SIGNATURE_MIRROR_KEY)
   } catch {}
 }

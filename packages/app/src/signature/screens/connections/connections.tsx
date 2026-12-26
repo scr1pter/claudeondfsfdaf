@@ -282,6 +282,32 @@ function Screen(props: { rest: string; repository?: RepositoryTools }) {
     }
     run[action.id]()
   }
+  const disconnect = (row: ToolRow) => {
+    const provider = row.disconnect?.provider
+    if (!provider) return
+    const unread = row.state === "cantcheck"
+    // Asked of the page itself: it can have been left and opened again by the time the answer comes.
+    const drawn = () => [...document.querySelectorAll<HTMLElement>('[data-vxs-connections="screen"] [data-tool]')]
+    void tools.accounts
+      .disconnect(provider)
+      .then((answer) => {
+        if (!answer) return
+        const at = drawn().findIndex((item) => item.dataset.tool === row.id)
+        const held = drawn()[at]?.contains(document.activeElement)
+        answer.drop()
+        // The button went with its row: the next row has the focus then, or the page's title after the last one.
+        const next =
+          drawn()[at]?.querySelector<HTMLElement>('[data-cell="tool"]') ??
+          document.querySelector<HTMLElement>('[data-vxs-connections="screen"] h1')
+        if (held) next?.focus({ preventScroll: true })
+        const words = unread ? "unread" : answer.revoked ? "revoked" : "kept"
+        showVxsToast({
+          title: ctx.t("vxs.connections.disconnect.done", { name: row.name }),
+          description: answer.missing ? undefined : ctx.t(`vxs.connections.disconnect.${words}`, { name: row.name }),
+        })
+      })
+      .catch(fail)
+  }
   const left = new AbortController()
   onCleanup(() => left.abort())
   const fix = (run: Connect.Run, action: "fix" | "worktree") => {
@@ -390,7 +416,7 @@ function Screen(props: { rest: string; repository?: RepositoryTools }) {
         <span data-part="glyph" aria-hidden="true">
           <VxsIcon name="connected" size={14} />
         </span>
-        <h1>{ctx.t("vxs.connections.title")}</h1>
+        <h1 tabIndex={-1}>{ctx.t("vxs.connections.title")}</h1>
         <span data-part="subtitle">{subtitle()}</span>
         <span data-part="spacer" />
         <div data-part="filter">
@@ -497,6 +523,7 @@ function Screen(props: { rest: string; repository?: RepositoryTools }) {
             onSelect={(id) => setSelected((current) => (current === id ? undefined : id))}
             onAct={act}
             onSwitch={(name) => turn(name, props.repository?.servers.status(name)?.status !== "connected")}
+            onDisconnect={disconnect}
             onManage={manage}
             loops={() => (
               <Show when={settings()}>

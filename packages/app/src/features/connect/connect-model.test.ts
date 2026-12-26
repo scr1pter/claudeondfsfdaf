@@ -90,7 +90,7 @@ describe("Connected tools presentation", () => {
   test("a cloud workspace's member destination names that environment instead of this computer", () => {
     const cloud = memberRows([{ ...member, place: "vector-cloud", sendsTo: "this-computer" }])[0]!
     expect(cloud.placeLabel).toBe("Vector's servers")
-    expect(cloud.destinationLabel).toBe("This Vector cloud workspace")
+    expect(cloud.destinationLabel).toBe("This cloud workspace")
     expect(cloud.destinationLabel).not.toBe("This computer")
   })
 

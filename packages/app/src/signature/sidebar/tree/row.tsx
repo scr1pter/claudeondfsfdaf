@@ -8,7 +8,7 @@ import { useFrameContext } from "../../frame/frame-context"
 import { CloudGlyph, HandsGlyph, VectorscopeGlyph } from "../glyphs"
 import { RowActions } from "../menus/row"
 import { StateGlyph } from "./glyphs"
-import { connector, rowHeight, rowLabel, rowTip, type TreeRow } from "./model"
+import { connector, elbow, rowHeight, rowLabel, rowTip, type TreeRow } from "./model"
 import type { Tree } from "./use-tree"
 
 export function SessionRow(props: { tree: Tree; row: TreeRow; strip?: boolean }) {
@@ -19,7 +19,7 @@ export function SessionRow(props: { tree: Tree; row: TreeRow; strip?: boolean })
   const word = () => props.tree.word(props.row.state)
   // Density is the tree's; the strip keeps the default.
   const density = () => (props.strip ? "default" : props.tree.view().density)
-  const trunk = () => connector(props.row.pos, rowHeight(density(), props.row.line2 ? 2 : 1))
+  const trunk = () => connector(props.row.pos, rowHeight(density(), props.row.line2 ? 2 : 1), elbow(density()))
   const pick = () => {
     if (props.row.live?.review && showAsk(props.row.href)) return
     if (props.row.href) return ctx.navigate(props.row.href)

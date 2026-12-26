@@ -16,6 +16,8 @@ export type VectorscopeOptions = ScenarioOptions & {
   files?: 3 | 64 | 0
   /** Signed in to GitHub. Default true. */
   signedIn?: boolean
+  /** Reading the pull requests fails with this, as the desktop app says it. */
+  listFails?: string
   /** Vector Local is on, and refuses Vector Codium. */
   local?: boolean
   /** The repository asks for model evidence ("modelEvidence": "warn"). */
@@ -431,7 +433,11 @@ export function withVectorscope(inner: Scenario, options: VectorscopeOptions = {
             ...before,
             pullRequests: {
               status: () => called("status", undefined, access()),
-              list: (cwd: string) => called("list", cwd, seed.pulls),
+              list: (cwd: string) =>
+                called("list", cwd, seed.pulls).then((pulls) => {
+                  if (seed.listFails) throw new Error(seed.listFails)
+                  return pulls
+                }),
               view: (cwd: string, number: number) =>
                 called(
                   "view",
@@ -532,6 +538,7 @@ export function withVectorscope(inner: Scenario, options: VectorscopeOptions = {
         {
           signedIn: options.signedIn !== false,
           pulls: PULLS,
+          listFails: options.listFails,
           head: HEAD,
           diff: options.review ? PULL_DIFF : "",
           ...(options.review ? { detail: PULL_DETAIL, inline: 4 } : {}),

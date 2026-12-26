@@ -55,12 +55,6 @@ const stroke = {
   "aria-hidden": "true",
 } as const
 
-const Chevron = () => (
-  <span data-slot="chevron" aria-hidden="true">
-    <VxsIcon name="chevron-down" size={12} />
-  </span>
-)
-
 const BranchGlyph = (props: { size: number }) => (
   <svg width={props.size} height={props.size} viewBox="0 0 24 24" {...stroke}>
     <circle cx="7" cy="5.5" r="2" />
@@ -255,11 +249,9 @@ export function ProjectChip() {
           data-kind="blend"
           data-chip="project"
           data-action="prompt-project"
-          data-cc={row?.fit().project === "quiet" ? "" : undefined}
           aria-label={language.t("vxs.composer.project.aria", { name: name() })}
         >
           <span data-slot="label">{name()}</span>
-          <Chevron />
         </VxsMenuTrigger>
       </VxsTooltip>
       <VxsMenuContent data-vxs-chips="project" width={240} label={language.t("vxs.composer.project.menu")}>
@@ -364,7 +356,6 @@ export function ProjectPickerChip(props: {
           data-kind="blend"
           data-chip="project"
           data-action="prompt-project"
-          data-cc={row?.fit().project === "quiet" ? "" : undefined}
           data-missing={props.controller.selected() ? undefined : ""}
           aria-label={props.controller.selected() ? language.t("vxs.composer.project.aria", { name: name() }) : name()}
           // The picker is drawn a moment before its field has the focus. An arrow key pressed then is for the picker.
@@ -373,7 +364,6 @@ export function ProjectPickerChip(props: {
           }}
         >
           <span data-slot="label">{name()}</span>
-          <Chevron />
         </VxsPopoverTrigger>
       </VxsTooltip>
       <VxsPopoverContent
@@ -578,7 +568,6 @@ export function BranchChip(props: { branch: string; start?: StartFrom }) {
               <BranchGlyph size={12} />
             </span>
             <span data-slot="label">{label()}</span>
-            <Chevron />
           </VxsMenuTrigger>
         </VxsTooltip>
         <VxsMenuContent data-vxs-chips="branch" width={240} label={language.t("vxs.composer.branch.menu")}>

@@ -11,6 +11,7 @@ import { migrateTuiConfig } from "./tui-migrate"
 import { resolveHostAttentionSoundPaths } from "./tui-host-attention"
 import { Flag } from "@vectordevai/core/flag/flag"
 import { isRecord } from "@vectordevai/tui/util/record"
+import { Git } from "@vectordevai/core/git"
 import { Global } from "@vectordevai/core/global"
 import { FSUtil } from "@vectordevai/core/fs-util"
 import { EffectFlock } from "@vectordevai/core/util/effect-flock"
@@ -120,9 +121,9 @@ const loadState = Effect.fn("TuiConfig.loadState")(function* (ctx: { directory: 
   const afs = yield* FSUtil.Service
   let appliedOrder = 0
 
-  const git = yield* afs.up({ targets: [".git"], start: ctx.directory })
-  const workspace = git[0] ? path.dirname(git[0]) : ctx.directory
-  const worktree = git[0] ? workspace : undefined
+  const git = yield* Git.marker(afs, ctx.directory)
+  const workspace = git ? path.dirname(git) : ctx.directory
+  const worktree = git ? workspace : undefined
   const sourceContext = { directory: ctx.directory, worktree: workspace }
   // The same rule as the server: a file or directory an env var names is the user's own only outside the project.
   // Inside it, trust applies, and both capture it so they reach the same trust decision.

@@ -67,7 +67,7 @@ function history(input: {
   ]
 }
 
-describe("SessionMemory.taint for research", () => {
+describe("SessionMemory.taint for tools and agents that read outside content", () => {
   test("every research tool, the research browser and build's research tool read the web", () => {
     for (const tool of [
       "research",
@@ -79,6 +79,10 @@ describe("SessionMemory.taint for research", () => {
       "research_report",
     ])
       expect(SessionMemory.taint(history({ tools: [{ tool }] }))).toBe("web")
+  })
+
+  test("an older conversation's vector_cloud result is held as web", () => {
+    expect(SessionMemory.taint(history({ tools: [{ tool: "vector_cloud" }] }))).toBe("web")
   })
 
   test("a research or researcher session is held as web before any tool has run", () => {

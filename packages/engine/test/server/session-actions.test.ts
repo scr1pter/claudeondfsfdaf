@@ -15,6 +15,38 @@ afterEach(async () => {
 
 describe("session action routes", () => {
   it.instance(
+    "a rename takes the agent's name out of the mark of a session made for its launch",
+    () =>
+      Effect.gen(function* () {
+        const test = yield* TestInstance
+        const send = (path: string, method: string, body: object) =>
+          requestInDirectory(path, test.directory, {
+            method,
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify(body),
+          }).pipe(
+            Effect.flatMap((response) => response.json),
+            Effect.map((json) => json as SessionNs.Info),
+          )
+        const session = yield* send("/session", "POST", { metadata: { kept: true } })
+        const mark = { kind: "agent-launch", name: "Footer links" }
+        // The app names it after the agent, in the title and in the mark: nobody named it yet.
+        const named = yield* send(`/session/${session.id}`, "PATCH", {
+          title: "Footer links",
+          metadata: { kept: true, vector: mark },
+        })
+        expect(named.metadata).toEqual({ kept: true, vector: mark })
+        expect(SessionNs.isUnnamed(named)).toBe(true)
+        // A person who gives it the very same name has named it.
+        const renamed = yield* send(`/session/${session.id}`, "PATCH", { title: "Footer links" })
+        expect(renamed.metadata).toEqual({ kept: true, vector: { kind: "agent-launch" } })
+        expect(SessionNs.isUnnamed(renamed)).toBe(false)
+        yield* SessionNs.Service.use((svc) => svc.remove(session.id).pipe(Effect.ignore))
+      }),
+    { git: true },
+  )
+
+  it.instance(
     "session routes expose metadata on create, update, get, and fork",
     () =>
       Effect.gen(function* () {

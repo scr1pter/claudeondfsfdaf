@@ -33,6 +33,15 @@ export function visibleActivity(
     .toSorted((a, b) => Number(b.own) - Number(a.own) || a.activity.contextId.localeCompare(b.activity.contextId))
 }
 
+/**
+ * The indicators the person closed with "x", by context. The browser goes on; once it closes, or its Preview shows it,
+ * the mark goes too, so a browser opened later says so again.
+ */
+export function keepClosed(closed: ReadonlySet<string>, event: BrowserAgentActivity) {
+  if (!closed.has(event.contextId) || !(event.closed || event.tabs <= 0 || event.shown)) return closed
+  return new Set([...closed].filter((contextId) => contextId !== event.contextId))
+}
+
 /** What the indicator names the page by: its title, else its host, else nothing. */
 export function activityLabel(activity: Pick<BrowserAgentActivity, "title" | "url">) {
   if (activity.title.trim()) return activity.title.trim()

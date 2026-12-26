@@ -89,8 +89,8 @@ describe("the Actions guard", () => {
     expect(others.map((env) => GithubAgents.onActionsRunner(env))).toEqual(others.map(() => false))
   })
 
-  // The ids are the ones the engine's tools are defined with (tool/browser.ts, vector-cloud.ts, research-browser.ts),
-  // which the registry filters on, and the registry's keys, which the contract names.
+  // The ids the registry filters on (tool/browser.ts, research-browser.ts), the registry's keys, which the contract
+  // names, and vector_cloud, which no tool of Vector's has, so another tool under that id is withheld too.
   test("bridged and computer tools are withheld, close names are not", () => {
     const withheld = [
       "browser",

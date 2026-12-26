@@ -125,17 +125,17 @@ describe("token table (FRAME 1.2)", () => {
     return m?.[1]?.replace(/\s+/g, " ").trim()
   }
   const table: Record<string, string> = {
-    "--vxs-main": "#17151e",
-    "--vxs-sidebar": "#211e2b",
-    "--vxs-sidebar-fill": "rgba(33, 30, 43, 0.86)",
+    "--vxs-main": "#18141e",
+    "--vxs-sidebar": "#231d2f",
+    "--vxs-sidebar-fill": "rgba(35, 29, 47, 0.86)",
     "--vxs-edge": "rgba(255, 255, 255, 0.08)",
     "--vxs-hairline": "rgba(255, 255, 255, 0.07)",
     "--vxs-hairline-strong": "rgba(255, 255, 255, 0.12)",
-    "--vxs-raised": "#282631",
+    "--vxs-raised": "#272231",
     "--vxs-raised-border": "rgba(255, 255, 255, 0.08)",
     "--vxs-raised-highlight": "inset 0 1px 0 rgba(255, 255, 255, 0.045)",
     "--vxs-shadow-composer": "0 8px 24px rgba(0, 0, 0, 0.22)",
-    "--vxs-menu": "#2b2935",
+    "--vxs-menu": "#2b2636",
     "--vxs-live-fill": "rgba(255, 255, 255, 0.03)",
     "--vxs-live-border": "rgba(255, 255, 255, 0.07)",
     "--vxs-row-hover": "rgba(255, 255, 255, 0.045)",
@@ -162,7 +162,7 @@ describe("token table (FRAME 1.2)", () => {
     "--vxs-add-text": "#a8e2bf",
     "--vxs-del-text": "#f0b0b3",
     "--vxs-window-rim": "rgba(255, 255, 255, 0.09)",
-    "--vxs-code": "#121117",
+    "--vxs-code": "#120f18",
     "--vxs-card": "rgba(255, 255, 255, 0.035)",
     "--vxs-card-2": "rgba(255, 255, 255, 0.055)",
     "--vxs-chip-fill": "rgba(255, 255, 255, 0.025)",
@@ -179,7 +179,7 @@ describe("token table (FRAME 1.2)", () => {
     "--vxs-glow-shadow": "0 0 10px rgba(155, 108, 255, 0.45)",
     "--vxs-quick-text": "#9ce0cf",
     "--vxs-research-text": "#a9c8ff",
-    "--vxs-terminal": "#121115",
+    "--vxs-terminal": "#120f18",
     // accent at the default preset (#9274EC)
     "--vxs-accent": "#9274ec",
     "--vxs-accent-strong": "#7c5ce6",
@@ -201,7 +201,7 @@ describe("token table (FRAME 1.2)", () => {
 
   test("solid sidebar set", () => {
     expect(tokens).toContain('html[data-shell="signature"][data-vxs-glass="off"]')
-    expect(tokens).toMatch(/--vxs-sidebar-fill:\s*#211e2b/)
+    expect(tokens).toMatch(/--vxs-sidebar-fill:\s*#231d2f/)
     expect(tokens).toMatch(/--vxs-sidebar-blur:\s*none/)
   })
 })

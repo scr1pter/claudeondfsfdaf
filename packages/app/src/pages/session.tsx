@@ -2170,7 +2170,7 @@ export default function Page() {
     ),
   )
 
-  let fill = () => {}
+  let fill = (_measured = false) => {}
 
   const setScrollRef = (el: HTMLDivElement | undefined) => {
     scroller = el
@@ -2234,7 +2234,7 @@ export default function Page() {
     if (historyContinuationFrame !== undefined) cancelAnimationFrame(historyContinuationFrame)
   })
 
-  fill = () => {
+  fill = (measured = false) => {
     if (fillFrame !== undefined) return
 
     fillFrame = requestAnimationFrame(() => {
@@ -2247,6 +2247,9 @@ export default function Page() {
       if (!el) return
       if (el.scrollHeight > el.clientHeight + 1) return
       if (!historyMore()) return
+      // A new row has its guessed height until the end of this frame: a long answer is only seen to fill the chat in the
+      // next one.
+      if (signature() && !measured) return fill(true)
 
       void loadOlder()
     })
@@ -3001,7 +3004,11 @@ export default function Page() {
           </Show>
           <BrowserStage />
           <SessionContextPopup />
-          <BrowserActivity sessionID={params.id} parentOf={(sessionID) => sync().session.get(sessionID)?.parentID} />
+          <BrowserActivity
+            sessionID={params.id}
+            parentOf={(sessionID) => sync().session.get(sessionID)?.parentID}
+            focusAfter={focusInput}
+          />
         </div>
 
         <Show when={!terminalInColumn()}>

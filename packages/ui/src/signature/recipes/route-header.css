@@ -1,11 +1,11 @@
-/* Signature route header (SCREENS 1.2). 44 tall, fill main, padding 0 12 0 20, drag region. */
+/* Signature route header (SCREENS 1.2). 44 tall, fill main, padding 0 12 0 20 and the room of the window's own buttons, drag region. */
 html[data-shell="signature"] [data-vxs="route-header"] {
   flex: none;
   display: flex;
   align-items: center;
   height: 44px;
   box-sizing: border-box;
-  padding: 0 12px 0 20px;
+  padding: 0 calc(12px + var(--vxs-window-right, 0px)) 0 20px;
   background: var(--vxs-main);
   border-bottom: 1px solid transparent;
   color: var(--vxs-text);
@@ -22,7 +22,12 @@ html[data-shell="signature"] [data-vxs="route-header"][data-scrolled] {
  * region, so the buttons over it take their clicks.
  */
 html[data-shell="signature"] [data-vxs="route-header"][data-sidebar="hidden"] {
-  padding-left: 12px;
+  padding-left: max(12px, var(--vxs-window-left, 0px));
+}
+
+/* Beside the rail the Mac's own buttons reach over its edge (frame/sidebar-store.ts headerPaddingLeft, as above). */
+html[data-shell="signature"] [data-vxs="route-header"][data-sidebar="rail"] {
+  padding-left: max(20px, calc(var(--vxs-window-left, 0px) - 52px));
 }
 
 html[data-shell="signature"] [data-vxs="route-header"][data-sidebar="hidden"]::before {

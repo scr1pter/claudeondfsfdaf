@@ -39,16 +39,18 @@ test("it takes the whole window, and only Restart restarts", async ({ page }) =>
   expect(await restarts(page)).toBe(1)
 })
 
-test("on Windows the strip that moves the window stays over it", async ({ page }) => {
+test("on Windows it reaches the window's top, and its top edge moves the window", async ({ page }) => {
   await open(page, { query: "os=windows" })
   await launched(page)
-  const strip = page.locator("[data-vector-native-window-chrome]")
-  await expect(strip).toHaveCount(1)
   await stop(page)
   await expect(notice(page)).toBeVisible()
-  await expect(strip).toHaveCount(1)
-  expect(await strip.boundingBox()).toEqual({ x: 0, y: 0, width: 1520, height: 40 })
-  expect(await notice(page).boundingBox()).toEqual({ x: 0, y: 40, width: 1520, height: 860 })
+  await expect(page.locator("[data-vector-native-window-chrome]")).toHaveCount(0)
+  expect(await notice(page).boundingBox()).toEqual({ x: 0, y: 0, width: 1520, height: 900 })
+  const edge = await notice(page).evaluate((screen) => {
+    const style = getComputedStyle(screen, "::before")
+    return { top: style.top, width: style.width, height: style.height, region: style.getPropertyValue("app-region") }
+  })
+  expect(edge).toEqual({ top: "0px", width: "1520px", height: "44px", region: "drag" })
 })
 
 test("Restart is the first stop of the keyboard", async ({ page }) => {
@@ -91,11 +93,11 @@ for (const size of [
     })
     expect(sizes).toEqual({
       window: [0, 0, size.width, size.height],
-      tile: [28, 28, "8px"],
+      tile: [56, 56, "13px"],
       line: [18, "400 13px/18px"],
       button: 28,
       gaps: [16, 16],
-      top: (size.height - 106) / 2,
+      top: (size.height - 134) / 2,
       centres: [size.width / 2, size.width / 2, size.width / 2],
     })
   })

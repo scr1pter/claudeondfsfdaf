@@ -71,6 +71,41 @@ function asking(sessionID: string) {
   ]
 }
 
+/** A long conversation: each question is a line, and each answer is higher than what the list takes a row for unread. */
+function talk(sessionID: string, turns: number) {
+  const [question] = questions(sessionID, 1)
+  const [, answer] = asking(sessionID)
+  const words = "An answer is mostly long enough to need a second line in the chat, as this one does. ".repeat(4)
+  return Array.from({ length: turns }, (_, index) => {
+    const id = `msg_${String(index).padStart(3, "0")}`
+    const time = { created: minutes(400 - index), completed: minutes(400 - index) }
+    return [
+      {
+        info: { ...question!.info, id: `${id}a`, time },
+        parts: [
+          {
+            ...question!.parts[0]!,
+            id: `prt_${id}a`,
+            messageID: `${id}a`,
+            text: index === turns - 1 ? LAST : `Question ${index}`,
+          },
+        ],
+      },
+      {
+        info: { ...answer!.info, id: `${id}b`, parentID: `${id}a`, time },
+        parts: [
+          {
+            ...answer!.parts[0]!,
+            id: `prt_${id}b`,
+            messageID: `${id}b`,
+            text: Array.from({ length: 4 }, () => words).join("\n\n"),
+          },
+        ],
+      },
+    ]
+  }).flat()
+}
+
 /** A finished plan that waits for its answer, as the plan's own scenario has it. */
 const waitingPlan = (sessionID: string): unknown[] =>
   JSON.parse(JSON.stringify(planMessages({ state: "ready" })).replaceAll(WARN_ID, sessionID))
@@ -882,3 +917,59 @@ test("with Changes open, coming back from Settings shows the chat's end, and the
   }
   expect(await page.evaluate(() => (window as unknown as { left: string[] }).left)).toEqual([])
 })
+
+// The list takes every row it has not drawn yet for a low one, and corrects the position when one comes in and is higher.
+for (const animated of [true, false])
+  test(`each Page Up moves the chat by a page, also where rows come in that were never drawn${animated ? "" : ", with animations off"}`, async ({
+    page,
+  }) => {
+    // As the browser does where the system's animations are off: a smooth scroll is there at once.
+    if (!animated)
+      await page.addInitScript(() => {
+        const scroll = Element.prototype.scrollTo as (options: ScrollToOptions) => void
+        Element.prototype.scrollTo = function (options?: ScrollToOptions | number, top?: number) {
+          if (typeof options === "number") return scroll.call(this, { left: options, top, behavior: "instant" })
+          return scroll.call(this, { ...options, behavior: "instant" })
+        }
+      })
+    const { read } = await open(page, WARN_ID, talk(WARN_ID, 90))
+    read.answer.resolve()
+    await expect(question(page, LAST)).toBeVisible()
+    const chat = page.locator(".scroll-view__viewport", { has: page.locator("[data-timeline-row]") })
+    await chat.focus()
+    const height = await chat.evaluate((element) => {
+      const watched = window as unknown as { moved: () => number }
+      // How far the words themselves have moved: a row that stays in the page over one press is followed.
+      const held = { key: "", top: 0 }
+      const rows = () => [...element.querySelectorAll<HTMLElement>("[data-timeline-key]")]
+      const top = (row: HTMLElement) => row.getBoundingClientRect().top - element.getBoundingClientRect().top
+      watched.moved = () => {
+        const before = rows().find((row) => row.dataset.timelineKey === held.key)
+        const moved = before ? top(before) - held.top : 0
+        const next = rows().find((row) => row.getBoundingClientRect().height > 0 && top(row) >= 0)!
+        held.key = next.dataset.timelineKey!
+        held.top = top(next)
+        return Math.round(moved)
+      }
+      watched.moved()
+      return element.clientHeight
+    })
+    const moved: number[] = []
+    for (const _ of Array(12)) {
+      await page.keyboard.press("PageUp")
+      const last = { top: -1 }
+      await expect
+        .poll(
+          async () => {
+            const top = await chat.evaluate((element) => element.scrollTop)
+            const still = top === last.top
+            last.top = top
+            return still
+          },
+          { intervals: [300] },
+        )
+        .toBe(true)
+      moved.push(await page.evaluate(() => (window as unknown as { moved: () => number }).moved()))
+    }
+    expect(moved.filter((by) => Math.abs(by - height * 0.8) > 3)).toEqual([])
+  })

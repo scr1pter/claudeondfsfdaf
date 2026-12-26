@@ -156,6 +156,41 @@ test("Close leads back past every Settings page when a session's tab went meanwh
   await expect(page).not.toHaveURL(/\/place\/settings/)
 })
 
+test("the browser's Back after Settings was closed does not open Settings again", async ({ page }) => {
+  await open(page)
+  await page.keyboard.press("Escape")
+  await expect(root(page)).toHaveCount(0)
+  const first = page.url()
+  await sidebar(page).getByText("Shorten Windows installer progress copy").click()
+  await expect(page).not.toHaveURL(first)
+  const second = page.url()
+
+  await page.keyboard.press("F9")
+  await row(page, "Notifications").click()
+  await expect(page).toHaveURL(/notifications$/)
+  await row(page, "Appearance").click()
+  await expect(page).toHaveURL(/appearance$/)
+  await root(page).getByRole("button", { name: "Back to Vector" }).click()
+  await expect(root(page)).toHaveCount(0)
+  await expect(page).toHaveURL(second)
+
+  // From Settings itself the browser's Back leads to the session as well.
+  await page.keyboard.press("F9")
+  await row(page, "Notifications").click()
+  await expect(page).toHaveURL(/notifications$/)
+  await page.goBack()
+  await expect(page).toHaveURL(second)
+  await expect(root(page)).toHaveCount(0)
+  const seen: string[] = []
+  while (page.url() !== first && seen.length < 6) {
+    await page.evaluate(() => window.history.back())
+    await page.waitForTimeout(300)
+    seen.push(new URL(page.url()).pathname)
+  }
+  expect(page.url()).toBe(first)
+  expect(seen.filter((path) => path.startsWith("/place/settings"))).toEqual([])
+})
+
 test("Escape on a row clears the search before it leaves Settings, in a wide and a narrow window", async ({ page }) => {
   await open(page)
   await search(page).fill("short")
@@ -434,3 +469,30 @@ test("flag off: nothing of the new Settings is on the page", async ({ page }) =>
   await expect(page).not.toHaveURL(/\/(place|session)\//)
   await expect(page.locator("[data-vxs-settings]")).toHaveCount(0)
 })
+
+for (const way of ["Back to Vector", "Escape"] as const)
+  test(`Settings opened over Automations and closed by ${way} is not in the browser's history`, async ({ page }) => {
+    await open(page)
+    await page.keyboard.press("Escape")
+    await expect(root(page)).toHaveCount(0)
+    const session = page.url()
+    await sidebar(page).getByText("Automations", { exact: true }).first().click()
+    await expect(page).toHaveURL(/\/place\/automations/)
+    const automations = page.url()
+
+    await page.keyboard.press("F9")
+    await row(page, "Notifications").click()
+    await expect(page).toHaveURL(/notifications$/)
+    if (way === "Escape") await page.keyboard.press("Escape")
+    if (way !== "Escape") await root(page).getByRole("button", { name: way }).click()
+    await expect(root(page)).toHaveCount(0)
+    await expect(page).toHaveURL(automations)
+
+    // Settings left the page under it in the history once more: the first step back stays there.
+    await page.goBack()
+    await expect(page).toHaveURL(automations)
+    await expect(root(page)).toHaveCount(0)
+    await page.goBack()
+    await expect(page).toHaveURL(session)
+    await expect(root(page)).toHaveCount(0)
+  })

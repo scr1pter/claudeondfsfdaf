@@ -44,6 +44,11 @@ html[data-shell="signature"] [data-vxs-transcript] [data-vxs-row2] {
   background: var(--vxs-main) !important;
 }
 
+/* Without a row of its own the first row's top padding is the whole distance to the header. */
+html[data-shell="signature"] [data-vxs-transcript] [data-vxs-row2][data-bare] {
+  margin-bottom: 0;
+}
+
 /* What scrolls up fades out under the header, not in it (Chat). */
 html[data-shell="signature"] [data-vxs-transcript] [data-vxs-row2]::after {
   content: "";
@@ -52,6 +57,10 @@ html[data-shell="signature"] [data-vxs-transcript] [data-vxs-row2]::after {
   height: 24px;
   background: linear-gradient(180deg, var(--vxs-main), transparent);
   pointer-events: none;
+}
+
+html[data-shell="signature"] [data-vxs-transcript] [data-vxs-row2][data-bare]::after {
+  height: 16px;
 }
 
 /*

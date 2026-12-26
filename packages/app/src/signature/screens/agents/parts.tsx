@@ -1,6 +1,7 @@
 // Small pieces the cards, the rows and the review strip share.
+import { VectorGlyph } from "@vectordevai/ui/signature/vector-logo"
 import { Match, Show, Switch } from "solid-js"
-import { AgentGlyph, DiamondGlyph } from "../../sidebar/glyphs"
+import { DiamondGlyph } from "../../sidebar/glyphs"
 import { whereOf, type Changes, type DashboardAgent, type Look } from "./model"
 
 export function Orbit(props: { size: 10 | 12 }) {
@@ -65,7 +66,7 @@ export function LookGlyph(props: { look: Look }) {
 export function KindGlyph(props: { agent: DashboardAgent; role?: string }) {
   return (
     <span data-slot="kind" aria-hidden="true">
-      <Switch fallback={<AgentGlyph />}>
+      <Switch fallback={<VectorGlyph />}>
         <Match when={props.role === "review"}>
           <svg
             width="14"

@@ -1,12 +1,13 @@
 // The sidebar's chrome row (FRAME 3.1): Hide sidebar, Back, Forward and the Agent | Editor switch. The row's box and
 // its 78 px inset for the traffic lights are the frame's (frame.css).
 import { VxsIconButton } from "@vectordevai/ui/signature/recipes/icon-button"
+import { VectorLogo } from "@vectordevai/ui/signature/vector-logo"
 import { useLocation } from "@solidjs/router"
 import { createEffect, untrack } from "solid-js"
 import { useTabs } from "@/context/tabs"
 import { useFrameContext } from "../../frame/frame-context"
 import { handFocus, SIDEBAR_TOGGLE } from "../../frame/hand-focus"
-import { AgentGlyph, BackGlyph, EditorGlyph, ForwardGlyph, HideSidebarGlyph } from "../glyphs"
+import { BackGlyph, EditorGlyph, ForwardGlyph, HideSidebarGlyph } from "../glyphs"
 import { useShortcuts } from "../keys"
 import { canBack, canForward, followHistory, historyBack, historyForward } from "./history"
 
@@ -67,7 +68,7 @@ export function SidebarChromeRow() {
           title={shortcuts.tip(ctx.t("vxs.sidebar.mode.agent"), "mode")}
           onClick={() => ctx.bridge.open.agentMode()}
         >
-          <AgentGlyph />
+          <VectorLogo size={18} />
         </button>
         <button
           type="button"

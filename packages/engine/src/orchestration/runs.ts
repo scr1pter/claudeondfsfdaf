@@ -126,7 +126,7 @@ const layer = Layer.effect(
           ...permission.filter((rule) => rule.permission === "bash").map((rule) => rule.pattern),
         ]
         const planAgents: WorkflowPlan.Agent[] = catalog.map((item) => {
-          const permission = Permission.merge(item.permission, context.permission ?? [])
+          const permission = Permission.joined(item.permission, context.permission)
           const actions = (tool: string) =>
             ["*", ...permission.filter((rule) => rule.permission === tool).map((rule) => rule.pattern)].map(
               (pattern) => Permission.evaluate(tool, pattern, permission).action,
@@ -135,7 +135,7 @@ const layer = Layer.effect(
             name: item.name,
             allowed:
               Permission.evaluate("task", item.name, caller?.permission ?? []).action !== "deny" &&
-              Permission.evaluate("task", item.name, caller?.permission ?? [], context.permission ?? []).action !==
+              Permission.evaluate("task", item.name, Permission.joined(caller?.permission ?? [], context.permission)).action !==
                 "deny",
             primary: item.mode === "primary",
             hidden: item.native === true && item.hidden === true,

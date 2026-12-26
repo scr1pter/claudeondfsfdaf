@@ -4,7 +4,7 @@ import { contextPopup } from "./session-context-popup-state"
 import "./session-context-popup.css"
 
 const MARGIN = 16
-// Under the header's right end, where the ring usually is.
+// Under the header's right end.
 const TOP = 56
 
 /**
@@ -14,6 +14,22 @@ const TOP = 56
  */
 export function ContextPopupSurface(props: { label: string; children: JSX.Element }) {
   const state = { left: false }
+  // The ring stands under the typing bar, at the window's foot: the pop-up opens over it. In a short window, or with the
+  // ring somewhere else, it opens where there is room.
+  const above = () => {
+    const ring = contextPopup.opened() && contextPopup.ring()
+    return !!ring && ring.getBoundingClientRect().top > window.innerHeight / 2
+  }
+  // Like the model picker, it stands over the typing bar and leaves what is being written in sight.
+  const anchor = (ring: HTMLElement) => {
+    const from = ring.getBoundingClientRect()
+    const box = ring
+      .closest('[data-component="vxs-chip-row"]')
+      ?.parentElement?.querySelector('[data-vxs-composer="box"]')
+      ?.getBoundingClientRect()
+    const top = above() ? Math.min(from.top, box?.top ?? from.top) : from.top
+    return { x: from.left, y: top, width: from.width, height: from.bottom - top }
+  }
   onCleanup(contextPopup.close)
 
   return (
@@ -23,8 +39,8 @@ export function ContextPopupSurface(props: { label: string; children: JSX.Elemen
         if (!open) contextPopup.close()
       }}
       anchorRef={contextPopup.ring}
-      getAnchorRect={(ring) => ring?.getBoundingClientRect() ?? { x: window.innerWidth - MARGIN, y: TOP }}
-      placement="bottom-end"
+      getAnchorRect={(ring) => (ring ? anchor(ring) : { x: window.innerWidth - MARGIN, y: TOP })}
+      placement={above() ? "top-end" : "bottom-end"}
       gutter={6}
       overflowPadding={MARGIN}
     >

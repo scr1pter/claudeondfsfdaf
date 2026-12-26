@@ -232,7 +232,7 @@ export function AccountPage(props: { preview?: AccountState; previewWorkspaces?:
                   This cannot be undone. Vector deletes your account and sign-in and stops the CLI tokens this account
                   has issued. Any Vector Codium plan ends at once, and what is left of this month can no longer be used.
                   {workspaces &&
-                    " Access to your Vector cloud workspaces closes immediately, and their files are queued for cleanup, which may take time."}{" "}
+                    " Access to your cloud workspaces closes immediately, and their files are queued for cleanup, which may take time."}{" "}
                   Repositories on your own machine are not touched, and neither is anything you have already published
                   to your own cloud accounts.
                 </p>

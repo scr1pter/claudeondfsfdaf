@@ -53,6 +53,8 @@ export type SessionContextCardProps = {
   onSwitch: (server: string) => void
   /** Where auto-compact runs; left out where the choice cannot be offered. */
   limit?: { blocked: boolean; onChange: (limit: number | undefined) => void }
+  /** What is left of the person's Codium plan, in words; left out without one, and in today's design. */
+  plan?: string
   /** Opens the session's ledger; left out where there is no room or no session for it. */
   onDetails?: () => void
 }
@@ -131,6 +133,7 @@ export function SessionContextCard(props: SessionContextCardProps) {
           <Details onDetails={() => props.onDetails?.()} />
         </div>
       </Show>
+      <Show when={props.plan}>{(plan) => <p class="vector-context-card-note">{plan()}</p>}</Show>
     </div>
   )
 }

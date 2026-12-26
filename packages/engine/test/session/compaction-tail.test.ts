@@ -1,3 +1,4 @@
+import { deflateSync } from "node:zlib"
 import { describe, expect } from "bun:test"
 import { Effect, Layer } from "effect"
 import { SessionV1 } from "@vectordevai/core/v1/session"
@@ -41,6 +42,15 @@ function png(width: number, height: number, bytes = 24) {
   return `data:image/png;base64,${data.toString("base64")}`
 }
 
+function asked(index: number, text: string): SessionV1.WithParts {
+  const { info, parts } = message(index, text)
+  const from = { providerID: model.providerID, modelID: model.id }
+  return {
+    info: { id: info.id, sessionID, role: "user", agent: "build", model: from, time: { created: index } },
+    parts,
+  }
+}
+
 function screenshot(index: number, url: string, frame?: { width: number; height: number }): SessionV1.WithParts {
   const msg = message(index, "Screenshot captured")
   msg.parts.push({
@@ -75,14 +85,6 @@ function screenshot(index: number, url: string, frame?: { width: number; height:
 describe("compaction select", () => {
   it.effect("keeps a newest message that waits for its answer word for word, whatever its size and the setting", () =>
     Effect.gen(function* () {
-      const asked = (index: number, text: string): SessionV1.WithParts => {
-        const { info, parts } = message(index, text)
-        const from = { providerID: model.providerID, modelID: model.id }
-        return {
-          info: { id: info.id, sessionID, role: "user", agent: "build", model: from, time: { created: index } },
-          parts,
-        }
-      }
       const messages = [asked(0, "zero"), message(1), asked(2, "x".repeat(400_000))]
       for (const compaction of [{}, { tail_turns: 0 }]) {
         const input = { messages, cfg: { compaction }, model }
@@ -111,6 +113,29 @@ describe("compaction image estimate", () => {
         expect(baseline).toBeGreaterThan(250)
         expect(baseline).toBeLessThan(5_000)
       }
+    }),
+  )
+
+  it.effect("counts the screens a model that may train gets, and none that the person keeps from it", () =>
+    Effect.gen(function* () {
+      const messages = [
+        asked(1, "look"),
+        screenshot(2, png(1440, 900)),
+        asked(3, "again"),
+        screenshot(4, png(1440, 900)),
+      ]
+      const mayTrain = { ...model, freeModel: { dataPolicy: "may-train" as const } } as typeof model
+      const kept = yield* estimate({ messages, model: mayTrain })
+      const seen = yield* estimate({ messages, model: mayTrain, training: true })
+      expect(kept).toBeLessThan(500)
+      expect(seen).toBeGreaterThan(kept + 1_500)
+      // So a summary keeps the turns word for word whose screens are not sent.
+      const cfg = { compaction: { preserve_recent_tokens: 1_000, tail_turns: 2 } }
+      const input = { messages: [asked(0, "x".repeat(20_000)), ...messages], cfg, model: mayTrain }
+      expect((yield* SessionCompaction.select(input)).tail_start_id).toBe(messages[0]!.info.id)
+      expect((yield* SessionCompaction.select({ ...input, training: true })).tail_start_id).not.toBe(
+        messages[0]!.info.id,
+      )
     }),
   )
 
@@ -154,6 +179,94 @@ describe("compaction image estimate", () => {
       const tokens = yield* estimate({ messages: [remote], model: selectedModel })
       expect(tokens).toBeGreaterThan(1_000)
       expect(tokens).toBeLessThan(5_000)
+    }),
+  )
+
+  it.effect("counts a PDF by its pages and sound by its size, never by the length of their data", () =>
+    Effect.gen(function* () {
+      const id = MessageID.make("msg_file")
+      const taken = (mime: string, content: string, bytes: number) =>
+        estimate({
+          messages: [
+            {
+              info: {
+                id,
+                role: "user",
+                sessionID,
+                agent: "build",
+                model: { providerID: model.providerID, modelID: model.id },
+                time: { created: 0 },
+              },
+              parts: [
+                {
+                  id: PartID.make("prt_file"),
+                  messageID: id,
+                  sessionID,
+                  type: "file",
+                  mime,
+                  url: `data:${mime};base64,${Buffer.from(content.padEnd(bytes, " "), "latin1").toString("base64")}`,
+                },
+              ],
+            },
+          ],
+          model,
+        })
+      const pages = "<< /Type /Pages /Count 3 >> << /Type /Page >> << /Type/Page/Parent 1 0 R >> << /Type /Page>>"
+      // Three pages, whether they are written in 5,000 bytes or scanned in 3 MB.
+      for (const bytes of [5_000, 3_000_000]) {
+        const tokens = yield* taken("application/pdf", `%PDF-1.4 ${pages}`, bytes)
+        expect(tokens).toBeGreaterThan(9_000)
+        expect(tokens).toBeLessThan(9_200)
+      }
+      // One made for the web says at its beginning how many pages it has, when their list is compressed.
+      const web = yield* taken("application/pdf", "%PDF-1.7 << /Linearized 1 /L 3000000 /N 4 /T 90 >>", 3_000_000)
+      expect(web).toBeGreaterThan(12_000)
+      expect(web).toBeLessThan(12_200)
+      // Most programs write the list of the pages compressed. A note put on a page later writes that page once more.
+      const thirty = Array.from({ length: 30 }, (_, index) => `<< /Type /Page /Parent 1 0 R /Rotate ${index} >>`)
+      const list = deflateSync(Buffer.from(`1 0 2 40 << /Type /Pages /Count 30 >> ${thirty.join("\n")}`))
+      const packed = (data: Buffer) =>
+        Buffer.concat([
+          Buffer.from(`%PDF-1.7\n9 0 obj\n<< /Type /ObjStm /N 31 /First 8 /Length ${data.length} >>\nstream\r\n`),
+          data,
+          Buffer.from("\nendstream\nendobj\n"),
+        ]).toString("latin1")
+      for (const added of ["", "5 0 obj\n<< /Type /Page /Annots [7 0 R] >>\nendobj\n"]) {
+        const tokens = yield* taken("application/pdf", packed(list) + added, 56_000)
+        expect(tokens).toBeGreaterThan(90_000)
+        expect(tokens).toBeLessThan(93_200)
+      }
+      // A locked one cannot be unpacked, and still shows what stands on each page as a piece of its own.
+      const locked = thirty.map((_, index) => `${index} 0 obj\n<< /Length 4 >>\nstream\nabcd\nendstream\nendobj\n`)
+      const tokens = yield* taken("application/pdf", packed(Buffer.from("locked")) + locked.join(""), 56_000)
+      expect(tokens).toBeGreaterThan(90_000)
+      expect(tokens).toBeLessThan(93_200)
+      // One made to be unpacked for ever is given up at the first list that is too long, and counted like a locked one.
+      const bomb = packed(deflateSync(Buffer.alloc(40_000_000))).repeat(120)
+      const started = performance.now()
+      expect(yield* taken("application/pdf", bomb + locked.join(""), 56_000)).toBeGreaterThan(90_000)
+      expect(performance.now() - started).toBeLessThan(1_000)
+      // Nor does the number of lists make it slow, whether they share one stream or its end, or are all empty.
+      const none = deflateSync(Buffer.alloc(0)).toString("latin1")
+      for (const lists of [
+        `${"/Type/ObjStm ".repeat(160_000)}stream\n${none}\nendstream`,
+        `${`/Type/ObjStm stream\n${none}`.repeat(70_000)}\nendstream`,
+        `/Type/ObjStm stream\n${none}\nendstream `.repeat(50_000),
+      ]) {
+        const started = performance.now()
+        yield* taken("application/pdf", lists, 0)
+        expect(performance.now() - started).toBeLessThan(1_000)
+      }
+      // A file is counted once and remembered by what is in it, also beside another of the same length.
+      const [two, one] = ["<< /Type /Page >> << /Type /Page >>", "<< /Type /Page >> << /Type /Font >>"]
+      for (const _ of [1, 2]) {
+        const counts = [yield* taken("application/pdf", two!, 5_000), yield* taken("application/pdf", one!, 5_000)]
+        expect(counts.map((tokens) => Math.floor(tokens / 3_000))).toEqual([2, 1])
+      }
+      const unknown = yield* taken("application/pdf", "%PDF-1.7", 500_000)
+      expect(unknown).toBeGreaterThan(20_000)
+      expect(unknown).toBeLessThan(20_200)
+      expect(yield* taken("audio/mpeg", "", 1_000_000)).toBeLessThan(2_200)
     }),
   )
 

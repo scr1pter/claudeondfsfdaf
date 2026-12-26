@@ -677,7 +677,8 @@ for (const on of [true, false]) {
   })
 }
 
-test("Push acts on this computer's folders only: a chat of another server has no way to it", async ({ page }) => {
+/** The desktop's two code hosts, which write down what they are asked. */
+async function codeHosts(page: Page) {
   await page.addInitScript(() => {
     const calls: string[] = []
     const host = (name: string) => ({
@@ -698,7 +699,11 @@ test("Push acts on this computer's folders only: a chat of another server has no
       set: (next: object) => (held.api = { ...next, github, gitlab }),
     })
   })
-  const calls = () => page.evaluate(() => (window as unknown as { pushCalls: string[] }).pushCalls)
+  return () => page.evaluate(() => (window as unknown as { pushCalls: string[] }).pushCalls)
+}
+
+test("Push acts on this computer's folders only: a chat of another server has no way to it", async ({ page }) => {
+  const calls = await codeHosts(page)
   const menu = page.locator('[data-vxs-part="session-menu-trigger"]')
   const search = page.getByRole("dialog", { name: "Search" })
   const offered = async () => {
@@ -727,6 +732,24 @@ test("Push acts on this computer's folders only: a chat of another server has no
   await menu.click()
   await page.getByRole("menuitem", { name: "Push to GitHub…" }).click()
   await expect(page.locator('[data-vxs-session-dialog="push"]')).toBeVisible()
+})
+
+test("today's design, a chat of another server has no way to Push, and this computer's own has both", async ({
+  page,
+}) => {
+  const calls = await codeHosts(page)
+  const paths = await open(page, { here: "off", box: "off" }, false)
+  const menu = page.getByRole("button", { name: "More options" })
+  const push = page.getByRole("menuitem", { name: /^Push to Git(Hub|Lab)…/ })
+  await menu.click()
+  await expect(page.getByRole("menuitem", { name: "Rename" })).toBeVisible()
+  await expect(push).toHaveCount(0)
+  expect(await calls()).toEqual([])
+
+  await page.goto(paths.session)
+  await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+  await menu.click()
+  await expect(push).toHaveCount(2)
 })
 
 test("Vector Local is set up on the server the new session is for", async ({ page }) => {

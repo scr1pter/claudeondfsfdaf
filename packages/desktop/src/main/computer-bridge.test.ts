@@ -258,6 +258,33 @@ describe("bridge server", () => {
     expect("reason" in body).toBe(false)
   })
 
+  test("whether a model that may train sees the screen is answered from the settings, without the capabilities", async () => {
+    const state = { asked: 0, on: false }
+    const bridge = await startComputerBridge({
+      executor: recorder().executor,
+      capabilities: () => {
+        state.asked++
+        return CAPABILITIES
+      },
+      training: () => state.on,
+    })
+    bridges.push(bridge)
+    const url = `${bridge.url}/computer/training`
+    const answer = async (at: string, auth: Record<string, string>) => {
+      const response = await fetch(at, { headers: auth })
+      return [response.status, await response.json()]
+    }
+    const auth = { authorization: `Bearer ${bridge.token}`, [PROTOCOL_HEADER]: "1" }
+    expect(await answer(url, auth)).toEqual([200, { training: false }])
+    state.on = true
+    expect(await answer(url, auth)).toEqual([200, { training: true }])
+    expect((await fetch(url, { headers: { ...auth, authorization: "Bearer other" } })).status).toBe(401)
+    expect(state.asked).toBe(0)
+    // Without word from the desktop the screen stays with other models.
+    const quiet = await start()
+    expect(await answer(`${quiet.url}/computer/training`, headers(quiet))).toEqual([200, { training: false }])
+  })
+
   test("capabilities that throw, reject or have the wrong shape are 409 unavailable", async () => {
     const answers: (() => Computer.Capabilities | Promise<Computer.Capabilities>)[] = [
       () => {
@@ -448,6 +475,7 @@ describe("bridge server", () => {
     const attempts: [string, string, Record<string, string>?][] = [
       ["GET", "/computer"],
       ["POST", "/computer/capabilities"],
+      ["POST", "/computer/training"],
       ["POST", "/computer/"],
       ["POST", "/computer?x=1"],
       ["GET", "/computer/capabilities?x=1"],

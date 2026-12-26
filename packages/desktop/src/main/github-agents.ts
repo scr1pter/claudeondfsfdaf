@@ -20,6 +20,7 @@ import {
   githubJson,
   GithubRequestError,
   gitRemotes,
+  NoGithubRemoteError,
   pickBaseRemote,
   type GithubAccess,
   type GithubRepoRef,
@@ -207,7 +208,7 @@ export function createGithubAgents(deps: Dependencies) {
     const signed = actor.access
     const repo = await repository(cwd)
     if (!signed) throw new Error("Sign in to GitHub to work in this repository.")
-    if (!repo) throw new Error("Add a GitHub remote to this repository first.")
+    if (!repo) throw new NoGithubRemoteError()
     const response = await githubFetch(signed, repoPath(repo))
     const info: unknown = await response.json()
     if (

@@ -60,8 +60,15 @@ export function sidebarColumnWidth(state: Pick<SidebarState, "mode" | "width">) 
   return clampSidebarWidth(state.width)
 }
 
-/** Header row 1 left padding: 20 beside the sidebar or the rail; hidden, the 12 of the buttons in its place. */
-export const headerPaddingLeft = (mode: SidebarMode) => (mode === "hidden" ? "12px" : "20px")
+/**
+ * Header row 1 left padding: 20 beside the sidebar; the Mac's own buttons reach over the rail's edge, and with the
+ * sidebar hidden they stand before the three buttons in its place, which take 96 with their gap (12 before them where
+ * the window draws none).
+ */
+export function headerPaddingLeft(mode: SidebarMode) {
+  if (mode === "hidden") return "calc(max(12px, var(--vxs-window-left, 0px)) + 96px)"
+  return mode === "rail" ? `max(20px, calc(var(--vxs-window-left, 0px) - ${SIDEBAR_RAIL}px))` : "20px"
+}
 
 /** ⌘B: expanded goes to the last collapsed mode, rail and hidden go back to expanded. */
 export function toggledSidebar(

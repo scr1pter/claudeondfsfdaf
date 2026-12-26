@@ -66,11 +66,10 @@ const layer = Layer.effectDiscard(
                 messageID: context.assistantMessageID,
                 callID: context.toolCallID,
               }
-              const target = yield* mutation.resolve({ path: input.path ?? ".", kind: "directory" })
-              yield* ExternalDirectory.assert(
+              const [target] = yield* ExternalDirectory.assert(
                 permission,
                 { sessionID: context.sessionID, agent: context.agent, source },
-                [target],
+                [yield* mutation.resolve({ path: input.path ?? ".", kind: "directory" })],
               )
               yield* permission.assert({
                 action: name,

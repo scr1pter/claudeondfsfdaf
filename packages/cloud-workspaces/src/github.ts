@@ -140,7 +140,7 @@ export async function publishWorkspaceChanges(input: PublishWorkspaceInput, fetc
   if (existing !== undefined) commit = await verifyCommit(existing)
   else {
     const created = await api("POST", `${prefix}/git/commits`, {
-      message: `Vector Cloud: ${input.title.trim()}${trailer}`,
+      message: `Vector: ${input.title.trim()}${trailer}`,
       tree: built.sha,
       parents: [input.baseCommit],
     })
@@ -200,7 +200,7 @@ export async function publishWorkspaceChanges(input: PublishWorkspaceInput, fetc
       head: branch,
       base: input.baseBranch,
       draft: true,
-      body: `Changes reviewed in Vector Cloud workspace ${input.workspaceId}.\n\nSnapshot: \`${input.snapshot.digest}\`\nBase: \`${input.baseCommit}\`\n\nCreated as a draft for human review. No merge was performed.`,
+      body: `Changes reviewed in Vector cloud workspace ${input.workspaceId}.\n\nSnapshot: \`${input.snapshot.digest}\`\nBase: \`${input.baseCommit}\`\n\nCreated as a draft for human review. No merge was performed.`,
     })
     if (!matchingPull(pull, input.repository, branch, input.baseBranch, commit) || !record(pull) || pull.draft !== true)
       throw new WorkspacePublishError("github_unavailable")

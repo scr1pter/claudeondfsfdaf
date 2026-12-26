@@ -1,6 +1,6 @@
 import { createEffect, onCleanup, untrack } from "solid-js"
 import { createStore } from "solid-js/store"
-import { desktopErrorText } from "@/utils/desktop-error"
+import { desktopErrorText, withoutGithub } from "@/utils/desktop-error"
 import type { AgentsStatus, GithubAgentsAPI } from "./agents-model"
 
 /** A repository change retires every in-flight status read before it can enable an action. */
@@ -12,6 +12,8 @@ export function createAgentsStatus(input: {
   const [state, setState] = createStore<{
     status?: AgentsStatus
     error?: string
+    /** The repository is not on GitHub: `error` says so, and nothing failed. */
+    offGithub?: boolean
     loading: boolean
     revision: number
     authorityEpoch: number
@@ -24,7 +26,7 @@ export function createAgentsStatus(input: {
   const retire = () => {
     requestEpoch += 1
     untrack(() => input.onRetire?.())
-    setState({ status: undefined, error: undefined, loading: false })
+    setState({ status: undefined, error: undefined, offGithub: undefined, loading: false })
     setState("authorityEpoch", (value) => value + 1)
   }
   const reload = () => {
@@ -40,7 +42,7 @@ export function createAgentsStatus(input: {
     onCleanup(() => {
       requestEpoch += 1
     })
-    setState({ status: undefined, error: undefined, loading: !!directory && !!api })
+    setState({ status: undefined, error: undefined, offGithub: undefined, loading: !!directory && !!api })
     if (!directory || !api) return
     void api
       .status(directory)
@@ -49,7 +51,7 @@ export function createAgentsStatus(input: {
       })
       .catch((cause: unknown) => {
         const error = desktopErrorText(cause, "Could not check GitHub. Try again.")
-        if (current === requestEpoch) setState({ error, loading: false })
+        if (current === requestEpoch) setState({ error, offGithub: withoutGithub(cause), loading: false })
       })
   })
   return { state, reload }

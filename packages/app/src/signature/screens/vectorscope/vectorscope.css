@@ -711,6 +711,12 @@ html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-p
   letter-spacing: 0.01em;
   color: var(--vxs-text-3);
 }
+html[data-shell="signature"]
+  [data-vxs-vectorscope-surface]
+  [data-vxs-part="vs-pull-row"][aria-current]
+  [data-vxs-part="vs-pull-meta"] {
+  color: var(--vxs-text-2);
+}
 html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-pull-right"] {
   display: flex;
   flex-direction: column;

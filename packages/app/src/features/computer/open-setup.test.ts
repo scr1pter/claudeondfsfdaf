@@ -7,7 +7,7 @@ import { openComputerSetup, openComputerShortcut } from "./open-setup"
 const roots: (() => void)[] = []
 afterEach(() => roots.splice(0).forEach((dispose) => dispose()))
 
-test("Change shortcut opens the new Settings at Hands and leaves no dialog over it", async () => {
+test("Change shortcut opens the new Settings at its rows of Hands and leaves no dialog over it", async () => {
   const seen: string[] = []
   createRoot((dispose) => {
     roots.push(dispose)
@@ -30,7 +30,7 @@ test("Change shortcut opens the new Settings at Hands and leaves no dialog over 
     show: async () => void seen.push("today"),
     push: async () => void seen.push("today"),
   })
-  expect(seen).toEqual(["closed", "settings/hands"])
+  expect(seen).toEqual(["closed", "settings/hands/vxs.settings.hands.working"])
 })
 
 test("the Stop shortcut's setting in today's dialog opens only while it still belongs to the pick", async () => {

@@ -466,6 +466,38 @@ describe("SessionTaskSize.size", () => {
     expect(tail[0]?.tier).toBe("thorough")
   })
 
+  test("a step a summary keeps word for word still belongs to the request whose opening it folded away", () => {
+    const opener = user(LARGE, { judge: "thorough" })
+    const folded = wrote("/r/first.ts")
+    const kept = wrote("/r/second.ts")
+    const [request] = size([opener, folded, kept])
+    const visible = new Set([kept.info.id])
+    const compaction = marker(SessionTaskSize.carry(request!, (message) => !visible.has(message.info.id)))
+    const after = [
+      kept,
+      compaction,
+      summary(compaction),
+      user("Continue if you have next steps.", { synthetic: true }),
+      assistant("Migrated the router."),
+    ]
+    const requests = size(after)
+    expect(requests).toHaveLength(1)
+    expect(requests[0]!.tier).toBe("thorough")
+    expect(requests[0]!.messages.map((message) => message.info.id)).toEqual(after.map((message) => message.info.id))
+    expect(SessionTaskSize.judgeable(requests, opener.info.id)?.files).toEqual(["/r/first.ts", "/r/second.ts"])
+
+    // A second summary hands on what the first one kept.
+    const again = marker(SessionTaskSize.carry(requests[0]!, () => true))
+    expect(again.parts.flatMap(recorded)[0]?.files).toEqual(["/r/first.ts", "/r/second.ts"])
+
+    // The judge's verdict among the kept steps stands for everything before it.
+    const judged = judgedBy("PASS")
+    const newer = marker(SessionTaskSize.carry(request!, () => true))
+    const settled = [judged, newer, summary(newer), assistant("Nothing left to do.")]
+    expect(size(settled)[0]?.carried?.files).toEqual(["/r/first.ts", "/r/second.ts"])
+    expect(SessionTaskSize.judgeable(size(settled), opener.info.id)).toBeUndefined()
+  })
+
   test("a continue after a compaction that recorded nothing is work of unknown size, not a bare reply", () => {
     const compaction = marker()
     const requests = size([compaction, summary(compaction), user("continue")])

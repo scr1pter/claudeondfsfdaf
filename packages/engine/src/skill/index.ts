@@ -9,6 +9,7 @@ import { Global } from "@vectordevai/core/global"
 import { SkillPlugin } from "@vectordevai/core/plugin/skill"
 import { Permission } from "@/permission"
 import { FSUtil } from "@vectordevai/core/fs-util"
+import { NetworkPath } from "@vectordevai/core/network-path"
 import { Config } from "@/config/config"
 import { FrontmatterError } from "@vectordevai/core/v1/config/error"
 import { ConfigMarkdown } from "@/config/markdown"
@@ -205,7 +206,12 @@ const discoverSkills = Effect.fnUntraced(function* (
     const upDirs = !trusted.trusted
       ? []
       : yield* fsys
-          .up({ targets: externalDirs, start: directory, stop: worktree })
+          .up({
+            targets: externalDirs,
+            start: directory,
+            stop: worktree,
+            skip: NetworkPath.skip([directory, worktree]),
+          })
           .pipe(Effect.catch(() => Effect.succeed([] as string[])))
 
     for (const root of upDirs) {

@@ -1,6 +1,6 @@
 import { BrowserWindow } from "electron"
 import type { DesktopMenuAction } from "@vectordevai/app/desktop-menu"
-import { createMainWindow, updateTitlebar } from "./windows"
+import { createMainWindow, normalZoom, updateTitlebar } from "./windows"
 
 export type DesktopMenuActionHandlers = Partial<{
   checkForUpdates: () => void
@@ -42,7 +42,7 @@ export function runDesktopMenuAction(
       win?.webContents.toggleDevTools()
       return
     case "view.resetZoom":
-      setZoom(win, 1)
+      setZoom(win, normalZoom())
       return
     case "view.zoomIn":
       setZoom(win, (win?.webContents.getZoomFactor() ?? 1) + 0.2)

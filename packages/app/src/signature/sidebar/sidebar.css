@@ -75,6 +75,23 @@ html[data-shell="signature"] [data-component="vxs-mode-segment"][aria-pressed="t
   color: var(--vxs-text);
 }
 
+html[data-shell="signature"] [data-component="vxs-mode-segment"][aria-pressed="false"] [data-component="vxs-logo"] {
+  opacity: 0.55;
+}
+
+/* With more contrast asked for, the lit half alone says which one is on. */
+html[data-shell="signature"][data-vector-high-contrast="true"]
+  [data-component="vxs-mode-segment"]
+  [data-component="vxs-logo"] {
+  opacity: 1;
+}
+
+@media (prefers-contrast: more) {
+  html[data-shell="signature"] [data-component="vxs-mode-segment"][aria-pressed="false"] [data-component="vxs-logo"] {
+    opacity: 1;
+  }
+}
+
 /* Larger click targets: the track grows with its 42 px segments. */
 html[data-shell="signature"][data-vector-larger-targets="true"] [data-vxs-part="mode-switch"] {
   height: 46px;
@@ -84,7 +101,7 @@ html[data-shell="signature"][data-vector-larger-targets="true"] [data-vxs-part="
   height: 42px;
 }
 
-/* Verbs (FRAME 3.2): six rows from the row recipe, 2 px apart. */
+/* Verbs (FRAME 3.2): six rows from the row recipe, 32 px high like the sessions, 2 px apart. */
 html[data-shell="signature"] [data-vxs-part="sidebar-verbs"] {
   position: relative;
   flex: none;
@@ -96,7 +113,9 @@ html[data-shell="signature"] [data-vxs-part="sidebar-verbs"] {
 
 html[data-shell="signature"] [data-vxs-part="sidebar-verbs"] [data-component="vxs-row"] {
   box-sizing: border-box;
-  height: 28px;
+  height: 32px;
+  border-radius: 8px;
+  font: var(--vxs-type-row-comfortable);
 }
 
 html[data-shell="signature"] [data-vxs-part="verb-needs"] {
@@ -257,7 +276,7 @@ html[data-shell="signature"] [data-vxs-part="live"] [data-review][data-open] [da
 
 html[data-shell="signature"] [data-component="vxs-live-review"] {
   position: absolute;
-  top: 2px;
+  top: 4px;
   right: 5px;
   display: grid;
   place-items: center end;
@@ -502,7 +521,7 @@ html[data-shell="signature"] [data-vxs-part="sidebar-slot"] {
  */
 html[data-shell="signature"] [data-vxs-part="sidebar-resize"] {
   position: fixed;
-  top: var(--vector-native-chrome-height, 0px);
+  top: 0;
   bottom: 0;
   z-index: 50;
   width: 6px;

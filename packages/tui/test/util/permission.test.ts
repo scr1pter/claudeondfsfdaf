@@ -290,27 +290,26 @@ test("computer app Always requires verified, saveable metadata and a concrete sa
 })
 
 test.each(["vector_cloud_publish", "vector_cloud_database", "vector_cloud_environment", "vector_cloud_hosting"])(
-  "Cloud write %s never auto-accepts or retains approval",
+  "cloud account change %s never auto-accepts or retains approval",
   (permission) => {
     expect(canAutoApprovePermission(permission, ["*"])).toBe(false)
     expect(canAlwaysAllowPermission(permission, ["*"])).toBe(false)
   },
 )
 
-test("Cloud each-time requests stay manual and repeatable inspection can auto-accept", () => {
+test("cloud account each-time requests stay manual and repeatable inspection can auto-accept", () => {
   expect(canAutoApprovePermission("vector_cloud_future", [])).toBe(false)
   expect(canAutoApprovePermission("vector_cloud_future")).toBe(false)
   expect(canAlwaysAllowPermission("vector_cloud_future", [])).toBe(false)
   expect(canAutoApprovePermission("vector_cloud_inspect", ["supabase/project/preview"])).toBe(true)
 })
 
-test("Cloud permission details retain the full SQL and exact account scope", () => {
+test("cloud account permission details retain the full SQL and the environment it touches", () => {
   const sql = "select '" + "x".repeat(20_000) + "';\nselect 2;"
   const details = cloudPermissionDetails({
     permission: "vector_cloud_database",
     metadata: {
       provider: "Supabase",
-      project: "shop",
       environment: "production",
       summary: "Apply migration",
       statements: [{ label: "Migration 001", sql, length: sql.length }, null, { sql: 2 }],
@@ -318,7 +317,6 @@ test("Cloud permission details retain the full SQL and exact account scope", () 
   })
   expect(details?.rows).toEqual([
     { label: "Provider", value: "Supabase" },
-    { label: "Supabase project", value: "shop" },
     { label: "Environment", value: "production" },
   ])
   expect(details?.summary).toBe("Apply migration")

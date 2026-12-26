@@ -81,6 +81,8 @@ export function createBridgeHandler(input: {
   host: string
   executor: ComputerExecutor
   capabilities: ComputerCapabilities
+  /** Whether a model that may train on it sees the screen, from the settings alone. */
+  training?: () => boolean
   /** Defaults to the console, for tests and the Node check. */
   warn?: Warn
 }) {
@@ -116,10 +118,12 @@ export function createBridgeHandler(input: {
     if (single(request, "host") !== input.host || !authorized) return refuse(flight, 401, "Unauthorized")
     if (state.stopped) return fail(flight, "unavailable", STOPPED, true)
     const capabilities = request.method === "GET" && request.url === Computer.BRIDGE.capabilitiesPath
-    if (!capabilities && !(request.method === "POST" && request.url === Computer.BRIDGE.commandPath))
+    const training = request.method === "GET" && request.url === Computer.BRIDGE.trainingPath
+    if (!capabilities && !training && !(request.method === "POST" && request.url === Computer.BRIDGE.commandPath))
       return refuse(flight, 404, "Not found")
     if (!parseProtocol(single(request, Computer.BRIDGE.protocolHeader)))
       return refuse(flight, 426, "Unsupported protocol version")
+    if (training) return send(flight, 200, JSON.stringify({ training: input.training?.() === true }))
     if (capabilities) return answerCapabilities(flight)
 
     const body = await readBody(request)
@@ -272,6 +276,8 @@ export function createBridgeHandler(input: {
 export async function startComputerBridge(input: {
   executor: ComputerExecutor
   capabilities: ComputerCapabilities
+  /** Whether a model that may train on it sees the screen; without it, none does. */
+  training?: () => boolean
   /** Desktop main passes its log file's warn; defaults to the console. */
   warn?: Warn
 }) {
@@ -289,7 +295,14 @@ export async function startComputerBridge(input: {
     })
   })
   const host = `${Computer.BRIDGE.host}:${port}`
-  const handler = createBridgeHandler({ token, host, executor: input.executor, capabilities: input.capabilities, warn })
+  const handler = createBridgeHandler({
+    token,
+    host,
+    executor: input.executor,
+    capabilities: input.capabilities,
+    training: input.training,
+    warn,
+  })
   server.on("request", (request: IncomingMessage, response: ServerResponse) =>
     handler.handle(request, response).catch((error: unknown) => {
       warn("Computer bridge request failed", errorName(error))

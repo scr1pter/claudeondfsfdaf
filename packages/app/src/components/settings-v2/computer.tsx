@@ -309,6 +309,23 @@ export function SettingsComputerV2(props: { computer: Computer.ComputerPlatform 
                     </Switch>
                   </div>
                 </div>
+                <div class="settings-v2-row-modern" data-row="training">
+                  <div class="settings-v2-row-copy">
+                    <div class="settings-v2-row-title">{t("computer.settings.training")}</div>
+                    <div class="settings-v2-row-description">{t("computer.settings.training.description")}</div>
+                    {managed("training")}
+                  </div>
+                  <div class="settings-v2-row-control settings-v2-row-control--compact">
+                    <Switch
+                      checked={current().prefs.training !== true}
+                      disabled={busy() || locked("training")}
+                      onChange={(next) => void controller.setPrefs({ training: !next })}
+                      hideLabel
+                    >
+                      {t("computer.settings.training")}
+                    </Switch>
+                  </div>
+                </div>
                 <div class="settings-v2-row-modern" data-row="stop">
                   <div class="settings-v2-row-copy">
                     <div class="settings-v2-row-title">{t("computer.settings.stop")}</div>

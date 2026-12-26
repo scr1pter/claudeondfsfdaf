@@ -43,10 +43,14 @@ const box = (page: Page, selector: string) =>
 const focused = (page: Page) =>
   page.evaluate(() => document.activeElement?.getAttribute("data-vxs-part") ?? document.activeElement?.tagName)
 
-test("flag on: two rows, and the toolbar keeps today's hooks", async ({ page }) => {
+test("flag on: one row with the session's menu beside its title, and the toolbar keeps today's hooks", async ({
+  page,
+}) => {
   await open(page)
   expect((await box(page, "[data-vxs-header]")).height).toBe(44)
-  expect((await box(page, "[data-vxs-row2]")).height).toBe(32)
+  // The transcript's own row holds nothing here and takes no room.
+  expect((await box(page, "[data-vxs-row2]")).height).toBe(0)
+  await expect(page.locator('[data-vxs-header] [data-vxs-part="header-menu"]')).toBeVisible()
   // Today's three tools keep the hook; Panels joins them once a pane file is registered.
   expect(
     await page
@@ -169,7 +173,7 @@ test("flag on: the Panels menu lists the panes with the boards' glyphs and works
   await expect(trigger).toHaveAttribute("aria-pressed", "false")
 })
 
-test("flag on: the context ring opens the small pop-up, and the usage pill the Context pane", async ({ page }) => {
+test("flag on: the context ring opens the small pop-up, and its details the Context pane", async ({ page }) => {
   await open(page)
   const ring = page.getByRole("button", { name: "View context usage", exact: true })
   const popup = page.getByRole("dialog", { name: "Context", exact: true })
@@ -182,14 +186,18 @@ test("flag on: the context ring opens the small pop-up, and the usage pill the C
   await expect(popup).toContainText("38% used")
   await expect(ring).toHaveAttribute("aria-expanded", "true")
   await expect(panel).toHaveAttribute("aria-hidden", "true")
-  // It hangs from the ring: 360 wide, 6 under it, their right ends in one line.
+  // It stands over the typing bar, which stays free: 360 wide, 6 above it, its right end over the ring's.
   await expect
     .poll(async () => {
-      const [from, to] = [await ring.boundingBox(), await popup.boundingBox()]
-      if (!from || !to) return undefined
+      const [from, box, to] = [
+        await ring.boundingBox(),
+        await page.locator('[data-vxs-composer="box"]').boundingBox(),
+        await popup.boundingBox(),
+      ]
+      if (!from || !box || !to) return undefined
       return {
         width: to.width,
-        gap: to.y - from.y - from.height,
+        gap: Math.round(box.y - to.y - to.height),
         right: Math.round(to.x + to.width - from.x - from.width),
       }
     })
@@ -198,7 +206,7 @@ test("flag on: the context ring opens the small pop-up, and the usage pill the C
   await expect(popup).toHaveCount(0)
   await expect(ring).toBeFocused()
 
-  // The ring closes it too, and what it shows in full is the pane the pill opens and closes.
+  // The ring closes it too, and what it shows in full is the Context pane.
   await ring.click()
   await expect(popup).toBeVisible()
   await ring.click()
@@ -207,12 +215,27 @@ test("flag on: the context ring opens the small pop-up, and the usage pill the C
   await popup.getByRole("button", { name: "Session details" }).click()
   await expect(popup).toHaveCount(0)
   await expect(panel.locator('[data-vxs-part="panel-body"]')).toHaveAttribute("data-pane", "context")
-  const pill = page.locator('[data-vxs-row2] [data-vxs-part="usage"]')
-  await pill.click()
-  await expect(page.locator('[data-vxs-header] [data-vxs-tool="panels"]')).toHaveAttribute("aria-pressed", "false")
-  await pill.click()
-  await expect(panel.locator('[data-vxs-part="panel-body"]')).toHaveAttribute("data-pane", "context")
-  await expect(popup).toHaveCount(0)
+})
+
+test("flag on: under the typing bar is one ring with the share of the context, and its card says the rest", async ({
+  page,
+}) => {
+  await open(page)
+  const row = page.locator('[data-component="vxs-chip-row"]')
+  const ring = row.getByRole("button", { name: "View context usage", exact: true })
+  await expect(ring).toHaveText("38%")
+  await expect(row.locator("circle[stroke-dasharray]")).toHaveCount(1)
+  // Nowhere else in the chat.
+  await expect(page.locator('[data-vxs-header] [data-vxs-part="ring"]')).toHaveCount(0)
+  await ring.hover()
+  const card = page.locator('[data-vxs-part="ring-tip"]')
+  await expect(card).toContainText("Context38% used")
+  await expect(card).toContainText("Session costCodium")
+  await expect(card).toContainText("Codium plan64% left")
+  await ring.click()
+  await expect(page.getByRole("dialog", { name: "Context", exact: true })).toContainText(
+    "Codium · 64% of this month left · renews Dec 1",
+  )
 })
 
 test("flag on: the pop-up of the context stays open over the ring's hover card, and one Escape closes it", async ({
@@ -486,8 +509,19 @@ test("flag on, hidden: Show sidebar, Back and Forward sit in row 1's room with t
   await expect(page.locator('[data-vxs-sidebar][data-mode="expanded"]')).toBeVisible()
 })
 
-test("flag on, 1100 wide: the toolbar labels fold away and the branch chip stays", async ({ page }) => {
+test("flag on: the tools keep their words beside the sidebar until the header has no room for them", async ({
+  page,
+}) => {
   await open(page, { width: 1100 })
+  const words = ["tasks", "changes", "terminal"].map((tool) =>
+    page.locator(`[data-vxs-tool="${tool}"] > [data-slot="label"]`),
+  )
+  await expect(words[0]!).toHaveText("Tasks")
+  for (const word of words) await expect(word).toBeVisible()
+  await expect(page.locator('[data-vxs-part="header-status"]')).toBeVisible()
+
+  await page.setViewportSize({ width: 1000, height: 900 })
+  for (const word of words) await expect(word).toBeHidden()
   expect((await box(page, '[data-vxs-tool="tasks"]')).width).toBe(29)
   // The number of changed files comes once the checkout is read.
   await expect(page.locator('[data-vxs-tool="changes"] [data-vector-session-count]')).toHaveText("6")

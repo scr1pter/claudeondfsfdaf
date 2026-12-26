@@ -4,7 +4,7 @@
  */
 html[data-shell="signature"] [data-vxs-screen="engine-stopped"] {
   position: fixed;
-  inset: var(--vector-native-chrome-height, 0px) 0 0;
+  inset: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -23,29 +23,26 @@ html[data-shell="signature"] [data-vxs-screen="engine-stopped"] * {
   text-rendering: auto;
 }
 
+/* The sidebar and the header, which move the window, went with the app. */
+html[data-shell="signature"] [data-vxs-screen="engine-stopped"]::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: 44px;
+  app-region: drag;
+}
+
 html[data-shell="signature"] [data-vxs-screen="engine-stopped"] p {
   margin: 0;
 }
 
-/* The dark glyph and the tile's shadow are the board's own values; no token has them. */
+/* The tile's shadow is the board's own value; no token has it. */
 html[data-shell="signature"] [data-vxs-screen="engine-stopped"] [data-part="tile"] {
   flex: none;
   display: grid;
   place-items: center;
-  width: 28px;
-  height: 28px;
-  border-radius: 8px;
-  background: var(--vxs-gradient-brand);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.35),
-    0 4px 14px rgba(124, 77, 255, 0.22);
-  color: #0f0d19;
-}
-
-html[data-shell="signature"] [data-vxs-screen="engine-stopped"] svg {
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.75;
-  stroke-linecap: round;
-  stroke-linejoin: round;
+  width: 56px;
+  height: 56px;
+  border-radius: 13px;
+  box-shadow: 0 4px 14px rgba(124, 77, 255, 0.22);
 }

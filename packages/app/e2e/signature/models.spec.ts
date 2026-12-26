@@ -937,20 +937,16 @@ for (const width of [228, 460])
     expect(await picker.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
   })
 
-test("flag on: in a low window of the desktop app the picker ends under the strip that moves the window", async ({
+test("flag on: in a low window the picker stays in the window, and over the header it takes its clicks itself", async ({
   page,
 }) => {
   await open(page, {}, { width: 1100, height: 480 })
-  await page.evaluate(() => {
-    document.documentElement.setAttribute("data-vector-native-chrome", "windows")
-    document.documentElement.style.setProperty("--vector-native-chrome-height", "40px")
-    const strip = document.createElement("div")
-    strip.dataset.vectorNativeWindowChrome = ""
-    document.body.append(strip)
-  })
   const picker = await openPicker(page)
   await settled(picker)
-  await expect.poll(async () => (await picker.boundingBox())!.y).toBeGreaterThanOrEqual(48)
+  await expect.poll(async () => (await picker.boundingBox())!.y).toBeGreaterThanOrEqual(8)
+  // The header moves the window on the desktop.
+  await expect(page.locator("[data-vxs-header]")).toHaveCSS("app-region", "drag")
+  await expect(page.locator("[data-popper-positioner]").filter({ has: picker })).toHaveCSS("app-region", "no-drag")
   await expect(searchOf(picker)).toBeInViewport({ ratio: 1 })
   await expect(picker.getByRole("button", { name: "Manage models…" })).toBeInViewport({ ratio: 1 })
 })
@@ -988,24 +984,25 @@ test("flag on: on the New session page the picker opens on the side of the box w
   await expect.poll(side).toBe("above")
 })
 
-test("flag on: the Codium ring stays beside a local model", async ({ page }) => {
+test("flag on: what is left of Codium stays said beside a local model, by the one ring's card", async ({ page }) => {
   await open(page, { local: true })
   await expect(chipOf(page)).toContainText("coder-medium")
-  await expect(page.getByRole("button", { name: /^Codium: 64% of this month left/ })).toBeVisible()
+  await expect(page.locator('[data-chip="codium"]')).toHaveCount(0)
+  await page.getByRole("button", { name: "View context usage", exact: true }).hover()
+  await expect(page.getByRole("tooltip")).toContainText("Codium plan64% left")
 })
 
 for (const { left, colour, title } of [
-  { left: 0.21, colour: "--vxs-text-3", title: "Codium · 21% of this month left · renews Dec 1" },
   { left: 0.2, colour: "--vxs-needs", title: "Codium · 20% of this month left · renews Dec 1" },
   { left: 0, colour: "--vxs-failed", title: "Codium · this month’s Codium is used · renews Dec 1" },
 ])
-  test(`flag on: at ${left * 100}% left the Codium ring's number has its board colour and its words`, async ({
+  test(`flag on: at ${left * 100}% left the Codium plan has its words before the ring, in its warning colour`, async ({
     page,
   }) => {
     await open(page, {}, { left })
-    const ring = page.locator('[data-chip="ring"]')
-    const label = ring.locator('[data-slot="label"]')
-    await expect(label).toHaveText(`${left * 100}%`)
+    const plan = page.locator('[data-chip="codium"]')
+    const label = plan.locator('[data-slot="label"]')
+    await expect(label).toHaveText(`Codium ${left * 100}% left`)
     const [shown, wanted] = await label.evaluate((el, name) => {
       const probe = document.createElement("i")
       probe.style.color = `var(${name})`
@@ -1015,7 +1012,7 @@ for (const { left, colour, title } of [
       return [getComputedStyle(el).color, wanted]
     }, colour)
     expect(shown).toBe(wanted)
-    await ring.hover()
+    await plan.hover()
     await expect(page.getByRole("tooltip")).toHaveText(title)
   })
 
@@ -1027,6 +1024,8 @@ for (const { repository, speed } of [
   test(`flag on: beside a pane in a small window no chip lies over another (${repository ?? "vector"}, ${speed})`, async ({
     page,
   }) => {
+    // The browser's own frames, kept before the fixed clock puts a timer in their place.
+    await page.addInitScript(() => Object.assign(window, { drawnFrame: window.requestAnimationFrame.bind(window) }))
     await open(page, {}, { width: 1100, sidebar: 383 })
     if (repository) {
       const directory = models().mock.directory
@@ -1051,26 +1050,34 @@ for (const { repository, speed } of [
     }
     const row = page.locator('[data-component="vxs-chip-row"]')
     const chips = row.locator('[data-component="vxs-chip"]')
-    await expect(chips).toHaveCount(7)
+    await expect(chips).toHaveCount(6)
     await expect(row.locator('[data-chip="project"]')).toHaveText(repository ?? "vector")
     if (speed !== "Normal") {
       await page.locator('[data-action="prompt-execution-mode"]').click()
       await page.getByRole("menuitemradio", { name: new RegExp(`^${speed}`) }).click()
     }
-    // What a person sees of the change: the chips of each frame, right after it is drawn.
+    // What a person sees of the change: where the chips are in each frame that is painted, as the browser itself reports
+    // it. Asked for the boxes between two frames, it would lay out a row that is measured before the next one is drawn.
     const over = await page.evaluateHandle(() => {
       const seen = { frames: 0, over: [] as string[] }
-      const drawn = new MessageChannel()
-      const next = () => requestAnimationFrame(() => drawn.port2.postMessage(0))
-      drawn.port1.onmessage = () => {
+      const frame = (window as unknown as { drawnFrame: typeof requestAnimationFrame }).drawnFrame
+      const next = () => {
         const all = [...document.querySelectorAll('[data-component="vxs-chip-row"] [data-component="vxs-chip"]')]
-        const boxes = all.map((el) => el.getBoundingClientRect())
-        seen.frames += 1
-        if (boxes.some((box, index) => box.right > (boxes[index + 1]?.left ?? Infinity) + 0.5))
-          seen.over.push(boxes.map((box) => `${Math.round(box.left)}-${Math.round(box.right)}`).join(" "))
-        next()
+        const painted = new IntersectionObserver((entries) => {
+          painted.disconnect()
+          // Those of one frame: a busy page can be told of two at once. A chip that is gone by then has no box.
+          const boxes = entries
+            .filter((entry) => entry.time === entries[0]?.time && entry.boundingClientRect.height > 0)
+            .toSorted((a, b) => all.indexOf(a.target) - all.indexOf(b.target))
+            .map((entry) => entry.boundingClientRect)
+          seen.frames += 1
+          if (boxes.some((box, index) => box.right > (boxes[index + 1]?.left ?? Infinity) + 0.5))
+            seen.over.push(boxes.map((box) => `${Math.round(box.left)}-${Math.round(box.right)}`).join(" "))
+        })
+        all.forEach((chip) => painted.observe(chip))
+        frame(next)
       }
-      next()
+      frame(next)
       return seen
     })
     // Beside Changes the chat keeps the board's width; any other pane leaves it its narrowest.
@@ -1091,10 +1098,9 @@ for (const { repository, speed } of [
     const frames = await over.evaluate((seen) => seen.frames)
     await expect.poll(() => over.evaluate((seen) => seen.frames)).toBeGreaterThan(frames + 1)
     expect(await over.evaluate((seen) => seen.over)).toEqual([])
-    // A chevron that shows on hover takes its room from the names.
+    // Under the pointer they stay where they are.
     for (const chip of ["model", "mode", "effort", "speed"]) {
       await page.locator(`[data-chip="${chip}"]`).hover()
-      await expect(page.locator(`[data-chip="${chip}"] [data-slot="chevron"]`)).toBeVisible()
       await apart()
     }
     await expect(page.getByRole("button", { name: `Speed: ${speed}` })).toHaveAttribute("title", `Speed: ${speed}`)
@@ -1106,11 +1112,14 @@ for (const { repository, speed } of [
     await apart()
   })
 
-test("flag on: a short model name is 72 px wide, and the chips fit their row at every width", async ({ page }) => {
+test("flag on: a short model name is never cut, and the chips fit their row at every width", async ({ page }) => {
   await open(page, { account: "free" }, { sidebar: 383 })
   const row = page.locator('[data-component="vxs-chip-row"]')
   const label = chipOf(page).locator('[data-slot="label"]')
-  await expect.poll(() => label.evaluate((el) => el.getBoundingClientRect().width)).toBe(72)
+  await expect(row).toHaveAttribute("data-step", "0")
+  const whole = await label.evaluate((el) => el.getBoundingClientRect().width)
+  // Under the 72 px that a longer name keeps when it is cut.
+  expect(whole).toBeLessThan(72)
   const steps = new Set<number>()
   for (let width = 900; width >= 760; width -= 10) {
     await page.setViewportSize({ width, height: 900 })
@@ -1131,19 +1140,19 @@ test("flag on: a short model name is 72 px wide, and the chips fit their row at 
       expect(drawn, `at ${width} px`).toEqual({
         window: width,
         step: drawn.step,
-        name: drawn.step < 5 ? 72 : undefined,
+        name: drawn.step < 4 ? whole : undefined,
         cut: [],
       })
       steps.add(drawn.step)
     }).toPass({ timeout: 2000 })
   }
-  // From whole chips to Speed's dot: in a smaller window the sidebar gives way, and the row keeps its 356 px.
-  expect([Math.min(...steps), Math.max(...steps)]).toEqual([0, 4])
+  // Whole chips all the way: in a smaller window the sidebar gives way, and with one ring they fit the narrowest row.
+  expect([...steps]).toEqual([0])
   // The glyph alone comes with Deep research, which keeps its name at every step.
   await page.locator('[data-action="prompt-execution-mode"]').click()
   await page.getByRole("menuitemradio", { name: /^Deep research/ }).click()
   await expect(page.getByRole("button", { name: "Speed: Deep research" })).toBeVisible()
-  await expect(row).toHaveAttribute("data-step", "5")
+  await expect(row).toHaveAttribute("data-step", "4")
   await expect(label).toHaveCount(0)
 })
 

@@ -737,10 +737,10 @@ test("flag on: Escape answers the update question over a full-screen page and st
   await page.route(/\/session\/status(\?.*)?$/, (route) => route.fulfill({ json: { ses_busy: { type: "busy" } } }))
   await open(page, { update: "9.9.9" })
   await page.evaluate(() => {
-    history.pushState({}, "", "/cloud")
+    history.pushState({}, "", "/place/connections")
     dispatchEvent(new PopStateEvent("popstate"))
   })
-  await expect(page).toHaveURL(/\/cloud$/)
+  await expect(page).toHaveURL(/\/place\/connections$/)
   // The stand-in arrives after the sidebar's first drawing, and only an updater would announce it: draw it again.
   await page.getByRole("button", { name: "Hide sidebar" }).click()
   await page.getByRole("button", { name: "Show sidebar" }).click()
@@ -749,7 +749,7 @@ test("flag on: Escape answers the update question over a full-screen page and st
   await expect(question.getByRole("button", { name: "Later" })).toBeFocused()
   await page.keyboard.press("Escape")
   await expect(question).toHaveCount(0)
-  await expect(page).toHaveURL(/\/cloud$/)
+  await expect(page).toHaveURL(/\/place\/connections$/)
 })
 
 test("flag on: the Agent and Editor switch says what the session on screen shows", async ({ page }) => {

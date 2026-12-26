@@ -1,29 +1,31 @@
-// One row of chips under the composer box, never wrapping and never scrolling (FRAME 8.4, BLEND 4.4). `chipFit` is the
-// board's own loop (Chat.dc.html script 2094-2133): it measures what each compaction step saves and applies the
-// fewest steps that fit. `createChipFit` feeds it the real text widths of the row it watches.
+// One row of chips under the composer box, never wrapping and never scrolling. `chipFit` measures what each compaction
+// step saves and applies the fewest steps that fit. `createChipFit` feeds it the real text widths of the row it watches.
 //
-// Steps: 1 the Codium ring drops its percentage; 2 the model name truncates (72 px minimum); 3 the Mode, Effort and
-// Speed chevrons wait for hover, focus or open (16 px stays free so one can show); 4 Speed shows only its dot while
-// Normal; 5 the model shows only its glyph. The model name is 72 px wide at least for as long as it shows. The project
-// chip keeps its chevron through all five, as the Chat board draws it; when the row is still too long after them, that
-// chevron waits for hover too, as the Research board draws it. A pane beside the chat in a small window leaves less than
-// any board draws: then the row is `tight`, the Mode shows only its dot and the project's, the Effort's and the Speed's
-// names end in an ellipsis, so no chip lies over another.
+// The chips are words only: no chevron, and a dot only while the engine has yet to take the mode. Steps: 1 Normal speed
+// is its glyph; 2 the context ring drops its percentage (its arc, its card and its pop-up say it), and a Codium plan that
+// runs low keeps only its share; 3 the model name truncates (72 px minimum); 4 the model shows only its glyph; 5 the
+// price behind the ring goes, last of all: a person wants to see what a session costs for as long as there is room. A
+// pane beside the chat in a small window can leave less than that: then the row is `tight`, the Mode shows only its dot
+// and the project's, the Effort's and the Speed's names end in an ellipsis, so no chip lies over another.
 
 import { createEffect, createSignal, on, onCleanup, type Accessor } from "solid-js"
 
 export type ChipStep = 0 | 1 | 2 | 3 | 4 | 5
 
-/** Text widths in px, in each chip's own type (12 px; the branch in mono 12; the ring's percentage in 11 px). */
+/** Text widths in px, in each chip's own type (13 px; the branch in mono 12; the ring's words in 12 px). */
 export type ChipText = {
   model: number
   mode: number
+  /** The engine has yet to take the mode: a ring turns before its name. */
+  busy?: boolean
   /** Left out when the model has no effort levels. */
   effort?: number
   /** Left out in terminal mode, where the Speed chip is removed. */
-  speed?: { width: number; normal: boolean; research: boolean }
-  /** The ring's percentage; left out when there is no ring. */
-  ring?: number
+  speed?: { width: number; normal: boolean }
+  /** What is left of a Codium plan that runs low: in words, and as the share alone. */
+  codium?: { label: number; share: number }
+  /** The context ring, a glyph that no step takes away, with the share that is used and the session's price. */
+  usage?: { share?: number; price?: number }
   /** The zero data retention chip shows: a glyph that no step takes away. */
   retention?: boolean
 }
@@ -36,8 +38,6 @@ export type ChipFitInput = {
   project?: number
   /** New session only: the branch name's width. The chip shows only while the whole row fits with it. */
   branch?: number
-  /** The chips sit in the box's bottom bar instead of under it (the `pickers` tweak). */
-  inside?: { pad: number; terminal?: boolean; dictating?: boolean; stopMenu?: boolean }
   /** The widest the model name is drawn before any step: 200 px, or 96 in a compact row. */
   modelMax?: number
 }
@@ -46,15 +46,17 @@ export type ChipFit = {
   step: ChipStep
   /** Whether the branch chip shows; when it does not, the branch choice moves into the project picker. */
   branch: boolean
-  /** The model name's max-width in px while it is truncated (steps 2 to 4). */
+  /** The model name's max-width in px while it is truncated (step 3). */
   model?: number
-  /** The row is still too long after every step: the project's chevron waits for hover, focus or open. */
-  project?: "quiet"
-  /** Not even that is enough: the names give way (chips.css). The width the how group's chips take at the least. */
+  /** The row is still too long after every step: the names give way (chips.css). The least the how group's chips take. */
   tight?: number
 }
 
-const CHEVRON = 16
+/** Both sides of a chip (chips.css draws the same). */
+const PAD = 14
+const GAP = 4
+/** A chip that is a glyph alone, the ring without its words too. */
+const GLYPH = 28
 const CHIP_MIN = 24
 const MODEL_MIN = 72
 export const MODEL_MAX = 200
@@ -63,90 +65,91 @@ export const MODEL_MAX_COMPACT = 96
 export const PROJECT_MAX = 200
 export const BRANCH_MAX = 160
 
-/**
- * Chip widths at a step: 6 px sides, 5 px gaps, a 14 px glyph or 6 px dot, a 12 px chevron pulled in by 1. A model name
- * shorter than MODEL_MIN still takes that much (chips.css draws the same minimum).
- */
+/** Chip widths at a step. A shorter model name takes its own width; a longer one is never cut below MODEL_MIN. */
 export function chipWidths(step: number, text: ChipText, model: number) {
-  const chevron = step >= 3 ? 0 : CHEVRON
   const speed = text.speed
   const widths = {
-    model: step >= 5 ? 26 : 47 + Math.max(MODEL_MIN, model),
-    mode: 23 + text.mode + chevron,
-    effort: text.effort === undefined ? 0 : 12 + text.effort + chevron,
-    speed: !speed
-      ? 0
-      : step >= 4 && speed.normal
-        ? 24
-        : Math.min(speed.research ? 184 : 116, 23 + speed.width + (speed.research && step < 3 ? 56 : 0) + chevron),
-    ring: text.ring === undefined ? 0 : step >= 1 ? 26 : 31 + text.ring,
+    model: step >= 4 ? GLYPH : PAD + model,
+    mode: PAD + text.mode + (text.busy ? 14 : 0),
+    effort: text.effort === undefined ? 0 : PAD + text.effort,
+    speed: !speed ? 0 : speed.normal && step >= 1 ? GLYPH : PAD + speed.width,
+    codium: !text.codium ? 0 : PAD + (step >= 2 ? text.codium.share : text.codium.label),
+    usage: usageWidth(step, text.usage),
   }
   const others = (text.effort === undefined ? 0 : 1) + (speed ? 1 : 0)
-  const ring = text.ring === undefined ? 0 : 1
-  const retention = text.retention ? 2 + 26 : 0
+  const codium = text.codium ? GAP + PAD + text.codium.share : 0
+  const ring = text.usage ? GAP + GLYPH : 0
+  const retention = text.retention ? GAP + GLYPH : 0
   return {
     ...widths,
-    how: widths.model + widths.mode + widths.effort + widths.speed + widths.ring + 2 * (1 + others + ring) + retention,
-    /** With the names cut as far as they go: the model's glyph and the ring are 26 px, any other chip has at least 24,
-        and one of them shows its chevron while it is hovered, focused or open. */
-    least: 26 + (2 + CHIP_MIN) * (1 + others) + (2 + 26) * ring + retention + CHEVRON,
+    how:
+      widths.model +
+      widths.mode +
+      widths.effort +
+      widths.speed +
+      widths.codium +
+      widths.usage +
+      GAP * (1 + others + (codium ? 1 : 0) + (ring ? 1 : 0)) +
+      retention,
+    /** With the names cut as far as they go: the model's glyph, the plan's share and the ring keep theirs, any other chip has at least 24. */
+    least: GLYPH + (GAP + CHIP_MIN) * (1 + others) + codium + ring + retention,
   }
 }
 
-/** The where group: the 24 px host button, the project chip, and the branch chip when it shows. */
-export function whereWidth(project: number, branch?: number) {
-  return 24 + 2 + (project + 28) + (branch === undefined ? 0 : 2 + (branch + 45))
+/** The context ring, 5 px, the share that is used, then 8 px and the price. */
+function usageWidth(step: number, usage: ChipText["usage"]) {
+  if (!usage) return 0
+  const share = step >= 2 || usage.share === undefined ? 0 : 5 + usage.share
+  const price = step >= 5 || usage.price === undefined ? 0 : 8 + usage.price
+  return GLYPH + share + price
 }
+
+/** The where group: the host button, the project chip, and the branch chip (its glyph and name) when it shows. */
+export function whereWidth(project: number, branch?: number) {
+  return GLYPH + GAP + PAD + project + (branch === undefined ? 0 : GAP + PAD + 19 + branch)
+}
+
+/** The least room between the two groups. */
+const APART = 12
 
 export function chipFit(input: ChipFitInput): ChipFit {
   const name = Math.min(input.text.model, input.modelMax ?? MODEL_MAX)
-  const full = chipWidths(0, input.text, name).how
   const where = (branch: boolean) =>
-    input.project === undefined ? 0 : whereWidth(input.project, branch ? input.branch : undefined)
+    input.project === undefined ? 0 : whereWidth(input.project, branch ? input.branch : undefined) + APART
   const branch =
     input.branch !== undefined &&
     input.project !== undefined &&
-    (input.inside ? where(true) <= input.composer : where(true) + 12 + full <= input.composer)
-  const bar = input.inside
-  const room = bar
-    ? input.composer -
-      2 -
-      2 * bar.pad -
-      (28 + 8 + (bar.terminal ? 67 : 0) + (bar.dictating ? 160 : 28) + (bar.stopMenu ? 28 : 0) + 30) -
-      2 * (5 + (bar.terminal ? 1 : 0) + (bar.stopMenu ? 1 : 0) - 1)
-    : input.composer - (input.project === undefined ? 0 : where(branch) + 12)
-  const fit = { step: 0, model: name }
-  const fits = () => chipWidths(fit.step, input.text, fit.model).how + (fit.step >= 3 ? CHEVRON : 0) <= room
-  while (fit.step < 5 && !fits()) {
-    fit.step += 1
-    if (fit.step === 2)
-      fit.model = Math.min(name, Math.max(MODEL_MIN, name - (chipWidths(2, input.text, name).how - room)))
-    if (fit.step >= 3) fit.model = Math.min(fit.model, MODEL_MIN)
-  }
-  const quiet = input.project !== undefined && !fits()
-  const last = chipWidths(fit.step, input.text, fit.model)
-  return {
-    step: fit.step as ChipStep,
-    branch,
-    model: fit.step >= 2 && fit.step < 5 && fit.model < name ? fit.model : undefined,
-    project: quiet ? "quiet" : undefined,
-    tight: last.how > room + (quiet ? CHEVRON : 0) ? last.least : undefined,
-  }
+    where(true) + chipWidths(0, input.text, name).how <= input.composer
+  const room = input.composer - where(branch)
+  const at = (step: number, model: number) => chipWidths(step, input.text, model).how
+  if (at(0, name) <= room) return { step: 0, branch }
+  if (at(1, name) <= room) return { step: 1, branch }
+  if (at(2, name) <= room) return { step: 2, branch }
+  const least = Math.min(name, MODEL_MIN)
+  if (at(3, least) <= room) return { step: 3, branch, model: name - (at(3, name) - room) }
+  if (at(4, 0) <= room) return { step: 4, branch }
+  // A row without a price has nothing more to give.
+  const last = input.text.usage?.price === undefined ? 4 : 5
+  return { step: last, branch, tight: at(last, 0) > room ? chipWidths(last, input.text, 0).least : undefined }
 }
+
+export type UsageLabels = { share?: string; price?: string }
 
 export type ChipLabels = {
   model: string
   mode: string
+  busy?: boolean
   effort?: string
-  speed?: { label: string; normal: boolean; research: boolean }
-  ring?: string
+  speed?: { label: string; normal: boolean }
+  codium?: { label: string; share: string }
+  usage?: UsageLabels
   retention?: boolean
   project?: string
   branch?: string
 }
 
 /** The text widths of a row's labels, measured in the row's own faces. */
-export function measureChipText(row: HTMLElement, labels: ChipLabels): Omit<ChipFitInput, "composer" | "inside"> {
+export function measureChipText(row: HTMLElement, labels: ChipLabels): Omit<ChipFitInput, "composer"> {
   const style = getComputedStyle(row)
   const context = document.createElement("canvas").getContext("2d")
   const width = (text: string, font: string) => {
@@ -154,15 +157,20 @@ export function measureChipText(row: HTMLElement, labels: ChipLabels): Omit<Chip
     context.font = font
     return context.measureText(text).width
   }
-  const ui = (text: string, weight: number, size = 12) => width(text, `${weight} ${size}px ${style.fontFamily}`)
+  const ui = (text: string, weight: number, size = 13) => width(text, `${weight} ${size}px ${style.fontFamily}`)
   const mono = style.getPropertyValue("--vxs-font-mono").trim() || "monospace"
   return {
     text: {
       model: ui(labels.model, 400),
-      mode: ui(labels.mode, 500),
+      mode: ui(labels.mode, 400),
+      busy: labels.busy,
       effort: labels.effort === undefined ? undefined : ui(labels.effort, 400),
-      speed: labels.speed && { ...labels.speed, width: ui(labels.speed.label, 500) },
-      ring: labels.ring === undefined ? undefined : ui(labels.ring, 400, 11),
+      speed: labels.speed && { ...labels.speed, width: ui(labels.speed.label, 400) },
+      codium: labels.codium && { label: ui(labels.codium.label, 400), share: ui(labels.codium.share, 400) },
+      usage: labels.usage && {
+        share: labels.usage.share === undefined ? undefined : ui(labels.usage.share, 400, 12),
+        price: labels.usage.price === undefined ? undefined : ui(labels.usage.price, 400, 12),
+      },
       retention: labels.retention,
     },
     project: labels.project === undefined ? undefined : Math.min(PROJECT_MAX, ui(labels.project, 400)),
@@ -177,7 +185,7 @@ export function measureChipText(row: HTMLElement, labels: ChipLabels): Omit<Chip
 export function createChipFit(
   row: Accessor<HTMLElement | undefined>,
   labels: Accessor<ChipLabels>,
-  /** A compact row: no where group, no ring, and the model name at most 96 px wide. */
+  /** A compact row: no where group, and the model name at most 96 px wide. */
   compact: Accessor<boolean>,
 ) {
   const [fit, setFit] = createSignal<ChipFit>({ step: 0, branch: labels().branch !== undefined })
@@ -207,7 +215,6 @@ export function createChipFit(
       current.step === next.step &&
       current.branch === next.branch &&
       current.model === next.model &&
-      current.project === next.project &&
       current.tight === next.tight
         ? current
         : next,

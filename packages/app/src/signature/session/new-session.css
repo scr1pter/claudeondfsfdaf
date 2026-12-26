@@ -63,15 +63,11 @@ html[data-shell="signature"] [data-vxs-new-session][data-terminal] [data-vxs-par
 html[data-shell="signature"] [data-vxs-part="new-tile"] {
   display: grid;
   place-items: center;
-  width: 32px;
-  height: 32px;
+  width: 48px;
+  height: 48px;
   margin: 0 auto;
-  border-radius: 8px;
-  background: var(--vxs-gradient-brand);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.35),
-    0 4px 14px rgba(124, 77, 255, 0.22);
-  color: #0f0d19;
+  border-radius: 11px;
+  box-shadow: 0 4px 14px rgba(124, 77, 255, 0.22);
 }
 
 html[data-shell="signature"] [data-vxs-part="new-hero"] h1 {
@@ -87,14 +83,14 @@ html[data-shell="signature"] [data-vxs-part="new-dock"] {
   display: flex;
   flex-direction: column;
   width: 100%;
-  max-width: 784px;
+  max-width: 824px;
   margin: 0 auto;
   padding: 0 32px;
 }
 
 /* While the saved draft is read: the composer's room, so nothing moves when it comes. */
 html[data-shell="signature"] [data-vxs-part="new-loading"] {
-  height: 144px;
+  height: 76px;
 }
 
 /* ---- Recent projects ---- */

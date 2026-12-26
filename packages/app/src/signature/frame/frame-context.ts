@@ -5,7 +5,7 @@ import { useLanguage } from "@/context/language"
 import { usePlatform } from "@/context/platform"
 import { useSettings } from "@/context/settings"
 import { panelCommand } from "../registry/panels"
-import { placeHref } from "../registry/places"
+import { leavesNoSettings, placeHref } from "../registry/places"
 import type { FrameContext } from "../registry/context"
 import { cycleTarget, navOrder, requestLive } from "./nav-order"
 import { closeSignatureOverlay, openSignatureOverlay } from "./overlays"
@@ -21,11 +21,12 @@ export function useFrameContext(): FrameContext {
   const settings = useSettings()
   const sidebar = useShellSidebar()
 
+  const go = (href: string) => navigate(href, { replace: leavesNoSettings(location.pathname, href) })
   const has = (id: string) => command.options.some((option) => option.id === id && !option.disabled)
 
   return {
-    navigate: (href) => navigate(href),
-    openPlace: (id, rest) => navigate(placeHref(id, rest)),
+    navigate: go,
+    openPlace: (id, rest) => go(placeHref(id, rest)),
     trigger: (id) => command.trigger(id),
     has,
     openPanel: (id) => {

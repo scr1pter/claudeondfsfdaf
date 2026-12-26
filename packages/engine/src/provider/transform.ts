@@ -857,22 +857,25 @@ function requiresGpt6Reasoning(apiId: string) {
   return /(?:^|[/.])(?:gpt-6\.1-sol|gpt-6-astra)(?:-fast)?$/i.test(apiId)
 }
 
+// The efforts an OpenAI model's name tells. They come before what a catalog entry lists.
+function namedReasoningEfforts(apiId: string) {
+  if (requiresGpt6Reasoning(apiId)) return [...WIDELY_SUPPORTED_EFFORTS, "xhigh"]
+  const chatEfforts = gpt5ChatReasoningEfforts(apiId)
+  if (chatEfforts) return chatEfforts
+  if (GPT5_PRO_RE.test(apiId)) return OPENAI_GPT5_PRO_EFFORTS
+  // GPT-5.1 replaced GPT-5's `minimal` effort with `none`; GPT-5.2+
+  // additionally accepts `xhigh`. Model pages list the supported subset.
+  return gpt5CodexReasoningEfforts(apiId) ?? versionedGpt5ReasoningEfforts(apiId)
+}
+
 // Computes the reasoning_effort tiers an OpenAI (or OpenAI-compatible upstream
 // routed through it, e.g. cf-ai-gateway) model exposes. Effort order: weakest
 // to strongest.
 function openaiReasoningEfforts(apiId: string, releaseDate: string) {
   const id = apiId.toLowerCase()
-  if (requiresGpt6Reasoning(id)) return [...WIDELY_SUPPORTED_EFFORTS, "xhigh"]
   if (id.includes("deep-research")) return ["medium"]
-  const chatEfforts = gpt5ChatReasoningEfforts(id)
-  if (chatEfforts) return chatEfforts
-  if (GPT5_PRO_RE.test(id)) return OPENAI_GPT5_PRO_EFFORTS
-  const codexEfforts = gpt5CodexReasoningEfforts(id)
-  if (codexEfforts) return codexEfforts
-  const versionedEfforts = versionedGpt5ReasoningEfforts(id)
-  // GPT-5.1 replaced GPT-5's `minimal` effort with `none`; GPT-5.2+
-  // additionally accepts `xhigh`. Model pages list the supported subset.
-  if (versionedEfforts) return versionedEfforts
+  const named = namedReasoningEfforts(id)
+  if (named) return named
   const efforts = [...WIDELY_SUPPORTED_EFFORTS]
   if (GPT5_FAMILY_RE.test(id)) efforts.unshift("minimal")
   if (releaseDate >= OPENAI_NONE_EFFORT_RELEASE_DATE) efforts.unshift("none")
@@ -880,13 +883,15 @@ function openaiReasoningEfforts(apiId: string, releaseDate: string) {
   return efforts
 }
 
-function openaiCompatibleReasoningEfforts(id: string) {
-  const apiId = id.toLowerCase()
-  if (requiresGpt6Reasoning(apiId)) return [...WIDELY_SUPPORTED_EFFORTS, "xhigh"]
-  const chatEfforts = gpt5ChatReasoningEfforts(apiId)
-  if (chatEfforts) return chatEfforts
-  if (GPT5_PRO_RE.test(apiId)) return OPENAI_GPT5_PRO_EFFORTS
-  return gpt5CodexReasoningEfforts(apiId) ?? versionedGpt5ReasoningEfforts(apiId) ?? OPENAI_EFFORTS
+// The efforts the catalog lists for a model, or the usual ones where it lists none. "none" alone names no effort, only
+// that reasoning can be switched off, and a list without it says that it cannot.
+function listedEfforts(listed: readonly string[] | undefined, usual: readonly string[]) {
+  if (listed?.some((effort) => effort !== "none")) return listed
+  return listed?.length === 0 ? usual.filter((effort) => effort !== "none") : usual
+}
+
+function openaiCompatibleReasoningEfforts(id: string, listed: readonly string[] | undefined) {
+  return namedReasoningEfforts(id.toLowerCase()) ?? listedEfforts(listed, OPENAI_EFFORTS)
 }
 
 // The name in the settings tells what an address without one, such as a Bedrock inference profile, stands for.
@@ -936,6 +941,20 @@ function wrapInSapModelParams(variants: Record<string, Record<string, any>>): Re
   return Object.fromEntries(Object.entries(variants).map(([k, v]) => [k, { modelParams: v }]))
 }
 
+/** The thinking budget in a request's options, by whether the package adds it to the reply limit or it counts within. */
+export function thinkingBudget(options: Record<string, unknown>) {
+  const read = (value: unknown, key: string) => {
+    const budget = isRecord(value) ? value[key] : undefined
+    return typeof budget === "number" ? budget : 0
+  }
+  const sap = isRecord(options.modelParams) ? options.modelParams.thinking : undefined
+  return {
+    beside: read(options.thinking, "budgetTokens") + read(options.reasoningConfig, "budgetTokens"),
+    within:
+      read(options.thinking, "budget_tokens") + read(sap, "budget_tokens") + read(options.reasoning, "max_tokens"),
+  }
+}
+
 function googleThinkingVariants(model: Pick<Traits, "api">): Record<string, Record<string, any>> {
   const id = model.api.id.toLowerCase()
   if (id.includes("2.5")) {
@@ -961,6 +980,7 @@ type Traits = {
   readonly api: Pick<Provider.Model["api"], "id" | "npm">
   readonly capabilities: Pick<Provider.Model["capabilities"], "reasoning">
   readonly release_date: string
+  readonly efforts?: Provider.Model["efforts"]
   readonly limit: Pick<Provider.Model["limit"], "output">
 }
 
@@ -1033,8 +1053,8 @@ export function variants(model: Traits): Record<string, Record<string, any>> {
     case "@openrouter/ai-sdk-provider":
       return Object.fromEntries(
         (model.api.id.startsWith("openai/") || id.includes("gpt")
-          ? openaiCompatibleReasoningEfforts(model.api.id)
-          : WIDELY_SUPPORTED_EFFORTS
+          ? openaiCompatibleReasoningEfforts(model.api.id, model.efforts)
+          : listedEfforts(model.efforts, WIDELY_SUPPORTED_EFFORTS)
         ).map((effort) => [effort, { reasoning: { effort } }]),
       )
 
@@ -1116,7 +1136,7 @@ export function variants(model: Traits): Record<string, Record<string, any>> {
       return Object.fromEntries(
         (model.api.id.startsWith("openai/")
           ? openaiReasoningEfforts(model.api.id, model.release_date)
-          : openaiCompatibleReasoningEfforts(model.api.id)
+          : openaiCompatibleReasoningEfforts(model.api.id, model.efforts)
         ).map((effort) => [effort, { reasoningEffort: effort }]),
       )
 
@@ -1281,6 +1301,20 @@ export function variants(model: Traits): Record<string, Record<string, any>> {
           },
         }
       }
+
+      // Converse hands these fields to the model as they are. GPT-5 and GPT-6 read the effort in `reasoning` and refuse
+      // the flat field gpt-oss reads, and the SDK knows an OpenAI model only by an id without a region.
+      if (/(?:^|\.)openai\./.test(model.api.id))
+        return Object.fromEntries(
+          (model.efforts?.length ? model.efforts : WIDELY_SUPPORTED_EFFORTS).map((effort) => [
+            effort,
+            {
+              additionalModelRequestFields: model.api.id.includes("gpt-oss")
+                ? { reasoning_effort: effort }
+                : { reasoning: { effort } },
+            },
+          ]),
+        )
 
       // For Amazon Nova models, use reasoningConfig with maxReasoningEffort
       return Object.fromEntries(
@@ -1486,7 +1520,12 @@ export function options(input: {
     return result
   }
 
-  if (gpt5OrNewer(input.model.api.id) && !input.model.api.id.includes("gpt-5-chat")) {
+  // Bedrock's SDK copies an option it does not know into the request itself, where neither of these belongs.
+  if (
+    gpt5OrNewer(input.model.api.id) &&
+    !input.model.api.id.includes("gpt-5-chat") &&
+    input.model.api.npm !== "@ai-sdk/amazon-bedrock"
+  ) {
     if (!input.model.api.id.includes("gpt-5-pro")) {
       result["reasoningEffort"] = "medium"
       if (
@@ -1556,31 +1595,40 @@ export function reasoningContextBody(
   return JSON.stringify({ ...parsed, reasoning: { ...parsed.reasoning, context } })
 }
 
+// Whether a model's reasoning can be switched off, by its catalog entry or its name. For a model the catalog does not
+// know, a Claude's version tells it, and an OpenAI model's release date, but not on OpenRouter, which refuses a wrong guess.
+function canStopReasoning(model: Provider.Model) {
+  const id = model.api.id.toLowerCase()
+  if ([model.efforts, namedReasoningEfforts(id)].some((efforts) => efforts?.includes("none"))) return true
+  if (model.efforts) return false
+  if (claudeVersion(model)) return !anthropicAlwaysThinks(model)
+  if (model.api.npm === "@openrouter/ai-sdk-provider" || !/(?:^|[/.])gpt-/.test(id)) return false
+  return openaiReasoningEfforts(id, model.release_date).includes("none")
+}
+
 export function smallOptions(model: Provider.Model) {
   // A free model that may reason or not runs a title, a summary or a greeting without reasoning. The free proxy passes
   // OpenRouter's `reasoning` object through and drops `reasoning_effort`, so this is the shape that reaches the model.
   if (model.freeModel?.reasoning === "optional") return { reasoning: { effort: "none" } }
+  const openai =
+    model.providerID === "openai" || model.api.npm === "@ai-sdk/openai" || model.api.npm === "@ai-sdk/github-copilot"
+  // Reasoning is switched off only where the model's name or its catalog entry says it can be. Any other model runs at
+  // the weakest effort listed, or the weakest usual one where none is.
+  const stops = canStopReasoning(model)
+  if (model.efforts && !stops)
+    return {
+      ...(openai ? { store: false } : {}),
+      ...weakestSetting(model, namedReasoningEfforts(model.api.id.toLowerCase()) ?? model.efforts),
+    }
   // Effort-style variants list their weakest effort first. Budget-style ones start at "high", a 16K thinking
   // budget that a title or summary does not need, so small calls run those models at their default instead.
   const [name, weakest] = Object.entries(model.variants ?? {})[0] ?? []
-  const small = weakest && name !== "high" ? weakest : {}
-  if (
-    model.providerID === "openai" ||
-    model.api.npm === "@ai-sdk/openai" ||
-    model.api.npm === "@ai-sdk/github-copilot"
-  ) {
-    const base = { store: false }
-    return mergeDeep(base, small)
-  }
+  // For a model the catalog does not know, "none" is only one of the usual efforts. Copilot's come from its own list.
+  const guessed = name === "none" && !stops && model.api.npm !== "@ai-sdk/github-copilot"
+  const small = (guessed && model.variants?.low) || (weakest && name !== "high" ? weakest : {})
+  if (openai) return { store: false, ...small }
+  if (!stops && model.capabilities.reasoning) return small
   if (model.providerID === "openrouter" || model.providerID === "llmgateway") {
-    // OpenRouter refuses to switch off the reasoning of a model whose catalog entry lists no way to.
-    if (
-      model.providerID === "openrouter" &&
-      model.efforts &&
-      !model.efforts.includes("none") &&
-      [undefined, "none", "low"].includes(small.reasoning?.effort)
-    )
-      return model.variants?.low ?? {}
     if (
       model.providerID === "openrouter" &&
       small.reasoning?.effort === "low" &&
@@ -1600,6 +1648,30 @@ export function smallOptions(model: Provider.Model) {
   }
 
   return small
+}
+
+const REASONING_EFFORT_SDKS = [
+  "@ai-sdk/cerebras",
+  "@ai-sdk/deepinfra",
+  "@ai-sdk/openai",
+  "@ai-sdk/openai-compatible",
+  "@ai-sdk/togetherai",
+  "@ai-sdk/xai",
+  "venice-ai-sdk-provider",
+]
+
+// How a request asks for the weakest of these efforts: with the model's own variant, or with the field its SDK reads where
+// the model has none for it.
+function weakestSetting(model: Provider.Model, efforts: readonly string[]): Record<string, any> {
+  const effort = efforts[0]
+  if (effort && model.variants?.[effort]) return model.variants[effort]
+  if (effort && model.api.npm === "@openrouter/ai-sdk-provider") return { reasoning: { effort } }
+  if (effort && REASONING_EFFORT_SDKS.includes(model.api.npm)) return { reasoningEffort: effort }
+  // Variants that start at "high" are thinking budgets, which a small request does not need.
+  const usual = ["minimal", "low", "medium"].find(
+    (item) => model.variants?.[item] && (!effort || efforts.includes(item)),
+  )
+  return usual ? (model.variants?.[usual] ?? {}) : {}
 }
 
 /**
@@ -1660,10 +1732,11 @@ export function defaultEffort(model: Provider.Model): Level {
   return "medium"
 }
 
-// A Claude thinks unasked from version 5 on: Opus and Haiku 5.5 and everything from 5.6 at medium, the rest at high.
+// A Claude thinks unasked from version 5 on, and so does Mythos Preview: Opus and Haiku 5.5 and everything from 5.6 at
+// medium, the rest at high.
 function claudeDefault(model: Pick<Traits, "id" | "api">): Level {
   const claude = claudeVersion(model)
-  if (!claude || claude.version < 500) return "off"
+  if (!claude || (claude.version < 500 && !claude.preview)) return "off"
   if (["fable", "mythos"].includes(claude.family) || claude.version < 505) return "high"
   return claude.family === "sonnet" && claude.version === 505 ? "high" : "medium"
 }

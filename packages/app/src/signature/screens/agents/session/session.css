@@ -100,22 +100,6 @@ html[data-shell="signature"] [data-vxs-agent="session"] [data-slot="conversation
   flex-direction: column;
 }
 
-html[data-shell="signature"] [data-vxs-agent="session"] [data-slot="row2"] {
-  flex: none;
-  position: relative;
-  z-index: 6;
-  box-sizing: border-box;
-  height: 32px;
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding: 0 12px 0 20px;
-}
-
-html[data-shell="signature"] [data-vxs-agent="session"] [data-slot="row2"] [data-slot="ring"] {
-  color: var(--vxs-hairline-strong);
-}
-
 html[data-shell="signature"] [data-vxs-agent] [data-slot="space"] {
   flex: 1;
 }
@@ -176,7 +160,7 @@ html[data-shell="signature"] [data-vxs-agent="column"] {
   display: flex;
   flex-direction: column;
   gap: 16px;
-  font: 400 14px/22px var(--vxs-font-ui);
+  font: 400 14.5px/22px var(--vxs-font-ui);
   color: var(--vxs-text);
   user-select: text;
   -webkit-user-select: text;
@@ -253,7 +237,7 @@ html[data-shell="signature"] [data-vxs-agent="column"] [data-slot="working"] {
   display: flex;
   align-items: center;
   gap: 8px;
-  font: 400 13px/20px var(--vxs-font-ui);
+  font: 400 14.5px/20px var(--vxs-font-ui);
   font-variant-numeric: tabular-nums;
   color: var(--vxs-text-2);
 }
@@ -397,7 +381,7 @@ html[data-shell="signature"] [data-vxs-agent="row"] > summary {
   padding: 4px 8px;
   border-radius: 7px;
   list-style: none;
-  font: 400 13px/20px var(--vxs-font-ui);
+  font: 400 14.5px/20px var(--vxs-font-ui);
   color: var(--vxs-text-3);
   cursor: default;
   user-select: none;
@@ -622,7 +606,7 @@ html[data-shell="signature"] [data-vxs-agent="composer"] textarea[data-slot="edi
   box-shadow: none;
   resize: none;
   background: transparent;
-  font: 400 14px/22px var(--vxs-font-ui);
+  font: 400 14.5px/22px var(--vxs-font-ui);
   letter-spacing: 0;
   color: var(--vxs-text);
   field-sizing: content;

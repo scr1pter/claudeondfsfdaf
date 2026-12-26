@@ -6,11 +6,9 @@ import type { Session } from "@vectordevai/sdk/v2/client"
 import { createSignal, Match, Show, Switch } from "solid-js"
 import { useLanguage } from "@/context/language"
 import { showToast } from "@/utils/toast"
-import type { ParallelWorkspaceRecord } from "@/pages/layout-new"
+import { agentState } from "../data/agent-records"
 import { useShellBridge } from "../frame/shell-bridge"
 import { keepKeyboard } from "./keep-keyboard"
-
-const WORKING = ["queued", "planning", "editing", "running commands", "testing"]
 
 /** How the agent of this chat stands; undefined for any other chat. */
 export function useChatAgent(sessionID: () => string | undefined) {
@@ -21,16 +19,6 @@ export function useChatAgent(sessionID: () => string | undefined) {
       id && bridge.parallelRecords().find((item) => item.runtime === "vector" && item.agentSessionId === id)
     return record ? { record, state: agentState(record) } : undefined
   }
-}
-
-export function agentState(
-  record: Pick<ParallelWorkspaceRecord, "status" | "mergeState" | "mergeFailure" | "changedFilesCount" | "cutShort">,
-) {
-  if (record.mergeState !== "none") return record.mergeState
-  if (WORKING.includes(record.status)) return "working"
-  if ((record.status === "failed" && !record.mergeFailure) || record.status === "stopped") return record.status
-  if (record.cutShort) return record.cutShort
-  return record.changedFilesCount ? "review" : "done"
 }
 
 export function SignatureAgentNotice(props: {

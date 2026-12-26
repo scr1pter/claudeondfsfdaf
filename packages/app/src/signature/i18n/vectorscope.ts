@@ -7,6 +7,7 @@ export const vectorscope = {
   "vxs.vectorscope.close.tip": "Close Vectorscope  Esc",
   "vxs.vectorscope.subtitle": "{{name}} · {{count}} open pull requests",
   "vxs.vectorscope.subtitle.one": "{{name}} · 1 open pull request",
+  "vxs.vectorscope.subtitle.offGithub": "{{name}} · not connected to GitHub",
   "vxs.vectorscope.subtitle.signedOut": "Create, review with Vectorscope, and merge without leaving Vector",
   "vxs.vectorscope.repository": "This repository",
   "vxs.vectorscope.localReviews": "Local reviews",
@@ -82,6 +83,8 @@ export const vectorscope = {
   "vxs.vectorscope.pulls.loading": "Loading pull requests…",
   "vxs.vectorscope.pulls.noMatch": "No pull requests match.",
   "vxs.vectorscope.pulls.empty": "No open pull requests.",
+  "vxs.vectorscope.pulls.offGithub":
+    "This repository isn't connected to GitHub yet. Once it is, its pull requests show here.",
   "vxs.vectorscope.pulls.draft": "Draft",
   "vxs.vectorscope.pulls.decision.APPROVED": "Approved",
   "vxs.vectorscope.pulls.decision.CHANGES_REQUESTED": "Changes requested",

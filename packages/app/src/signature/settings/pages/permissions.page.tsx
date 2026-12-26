@@ -246,7 +246,9 @@ const TOOLS = [
   "external directory, doom loop",
   `${Hands.NAME} app access, sensitive actions`,
   "prompt files, agent marker, learned skill",
-  "publish, supabase, environment variables, hosting settings, inspect database",
+  "publish, supabase, environment variables, hosting settings",
+  // Only among the approvals an earlier version saved.
+  "inspect database",
 ]
 
 export default defineSettingsPage({

@@ -1,5 +1,5 @@
 import windowState from "electron-window-state"
-import { signatureByDefault } from "@vectordevai/app/signature-default"
+import { signatureByDefault, signatureZoom } from "@vectordevai/app/signature-default"
 import { resolveThemeVariant } from "@vectordevai/ui/theme/resolve"
 import type { DesktopTheme } from "@vectordevai/ui/theme/types"
 import vectorModernThemeJson from "../../../ui/src/theme/themes/vector-modern.json"
@@ -13,6 +13,7 @@ import {
   nativeImage,
   nativeTheme,
   protocol,
+  screen,
   type Session,
   type WebContents,
 } from "electron"
@@ -28,6 +29,7 @@ import { ALONGSIDE_KEY, PINCH_ZOOM_ENABLED_KEY, WINDOW_DESIGN_KEY, WINDOW_IDS_KE
 import { readAlongside, reopenedBounds, type AlongsideStore } from "./alongside"
 import { createUnresponsiveSampler } from "./unresponsive"
 import { createWindowMaterials, readDesign } from "./window-material"
+import { openingBounds, openingSize } from "./window-size"
 import { createWindowRegistry } from "./window-registry"
 import { allowsRendererPermission, allowsRendererPermissionRequest } from "./renderer-permissions"
 import { isComputerOverlay, shouldEmitWindowAllClosed } from "./computer-overlay-registry"
@@ -92,11 +94,12 @@ const materials = createWindowMaterials({
   dark: (win) => (win && titlebarThemes.get(win)?.mode) !== "light",
   background: () => backgroundColor ?? defaultBackgroundColor(),
   updateTitlebar: (win) => updateTitlebar(win),
-  signatureByDefault: signatureByDefault(CHANNEL),
+  signatureByDefault,
   read: () => getStore().get(WINDOW_DESIGN_KEY),
   write: (design) => (design ? getStore().set(WINDOW_DESIGN_KEY, design) : getStore().delete(WINDOW_DESIGN_KEY)),
 })
 const titlebarHeight = 40
+const signatureTitlebarHeight = 44
 const maxZoomLevel = 10
 const minZoomLevel = 0.2
 
@@ -172,10 +175,16 @@ function defaultBackgroundColor() {
 
 function overlay(theme: Partial<TitlebarTheme> = {}, zoom = 1, signature = false) {
   const mode = theme.mode ?? tone()
-  const symbols = signature ? { dark: "#ECEBEF", light: "#1C1B21" } : { dark: "white", light: "black" }
+  if (signature)
+    return {
+      color: "#00000000",
+      symbolColor: mode === "dark" ? "#ECEBEF" : "#1C1B21",
+      // As high as the header they stand in at every size, so they never cover the row below it.
+      height: Math.round(signatureTitlebarHeight * zoom),
+    }
   return {
     color: "#00000000",
-    symbolColor: symbols[mode],
+    symbolColor: mode === "dark" ? "white" : "black",
     height: Math.max(titlebarHeight, Math.round(titlebarHeight * zoom)),
   }
 }
@@ -269,10 +278,12 @@ export function setDockIcon() {
 }
 
 export function createMainWindow(id: string = randomUUID()) {
+  const primary = screen.getPrimaryDisplay().workArea
+  const size = openingSize(primary)
   const state = windowState({
     file: windowStateFile(id),
-    defaultWidth: 1280,
-    defaultHeight: 800,
+    defaultWidth: size.width,
+    defaultHeight: size.height,
   })
 
   const before = reopenedBounds(
@@ -280,7 +291,7 @@ export function createMainWindow(id: string = randomUUID()) {
     { x: state.x, y: state.y, width: state.width, height: state.height },
     alongsideStore,
   )
-  const bounds = before ?? state
+  const bounds = openingBounds(before ?? state, primary, (saved) => screen.getDisplayMatching(saved).workArea)
   const mode = tone()
   const look = materials.opening()
   const win = new BrowserWindow({
@@ -673,9 +684,13 @@ export function setPageZoom(win: BrowserWindow | null, contents: WebContents, fa
   if (win) updateTitlebar(win)
 }
 
+/** What "Actual Size" goes back to. */
+export const normalZoom = () => (uiScale === undefined ? 1 : signatureZoom)
+
 function wireZoom(win: BrowserWindow) {
   pinchZoomEnabled.set(win, getPinchZoomEnabled())
-  win.webContents.setZoomFactor(uiScale ?? 1)
+  // Before its page has said what the person's scale is, the window has the design's normal size.
+  win.webContents.setZoomFactor(uiScale ?? (materials.signature(win) ? signatureZoom : 1))
   win.webContents.on("zoom-changed", (event, zoomDirection) => {
     event.preventDefault()
     if (pinchZoomEnabled.get(win)) {

@@ -282,6 +282,19 @@ function Hands(props: { computer: Computer.ComputerPlatform }) {
                 )}
               </SettingsRow>
               <SettingsRow
+                title={t("computer.settings.training")}
+                description={about("training", t("computer.settings.training.description"))}
+              >
+                {(row) => (
+                  <SettingsSwitch
+                    {...row}
+                    checked={current().prefs.training !== true}
+                    disabled={page.busy() || page.locked("training")}
+                    onChange={(kept) => void page.controller.setPrefs({ training: !kept })}
+                  />
+                )}
+              </SettingsRow>
+              <SettingsRow
                 title={t("computer.settings.stop")}
                 description={
                   <>

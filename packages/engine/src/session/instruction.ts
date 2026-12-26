@@ -10,6 +10,7 @@ import { InstanceState } from "@/effect/instance-state"
 import { RuntimeFlags } from "@/effect/runtime-flags"
 import { Flag } from "@vectordevai/core/flag/flag"
 import { FSUtil } from "@vectordevai/core/fs-util"
+import { NetworkPath } from "@vectordevai/core/network-path"
 import { withTransientReadRetry } from "@/util/effect-http-client"
 import { Global } from "@vectordevai/core/global"
 import { WebFetchRequest } from "@vectordevai/core/util/webfetch-request"
@@ -18,7 +19,7 @@ import { EgressHttpClient } from "@vectordevai/core/local-mode/http-client"
 import { LocalPolicy } from "@vectordevai/core/local-mode/policy"
 import { MemoryWords } from "@vectordevai/core/session/memory-words"
 import { collectBoundedResponseBody } from "@vectordevai/core/tool/http-body"
-import { containsPath, realBoundary } from "@/project/instance-context"
+import { containsPath, realBoundary, type InstanceContext } from "@/project/instance-context"
 import { Brain } from "@vectordevai/core/brain/brain"
 import { BrainKnowledge } from "@vectordevai/core/brain/knowledge"
 import { BrainPaths } from "@vectordevai/core/brain/paths"
@@ -172,7 +173,8 @@ export interface Interface {
    * are the texts prompts in this process were sent, never fetched again here.
    */
   readonly contents: () => Effect.Effect<{ readonly work: string[]; readonly private: string[] }, FSUtil.Error>
-  readonly find: (dir: string) => Effect.Effect<string | undefined, FSUtil.Error>
+  /** `skip`: a name that nothing may look for, where the caller looks in many folders. */
+  readonly find: (dir: string, skip?: (file: string) => boolean) => Effect.Effect<string | undefined, FSUtil.Error>
   /**
    * Instruction files near a file (never one a job's checkout holds), the memory about it, and with `asking`, the line
    * naming what is linked to it.
@@ -238,11 +240,15 @@ const layer: Layer.Layer<
       ),
     )
 
+    // Nothing looks for a file on another computer, where a link in the project may lead: Windows signs in there to look,
+    // and nobody allowed that yet.
+    const elsewhere = (ctx: InstanceContext) => NetworkPath.skip([ctx.directory, ctx.worktree])
+
     const relative = Effect.fnUntraced(function* (instruction: string) {
       const ctx = yield* InstanceState.context
       if (!Flag.VECTOR_DISABLE_PROJECT_CONFIG) {
         return yield* fs
-          .globUp(instruction, ctx.directory, ctx.worktree)
+          .globUp(instruction, ctx.directory, ctx.worktree, elsewhere(ctx))
           .pipe(Effect.catch(() => Effect.succeed([] as string[])))
       }
       return yield* fs
@@ -417,7 +423,7 @@ const layer: Layer.Layer<
       const found = Flag.VECTOR_DISABLE_PROJECT_CONFIG
         ? []
         : yield* Effect.forEach(memoryFiles, (item) =>
-            projectFiles(fs.findUp(item.file, ctx.directory, ctx.worktree)).pipe(
+            projectFiles(fs.findUp(item.file, ctx.directory, ctx.worktree, elsewhere(ctx))).pipe(
               Effect.map((matches) => matches.map((match) => ({ path: path.resolve(match), type: item.type }))),
             ),
           ).pipe(Effect.map((found) => found.flat()))
@@ -459,8 +465,9 @@ const layer: Layer.Layer<
 
       // The first project-level match wins so we don't stack AGENTS.md/CLAUDE.md from every ancestor.
       if (!Flag.VECTOR_DISABLE_PROJECT_CONFIG) {
+        const away = elsewhere(ctx)
         for (const file of instructionFiles) {
-          const matches = yield* projectFiles(fs.findUp(file, ctx.directory, ctx.worktree))
+          const matches = yield* projectFiles(fs.findUp(file, ctx.directory, ctx.worktree, away))
           if (matches.length > 0) {
             matches.forEach((item) => paths.add(path.resolve(item)))
             break
@@ -551,10 +558,11 @@ const layer: Layer.Layer<
       }
     })
 
-    const find = Effect.fn("Instruction.find")(function* (dir: string) {
+    const find = Effect.fn("Instruction.find")(function* (dir: string, skip?: (file: string) => boolean) {
+      const away = skip ?? elsewhere(yield* InstanceState.context)
       for (const file of instructionFiles) {
         const filepath = path.resolve(path.join(dir, file))
-        if (yield* fs.existsSafe(filepath)) return filepath
+        if (!away(filepath) && (yield* fs.existsSafe(filepath))) return filepath
       }
       return undefined
     })
@@ -574,11 +582,12 @@ const layer: Layer.Layer<
 
       const target = path.resolve(filepath)
       let current = path.dirname(target)
+      const away = elsewhere(yield* InstanceState.context)
 
       // Walk upward from the file being read and attach nearby instruction files once per message. One a job's checkout
       // holds is passed over, and the walk goes on upward.
       while (current.startsWith(root) && current !== root) {
-        const found = yield* find(current)
+        const found = yield* find(current, away)
         if (
           !found ||
           found === target ||

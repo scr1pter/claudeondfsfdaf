@@ -200,6 +200,19 @@ export function is(file: string, sources: Sources) {
   )
 }
 
+/**
+ * The files, each under one name: a link gives a file a second one, and so does Windows with its short names. The name
+ * of the place where a file really is comes first.
+ */
+export const once = (files: string[], directory: string) => {
+  const full = files.map((file) => path.resolve(directory, file))
+  const places = full.map(real)
+  return files.filter((_, index) => {
+    const names = places.flatMap((place, other) => (place === places[index] ? [other] : []))
+    return index === (names.find((other) => full[other] === places[other]) ?? names[0])
+  })
+}
+
 /** Whether `file` lies under `dir` and matches one of `globs` relative to it. */
 export function matches(dir: string, globs: readonly string[], file: string) {
   if (dir === file || !FSUtil.contains(dir, file)) return false

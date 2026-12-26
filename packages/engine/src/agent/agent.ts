@@ -83,7 +83,7 @@ export const Info = Schema.Struct({
 }).annotate({ identifier: "Agent" })
 export type Info = DeepMutable<Schema.Schema.Type<typeof Info>>
 
-// Permissions whose Vector Cloud actions publish, change a database, write a
+// Permissions for cloud account changes: they publish, change a database, write a
 // host's environment or change hosting settings (projects, protection and
 // domains). Keep agent defaults explicit; the runtime permission boundary also
 // requires a fresh decision when a configured rule allows one of these actions.
@@ -112,6 +112,8 @@ const PLAN_COMPUTER = {
 } as const satisfies Record<string, "deny">
 // Plan mode never types into a terminal either, whatever the user's rules allow.
 const PLAN_DENIES = { ...PLAN_COMPUTER, terminal_input: "deny" } as const satisfies Record<string, "deny">
+
+const WITHOUT_TOOLS = ["quick", "autocomplete", "distill"]
 
 /** The computer asks an agent with its own tool list gets: all four when the list includes `computer`, else none. */
 export function computerAsks(tools: readonly string[]): Partial<typeof COMPUTER_ASKS> {
@@ -359,7 +361,7 @@ const layer = Layer.effect(
           websearch: "ask",
           // With Vector Local on, a shell command that may reach the network asks first (tool/shell.ts).
           network_command: "ask",
-          // Vector Cloud actions that publish, change a database or write a
+          // Cloud account changes that publish, change a database or write a
           // host's environment act on the user's own accounts and may bill them.
           vector_cloud_publish: "ask",
           vector_cloud_database: "ask",
@@ -407,7 +409,18 @@ const layer = Layer.effect(
               bash: readonlyVerificationBash,
               external_directory: readonlyExternalDirectory,
             }),
-            rules.flatMap((rule) => narrow(rule, tools, verificationCommands)),
+            rules.flatMap((rule, at) => [
+              ...narrow(rule, tools, verificationCommands),
+              // What a rule allows of a folder outside refused before is asked about, as every folder there is.
+              ...(rule.action === "allow" && Wildcard.match("external_directory", rule.permission)
+                ? rules
+                    .slice(0, at)
+                    .filter((item) => item.action === "deny" && Wildcard.match("external_directory", item.permission))
+                    .flatMap(Permission.reach)
+                    .flatMap((pattern) => Wildcard.overlap(pattern, rule.pattern) ?? [])
+                    .map((pattern) => ({ permission: "external_directory", pattern, action: "ask" as const }))
+                : []),
+            ]),
             Permission.fromConfig({ bash: READONLY_BASH_DENIES }),
           )
         }
@@ -854,11 +867,20 @@ const layer = Layer.effect(
         ]
         const company = yield* config.companyPermission()
         const companyRules = Permission.fromConfig(company.permission)
-        const holdCompany = (name: string, rules: PermissionV1.Ruleset) =>
-          Permission.hold(rules, [...companyRules, ...Permission.fromConfig(company.agent[name] ?? {})])
+        const companyList = (name: string) => [...companyRules, ...Permission.fromConfig(company.agent[name] ?? {})]
+        const saved = Permission.fromConfig({ external_directory: { [Truncate.GLOB]: "allow" } })
         for (const [name, item] of Object.entries(agents)) {
           if (!(name in readonlySpecialists) && !(name in RESEARCH_AGENTS))
             item.permission = Permission.merge(item.permission, userCeiling(name))
+        }
+        // These have no tools, whatever the rules for every agent allow again: only rules for one of them open any.
+        for (const name of WITHOUT_TOOLS) {
+          const item = agents[name]
+          if (!item) continue
+          item.permission = Permission.hold(item.permission, [
+            ...Permission.fromConfig({ "*": "deny" }),
+            ...Permission.fromConfig(cfg.agent?.[name]?.permission ?? {}),
+          ])
         }
 
         // Rebuilt after the config loop above, so a read-only specialist's own config rules, and the user ceiling, are
@@ -941,7 +963,7 @@ const layer = Layer.effect(
 
         // A wildcard allow (an agent's or the user's "*": "allow") must not silently
         // approve cloud actions in the agent defaults. The runtime also requires
-        // confirmation when a rule names a Cloud mutation explicitly.
+        // confirmation when a rule names a cloud mutation explicitly.
         for (const name in agents) {
           const permission = agents[name].permission
           const unnamed = CLOUD_MUTATIONS.filter((key) => {
@@ -978,7 +1000,8 @@ const layer = Layer.effect(
         }
 
         // What the company denies holds over all of the above. Only the allowance for Vector's own saved output follows.
-        for (const [name, item] of Object.entries(agents)) item.permission = holdCompany(name, item.permission)
+        for (const [name, item] of Object.entries(agents))
+          item.permission = Permission.hold(item.permission, companyList(name))
 
         // Ensure Truncate.GLOB is allowed unless explicitly configured
         for (const name in agents) {
@@ -996,12 +1019,11 @@ const layer = Layer.effect(
             if (r.action !== "deny") return false
             return directoryKey(r.pattern) === directoryKey(Truncate.GLOB)
           })
-          if (explicit) continue
-
-          agents[name].permission = Permission.merge(
-            agents[name].permission,
-            Permission.fromConfig({ external_directory: { [Truncate.GLOB]: "allow" } }),
-          )
+          const allowed = explicit ? [] : saved
+          agent.permission = Permission.keep(Permission.merge(agent.permission, allowed), [
+            ...companyList(name),
+            ...allowed,
+          ])
         }
 
         // The coordinator never calls tools or a model, including built-in external-directory allowances.
@@ -1027,13 +1049,16 @@ const layer = Layer.effect(
               name: VECTORSCOPE_AGENT,
               description: "VectorScope's service-only code review helper.",
               prompt: PROMPT_VECTORSCOPE,
-              permission: holdCompany(
-                VECTORSCOPE_AGENT,
-                readonlySpecialist(VECTORSCOPE_AGENT, [
-                  ...user,
-                  ...Permission.fromConfig(cfg.agent?.[VECTORSCOPE_AGENT]?.permission ?? {}),
-                  ...userCeiling(VECTORSCOPE_AGENT),
-                ]),
+              permission: Permission.keep(
+                Permission.hold(
+                  readonlySpecialist(VECTORSCOPE_AGENT, [
+                    ...user,
+                    ...Permission.fromConfig(cfg.agent?.[VECTORSCOPE_AGENT]?.permission ?? {}),
+                    ...userCeiling(VECTORSCOPE_AGENT),
+                  ]),
+                  companyList(VECTORSCOPE_AGENT),
+                ),
+                companyList(VECTORSCOPE_AGENT),
               ),
               options: {},
               mode: "primary" as const,
@@ -1230,12 +1255,14 @@ function narrow(
       ? [{ ...rule, permission: "external_directory" }]
       : []
   const bash = Wildcard.match("bash", rule.permission)
-    ? verification.flatMap((pattern) => {
-        const prefix = pattern.slice(0, -1)
-        if (Wildcard.match(prefix, rule.pattern)) return [{ ...rule, permission: "bash", pattern }]
-        if (rule.pattern.split(/[*?]/)[0].startsWith(prefix)) return [{ ...rule, permission: "bash" }]
-        return []
-      })
+    ? verification.flatMap((command) =>
+        // Only what both name is asked for, or a question about "bun test" would be one about all of "bun test *".
+        (Wildcard.overlap(command, rule.pattern) ?? [command]).map((pattern) => ({
+          ...rule,
+          permission: "bash",
+          pattern,
+        })),
+      )
     : []
   return [...named, ...external, ...bash]
 }

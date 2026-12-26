@@ -241,11 +241,12 @@ function addLegacyErrorSchemas(spec: OpenApiSpec) {
 function collapseDuplicateComponents(spec: OpenApiSpec) {
   const schemas = spec.components?.schemas
   if (!schemas) return
+  const rewriteRefs = refRewriter(spec)
   for (const name of Object.keys(schemas)) {
     const base = name.replace(/\d+$/, "")
     if (base === name || !schemas[base]) continue
     if (stableSchema(schemas[name], schemas) !== stableSchema(schemas[base], schemas)) continue
-    rewriteRefs(spec, name, base)
+    rewriteRefs(name, base)
     delete schemas[name]
   }
 }
@@ -253,18 +254,19 @@ function collapseDuplicateComponents(spec: OpenApiSpec) {
 function normalizeComponentNames(spec: OpenApiSpec) {
   const schemas = spec.components?.schemas
   if (!schemas) return
+  const rewriteRefs = refRewriter(spec)
   for (const name of Object.keys(schemas)) {
     const next = componentTypeName(name)
     if (next === name) continue
     if (schemas[next]) {
       if (stableSchema(schemas[name], schemas) === stableSchema(schemas[next], schemas)) {
-        rewriteRefs(spec, name, next)
+        rewriteRefs(name, next)
         delete schemas[name]
       }
       continue
     }
     schemas[next] = schemas[name]
-    rewriteRefs(spec, name, next)
+    rewriteRefs(name, next)
     delete schemas[name]
   }
 }
@@ -362,15 +364,25 @@ function canonicalRef(ref: string, schemas: Record<string, OpenApiSchema>) {
   return ref
 }
 
-function rewriteRefs(input: unknown, from: string, to: string): void {
-  if (Array.isArray(input)) {
-    for (const item of input) rewriteRefs(item, from, to)
-    return
+// Gives every reference to a component another name. The document is walked once for all names, as it has thousands of
+// objects and hundreds of names.
+function refRewriter(spec: OpenApiSpec) {
+  const found = new Map<string, OpenApiSchema[]>()
+  const walk = (input: unknown): void => {
+    if (Array.isArray(input)) return input.forEach(walk)
+    if (!input || typeof input !== "object") return
+    const schema = input as OpenApiSchema
+    if (schema.$ref) found.set(schema.$ref, [...(found.get(schema.$ref) ?? []), schema])
+    Object.values(input).forEach(walk)
   }
-  if (!input || typeof input !== "object") return
-  const schema = input as OpenApiSchema
-  if (schema.$ref === `#/components/schemas/${from}`) schema.$ref = `#/components/schemas/${to}`
-  for (const value of Object.values(input)) rewriteRefs(value, from, to)
+  walk(spec)
+  return (from: string, to: string) => {
+    const [before, after] = [`#/components/schemas/${from}`, `#/components/schemas/${to}`]
+    const moved = found.get(before) ?? []
+    for (const schema of moved) schema.$ref = after
+    found.delete(before)
+    found.set(after, [...(found.get(after) ?? []), ...moved])
+  }
 }
 
 function normalizeLegacyErrorResponses(operation: OpenApiOperation) {

@@ -45,7 +45,7 @@ html[data-shell="signature"] [data-vxs-header][data-vector-session-header] {
   border: 0;
 }
 
-html[data-shell="signature"] [data-vxs-header][data-scrolled] {
+html[data-shell="signature"] [data-vxs-header][data-kind="session"] {
   box-shadow: 0 1px 0 var(--vxs-hairline);
 }
 
@@ -72,6 +72,19 @@ html[data-shell="signature"] [data-vxs-part="header-anchor"] {
   flex: none;
   display: inline-flex;
   min-width: 0;
+}
+
+/* The "…" beside the title: row2.tsx puts it there. */
+html[data-shell="signature"] [data-vxs-part="header-menu"],
+html[data-shell="signature"] [data-vxs-part="header-menu"] > div {
+  flex: none;
+  display: flex;
+  align-items: center;
+}
+
+/* A subagent's session has no menu, and no room for one. */
+html[data-shell="signature"] [data-vxs-part="header-menu"]:empty {
+  display: none;
 }
 
 /* Branch chip (FRAME 4.4): the header chip recipe, at most 180 wide; the chevron takes the chip's colour at 0.7. */
@@ -458,8 +471,8 @@ html[data-shell="signature"] [data-vxs-panels-menu] [data-vxs="menu-item"] [data
 }
 
 /*
- * Row 2 (BLEND 4.2, SESSION 8.2 option a): the first child of the transcript scroller, sticky, 32 tall.
- * message-timeline.tsx offsets its rows by the same 32 px.
+ * Row 2: the first child of the transcript scroller, sticky, 32 tall. message-timeline.tsx offsets its rows by the same.
+ * Where the header has taken what it holds (data-bare) it is only the line the text fades out under.
  */
 html[data-shell="signature"] [data-vxs-row2] {
   position: sticky;
@@ -476,6 +489,10 @@ html[data-shell="signature"] [data-vxs-row2] {
   padding: 0 12px 0 20px !important;
   background: linear-gradient(180deg, var(--vxs-main) 0%, var(--vxs-main) 70%, transparent 100%) !important;
   font-family: var(--vxs-font-ui);
+}
+html[data-shell="signature"] [data-vxs-row2][data-bare] {
+  height: 0;
+  padding: 0 !important;
 }
 /* vector-premium.css stretches the row's direct div children to 44 px (!important); here they keep their own size. */
 html[data-shell="signature"] [data-vxs-row2] > div {
@@ -528,87 +545,12 @@ html[data-shell="signature"] [data-vxs-part="crumb-child"]:hover {
   background: var(--vxs-row-hover);
 }
 
-/* Usage pill (FRAME 5.3): a 24 tall button around the 20 tall pill. */
-html[data-shell="signature"] [data-vxs-part="usage"] {
-  flex: none;
-  height: 24px;
-  display: grid;
-  place-items: center;
-  margin: 0;
-  padding: 0;
-  border: 0;
-  border-radius: 10px;
-  background: transparent;
-  cursor: default;
-}
-html[data-shell="signature"] [data-vxs-part="usage-pill"] {
-  height: 20px;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 0 8px;
-  box-sizing: border-box;
-  border-radius: 10px;
-  border: 1px solid var(--vxs-hairline);
-  background: rgba(236, 235, 239, 0.03);
-  font: 500 11px/14px var(--vxs-font-ui);
-  font-variant-numeric: tabular-nums;
-  color: var(--vxs-accent-text);
-  white-space: nowrap;
-  transition: background-color var(--vxs-dur-hover-out) var(--vxs-ease-exit);
-}
-html[data-shell="signature"] [data-vxs-part="usage-pill"]:hover {
-  background: var(--vxs-row-hover);
-  transition-duration: var(--vxs-dur-hover-in);
-}
-html[data-shell="signature"] [data-vxs-part="usage-pill"]:active {
-  background: var(--vxs-row-pressed);
-}
-html[data-shell="signature"] [data-vxs-part="usage"][data-state="warn"] [data-vxs-part="usage-label"] {
-  color: var(--vxs-needs);
-}
-/* A session on the user's own key also shows its tokens: quieter, after a faint dot (today's readout). */
-html[data-shell="signature"] [data-vxs-part="usage-dot"] {
-  color: rgba(236, 235, 239, 0.25);
-}
-html[data-shell="signature"] [data-vxs-part="usage-tokens"] {
-  color: rgba(236, 235, 239, 0.62);
-}
-
-/* Context ring: a 24 button around the 14 px ring (track and value at r 5.5). */
-html[data-shell="signature"] [data-vxs-part="ring"] {
-  flex: none;
-  width: 24px;
-  height: 24px;
-  display: grid;
-  place-items: center;
-  margin: 0;
-  padding: 0;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  cursor: default;
-  transition: background-color var(--vxs-dur-hover-out) var(--vxs-ease-exit);
-}
-html[data-shell="signature"] [data-vxs-part="ring"]:hover {
-  background: var(--vxs-row-hover);
-  transition-duration: var(--vxs-dur-hover-in);
-}
-html[data-shell="signature"] [data-vxs-part="ring"]:active {
-  background: var(--vxs-row-pressed);
-}
-html[data-shell="signature"] [data-vxs-part="ring-track"] {
-  stroke: var(--vxs-track);
-}
-html[data-shell="signature"] [data-vxs-part="ring-value"] {
-  stroke: var(--vxs-text-3);
-}
-
-/* Their hover cards: the menu surface, 4 px under the button, right edges in line; shown after 300 ms. */
-html[data-shell="signature"] [data-vxs-part="usage-tip"],
+/* The hover card of the context ring (usage.tsx): the menu surface over the row under the typing bar,
+   right edges in line; shown after 300 ms. */
 html[data-shell="signature"] [data-vxs-part="ring-tip"] {
   z-index: 70;
   box-sizing: border-box;
+  width: 230px;
   padding: 8px 10px;
   border-radius: 10px;
   background: var(--vxs-menu);
@@ -619,19 +561,9 @@ html[data-shell="signature"] [data-vxs-part="ring-tip"] {
   text-align: left;
   pointer-events: none;
 }
-html[data-shell="signature"] [data-vxs-part="usage-tip"] {
-  width: 230px;
-}
-html[data-shell="signature"] [data-vxs-part="ring-tip"] {
-  width: max-content;
-  min-width: 120px;
-  max-width: 230px;
-}
-html[data-shell="signature"] [data-vxs-part="usage-tip"][data-expanded],
 html[data-shell="signature"] [data-vxs-part="ring-tip"][data-expanded] {
   animation: vxs-tip-in var(--vxs-dur-pop-in) var(--vxs-ease);
 }
-html[data-shell="signature"] [data-vxs-part="usage-tip"][data-closed],
 html[data-shell="signature"] [data-vxs-part="ring-tip"][data-closed] {
   animation: vxs-tip-out var(--vxs-dur-pop-out) var(--vxs-ease-exit) forwards;
 }
@@ -642,7 +574,6 @@ html[data-shell="signature"] [data-vxs-part="tip-row"] {
   min-height: 20px;
 }
 html[data-shell="signature"] [data-vxs-part="tip-label"] {
-  /* From its own width: the ring's card is as wide as its words, and a label counted as nothing was cut to a letter. */
   flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
@@ -668,13 +599,21 @@ html[data-shell="signature"] [data-vxs-part="tip-row"] + [data-vxs-part="tip-not
   border-top: 1px solid var(--vxs-hairline);
 }
 @media (prefers-reduced-motion: reduce) {
-  html[data-shell="signature"] [data-vxs-part="usage-tip"],
   html[data-shell="signature"] [data-vxs-part="ring-tip"] {
     animation: none !important;
   }
 }
 
-/* Below 1100 px the tool labels, the project name and the status chip go (FRAME 4.6); icons and badges stay. */
+/*
+ * The header's own width decides what gives way: beside the sidebar, and before the buttons Windows draws at its end,
+ * less is left than the window's width says. The repository's name goes first; then the tools' words and the status, and
+ * the icons stay; then the branch gives up its name (its menu has it), then its chip. Nothing gets under the window's
+ * buttons.
+ */
+html[data-shell="signature"] [data-vxs-header] {
+  container: vxs-header / inline-size;
+}
+/* Today's design folds the tools by the window's width (vector-premium.css): here their words stay while there is room. */
 @media (max-width: 1100px) {
   html[data-shell="signature"] [data-vxs-header] [data-vector-session-tool] > [data-slot="glyph"],
   html[data-shell="signature"] [data-vxs-header] [data-vector-session-tool] > [data-slot="chevron"] {
@@ -683,12 +622,9 @@ html[data-shell="signature"] [data-vxs-part="tip-row"] + [data-vxs-part="tip-not
   html[data-shell="signature"] [data-vxs-header] [data-vector-session-tool] > [data-component="vxs-badge"] {
     display: inline-flex;
   }
-  html[data-shell="signature"] [data-vxs-header] [data-vector-session-tool] > [data-slot="label"],
-  html[data-shell="signature"] [data-vxs-header] [data-vxs-part="header-project"],
-  html[data-shell="signature"] [data-vxs-header] [data-vxs-part="header-status"] {
-    display: none;
+  html[data-shell="signature"] [data-vxs-header] [data-vector-session-tool] > [data-slot="label"] {
+    display: inline;
   }
-  /* The legacy rule squares the tools to 30 px; the board keeps their padding (Changes 48 wide, Terminal 29). */
   html[data-shell="signature"] [data-vxs-header] [data-vector-session-tool] {
     width: auto;
   }
@@ -696,12 +632,42 @@ html[data-shell="signature"] [data-vxs-part="tip-row"] + [data-vxs-part="tip-not
     padding: 0 7px 0 6px;
   }
 }
-/* Beside the sidebar a narrower window has no room for a title and a branch name both. The chip's menu names it. */
-@media (max-width: 800px) {
+@container vxs-header (max-width: 800px) {
+  html[data-shell="signature"] [data-vxs-header] [data-vxs-part="header-project"] {
+    display: none;
+  }
+}
+@container vxs-header (max-width: 690px) {
+  html[data-shell="signature"] [data-vxs-header] [data-vector-session-tool] > [data-slot="label"],
+  html[data-shell="signature"] [data-vxs-header] [data-vxs-part="header-status"] {
+    display: none;
+  }
+}
+@container vxs-header (max-width: 540px) {
   html[data-shell="signature"] [data-vxs-header] [data-vxs-part="branch-chip"] > [data-slot="glyph"] {
     display: grid;
   }
   html[data-shell="signature"] [data-vxs-header] [data-vxs-part="branch-chip"] > [data-slot="label"] {
+    display: none;
+  }
+}
+@container vxs-header (max-width: 480px) {
+  /* An agent to review has "Review & merge" here too: the arrows leave their room to the title. */
+  html[data-shell="signature"] [data-vxs-header] [data-vxs-part="branch-chip"][data-vxs-part] > [data-slot="chevron"],
+  html[data-shell="signature"] [data-vxs-header] [data-vector-session-tool] > [data-slot="chevron"] {
+    display: none;
+  }
+}
+@container vxs-header (max-width: 360px) {
+  html[data-shell="signature"] [data-vxs-header] [data-vxs-part="branch-chip"],
+  html[data-shell="signature"] [data-vxs-header] [data-vxs-part="branch-static"],
+  html[data-shell="signature"] [data-vxs-header] [data-vxs-part="live-pill"],
+  html[data-shell="signature"] [data-vxs-header] [data-vector-session-tool] > [data-component="vxs-badge"] {
+    display: none;
+  }
+}
+@container vxs-header (max-width: 262px) {
+  html[data-shell="signature"] [data-vxs-header] [data-vxs-tool="tasks"] {
     display: none;
   }
 }

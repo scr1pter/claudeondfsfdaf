@@ -316,7 +316,7 @@ function PermissionRequestPrompt(props: { request: PermissionRequest; directory?
             if (details) return { icon: "✋", title: details.title, body: <TextBody title={details.body} /> }
 
             if (permission.startsWith("vector_cloud_")) {
-              return { icon: "☁", title: "Review Cloud action", body: <CloudBody request={props.request} /> }
+              return { icon: "☁", title: "Review cloud account change", body: <CloudBody request={props.request} /> }
             }
 
             const workflow = workflowAsk(props.request)

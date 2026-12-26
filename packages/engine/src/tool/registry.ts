@@ -89,7 +89,6 @@ import { ComputerLog } from "@/computer/log"
 import { ComputerTransport } from "@/computer/transport"
 import { Image } from "@/image/image"
 import { ComputerAvailability } from "@/computer/availability"
-import { VectorCloudTool } from "./vector-cloud"
 import { ResearchStore } from "@vectordevai/core/research/store"
 import { ResearchRun } from "./research-run"
 import { ResearchPlanTool } from "./research-plan"
@@ -119,9 +118,8 @@ const RESEARCH_TOOL_IDS = new Set(Object.values(RESEARCH_TOOLS).flat())
 const PLAN_TOOL_IDS = new Set([PlanWriteTool.id, PlanStepTool.id])
 // The tools that reach the web or a service that is not a model, offered to no agent while zero data retention holds
 // its session and the owner has not let the agent use the web (ZdrState.webOff). Research's own go by
-// ResearchRun.withheld. Vector Cloud sends the project and what the agent asks for to Vercel and Supabase, which zero
-// data retention does not cover.
-const WEB_TOOL_IDS: readonly string[] = [WebFetchTool.id, BrowserTool.id, ConnectTool.id, VectorCloudTool.id]
+// ResearchRun.withheld.
+const WEB_TOOL_IDS: readonly string[] = [WebFetchTool.id, BrowserTool.id, ConnectTool.id]
 
 type TaskDef = Tool.InferDef<typeof TaskTool>
 type ReadDef = Tool.InferDef<typeof ReadTool>
@@ -142,8 +140,8 @@ export function isBuiltinPatch(tool: Tool.Def) {
 }
 
 /**
- * On GitHub Actions no tool that drives the user's browser, the Vector Cloud bridge or a computer is offered, whatever
- * bridge variables are set (INV-S13). Read on every call, so a registry built before the variable was set is filtered
+ * On GitHub Actions no tool that drives the user's browser or a computer is offered, whatever bridge
+ * variables are set (INV-S13). Read on every call, so a registry built before the variable was set is filtered
  * too. MCP tools never pass through the registry: SessionTools.resolve asks `actionsWithheldMcpTool` of each one.
  */
 export function actionsWithheld(id: string) {
@@ -251,7 +249,6 @@ const layer = Layer.effect(
     const memorytool = yield* MemoryTool
     const browsertool = yield* BrowserTool
     const computertool = yield* ComputerTool
-    const vectorcloudtool = yield* VectorCloudTool
     const researchplan = yield* ResearchPlanTool
     const researchsearch = yield* ResearchSearchTool
     const researchread = yield* ResearchReadTool
@@ -424,7 +421,6 @@ const layer = Layer.effect(
             planEnter: Tool.init(planEnter),
             browser: Tool.init(browsertool),
             computer: Tool.init(computertool),
-            vectorcloud: Tool.init(vectorcloudtool),
             researchplan: Tool.init(researchplan),
             researchsearch: Tool.init(researchsearch),
             researchread: Tool.init(researchread),
@@ -464,9 +460,6 @@ const layer = Layer.effect(
                 : []),
               ...(process.env.VECTOR_COMPUTER_BRIDGE_URL && process.env.VECTOR_COMPUTER_BRIDGE_TOKEN
                 ? [tool.computer]
-                : []),
-              ...(process.env.VECTOR_CLOUD_BRIDGE_URL && process.env.VECTOR_CLOUD_BRIDGE_TOKEN
-                ? [tool.vectorcloud]
                 : []),
               ...(flags.experimentalLspTool ? [tool.lsp] : []),
               ...(flags.experimentalPlanMode && flags.client === "cli" ? [tool.planEnter, tool.plan] : []),

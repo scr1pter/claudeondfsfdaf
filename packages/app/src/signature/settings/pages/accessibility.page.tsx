@@ -9,6 +9,7 @@ import { useFrameContext } from "../../frame/frame-context"
 import { defineSettingsPage } from "../../registry/settings-pages"
 import { SettingsPage, SettingsRow, SettingsSection, SettingsSwitch } from "../parts"
 import { settingsEntry } from "../search-index"
+import { windowScale } from "../../ui-scale"
 import "./accessibility.page.css"
 
 const MIN = 0.85
@@ -33,7 +34,8 @@ function AccessibilityPage() {
   const settings = useSettings()
   const platform = usePlatform()
   // The desktop's windows share one zoom, which another window may have changed: the slider shows what is on the screen.
-  const scale = () => Math.round((platform.webviewZoom?.() ?? settings.accessibility.uiScale()) * 100) / 100
+  const window = windowScale(platform)
+  const scale = () => Math.round((window?.scale() ?? settings.accessibility.uiScale()) * 100) / 100
   // While the thumb is dragged only the slider follows: the page would grow away from under the pointer.
   const [dragged, setDragged] = createSignal<number>()
   const shown = () => dragged() ?? scale()
@@ -66,7 +68,7 @@ function AccessibilityPage() {
                   onChange={(event) => {
                     const value = Number(event.currentTarget.value)
                     settings.accessibility.setUIScale(value)
-                    platform.setWebviewZoom?.(value)
+                    window?.setZoom(value)
                     setDragged(undefined)
                   }}
                 />

@@ -5,6 +5,7 @@ import {
   createSignal,
   For,
   lazy,
+  on,
   onCleanup,
   onMount,
   Show,
@@ -167,7 +168,7 @@ import { provideShellBridge, type Expected, type ShellBridge } from "@/signature
 import { useShellSidebar } from "@/signature/frame/stores"
 import { leaveCover, windowCovered } from "@/signature/frame/window-cover"
 import { overlays, places, settingsPages } from "@/signature/registry/load.glob"
-import { parsePlacePath, placeHref } from "@/signature/registry/places"
+import { leavesNoSettings, parsePlacePath, placeHref } from "@/signature/registry/places"
 import { otherRunModels } from "@/signature/screens/workflows/runs/model"
 import { ExternalAgentTranscript, type ExternalAgentTurn } from "@/features/agents/external-agent-transcript"
 import { ExternalAgentComposer } from "@/features/agents/external-agent-composer"
@@ -188,7 +189,8 @@ import {
   type TeamCollaborationGraph,
 } from "./layout-collaboration"
 import { noteAgentFolders } from "@/signature/data/agent-folders"
-import { LAUNCH_ONLY } from "@/signature/data/session-title"
+import { agentRecord, noteAgentRecords, setAgentRecords, spaced } from "@/signature/data/agent-records"
+import { LAUNCH_ONLY, launchOnly, unused } from "@/signature/data/session-title"
 import {
   editorWorkspacePreparation,
   holdLaunch,
@@ -766,7 +768,8 @@ export default function NewLayout(props: ParentProps) {
     openPlace: (id, rest) => {
       // Nothing of today's stays open on top of the place.
       Object.values(surfaces).forEach((surface) => surface.hide())
-      navigate(placeHref(id, rest))
+      const href = placeHref(id, rest)
+      navigate(href, { replace: leavesNoSettings(location.pathname, href) })
     },
     openOverlay: openSignatureOverlay,
     closeOverlay: closeSignatureOverlay,
@@ -1032,6 +1035,8 @@ export default function NewLayout(props: ParentProps) {
   const [followUpBusy, setFollowUpBusy] = createSignal(false)
   /** An agent that opens as soon as its own session is there, and the task it was launched from. */
   const [pendingAgentOpen, setPendingAgentOpen] = createSignal<{ id: string; task?: string }>()
+  /** An agent of another task whose review opens once its own page is there. */
+  const [pendingReview, setPendingReview] = createSignal<{ id: string; session?: string }>()
   const [agentRerun, setAgentRerun] = createSignal<{ id: string; from: string }>()
   const [backgroundTaskRecords, setBackgroundTaskRecords] = createSignal<BackgroundTaskRecord[]>([], {
     equals: samePolledRecords,
@@ -1138,13 +1143,14 @@ export default function NewLayout(props: ParentProps) {
       onSelect: () =>
         signature() ? !windowCovered() && shellSidebar.toggle() : setNavigationVisible((visible) => !visible),
     },
-    // The Signature frame registers its own copy while it is on (signature/commands/frame.command.ts).
-    ...(!signature() && import.meta.env.VITE_VECTOR_CHANNEL !== "prod"
+    // In every build: whoever sees today's design can always go to the new one. The way back, which the Signature frame
+    // registers while it is on (signature/commands/frame.command.ts), is not in a released build.
+    ...(!signature()
       ? [
           {
             id: "vector.signature.toggle",
-            title: language.t("vxs.frame.command.signatureToggle"),
-            category: language.t("vxs.frame.group.developer"),
+            title: language.t("vxs.frame.command.newDesign"),
+            category: "Vector",
             onSelect: () => settings.shell.setSignature(true),
           },
         ]
@@ -1218,7 +1224,8 @@ export default function NewLayout(props: ParentProps) {
   }
   // Its task may not be loaded yet, and the scope counts only once it is.
   createEffect(() => {
-    const parent = routeAgentScope()?.parentSession
+    if (!signature() || localTask()) return
+    const parent = sessionIDFromRouteValue(contextSearch().get("parentSession") ?? routeAgentScope()?.parentSession)
     if (!parent || serverSync().session.get(parent)) return
     void serverSync()
       .session.lineage.resolve(parent)
@@ -1232,10 +1239,14 @@ export default function NewLayout(props: ParentProps) {
   const routeContextProjectPath = () => {
     const path = contextSearch().get("project") ?? routeAgentScope()?.project ?? ""
     const sessionID = routeContextSessionID()
+    const directory = sessionID ? serverSync().session.get(sessionID)?.directory : undefined
+    // An agent's record names Git's top folder, also when its task was opened in a folder inside: the task's own counts.
+    if (signature() && directory && isUsableProjectPath(path) && pathKey(directory).startsWith(`${pathKey(path)}/`))
+      return directory
     return validatedRouteProjectPath(
       path,
       contextSearch().has("parentSession") || routeAgentScope() !== undefined,
-      sessionID ? serverSync().session.get(sessionID)?.directory : undefined,
+      directory,
       layout.projects.list().map((project) => project.worktree),
     )
   }
@@ -1508,6 +1519,33 @@ export default function NewLayout(props: ParentProps) {
   let launchedDraft = false
   /** The sessions that a launch made from an empty box, until they have the name of an agent without a row of its own. */
   const launchMade = new Set<string>()
+  /**
+   * An installed agent and a coordinated run have no row of their own: that of the session they were started from is the
+   * way back to them, and "New session" would not say to which. One that an earlier agent was launched from is even
+   * hidden until it has a name. With the name in its mark the engine still names it by its first message (session.ts,
+   * isUnnamed).
+   */
+  const nameLaunchParent = async (scope: { sourcePath: string; parentSessionId?: string }, name: string) => {
+    const sessionID = scope.parentSessionId
+    if (!signature() || !sessionID) return
+    const made = launchMade.delete(sessionID)
+    const session = await agentEngine()
+      .sync.session.lineage.resolve(sessionID)
+      .then(
+        (lineage) => lineage.session,
+        () => undefined,
+      )
+    // What a person wrote in it or named it since stays. Only one that cannot be read is known by its launch alone.
+    if (!(session ? launchOnly(session) || (made && unused(session)) : made)) return
+    await agentEngine()
+      .sdk.createClient({ directory: scope.sourcePath, throwOnError: true })
+      .session.update({
+        sessionID,
+        title: name,
+        metadata: { ...session?.metadata, vector: { ...LAUNCH_ONLY.vector, name } },
+      })
+      .catch(() => undefined)
+  }
   // The drafts a session was made of: Editor pressed again, or a launch, gets the same one, also until its page is drawn.
   const materializing = new Map<string, Promise<{ sourcePath: string; parentSessionId?: string }>>()
   const ensureTaskWorkspaceParent = (
@@ -1563,7 +1601,10 @@ export default function NewLayout(props: ParentProps) {
       rememberSession: (session) => target?.sync.session.remember(session),
       promoteDraft: (draftID, sessionID) => {
         if (!draft) return
+        // Another chat can be open by now, or a place over it: that one stays. Read before the draft's page goes.
+        const here = activeDraftID() === draftID
         tabs.promoteDraft(draftID, { server: draft.server, sessionId: sessionID })
+        if (!here) return
         // Over a place nothing navigates: the place now covers the session that the draft became.
         if (onPlace()) setFullscreenReturnPath(sessionHref(draft.server, sessionID))
         else launchedDraft = signature()
@@ -1587,7 +1628,6 @@ export default function NewLayout(props: ParentProps) {
   const browserAgentRoute = () => location.pathname === "/browser-agent"
   const parallelWorkspacesRoute = () =>
     location.pathname === "/parallel-workspaces" || location.pathname.startsWith("/parallel-workspaces/")
-  const cloudRoute = () => location.pathname === "/cloud"
   // Held prompt files are one server's, so the chat or draft on screen says which one is asked, and about which folder.
   // Another server than the selected one is asked only about the task's own: it does not have this one's folders. An
   // agent's page is this computer's, whichever is selected.
@@ -1800,8 +1840,8 @@ export default function NewLayout(props: ParentProps) {
     const path = location.pathname
     // Fullscreen workspaces must NOT be
     // recorded as the return target, or their own "Back" button would navigate
-    // to the page you're already on. Cloud was missing here — that was the bug.
-    if (browserAgentRoute() || parallelWorkspacesRoute() || cloudRoute() || onPlace()) return
+    // to the page you're already on.
+    if (browserAgentRoute() || parallelWorkspacesRoute() || onPlace()) return
     setFullscreenReturnPath(path + (location.search ?? ""))
   })
   // A first message can become its session while a place covers the draft: from then on the place covers that session.
@@ -2766,13 +2806,32 @@ export default function NewLayout(props: ParentProps) {
     void loadBackgroundTasks({ projectPath: scope.sourcePath, taskId: scope.parentSessionId })
   }
 
-  // The page lists one task's agents. Whose folder a copy is has to be known for every one, also after a restart.
+  // The page lists one task's agents. Whose folder a copy is has to be known for every one, also after a restart, and
+  // the sidebar says of every one how it stands. The desktop tells of each change, while an agent works many a second.
   // The settings that say which design this is are read only after the page is there.
   createEffect(() => {
-    if (signature())
-      void parallelApi()
-        ?.list?.()
-        .then(noteAgentFolders, () => undefined)
+    if (!signature()) return
+    const read = spaced(
+      () =>
+        void parallelApi()
+          ?.list?.()
+          .then(
+            (all) => {
+              noteAgentFolders(all)
+              setAgentRecords(all)
+            },
+            () => undefined,
+          ),
+      5_000,
+    )
+    read.call()
+    onCleanup(read.stop)
+    const unsubscribe = window.api?.agentTasks?.onChange(read.call)
+    if (unsubscribe) onCleanup(unsubscribe)
+  })
+  createEffect(() => {
+    const records = parallelRecords()
+    if (signature()) untrack(() => noteAgentRecords(records))
   })
 
   let loadedEngineeringScope = ""
@@ -3139,12 +3198,7 @@ export default function NewLayout(props: ParentProps) {
     // The engine learns of a workspace when it is first opened, and the sidebar lists the folders the engine knows. An
     // agent whose chat nobody opened yet would stand nowhere.
     noteAgentFolders(records)
-    // Its row is the way back to the agent, and "New session" would not say which one it is.
-    if (launchMade.delete(scope.parentSessionId) && !listed)
-      void agentEngine()
-        .sdk.createClient({ directory: scope.sourcePath, throwOnError: true })
-        .session.update({ sessionID: scope.parentSessionId, title: first.name })
-        .catch(() => undefined)
+    if (!listed) void nameLaunchParent(scope, first.name)
     if (signature())
       records
         .filter((record) => record.runtime === "vector")
@@ -3276,6 +3330,7 @@ export default function NewLayout(props: ParentProps) {
       })
     setParallelBusy(false)
     if (!run) return
+    void nameLaunchParent(scope, run.name)
     const here = launch.here(scope.parentSessionId)
     const follows = launch.finish() && here
     if (here) setSwarmRuns((current) => [run, ...current.filter((item) => item.id !== run.id)])
@@ -3344,7 +3399,21 @@ export default function NewLayout(props: ParentProps) {
     await (parallelLaunchMode() === "swarm" ? createSwarm() : createParallelWorkspace())
   }
 
-  const openParallelWorkspace = async (record: ParallelWorkspaceRecord, view: ParallelWorkspaceView = "chat") => {
+  /** Whether the person is still on the page they are on now. Pages without a session differ in their address alone. */
+  const samePage = () => {
+    const address = () => untrack(() => location.pathname + location.search)
+    const from = address()
+    return () => !signature() || address() === from
+  }
+  /**
+   * `wanted`: whether the person who asked for it still waits. They can have gone on to another page meanwhile. A launch
+   * does not say so: it changes the page itself when it makes its draft a session.
+   */
+  const openParallelWorkspace = async (
+    record: ParallelWorkspaceRecord,
+    view: ParallelWorkspaceView = "chat",
+    wanted = () => true,
+  ) => {
     setToolsOpen(false)
     setSidePanelOpen(false)
     setBrowserAgentOpen(false)
@@ -3382,7 +3451,9 @@ export default function NewLayout(props: ParentProps) {
             pathExists?: (path: string) => Promise<boolean>
           })
         | undefined
-      if (api?.pathExists && !(await api.pathExists(record.isolatedPath).catch(() => false))) {
+      const there = !api?.pathExists || (await api.pathExists(record.isolatedPath).catch(() => false))
+      if (!wanted()) return
+      if (!there) {
         setParallelRecords((records) => records.filter((item) => item.id !== record.id))
         reconcileAgentTabOrder(parallelRecords().filter((item) => item.id !== record.id))
         showToast({
@@ -3396,6 +3467,7 @@ export default function NewLayout(props: ParentProps) {
       const resolved = await agentEngine()
         .sync.session.lineage.resolve(record.agentSessionId!)
         .catch(() => undefined)
+      if (!wanted()) return
       if (!resolved) {
         showToast({
           title: "Agent session is reconnecting",
@@ -3405,7 +3477,7 @@ export default function NewLayout(props: ParentProps) {
         return
       }
       navigate(destination.href)
-      return
+      return true
     }
     setPendingAgentOpen({ id: record.id, task: record.parentSessionId })
     showToast({
@@ -3429,7 +3501,7 @@ export default function NewLayout(props: ParentProps) {
             (record.swarmRunId && detail.taskID === `swarm:${record.swarmRunId}:${record.swarmTaskId}`)),
       )
       if (record) {
-        void openParallelWorkspace(record)
+        void openParallelWorkspace(record, "chat", samePage())
         return
       }
       const run = swarmRuns().find(
@@ -3535,8 +3607,77 @@ export default function NewLayout(props: ParentProps) {
   const openAgentByID = (id: string) => {
     const record = parallelRecords().find((item) => item.id === id)
     if (!record) return
-    void openParallelWorkspace(record)
+    void openParallelWorkspace(record, "chat", samePage())
   }
+
+  const reviewAgent = (id: string) => {
+    const record = parallelRecords().find((item) => item.id === id)
+    // A worker is reviewed with its run: alone, its work would go into the run's hidden copy.
+    const run = swarmRuns().find((item) => item.id === record?.swarmRunId)
+    if (run) return openSwarmRun(run)
+    openAgentReviewByID(id)
+    void readAgentSessions(record)
+  }
+
+  /** The review, its merge and its discard work on the agents of the task on screen, so another's page opens first. */
+  const goToReview = async (record: ParallelWorkspaceRecord) => {
+    const pending = { id: record.id, session: record.agentSessionId }
+    const same = samePage()
+    const wanted = () => untrack(pendingReview) === pending && same()
+    const drop = () => {
+      if (untrack(pendingReview) === pending) setPendingReview(undefined)
+    }
+    setPendingReview(pending)
+    // A worker's own record names its run, and only the run knows the task it was started from.
+    const run = record.swarmRunId
+      ? await swarmApi()
+          ?.list?.()
+          .then(
+            (runs) => runs.find((item) => item.id === record.swarmRunId),
+            () => undefined,
+          )
+      : undefined
+    const task = run?.parentSessionId ?? record.parentSessionId
+    // The page knows the agent by its task, which may not have been read since the start.
+    const known =
+      !!task &&
+      (await agentEngine()
+        .sync.session.lineage.resolve(task)
+        .then(
+          () => true,
+          () => false,
+        ))
+    if (!wanted()) return drop()
+    if (!known) {
+      drop()
+      showToast({ variant: "error", title: language.t("vxs.agents.review.taskGone") })
+      return
+    }
+    const opened = await openParallelWorkspace(
+      run ? { ...record, sourcePath: run.sourcePath, parentSessionId: run.parentSessionId } : record,
+      "chat",
+      wanted,
+    )
+    if (!opened) drop()
+  }
+  createEffect(() => {
+    const pending = pendingReview()
+    if (!pending || currentSessionID() !== pending.session) return
+    const record = parallelRecords().find((item) => item.id === pending.id)
+    if (!record || (record.swarmRunId && !swarmRuns().some((run) => run.id === record.swarmRunId))) return
+    setPendingReview(undefined)
+    untrack(() => reviewAgent(record.id))
+  })
+  // Whoever goes somewhere else meanwhile does not get it later.
+  createEffect(
+    on(
+      currentSessionID,
+      (id) => {
+        if (id !== untrack(pendingReview)?.session) setPendingReview(undefined)
+      },
+      { defer: true },
+    ),
+  )
 
   const openAgentReviewByID = (id: string) => {
     const record = parallelRecords().find((item) => item.id === id)
@@ -4447,7 +4588,7 @@ export default function NewLayout(props: ParentProps) {
   // controls that all toast "open a task first". A persisted last-project does
   // NOT count — you have to open something in this view.
   const navUnlocked = () =>
-    !["/", "/code", "/work", "/cloud"].includes(location.pathname) ||
+    !["/", "/code", "/work"].includes(location.pathname) ||
     toolsOpen() ||
     parallelOpen() ||
     browserAgentOpen() ||
@@ -4588,7 +4729,7 @@ export default function NewLayout(props: ParentProps) {
 
   // The first-run tour walks the REAL app: each step spotlights the actual
   // control it teaches, and prepare hooks below put the right surface on
-  // screen — Home, a draft workspace with the sidebar, Cloud, then Settings.
+  // screen — Home, a draft workspace with the sidebar, then Settings.
   const [tourOpen, setTourOpen] = createSignal(false)
   const [tourStep, setTourStep] = createSignal(0)
 
@@ -4634,10 +4775,6 @@ export default function NewLayout(props: ParentProps) {
     showSidebar: () => {
       setNavigationVisible(true)
       setWorkspaceTreeOpen(true)
-    },
-    goCloud: () => {
-      closeTourSettings()
-      if (location.pathname !== "/cloud") navigate("/cloud")
     },
     openSettingsDialog: openTourSettings,
     closeSettingsDialog: closeTourSettings,
@@ -4753,8 +4890,6 @@ export default function NewLayout(props: ParentProps) {
   let lastPath = ""
   createEffect(() => {
     const path = location.pathname
-    // The focused-section request is one-shot: clear it whenever we're not on
-    // Cloud so a normal Cloud open always lands on Overview.
     if (path !== lastPath) {
       lastPath = path
       setToolsOpen(false)
@@ -4773,13 +4908,6 @@ export default function NewLayout(props: ParentProps) {
       navigate(parentSessionID ? sessionHref(server.key, parentSessionID) : fullscreenReturnPath() || "/", {
         replace: true,
       })
-      return
-    }
-    if (cloudRoute()) {
-      launcherAfterNavigation = false
-      setBrowserAgentOpen(false)
-      setParallelOpen(false)
-      surfaces.launcher.hide()
       return
     }
     setBrowserAgentOpen(false)
@@ -4873,7 +5001,6 @@ export default function NewLayout(props: ParentProps) {
       browserAgentRoute() ||
       parallelOpen() ||
       parallelWorkspacesRoute() ||
-      cloudRoute() ||
       agentPlaceID() !== undefined
     if (event.key === "Escape" && (toolsOpen() || sidePanelOpen() || fullscreenWorkspaceOpen)) {
       // Background tasks beside an agent's page closes itself, as beside a chat.
@@ -5675,12 +5802,9 @@ export default function NewLayout(props: ParentProps) {
       launcher: openParallelWorkspaces,
       coordinatedRuns: openOrchestration,
       review: (id) => {
-        // A worker is reviewed with its run: alone, its work would go into the run's hidden copy.
-        const owner = parallelRecords().find((record) => record.id === id)?.swarmRunId
-        const run = swarmRuns().find((item) => item.id === owner)
-        if (run) return openSwarmRun(run)
-        openAgentReviewByID(id)
-        void readAgentSessions(parallelRecords().find((record) => record.id === id))
+        if (parallelRecords().some((record) => record.id === id)) return reviewAgent(id)
+        const other = agentRecord(id)
+        if (other) void goToReview(other)
       },
       workspace: (id) => handToPage(() => openAgentByID(id)),
       run: (id) => {

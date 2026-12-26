@@ -1,6 +1,5 @@
 import "@/index.css"
 import "@/vector-premium.css"
-import "@/product-suite.css"
 // Vector Signature CSS: every rule is scoped to html[data-shell="signature"], so nothing applies with the flag off.
 import "@vectordevai/ui/signature/styles"
 import "@/signature/styles.css"
@@ -77,7 +76,6 @@ import { legacySessionServer, requireServerKey, sessionHref } from "./utils/sess
 
 import { SessionPage, TargetSessionRouteContent } from "@/pages/session"
 import { NewHome } from "@/pages/home"
-import { CloudHome } from "@/features/cloud/cloud-home"
 import { FollowupQueueProvider } from "@/features/followup/followup-queue"
 import { readSignatureMirror, SignatureRootAttribute, useSignature } from "@/signature/flag"
 import { RouteStage } from "@/signature/frame/route-stage"
@@ -1014,14 +1012,7 @@ function Routes() {
         />
         <Route path="/code" component={() => <Navigate href="/" />} />
         <Route path="/work" component={() => <Navigate href="/" />} />
-        <Route
-          path="/cloud"
-          component={() => (
-            <RouteStage>
-              <CloudHome />
-            </RouteStage>
-          )}
-        />
+        <Route path="/cloud" component={() => <Navigate href="/" />} />
         <Route path="/canvas" component={() => <Navigate href="/" />} />
         <Route path="/parallel-workspaces" component={() => null} />
         <Route path="/parallel-workspaces/swarm/:swarmId" component={() => null} />

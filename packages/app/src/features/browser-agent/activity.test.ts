@@ -1,5 +1,13 @@
 import { describe, expect, test } from "bun:test"
-import { activityLabel, applyActivity, OPEN_PREVIEW, previewAddress, stopBrowser, visibleActivity } from "./activity"
+import {
+  activityLabel,
+  applyActivity,
+  keepClosed,
+  OPEN_PREVIEW,
+  previewAddress,
+  stopBrowser,
+  visibleActivity,
+} from "./activity"
 import type { BrowserAgentActivity } from "./types"
 
 const event = (input: Partial<BrowserAgentActivity> & { contextId: string }): BrowserAgentActivity => ({
@@ -38,6 +46,16 @@ describe("the browser indicator", () => {
     open = applyActivity(open, event({ contextId: "ses_main", shown: true }))
     expect(visibleActivity(open, "ses_main", parentOf).map((item) => item.activity.contextId)).toEqual(["ses_nested"])
     expect(visibleActivity(open, "ses_helper", parentOf).map((item) => item.own)).toEqual([false])
+  })
+
+  test("one the person closed stays closed while its browser works, and a later browser says so again", () => {
+    const closed = new Set(["ses_helper", "ses_main"])
+    expect(keepClosed(closed, event({ contextId: "ses_helper", busy: true, title: "Next page" }))).toBe(closed)
+    expect(keepClosed(closed, event({ contextId: "ses_other", closed: true, tabs: 0 }))).toBe(closed)
+    const without = new Set(["ses_main"])
+    expect(keepClosed(closed, event({ contextId: "ses_helper", closed: true, tabs: 0 }))).toEqual(without)
+    expect(keepClosed(closed, event({ contextId: "ses_helper", tabs: 0 }))).toEqual(without)
+    expect(keepClosed(closed, event({ contextId: "ses_helper", shown: true }))).toEqual(without)
   })
 
   test("the event to open Preview names a page only by a web address", () => {

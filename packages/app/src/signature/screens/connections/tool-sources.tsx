@@ -20,6 +20,7 @@ import {
   type ParentProps,
 } from "solid-js"
 import { createStore } from "solid-js/store"
+import { makeEventListener } from "@solid-primitives/event-listener"
 import { ComputerSettings } from "@/components/settings-v2/computer-model"
 import { createComputerSettings } from "@/components/settings-v2/computer-controller"
 import { sections, type SkillEntryView } from "@/components/settings-v2/memory-skills-model"
@@ -48,6 +49,7 @@ import { desktopOwns } from "@/pages/layout-computer-notify"
 import { showToast } from "@/utils/toast"
 import {
   underPolicy,
+  type AccountSource,
   type AutoReviewSource,
   type CloudSource,
   type HandsSource,
@@ -423,6 +425,60 @@ export function useConnectedReader(input: {
   }
 }
 
+/** What the desktop answers about them: nothing to connect one with. */
+type AccountsApi = {
+  saved: () => Promise<Pick<AccountSource, "provider" | "account">[]>
+  disconnect: (provider: AccountSource["provider"]) => Promise<{ revoked: boolean; missing?: boolean }>
+}
+
+const UNREAD: readonly AccountSource[] = [
+  { provider: "vercel", unread: true },
+  { provider: "supabase", unread: true },
+]
+
+// The accounts an earlier version connected. The desktop keeps them for the whole computer, so they are kept here
+// outside the page: one that is being disconnected still says so when the page is opened again.
+const [accounts, setAccounts] = createSignal<readonly AccountSource[]>([])
+const [leaving, setLeaving] = createSignal<readonly AccountSource["provider"][]>([])
+const accountReads = { last: 0 }
+
+function useAccounts() {
+  const api = (window as unknown as { api?: { cloud?: { connections: AccountsApi } } }).api?.cloud?.connections
+  const read = () => {
+    const mine = ++accountReads.last
+    void api
+      ?.saved()
+      // Never nothing: an account that cannot be seen could still be there.
+      .catch(() => UNREAD)
+      .then((next) => mine === accountReads.last && setAccounts(next))
+  }
+  read()
+  // Another window can have disconnected one.
+  makeEventListener(window, "focus", read)
+  return {
+    accounts: () => accounts().map((item) => ({ ...item, leaving: leaving().includes(item.provider) })),
+    again: read,
+    /** Disconnects one. Its row stays until `drop`, so that the page can see to the focus. */
+    disconnect: async (provider: AccountSource["provider"]) => {
+      if (!api) return
+      const done = () => setLeaving((before) => before.filter((item) => item !== provider))
+      setLeaving((before) => [...before, provider])
+      const answer = await api.disconnect(provider).catch((error) => {
+        done()
+        throw error
+      })
+      const rest = (await api.saved().catch(() => undefined)) ?? accounts().filter((item) => item.provider !== provider)
+      const drop = () => {
+        // What was asked before the account left could still name it.
+        accountReads.last++
+        setAccounts(rest)
+        done()
+      }
+      return { ...answer, drop }
+    },
+  }
+}
+
 /** The whole input of the table. `repository` is undefined until one is open. */
 export function useToolSources(input: {
   repository?: RepositoryTools
@@ -499,6 +555,7 @@ export function useToolSources(input: {
     )
   })
 
+  const accounts = useAccounts()
   const github = createReading(
     () => {
       const api = agentsApi()
@@ -547,6 +604,7 @@ export function useToolSources(input: {
       hands: sample.hands ?? (desktopOwns(platform.computer, serverSDK().scope) ? hands() : undefined),
       cloud: input.repository?.cloud(),
       autoReview: autoReview(),
+      accounts: accounts.accounts(),
       mcp: (input.repository?.mcp() ?? []).map((item) => underPolicy(status()?.policy, item)),
       workflows: input.repository?.workflows() ?? [],
       skills: input.repository?.skills(),
@@ -557,8 +615,10 @@ export function useToolSources(input: {
     sources,
     local: () => local()?.reader,
     status,
+    accounts,
     again: () => {
       github.again()
+      accounts.again()
       input.repository?.again()
       local()?.reader.refresh()
     },

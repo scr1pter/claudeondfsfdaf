@@ -707,7 +707,7 @@ export const dict = {
   "toast.workspace.disabled.description": "Only the main worktree is shown in the sidebar",
 
   "toast.permissions.autoaccept.on.title": "Auto-accepting permissions",
-  "toast.permissions.autoaccept.on.description": `Permission requests are approved automatically. Vector Cloud account changes, sensitive browser actions, ${Hands.NAME} and repeated tool calls still ask.`,
+  "toast.permissions.autoaccept.on.description": `Permission requests are approved automatically. Vercel and Supabase account changes, sensitive browser actions, ${Hands.NAME} and repeated tool calls still ask.`,
   "toast.permissions.autoaccept.off.title": "Stopped auto-accepting permissions",
   "toast.permissions.autoaccept.off.description": "Permission requests will require approval",
   "toast.permissions.mode.failed.title": "Vector could not change the mode",
@@ -1553,6 +1553,8 @@ export const dict = {
   "settings.permissions.tool.websearch.description": "Search the web",
   "settings.permissions.tool.external_directory.title": "External Directory",
   "settings.permissions.tool.external_directory.description": "Access files outside the repository",
+  // For an approval an earlier version saved, which the page still lists.
+  "settings.permissions.tool.vector_cloud_inspect.title": "Inspect database",
   "settings.permissions.tool.doom_loop.title": "Doom Loop",
   "settings.permissions.tool.doom_loop.description": "Detect repeated tool calls with identical input",
   "settings.permissions.tool.computer_app.title": `${Hands.NAME} app access`,
@@ -1628,19 +1630,16 @@ export const dict = {
     "The held prompt files changed since this list was shown, so nothing was approved. Check the list again.",
   "settings.permissions.tool.vector_cloud_publish.title": "Publish",
   "settings.permissions.tool.vector_cloud_publish.description":
-    "Deploy, promote, roll back, redeploy or cancel releases on your Vercel account",
+    "Deploy to your Vercel account, or change which deployment is live",
   "settings.permissions.tool.vector_cloud_database.title": "Supabase",
   "settings.permissions.tool.vector_cloud_database.description":
-    "Create, link or change your Supabase project: schema, SQL, auth, storage, Edge Functions and secrets",
+    "Change your Supabase project or account, or read its data or keys",
   "settings.permissions.tool.vector_cloud_environment.title": "Environment variables",
   "settings.permissions.tool.vector_cloud_environment.description":
-    "Change your Vercel project's variables, remove a variable Vector stores for a repository, or write the stored variables or Vercel's development values into .env",
+    "Read or change your Vercel project's environment variables",
   "settings.permissions.tool.vector_cloud_hosting.title": "Hosting settings",
   "settings.permissions.tool.vector_cloud_hosting.description":
-    "Create, link or configure your Vercel project, its deployment protection, its domains and Vector's release checks",
-  "settings.permissions.tool.vector_cloud_inspect.title": "Inspect database",
-  "settings.permissions.tool.vector_cloud_inspect.description":
-    "Read which migrations your Supabase database has applied",
+    "Change your Vercel project, its domains or your Vercel account",
 
   "session.delete.failed.title": "Failed to delete session",
   "session.delete.title": "Delete session",
@@ -1682,7 +1681,10 @@ export const dict = {
     "{{name}} works in the Vector desktop app on macOS and Windows, where it can see and use your apps. Open this conversation there to continue.",
   "computer.availability.macos": "{{name}} needs macOS 14 or later.",
   "computer.availability.company": "Your company turned off {{name}}.",
-  "computer.availability.mayTrain": "{{name}} can't send your screen to a model that may train on it.",
+  "computer.availability.mayTrain":
+    "{{name}} keeps your screen from models that may train on it. Pick another model, or change this in Settings › {{name}}.",
+  "computer.availability.mayTrainCompany":
+    "Your company keeps your screen from models that may train on it. Pick another model.",
   "computer.availability.localNone":
     "Vector Local's Web access is None, and apps {{name}} uses could reach the network without Vector seeing it, so {{name}} is off. Change Web access in Vector Local to use it.",
   "computer.availability.guest": "Only the owner of this computer can let Vector use it.",
@@ -1865,6 +1867,9 @@ export const dict = {
   "computer.settings.keepAwake.description":
     "While {{name}} is working, your screen stays on and your computer won't lock by itself. If you step away, lock it; {{name}} pauses.",
   "computer.settings.notifications": "Notify me when it starts and finishes",
+  "computer.settings.training": "Keep my screen from models that may train on it",
+  "computer.settings.training.description":
+    "Some free models learn from what they're sent. Turn this off to use {{name}} with them too. Their providers may then keep what is on your screen, such as the text in your apps, and learn from it.",
   "computer.settings.stop": "Stop",
   "computer.settings.stop.description":
     "Esc stops {{name}} while it's using your mouse and keyboard. This shortcut stops it any time: {{shortcut}}",
@@ -1944,6 +1949,7 @@ export const dict = {
   "computer.action.notNow": "Not now",
   "computer.action.setUp": "Set up",
   "computer.action.switchModel": "Switch model",
+  "computer.action.changeInSettings": "Change in Settings",
   "computer.action.openSystemSettings": "Open System Settings",
   "computer.action.openPrivacy": "Open Privacy & security",
   "computer.action.checkAgain": "Check again",

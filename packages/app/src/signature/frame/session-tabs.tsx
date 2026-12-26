@@ -72,6 +72,7 @@ function Strip(props: { stage: Element }) {
       <nav
         data-vxs-session-tabs
         data-clear-chrome={sidebar.mode() === "hidden" ? "" : undefined}
+        data-beside-rail={sidebar.mode() === "rail" ? "" : undefined}
         aria-label={ctx.t("vxs.frame.tabs")}
       >
         <For each={list()}>

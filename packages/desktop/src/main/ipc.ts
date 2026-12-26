@@ -7,7 +7,6 @@ import {
 import { createGithubAgents } from "./github-agents"
 import { registerGithubAgentsReturnedIpc } from "./github-agents-returned-ipc"
 import type { GithubAgentsAPI } from "../../../app/src/features/github-agents/agents-model"
-import { isComputerOverlay } from "./computer-overlay-registry"
 import { registerComputerOverlayIpc } from "./computer-overlay-ipc"
 import { registerComputerIpc } from "./computer-ipc"
 import { execFile } from "node:child_process"
@@ -119,39 +118,7 @@ import { ResearchWatch } from "./research-browser"
 import { prepareAgentTask } from "./context-budget"
 import { speakVoiceText, stopVoiceSynthesis } from "./voice-synthesis"
 import { cancelBackgroundTask, clearCompletedBackgroundTasks, listBackgroundTasks } from "./background-tasks"
-import { cloudOverview, recordPublishAttempt, watchCloudChanges } from "./cloud-overview"
-import {
-  checkAllDeploymentHealth,
-  checkDeploymentHealth,
-  detectPublishTargets,
-  publishProject,
-  rerunDeploymentChecks,
-  type PublishProjectInput,
-} from "./publish"
-import {
-  applyEnv,
-  detectBuildSettings,
-  getBuildSettings,
-  getDatabase,
-  listDeployments,
-  listEnv,
-  removeDeployment,
-  removeEnv,
-  setBuildSettings,
-  setEnv,
-} from "./cloud-console"
-import {
-  cancelCloudProviderConnect,
-  connectCloudProvider,
-  connectCloudProviderWithToken,
-  disconnectCloudProvider,
-  listCloudProviderConnections,
-  listCloudProviderProjectLinks,
-  listCloudProviderResources,
-  type CloudProviderId,
-} from "./cloud-connections"
-import { runSupabaseCommand } from "./cloud-supabase"
-import { vercelIpc, VERCEL_IPC_PREFIX } from "./cloud-vercel-ipc"
+import { disconnectCloudProvider, savedCloudConnections, type CloudProviderId } from "./cloud-connections"
 import {
   detectGithub,
   publishToGithub,
@@ -215,7 +182,6 @@ import {
   mergeParallelWorkspace,
   mergeParallelWorkspaceSelection,
   openParallelWorkspacePullRequest,
-  parallelWorkspaceCloudScopes,
   refreshParallelWorkspace,
   removeParallelWorkspaceRecord,
   repairParallelWorkspace,
@@ -812,30 +778,6 @@ export function registerIpcHandlers(deps: Deps) {
   })
   handle("failure-memory-read", (_event: IpcMainInvokeEvent, projectPath: string) => readFailureMemory(projectPath))
   handle("failure-memory-clear", (_event: IpcMainInvokeEvent, projectPath: string) => clearFailureMemory(projectPath))
-  handle("publish-targets", () => detectPublishTargets())
-  handle("publish-project", (event: IpcMainInvokeEvent, input: PublishProjectInput) =>
-    publishProject(input, (progress) => {
-      if (!event.sender.isDestroyed()) event.sender.send("cloud-publish-progress", progress)
-    }).then((result) => {
-      // A first deployment reaches production whatever was asked.
-      recordPublishAttempt(
-        input.scopeProjectPath ?? input.projectPath,
-        input.production === true || result.environment === "production",
-        result,
-      )
-      return result
-    }),
-  )
-  // Every window's Cloud card refreshes when cloud state changes, whether a
-  // Cloud screen, the preview panel or the agent changed it.
-  watchCloudChanges(() =>
-    BrowserWindow.getAllWindows().forEach((window) => {
-      if (!window.isDestroyed() && !isComputerOverlay(window)) window.webContents.send("cloud-changed")
-    }),
-  )
-  handle("cloud-overview", (_event: IpcMainInvokeEvent, directory: string) =>
-    cloudOverview(directory, parallelWorkspaceCloudScopes()),
-  )
   handle("github-detect", (_event, options?: { refresh?: boolean }) =>
     detectGithub(options?.refresh === true ? refreshAgentEnvironment() : undefined),
   )
@@ -920,110 +862,9 @@ export function registerIpcHandlers(deps: Deps) {
   handle("external-agents-prepare-workspace", (_event: IpcMainInvokeEvent, projectPath: string) =>
     prepareWorkspace(projectPath),
   )
-  handle("cloud-connections-list", () => listCloudProviderConnections())
-  handle("cloud-connections-connect", (_event: IpcMainInvokeEvent, provider: CloudProviderId) =>
-    connectCloudProvider(provider),
-  )
-  handle("cloud-connections-cancel", (_event: IpcMainInvokeEvent, provider: CloudProviderId) =>
-    cancelCloudProviderConnect(provider),
-  )
-  handle("cloud-connections-connect-token", (_event: IpcMainInvokeEvent, provider: CloudProviderId, token: string) =>
-    connectCloudProviderWithToken(provider, token),
-  )
+  handle("cloud-connections-saved", () => savedCloudConnections())
   handle("cloud-connections-disconnect", (_event: IpcMainInvokeEvent, provider: CloudProviderId) =>
     disconnectCloudProvider(provider),
-  )
-  handle("cloud-provider-resources-list", (_event: IpcMainInvokeEvent, provider: CloudProviderId) =>
-    listCloudProviderResources(provider),
-  )
-  handle("cloud-provider-links-list", (_event: IpcMainInvokeEvent, projectPath: string, taskId?: string) =>
-    listCloudProviderProjectLinks(projectPath, taskId),
-  )
-  // The Vercel controls in Vector Cloud (window.api.cloud.vercel), one
-  // channel each; the agent's vector_cloud actions call the same functions.
-  for (const [name, listener] of Object.entries(vercelIpc)) {
-    const call = listener as (...args: unknown[]) => unknown
-    handle(`${VERCEL_IPC_PREFIX}${name}`, (_event: IpcMainInvokeEvent, ...args: unknown[]) => call(...args))
-  }
-
-  // Every Supabase control in the console, through the same commands the agent uses.
-  handle("cloud-supabase", (event: IpcMainInvokeEvent, command: unknown, input: unknown) =>
-    runSupabaseCommand(command, input, {
-      caller: "console",
-      workspaces: parallelWorkspaceCloudScopes,
-      progress: (progress) => {
-        if (!event.sender.isDestroyed()) event.sender.send("cloud-supabase-progress", progress)
-      },
-    }),
-  )
-  handle("cloud-deployments-list", (_event: IpcMainInvokeEvent, projectPath: string, taskId?: string) =>
-    listDeployments(projectPath, taskId),
-  )
-  handle(
-    "cloud-deployments-remove",
-    (_event: IpcMainInvokeEvent, projectPath: string, taskId: string | undefined, id: string) =>
-      removeDeployment(projectPath, taskId, id),
-  )
-  handle(
-    "cloud-deployments-check",
-    (_event: IpcMainInvokeEvent, projectPath: string, taskId: string | undefined, id: string) =>
-      checkDeploymentHealth({ projectPath, taskId, id }),
-  )
-  handle("cloud-deployments-check-all", (_event: IpcMainInvokeEvent, projectPath: string, taskId?: string) =>
-    checkAllDeploymentHealth(projectPath, taskId),
-  )
-  handle(
-    "cloud-deployments-rerun-checks",
-    (_event: IpcMainInvokeEvent, projectPath: string, taskId: string | undefined, id: string) =>
-      rerunDeploymentChecks({ projectPath, taskId, id }),
-  )
-  handle("cloud-env-list", (_event: IpcMainInvokeEvent, projectPath: string, taskId?: string) =>
-    listEnv(projectPath, taskId),
-  )
-  handle(
-    "cloud-env-set",
-    (
-      _event: IpcMainInvokeEvent,
-      projectPath: string,
-      taskId: string | undefined,
-      key: string,
-      value: string,
-      visibility?: "public" | "server",
-    ) =>
-      setEnv(
-        projectPath,
-        taskId,
-        key,
-        value,
-        visibility === "public" || visibility === "server" ? visibility : undefined,
-      ),
-  )
-  handle(
-    "cloud-env-remove",
-    (_event: IpcMainInvokeEvent, projectPath: string, taskId: string | undefined, key: string) =>
-      removeEnv(projectPath, taskId, key),
-  )
-  handle("cloud-env-apply", (_event: IpcMainInvokeEvent, projectPath: string, taskId?: string) =>
-    applyEnv(projectPath, taskId),
-  )
-
-  handle("cloud-db-get", (_event: IpcMainInvokeEvent, projectPath: string, taskId?: string) =>
-    getDatabase(projectPath, taskId),
-  )
-  handle("cloud-build-get", (_event: IpcMainInvokeEvent, projectPath: string, taskId?: string) =>
-    getBuildSettings(projectPath, taskId),
-  )
-  handle("cloud-build-detect", (_event: IpcMainInvokeEvent, projectPath: string, taskId?: string) =>
-    detectBuildSettings(projectPath, taskId),
-  )
-  handle(
-    "cloud-build-set",
-    (
-      _event: IpcMainInvokeEvent,
-      projectPath: string,
-      taskId: string | undefined,
-      input: Parameters<typeof setBuildSettings>[2],
-    ) => setBuildSettings(projectPath, taskId, input),
   )
   handle("background-tasks-list", (_event: IpcMainInvokeEvent, scope?: { projectPath?: string; taskId?: string }) =>
     listBackgroundTasks(scope),

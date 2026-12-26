@@ -13,6 +13,7 @@ import {
 } from "solid-js"
 import { createStore } from "solid-js/store"
 import { githubApi, GithubDeviceSignIn } from "@/components/github-connect"
+import { withoutGithub } from "@/utils/desktop-error"
 import { oneClick, oneKey } from "@/utils/one-press"
 import { OffInLocal } from "@/features/local/off-in-local"
 import { LocalFixSlot, type LocalFixRender } from "@/features/vectorscope/local-fix-slot"
@@ -701,6 +702,8 @@ export function createPullRequests(props: PullRequestsProps) {
   // A review that ended without a result either was stopped by the user or failed, and its spend line says which.
   const [reviewFailed, setReviewFailed] = createSignal(false)
   const [error, setError] = createSignal<string>()
+  // The open repository is not on GitHub. That is no failure: the list says so, and nothing else is asked of GitHub.
+  const [offGithub, setOffGithub] = createSignal(false)
   const [posted, setPosted] = createSignal(false)
   const [postedNote, setPostedNote] = createSignal<string>()
   const actions = createFindingActions({
@@ -804,6 +807,7 @@ export function createPullRequests(props: PullRequestsProps) {
   const clearProjectState = () => {
     discardReview()
     setList([])
+    setOffGithub(false)
     setSelected(undefined)
     setReview(undefined)
     setPosted(false)
@@ -868,12 +872,15 @@ export function createPullRequests(props: PullRequestsProps) {
     }
     setBusy("Loading pull requests…")
     const prs = await bridge.list(projectPath, { state: "open", limit: 100 }).catch((cause: unknown) => {
+      if (withoutGithub(cause)) return undefined
       if (current()) setError(pullRequestErrorMessage(cause))
       return [] as PullRequest[]
     })
     if (!current()) return
-    setList(prs)
+    setOffGithub(!prs)
+    setList(prs ?? [])
     setBusy(undefined)
+    if (!prs) return
     // CI shares the same GitHub sign-in the panel just confirmed, so load it after
     // the PR list rather than gating the whole panel on it — a repo with no
     // workflows should still show its pull requests.
@@ -1011,7 +1018,10 @@ export function createPullRequests(props: PullRequestsProps) {
     setPanel({ view: undefined })
     resetReview()
     const detail = await bridge.view(projectPath, number).catch((cause: unknown) => {
-      if (current()) setError(pullRequestErrorMessage(cause))
+      if (!current()) return undefined
+      // A review kept from when the repository was on GitHub still opens; that it no longer is, is no error.
+      if (withoutGithub(cause)) setOffGithub(true)
+      else setError(pullRequestErrorMessage(cause))
       return undefined
     })
     if (!current()) return
@@ -1361,6 +1371,7 @@ export function createPullRequests(props: PullRequestsProps) {
     reviewFailed,
     error,
     setError,
+    offGithub,
     posted,
     postedNote,
     dismissed,
@@ -2087,6 +2098,7 @@ export function PullRequests(props: PullRequestsProps) {
     busy,
     error,
     setError,
+    offGithub,
     menuFor,
     setMenuFor,
     query,
@@ -2376,7 +2388,9 @@ export function PullRequests(props: PullRequestsProps) {
                         ? "No pull requests match."
                         : busy() === "Loading pull requests…"
                           ? "Loading pull requests…"
-                          : "No open pull requests."}
+                          : offGithub()
+                            ? "This repository isn't connected to GitHub yet."
+                            : "No open pull requests."}
                     </div>
                   }
                 >

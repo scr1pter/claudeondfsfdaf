@@ -1832,6 +1832,7 @@ export function ReplyActions(props: {
 }) {
   const data = useData()
   const i18n = useI18n()
+  const vxs = useSignatureAppearance()
   const numfmt = createMemo(() => new Intl.NumberFormat(i18n.locale()))
   const interrupted = createMemo(
     () =>
@@ -1881,6 +1882,8 @@ export function ReplyActions(props: {
     ]
     return items.filter((x) => !!x).join(" \u00B7 ")
   })
+  const brief = () =>
+    [duration(), interrupted() ? i18n.t("ui.message.interrupted") : ""].filter((x) => !!x).join(" \u00B7 ")
 
   const streaming = createMemo(
     () => props.message.role === "assistant" && typeof (props.message as AssistantMessage).time.completed !== "number",
@@ -1907,9 +1910,14 @@ export function ReplyActions(props: {
           onClick={handleCopy}
           aria-label={copied() ? i18n.t("ui.message.copied") : i18n.t("ui.message.copyResponse")}
         />
-        <Show when={meta()}>
-          <span data-slot="text-part-meta" class="text-12-regular text-text-weak cursor-default">
-            {meta()}
+        {/* Signature: how long it took and whether it was stopped. Who answered, and with what, is in its tooltip. */}
+        <Show when={vxs() ? brief() : meta()}>
+          <span
+            data-slot="text-part-meta"
+            class="text-12-regular text-text-weak cursor-default"
+            title={vxs() ? meta() : undefined}
+          >
+            {vxs() ? brief() : meta()}
           </span>
         </Show>
       </div>

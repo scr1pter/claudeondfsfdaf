@@ -312,7 +312,11 @@ test("workflows and the question before a run are the same setting here and on t
   await expect(before).toContainText("Run within these limits without asking")
   await toggle(page, "Workflows").press("Space")
   await expect.poll(() => app.saves.length).toBe(2)
-  await page.goBack()
+  // By the navigation: Settings is one step of the browser's history, whose Back leads out of it.
+  await page
+    .getByRole("navigation", { name: "Settings pages" })
+    .getByRole("button", { name: "Agents", exact: true })
+    .click()
   await expect(root(page).getByRole("heading", { name: "Limits" })).toBeVisible()
   await expect(toggle(page, "Workflows")).not.toBeChecked()
   await expect(before).toBeDisabled()

@@ -6,6 +6,7 @@ import { Context, Effect, Layer, Schema, Stream } from "effect"
 import { ChildProcess } from "effect/unstable/process"
 import { AbsolutePath, RelativePath } from "./schema"
 import { FSUtil } from "./fs-util"
+import { NetworkPath } from "./network-path"
 import { AppProcess } from "./process"
 import { makeGlobalNode } from "./effect/app-node"
 import { File } from "./file"
@@ -188,10 +189,7 @@ const layer = Layer.effect(
       locks.withLock(repository.gitDirectory)(effect)
 
     const discover = Effect.fn("Git.repo.discover")(function* (input: AbsolutePath) {
-      const dotgit = yield* fs.up({ targets: [".git"], start: input }).pipe(
-        Effect.map((matches) => matches[0]),
-        Effect.catch(() => Effect.succeed(undefined)),
-      )
+      const dotgit = yield* marker(fs, input).pipe(Effect.catch(() => Effect.succeed(undefined)))
       if (!dotgit) return undefined
 
       const cwd = path.dirname(dotgit)
@@ -998,6 +996,22 @@ interface Result {
   readonly text: string
   readonly stderr: string
 }
+
+/**
+ * The `.git` that git takes for `folder`: the nearest one, in it or above. Undefined where a link leads that one to
+ * another computer, which nobody allowed anything to look at yet.
+ */
+export const marker = Effect.fnUntraced(function* (fs: FSUtil.Interface, folder: string) {
+  const skip = NetworkPath.skip([folder])
+  const passed: string[] = []
+  const found = yield* fs.up({
+    targets: [".git"],
+    start: folder,
+    skip: (file) => skip(file) && passed.push(path.dirname(file)) > 0,
+  })
+  if (!found[0] || passed.some((place) => FSUtil.contains(path.dirname(found[0]), place))) return undefined
+  return found[0]
+})
 
 // A repository's top level, git directory and common directory from one git process: discovery runs several times
 // while a session starts. A checkout without a work tree fails --show-toplevel and with it the whole call, so it falls

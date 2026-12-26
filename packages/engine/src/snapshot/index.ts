@@ -52,7 +52,8 @@ const slice = 256
 const settle = 1000
 const limit = 2 * 1024 * 1024
 const core = ["-c", "core.longpaths=true", "-c", "core.symlinks=true"]
-const cfg = ["-c", "core.autocrlf=false", ...core]
+// A snapshot takes every line end as it is, where the person's git may refuse to turn one that would not turn back.
+const cfg = ["-c", "core.autocrlf=false", "-c", "core.safecrlf=false", ...core]
 const quote = [...cfg, "-c", "core.quotepath=false"]
 // The shadow repo's own settings. untrackedCache, manyFiles and the index settings tune very large worktrees so the
 // first add stays bounded.
@@ -276,7 +277,8 @@ const layer: Layer.Layer<
           ),
         )
 
-        const ignore = Effect.fnUntraced(function* (files: string[]) {
+        // `rules`: a folder that holds other ignore files than the project's own.
+        const ignore = Effect.fnUntraced(function* (files: string[], rules = state.worktree) {
           if (!files.length) return new Set<string>()
           // check-ignore treats a leading colon as pathspec magic but accepts and echoes a protective ./ prefix.
           const checkIgnorePaths = files.map((item) => (item.startsWith(":") ? `./${item}` : item))
@@ -286,14 +288,14 @@ const layer: Layer.Layer<
               "--git-dir",
               path.join(state.worktree, ".git"),
               "--work-tree",
-              state.worktree,
+              rules,
               "check-ignore",
               "--no-index",
               "--stdin",
               "-z",
             ],
             {
-              cwd: state.worktree,
+              cwd: rules,
               stdin: encodeNulTerminatedPaths(checkIgnorePaths),
             },
           )
@@ -322,18 +324,18 @@ const layer: Layer.Layer<
 
         // `git add` looks inside a repository among the files, and a command can make one where a file was listed a moment
         // ago. With Vector Local on git may not run what is written there (core git-stage.ts).
-        const update = Effect.fnUntraced(function* (files: string[]) {
+        const update = Effect.fnUntraced(function* (files: string[], env?: Record<string, string>) {
           const none = { code: ChildProcessSpawner.ExitCode(0), text: "", stderr: "" } satisfies GitResult
           const failed = (stderr: string) => ({ ...none, code: ChildProcessSpawner.ExitCode(128), stderr })
           const names = GitStage.encode(state.worktree, files)
           if (!names) return failed("a file has a name that is not text")
           const plan = GitStage.plan(state.worktree, names)
           const index = plan.folders.length
-            ? yield* git([...quote, ...args(GitStage.INDEX)], { cwd: state.worktree })
+            ? yield* git([...quote, ...args(GitStage.INDEX)], { cwd: state.worktree, env })
             : none
           if (index.code !== 0) return index
           for (const step of plan.commands(Buffer.from(index.text))) {
-            const done = yield* git([...cfg, ...args(step.args)], { cwd: state.worktree, stdin: step.stdin })
+            const done = yield* git([...cfg, ...args(step.args)], { cwd: state.worktree, env, stdin: step.stdin })
             if (done.code !== 0) return done
             if (GitStage.refused(done.stderr)) return failed(done.stderr)
           }
@@ -447,9 +449,61 @@ const layer: Layer.Layer<
           // Seed the index from the source repo so already-hashed entries are reused.
           // Best-effort: a missing/incompatible index just falls back to a full add.
           const sourceIndex = path.join(source, "index")
-          if (yield* exists(sourceIndex)) {
-            yield* fs.copyFile(sourceIndex, path.join(state.gitdir, "index")).pipe(Effect.catch(() => Effect.void))
+          if (!(yield* exists(sourceIndex))) return
+          // Made ready beside its place and moved there whole, so one that was cut off midway is made again.
+          const index = path.join(state.gitdir, "index")
+          const draft = path.join(state.gitdir, `index-${randomUUID()}`)
+          const env = { GIT_INDEX_FILE: draft }
+          yield* Effect.gen(function* () {
+            yield* fs.copyFile(sourceIndex, draft)
+            if (!(yield* reread(env))) yield* fs.copyFile(sourceIndex, draft)
+            // In another work tree every file is newer than that index says. Git compares them all here, so that only
+            // those that differ are listed as changed.
+            yield* git([...cfg, ...args(["update-index", "-q", "--refresh"])], { cwd: state.worktree, env })
+            // Another program may have made its own meanwhile and be at work with it, so that one is never replaced.
+            yield* fs
+              .link(draft, index)
+              .pipe(
+                Effect.catch(() =>
+                  exists(index).pipe(Effect.andThen((made) => (made ? Effect.void : fs.rename(draft, index)))),
+                ),
+              )
+          }).pipe(
+            Effect.catch(() => Effect.void),
+            Effect.ensuring(remove(draft)),
+          )
+        })
+
+        // Where the project's git turns line ends (`core.autocrlf`, on by default on Windows), its index holds a file
+        // with LF that has CRLF on disk, and takes the two for one. A snapshot holds the bytes on disk, or a restore
+        // would bring back others and the first edit would show every line as changed. So such files are read again. Only
+        // in a new shadow repo: next to the snapshots an older one holds, every file would look changed.
+        const reread = Effect.fnUntraced(function* (env: Record<string, string>) {
+          if (process.platform !== "win32") {
+            const turns = yield* git(["config", "--get", "core.autocrlf"], { cwd: state.worktree })
+            if (turns.code !== 0 || ["false", "no", "off", "0"].includes(turns.text.trim().toLowerCase())) return true
           }
+          const listed = yield* git([...quote, ...args(["ls-files", "--stage", "--eol", "-z"])], {
+            cwd: state.worktree,
+            env,
+          })
+          const other = listed.text.split("\0").flatMap((line) => {
+            const found = /^(\d+ \w+ 0)\ti\/(?:lf|mixed) +w\/(?:crlf|mixed) [^\t]*\t(.+)$/s.exec(line)
+            // A name that is not text would come back as that of another file.
+            return found && !found[2].includes("\ufffd") ? [{ entry: found[1], file: found[2] }] : []
+          })
+          if (!other.length) return true
+          // Git reads no file again that it takes for unchanged, so the index first forgets when it last saw these.
+          const forgotten = yield* git([...cfg, ...args(["update-index", "-z", "--index-info"])], {
+            cwd: state.worktree,
+            env,
+            stdin: encodeNulTerminatedPaths(other.map((item) => `${item.entry}\t${item.file}`)),
+          })
+          const files = other.map((item) => item.file)
+          const result = forgotten.code === 0 ? yield* update(files, env) : forgotten
+          if (result.code === 0) return true
+          yield* Effect.logWarning("failed to read files with other line ends again", { stderr: result.stderr })
+          return false
         })
 
         const add = Effect.fnUntraced(function* () {
@@ -694,9 +748,9 @@ const layer: Layer.Layer<
                   yield* fs
                     .writeFileString(file, `${(yield* read(file)).trimEnd()}\n${SHADOW_CONFIG}`)
                     .pipe(Effect.catch((error) => Effect.logWarning("failed to configure snapshot repo", { error })))
-                yield* seed()
                 yield* Effect.logInfo("initialized")
               }
+              if (!(yield* exists(path.join(state.gitdir, "index")))) yield* seed()
               const listed = yield* add()
               const result = yield* git(args(["write-tree"]), { cwd: state.directory })
               const hash = result.text.trim()
@@ -747,6 +801,35 @@ const layer: Layer.Layer<
           )
         })
 
+        // The files each snapshot could not hold as its own rules ignored them. A step that changes the rules uncovers
+        // such a file, a `.env` for example, and then it looks new next to a snapshot that says nothing about it.
+        const unheld = Effect.fnUntraced(function* (patches: readonly Patch[]) {
+          const found = yield* Effect.forEach(
+            Map.groupBy(targets(patches), (item) => item[1]),
+            Effect.fnUntraced(function* (group) {
+              const files = group[1].map((item) => item[0])
+              const above = files.flatMap((file) =>
+                file.split("/").map((_, index, parts) => [...parts.slice(0, index), ".gitignore"].join("/")),
+              )
+              const rules = [...(yield* entries(group[0], [...new Set(above)]))].flatMap((item) =>
+                item[1] ? [`${item[1].mode} ${item[1].hash}\t${item[0]}`] : [],
+              )
+              if (!rules.length) return [group[0], new Set<string>()] as const
+              const folder = path.join(state.gitdir, `rules-${randomUUID()}`)
+              const ignored = yield* scratch((index) =>
+                Effect.gen(function* () {
+                  yield* fs.ensureDir(folder)
+                  yield* index(["update-index", "-z", "--index-info"], encodeNulTerminatedPaths(rules))
+                  yield* index(["checkout-index", "--all", `--prefix=${folder}/`])
+                  return yield* ignore(files, folder)
+                }),
+              ).pipe(Effect.ensuring(fs.remove(folder, { recursive: true }).pipe(Effect.ignore)))
+              return [group[0], ignored] as const
+            }),
+          ).pipe(Effect.catch(() => Effect.succeed([])))
+          return new Map(found)
+        })
+
         const revert = Effect.fnUntraced(function* (patches: Patch[]) {
           return yield* locked(
             Effect.gen(function* () {
@@ -771,6 +854,19 @@ const layer: Layer.Layer<
                   })
                 }
               }
+
+              const covered = yield* unheld(patches)
+              const keeps = Effect.fnUntraced(function* (op: (typeof ops)[number], large: ReadonlySet<string>) {
+                const ignored = covered.get(op.hash)?.has(op.rel)
+                if (!large.has(op.rel) && !ignored) return false
+                yield* Effect.logWarning(
+                  ignored
+                    ? "file was ignored when the snapshot was taken, keeping it"
+                    : "file was too large for the snapshot, keeping it",
+                  { file: op.file, hash: op.hash },
+                )
+                return true
+              })
 
               const single = Effect.fnUntraced(function* (op: (typeof ops)[number]) {
                 yield* Effect.logInfo("reverting", { file: op.file, hash: op.hash })
@@ -806,13 +902,7 @@ const layer: Layer.Layer<
                   })
                   return yield* Effect.fail(new SnapshotUnavailableError({ hash: op.hash, file: op.file }))
                 }
-                if ((yield* leftOut(op.hash)).has(op.rel)) {
-                  yield* Effect.logWarning("file was too large for the snapshot, keeping it", {
-                    file: op.file,
-                    hash: op.hash,
-                  })
-                  return
-                }
+                if (yield* keeps(op, yield* leftOut(op.hash))) return
                 yield* Effect.logInfo("file did not exist in snapshot, deleting", { file: op.file, hash: op.hash })
                 yield* unlink(op)
               })
@@ -909,13 +999,7 @@ const layer: Layer.Layer<
                     })
                     continue
                   }
-                  if (kept.has(op.rel)) {
-                    yield* Effect.logWarning("file was too large for the snapshot, keeping it", {
-                      file: op.file,
-                      hash: op.hash,
-                    })
-                    continue
-                  }
+                  if (yield* keeps(op, kept)) continue
                   yield* Effect.logInfo("file did not exist in snapshot, deleting", { file: op.file, hash: op.hash })
                   yield* unlink(op)
                 }
@@ -1206,20 +1290,20 @@ const layer: Layer.Layer<
           const stamp = (file: string) => {
             const found = stand(file)
             if (found.kind !== "file" || found.at !== file) return found.kind
-            return `${found.info.ino} ${found.info.size} ${found.info.mtimeMs}`
+            return `${found.info.ino} ${found.info.mode} ${found.info.size} ${found.info.mtimeMs}`
           }
           const spelled = new Map([...held].map((file) => [fold(file), path.join(state.worktree, file)]))
           const loose = files
             .filter((file) => !held.has(file))
             .filter((file) => !sameFile(path.join(state.worktree, file), spelled.get(fold(file)) ?? ""))
-            .map((file) => ({ file, stamp: stamp(file) }))
+          const stamps = new Map(files.map((file) => [file, stamp(file)]))
           yield* revert(rest)
-          const own = files.filter((file) => held.has(file))
+          const moved = new Set(files.filter((file) => stamp(file) !== stamps.get(file)))
+          const own = [...moved].filter((file) => held.has(file))
           const standing = own.filter(present)
           const ignored = yield* ignore(standing)
           const stored = standing.filter((file) => !ignored.has(file))
-          const uncovered =
-            pending?.uncovered || ignored.size > 0 || loose.some((item) => stamp(item.file) !== item.stamp)
+          const uncovered = pending?.uncovered || ignored.size > 0 || loose.some((file) => moved.has(file))
           const after = yield* scratch((index) =>
             Effect.gen(function* () {
               const staged = new Set(stored)

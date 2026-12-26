@@ -400,6 +400,69 @@ it.instance(
   },
 )
 
+it.instance(
+  "a question about one command leaves a specialist's others refused",
+  () =>
+    Effect.gen(function* () {
+      for (const name of ["explore", "review", "judge", "security"] as const) {
+        const agent = yield* load((svc) => svc.get(name))
+        const action = (command: string) => Permission.evaluate("bash", command, agent!.permission).action
+        expect(action("bun test")).toBe("ask")
+        expect(action("bun test --coverage-reporter=x")).toBe("deny")
+        expect(action("git diff --stat")).toBe("ask")
+        expect(action("git diff --stat -p")).toBe("deny")
+      }
+    }),
+  {
+    trusted: true,
+    config: {
+      permission: {
+        bash: { "bun *": "deny", "bun test": "ask", "git *": "deny", "git diff --stat": "ask" },
+      },
+    },
+  },
+)
+
+it.instance(
+  "a specialist asks about a folder the person allows inside a refused one",
+  () =>
+    Effect.gen(function* () {
+      for (const name of ["explore", "review", "judge", "security"] as const) {
+        const agent = yield* load((svc) => svc.get(name))
+        const action = (folder: string) =>
+          Permission.evaluate("external_directory", `${folder}/*`, agent!.permission).action
+        expect({
+          name,
+          private: action("/work/private"),
+          below: action("/work/private/a"),
+          shared: action("/work/private/shared"),
+          notes: action("/work/notes"),
+          saved: Permission.evaluate("external_directory", Truncate.GLOB, agent!.permission).action,
+        }).toEqual({ name, private: "deny", below: "deny", shared: "ask", notes: "ask", saved: "allow" })
+      }
+    }),
+  {
+    trusted: true,
+    config: {
+      permission: { external_directory: { "*": "allow", "/work/private": "deny", "/work/private/shared/*": "allow" } },
+    },
+  },
+)
+
+it.instance(
+  "a specialist asks about a command the person's question names by its end",
+  () =>
+    Effect.gen(function* () {
+      for (const name of ["build", "explore", "review", "judge", "security"] as const) {
+        const agent = yield* load((svc) => svc.get(name))
+        const action = (command: string) => Permission.evaluate("bash", command, agent!.permission).action
+        expect({ name, kept: action("git log -- kept.txt") }).toEqual({ name, kept: "ask" })
+        expect({ name, status: action("git status") }).toEqual({ name, status: "allow" })
+      }
+    }),
+  { trusted: true, config: { permission: { bash: { "* kept.txt": "ask" } } } },
+)
+
 it.instance("read-only specialists require approval before repository-controlled test and build scripts", () =>
   Effect.gen(function* () {
     for (const name of ["explore", "review", "judge", "security"] as const) {
@@ -916,7 +979,7 @@ it.instance("research agents are never handed a terminal", () =>
   }),
 )
 
-it.instance("Vector Cloud publishing, database and host environment changes ask by default", () =>
+it.instance("cloud account publishing, database and host environment changes ask by default", () =>
   Effect.gen(function* () {
     for (const name of ["build", "plan", "general", "debug", "test", "performance", "migration"]) {
       const agent = yield* load((svc) => svc.get(name))
@@ -932,7 +995,7 @@ it.instance("Vector Cloud publishing, database and host environment changes ask 
 )
 
 it.instance(
-  "a wildcard allow does not approve Vector Cloud changes",
+  "a wildcard allow does not approve cloud account changes",
   () =>
     Effect.gen(function* () {
       for (const name of ["build", "deployer"]) {
@@ -1181,6 +1244,57 @@ it.instance(
       permission: { bash: "allow", edit: "allow", webfetch: "allow", websearch: "allow" },
       agent: { build: { permission: { bash: { "curl *": "allow" }, websearch: "allow" } } },
     },
+  },
+)
+
+it.instance(
+  "an agent without tools has none, whatever the rules for every agent allow",
+  () =>
+    Effect.gen(function* () {
+      const config = yield* Config.Service
+      const dir = yield* Effect.acquireRelease(
+        Effect.promise(() => fs.mkdtemp(path.join(os.tmpdir(), "vector-global-"))),
+        (dir) => Effect.promise(() => fs.rm(dir, { recursive: true, force: true })),
+      )
+      yield* Effect.promise(() =>
+        Bun.write(
+          path.join(dir, "vector.json"),
+          JSON.stringify({
+            permission: { bash: { "*": "deny", "git status*": "allow" } },
+            agent: { quick: { permission: { websearch: "allow" } } },
+          }),
+        ),
+      )
+      const previous = Global.Path.config
+      yield* Effect.acquireRelease(
+        Effect.sync(() => {
+          ;(Global.Path as { config: string }).config = dir
+        }).pipe(Effect.andThen(config.invalidate())),
+        () =>
+          Effect.sync(() => {
+            ;(Global.Path as { config: string }).config = previous
+          }).pipe(Effect.andThen(config.invalidate())),
+      )
+
+      const asked = [
+        ["bash", "git status"],
+        ["edit", "src/index.ts"],
+        ["edit", "docs/index.md"],
+        ["webfetch", "https://example.com"],
+        ["websearch", "query"],
+      ] as const
+      const answers = Effect.fnUntraced(function* (name: string) {
+        const agent = yield* load((svc) => svc.get(name))
+        return asked.map(([permission, pattern]) => Permission.evaluate(permission, pattern, agent!.permission).action)
+      })
+      expect(yield* answers("build")).toEqual(["allow", "deny", "allow", "allow", "ask"])
+      expect(yield* answers("quick")).toEqual(["deny", "deny", "deny", "deny", "allow"])
+      expect(yield* answers("autocomplete")).toEqual(["deny", "deny", "deny", "deny", "deny"])
+      expect(yield* answers("distill")).toEqual(["deny", "deny", "deny", "deny", "deny"])
+    }),
+  {
+    trusted: true,
+    config: { permission: { webfetch: "allow", edit: { "*": "deny", "docs/*": "allow" } } },
   },
 )
 

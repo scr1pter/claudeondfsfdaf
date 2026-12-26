@@ -45,14 +45,6 @@ export const StopAllGlyph = () =>
     </>,
   )
 export const TrashGlyph = () => shape(14, <path d="M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12" />)
-export const AppGlyph = () =>
-  shape(
-    12,
-    <>
-      <rect x="7" y="7" width="10" height="10" rx="2.5" />
-      <path d="M10 3.5V7M14 3.5V7M10 17v3.5M14 17v3.5M3.5 10H7M3.5 14H7M17 10h3.5M17 14h3.5" />
-    </>,
-  )
 
 const STATUS: Record<TaskStatus, ComponentProps<typeof VxsIcon>["name"]> = {
   running: "orbit",

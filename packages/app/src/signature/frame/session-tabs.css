@@ -10,17 +10,21 @@ html[data-shell="signature"] [data-vxs-session-tabs] {
   box-sizing: border-box;
   display: flex;
   gap: 4px;
-  width: 100%;
+  /* The room of the buttons Windows draws there. Not padding: scrolled tabs would show through it. */
+  width: calc(100% - var(--vxs-window-right, 0px));
   height: 36px;
   padding: 4px 8px;
   overflow-x: auto;
   border-bottom: 1px solid var(--vxs-hairline);
+  /* The window's first row: what no tab takes moves the window. */
+  app-region: drag;
 }
 
 html[data-shell="signature"] [data-vxs-session-tabs] [data-part="tab"] {
   display: flex;
   flex: 0 1 200px;
   min-width: 96px;
+  app-region: no-drag;
   align-items: center;
   border-radius: 7px;
   color: var(--vxs-text-2);
@@ -64,5 +68,10 @@ html[data-shell="signature"] [data-vxs-session-tabs] [data-part="close"] {
 
 /* A hidden sidebar leaves Show sidebar, Back and Forward at the window's top left (tree.css): keep clear of them. */
 html[data-shell="signature"] [data-vxs-session-tabs][data-clear-chrome] {
-  padding-left: 110px;
+  padding-left: calc(max(12px, var(--vxs-window-left, 0px)) + 98px);
+}
+
+/* Beside the rail the Mac's own buttons reach over its edge. */
+html[data-shell="signature"] [data-vxs-session-tabs][data-beside-rail] {
+  padding-left: max(8px, calc(var(--vxs-window-left, 0px) - 52px));
 }

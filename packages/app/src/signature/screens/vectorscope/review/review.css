@@ -1347,7 +1347,7 @@ html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-a
   outline: none;
   resize: none;
   background: transparent;
-  font: 400 14px/22px var(--vxs-font-ui);
+  font: 400 14.5px/22px var(--vxs-font-ui);
   color: var(--vxs-text);
 }
 html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-ask-row"] > textarea::placeholder {

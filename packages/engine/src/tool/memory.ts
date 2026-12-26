@@ -9,6 +9,7 @@ import { BrainSkill } from "@vectordevai/core/brain/skill"
 import { FreeModelGuests } from "@vectordevai/core/free-model-guests"
 import { ResearchStore } from "@vectordevai/core/research/store"
 import { FSUtil } from "@vectordevai/core/fs-util"
+import { NetworkPath } from "@vectordevai/core/network-path"
 import { SessionV1 } from "@vectordevai/core/v1/session"
 import { PermissionPolicy } from "@vectordevai/schema/permission-policy"
 import { SessionID } from "@vectordevai/schema/session-id"
@@ -421,7 +422,10 @@ function keepable(file: string, root: string, messages: readonly SessionV1.WithP
       ),
   )
   // Where the file really is: a link inside the working tree can point anywhere on the computer.
-  if (!attached && !FSUtil.contains(FSUtil.realpath(root), FSUtil.realpath(target)))
+  if (
+    !attached &&
+    (NetworkPath.away(target, [root]) !== undefined || !FSUtil.contains(FSUtil.realpath(root), FSUtil.realpath(target)))
+  )
     return "Vector keeps files from this repository or attached to this conversation."
   return { type: "path" as const, path: target, ...(attached ? { attached: true } : {}) }
 }

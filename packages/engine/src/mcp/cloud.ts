@@ -2,13 +2,13 @@ export * as McpCloud from "./cloud"
 
 import type { ConfigMCPV1 } from "@vectordevai/core/v1/config/mcp"
 
-// Vercel's and Supabase's own MCP servers act on the same accounts as
-// vector_cloud, on the login the server holds. Their tools ask under their own
+// Vercel's and Supabase's own MCP servers act on the person's cloud accounts,
+// on the login the server holds. Their tools ask under their own
 // tool name, which the default allow rule answers, so without this a deploy, a
 // SQL query or a billed project creation would run with no prompt. A tool that
 // only lists or reads settings, logs or docs asks as other MCP tools do. Every
 // other tool, including any the server adds later, also asks under the
-// vector_cloud permission for that work, every time (PermissionPolicy).
+// vector_cloud_* permission for that work, every time (PermissionPolicy).
 
 export type Provider = "Vercel" | "Supabase"
 
@@ -47,7 +47,7 @@ const READ = /^(list|get|search)_/
 const CREDENTIAL = /key|secret|token|password|credential|bypass|access|env/
 const SUPABASE_READS = new Set(["query_logs", "generate_typescript_types"])
 
-/** The vector_cloud permission a provider server's tool asks under, or undefined for a plain read. */
+/** The vector_cloud_* permission a provider server's tool asks under, or undefined for a plain read. */
 export function request(provider: Provider, server: string, tool: string): Request | undefined {
   const name = tool.toLowerCase()
   if (!CREDENTIAL.test(name) && (READ.test(name) || (provider === "Supabase" && SUPABASE_READS.has(name)))) return

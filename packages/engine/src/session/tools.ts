@@ -43,6 +43,7 @@ import { InstanceState } from "@/effect/instance-state"
 import { Config } from "@/config/config"
 import { Git } from "@/git"
 import { SessionAudience } from "@vectordevai/core/session/audience"
+import { wholePaths } from "@/tool/external-directory"
 import { PrivateAccess } from "@/tool/private-access"
 import { PromptTrust } from "@/config/prompt-trust"
 import { Global } from "@vectordevai/core/global"
@@ -78,9 +79,7 @@ export function taskOffered(
   agent: PermissionV1.Ruleset,
   session: PermissionV1.Ruleset | undefined,
 ) {
-  return (
-    Object.hasOwn(tools, "task") && !Permission.disabled(["task"], Permission.merge(agent, session ?? [])).has("task")
-  )
+  return Object.hasOwn(tools, "task") && !Permission.disabled(["task"], Permission.joined(agent, session)).has("task")
 }
 
 /** Provider-facing definition shared with first-turn review sizing. */
@@ -206,11 +205,20 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
   const unasked = input.planning !== undefined && !input.approved
   const manual = () =>
     unasked ? Effect.succeed(false) : Manual.mode(sessions, input.session).pipe(Effect.map((mode) => mode === "manual"))
-  const written = () => Permission.merge(input.agent.permission, input.session.permission ?? [])
-  const ruled = (request: Pick<PermissionV1.Request, "permission" | "patterns">) => {
-    const ruleset = written()
-    if (unasked || !acting.has(request.permission)) return Effect.succeed(ruleset)
-    return Manual.rules({ sessions, config, session: input.session, agent: input.agent.name, request, ruleset })
+  const written = Permission.joined(input.agent.permission, input.session.permission)
+  const named = (request: Pick<PermissionV1.Request, "permission" | "patterns">) => [
+    ...new Set([...request.patterns, ...wholePaths(instance, request, written)]),
+  ]
+  const ruled = (request: Pick<PermissionV1.Request, "permission" | "patterns" | "metadata">) => {
+    if (unasked || !acting.has(request.permission)) return Effect.succeed(written)
+    return Manual.rules({
+      sessions,
+      config,
+      session: input.session,
+      agent: input.agent.name,
+      request,
+      ruleset: written,
+    })
   }
 
   const subagentTitle = SubagentLifecycle.read(input.session)?.title
@@ -302,13 +310,10 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
       ),
     deniedResources: (req) =>
       Effect.succeed(
-        req.patterns.filter(
-          (pattern) =>
-            Permission.evaluate(
-              req.permission,
-              pattern,
-              Permission.merge(input.agent.permission, input.session.permission ?? []),
-            ).action === "deny",
+        req.patterns.filter((pattern) =>
+          named({ ...req, patterns: [pattern] }).some(
+            (name) => Permission.evaluate(req.permission, name, written).action === "deny",
+          ),
         ),
       ),
     allowedResources: (req) =>
@@ -317,19 +322,17 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
           ? permission.canAllow({
               sessionID: input.session.id,
               permission: req.permission,
-              patterns: [pattern],
+              patterns: named({ ...req, patterns: [pattern] }),
               always: [pattern],
               metadata: {},
-              ruleset: Permission.merge(input.agent.permission, input.session.permission ?? []),
+              ruleset: written,
             })
           : Effect.succeed(false),
       ),
     manual,
     denyRules: (permission, pattern) =>
       Effect.succeed(
-        (input.planning ? PlanGuard.own : (rules: PermissionV1.Ruleset) => rules)(
-          Permission.merge(input.agent.permission, input.session.permission ?? []),
-        ).filter(
+        (input.planning ? PlanGuard.own : (rules: PermissionV1.Ruleset) => rules)(written).filter(
           (rule) =>
             rule.action === "deny" &&
             Wildcard.match(permission, rule.permission) &&
@@ -338,23 +341,21 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
       ),
     heldRules: (permission) =>
       Effect.succeed(
-        (input.planning ? PlanGuard.own : (rules: PermissionV1.Ruleset) => rules)(
-          Permission.merge(input.agent.permission, input.session.permission ?? []),
-        ).filter(
-          (rule) =>
-            Wildcard.match(permission, rule.permission) &&
-            (rule.action === "deny" || (rule.action === "ask" && rule.pattern !== "*")),
+        Permission.held(
+          (input.planning ? PlanGuard.own : (rules: PermissionV1.Ruleset) => rules)(written),
+          permission,
         ),
       ),
     ask: (req) =>
       Effect.gen(function* () {
         // Stop answers only the questions that are open by then, so a call still at work asks nothing after it.
         if (options.abortSignal?.aborted) return yield* Effect.interrupt
+        const asked = { ...req, patterns: named(req) }
         const request = {
           sessionID: input.session.id,
           tool: { messageID: input.processor.message.id, callID: options.toolCallId },
-          ruleset: yield* ruled(req),
-          written: written(),
+          ruleset: yield* ruled(asked),
+          written,
         }
         if (req.permission === "edit" && !req.metadata?.command) {
           const instance = yield* InstanceState.context
@@ -375,9 +376,15 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
           )
         }
         // Return the person's answer to this request; later prompt/memory confirmations cannot turn it into Always.
-        const answer = yield* permission.ask({ ...req, ...request })
+        const answer = yield* permission.ask({ ...asked, ...request })
         if (req.permission !== "edit") return answer
         const instance = yield* InstanceState.context
+        // One question names a file once, however many names the edit rules were asked about. A rule may refuse it under
+        // any of them, and refuses it then without a question.
+        const once = (permission: string, files: string[]) =>
+          files.some((file) => Permission.evaluate(permission, file, request.ruleset).action === "deny")
+            ? files
+            : PromptSource.once(files, instance.worktree)
         // A file Vector reads into an agent's prompt or permissions asks again, every time and in every session, after
         // the edit rules allowed the change: whichever tool writes it, and whatever configuration or a client allows.
         const sources = yield* prompts()
@@ -387,7 +394,7 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
         if (sourced.length > 0) {
           yield* permission.ask({
             permission: PermissionPolicy.PROMPT_SOURCE,
-            patterns: sourced,
+            patterns: once(PermissionPolicy.PROMPT_SOURCE, sourced),
             always: [],
             metadata: req.metadata,
             ...request,
@@ -409,7 +416,7 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
         if (!hold) return answer
         yield* permission.ask({
           permission: PermissionPolicy.MEMORY_SOURCE,
-          patterns: files,
+          patterns: once(PermissionPolicy.MEMORY_SOURCE, files),
           always: [],
           metadata: { ...req.metadata, hold },
           ...request,
@@ -836,7 +843,7 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
           const result: Awaited<ReturnType<NonNullable<typeof execute>>> = yield* Effect.gen(function* () {
             yield* ctx.ask({ permission: key, metadata: {}, patterns: ["*"], always: ["*"] })
             // A Vercel or Supabase server's tool that changes the account or
-            // reads its data or keys asks again under vector_cloud, every time
+            // reads its data or keys asks again under a vector_cloud_* permission, every time
             // (McpCloud), after its own permission so a denied tool is refused first.
             const account = cloud[key]
             if (account) {
@@ -849,7 +856,7 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
                   provider: account.provider,
                   environment: "account",
                   action: account.tool,
-                  summary: `Call ${account.tool} on the "${account.server}" MCP server. It acts on the ${account.provider} account that server is signed in to, outside Vector Cloud.`,
+                  summary: `Call ${account.tool} on the "${account.server}" MCP server. It acts on the ${account.provider} account that server is signed in to.`,
                   statements: [{ label: "Input", sql: input.slice(0, 4000), length: input.length }],
                 },
               })

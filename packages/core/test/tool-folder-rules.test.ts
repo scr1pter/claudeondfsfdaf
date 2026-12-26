@@ -48,6 +48,7 @@ const it = testEffect(
         PermissionV2.node,
         Layer.mock(PermissionV2.Service, {
           deniedResources: (input) => Effect.sync(() => denied(input)),
+          allowedResources: () => Effect.succeed([]),
           assert: (input) =>
             Effect.suspend(() =>
               denied(input).length === 0 ? Effect.void : Effect.fail(new PermissionV2.DeniedError({ rules })),
@@ -200,6 +201,34 @@ describe("a rule that denies a folder outside", () => {
         const result = yield* call(name, input)
         expect(result.value).toContain(path.join(outside, "private/deep/b.txt"))
         expect(result.value).not.toContain(path.join(outside, "private/a.txt"))
+      }
+    }),
+  )
+
+  it.live("holds for a single file under each of its names, and in a search", () =>
+    Effect.gen(function* () {
+      const outside = yield* setup
+      const link = path.join(yield* setup, "link")
+      yield* Effect.promise(() => fs.symlink(outside, link, "junction"))
+      const update = (file: string) => `*** Begin Patch\n*** Update File: ${file}\n@@\n-Words.\n+New.\n*** End Patch`
+      const held = path.join(outside, "private/a.txt")
+      deny(held)
+      for (const file of [held, path.join(link, "private/a.txt")])
+        for (const [name, input] of [
+          ["read", { path: file }],
+          ["grep", { pattern: "Words", path: file }],
+          ["edit", { path: file, oldString: "Words", newString: "New" }],
+          ["write", { path: file, content: "New" }],
+          ["apply_patch", { patchText: update(file) }],
+        ] as const)
+          expect({ file, name, type: (yield* call(name, input)).type }).toEqual({ file, name, type: "error" })
+      for (const [name, input] of [
+        ["grep", { pattern: "Words", path: outside }],
+        ["glob", { pattern: "**/*.txt", path: outside }],
+      ] as const) {
+        const result = yield* call(name, input)
+        expect(result.value).toContain(path.join(outside, "private/deep/b.txt"))
+        expect(result.value).not.toContain(held)
       }
     }),
   )

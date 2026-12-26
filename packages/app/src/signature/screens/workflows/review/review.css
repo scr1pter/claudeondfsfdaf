@@ -4,7 +4,7 @@
  */
 html[data-shell="signature"] .vxs-rv-frame {
   position: fixed;
-  inset: var(--vector-native-chrome-height, 0px) 0 0;
+  inset: 0;
   z-index: 70;
   display: flex;
   justify-content: flex-end;
@@ -19,6 +19,8 @@ html[data-shell="signature"] .vxs-rv-frame[data-kind="dialog"] {
 }
 
 html[data-shell="signature"] [data-vxs-review] {
+  /* The header under it drags the window, whatever lies over it. */
+  app-region: no-drag;
   pointer-events: auto;
   max-width: 100%;
   display: flex;
@@ -825,7 +827,7 @@ html[data-shell="signature"] .vxs-rv-hunk {
   align-items: center;
   gap: 12px;
   padding: 0 6px 0 12px;
-  background: #191721;
+  background: #1c1826;
   box-shadow: inset 0 -1px 0 rgba(226, 213, 237, 0.06);
 }
 
@@ -919,7 +921,7 @@ html[data-shell="signature"] .vxs-rv-row {
 
 html[data-shell="signature"] [data-vxs-review] .vxs-rv-num {
   padding-right: 8px;
-  background: #121117;
+  background: #120f18;
   color: var(--vxs-text-3);
   font-size: 11px;
   font-variant-numeric: tabular-nums;
@@ -929,7 +931,7 @@ html[data-shell="signature"] [data-vxs-review] .vxs-rv-num {
 
 html[data-shell="signature"] [data-vxs-review] .vxs-rv-code {
   padding: 0 12px 0 6px;
-  background: #121117;
+  background: #120f18;
   color: #d6d3db;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -940,7 +942,7 @@ html[data-shell="signature"] .vxs-rv-code[data-side="before"] {
 }
 
 html[data-shell="signature"] [data-vxs-review] :is(.vxs-rv-num, .vxs-rv-code)[data-tone="empty"] {
-  background: #141218;
+  background: #15111b;
 }
 
 html[data-shell="signature"] [data-vxs-review] .vxs-rv-num[data-tone="del"] {

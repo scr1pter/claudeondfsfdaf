@@ -80,6 +80,15 @@ html[data-shell="signature"] [data-vxs-settings="content"] {
   outline: none;
 }
 
+/* Windows draws the window's own buttons in the first row, 44 px as the header everywhere else: no control may scroll
+   under them. A trust question over the page takes that row itself. */
+html[data-shell="signature"][data-vector-native-chrome="windows"] [data-vxs-settings="content"] {
+  margin-top: max(0px, calc(44px - var(--vxs-cover-top, 0px)));
+}
+html[data-shell="signature"][data-vector-native-chrome="windows"] [data-vxs-settings="page"] {
+  padding-top: 4px;
+}
+
 /* Navigation: the sidebar's material and edge (frame.css). Its width is set in nav.tsx. */
 html[data-shell="signature"] [data-vxs-settings="nav"] {
   position: relative;
@@ -108,7 +117,7 @@ html[data-shell="signature"] [data-vxs-settings="nav"] [data-part="chrome"] {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 8px 0 13px;
+  padding: 0 8px 0 max(13px, var(--vxs-window-left, 0px));
   app-region: drag;
 }
 

@@ -1,4 +1,4 @@
-import { madeForLaunch } from "@/signature/data/session-title"
+import { leftOutForLaunch } from "@/signature/data/session-title"
 import { completionPolicy } from "@/features/judge/verified-completion"
 import type { Message, Part, Session } from "@vectordevai/sdk/v2/client"
 import { showToast } from "@/utils/toast"
@@ -419,7 +419,7 @@ export async function sendFollowupDraft(input: FollowupSendInput) {
       // Only a message writes its agent and model into the session. A command would leave one that was made for an
       // agent's launch out of the lists.
       const session = input.sync.session.get(input.draft.sessionID)
-      if (madeForLaunch(session)) {
+      if (leftOutForLaunch(session)) {
         const { vector: _, ...metadata } = session?.metadata ?? {}
         await input.client.session.update({ sessionID: input.draft.sessionID, metadata }).catch(() => undefined)
         if (input.stop?.aborted) {
@@ -896,11 +896,12 @@ type RefusalCopy =
   | "computer.action.checkInput"
   | "computer.inputCheck.needed"
   | "computer.action.changeShortcut"
+  | "computer.action.changeInSettings"
 
 /**
  * Tells the user why a computer-marked message stayed in the composer: the setup toast with [Set up] when onboarding
  * can fix it, the engine's sentence when the destination cannot carry it, and otherwise the situation's fixed sentence,
- * with [Switch model] for a model that may train on prompts (section 1.4).
+ * with [Switch model] and [Change in Settings] for a model that may train on prompts (section 1.4).
  */
 export function showComputerRefusal(
   refusal: ComputerSendGate.Refusal,
@@ -931,15 +932,20 @@ export function showComputerRefusal(
         ? { actions: [{ label: t("computer.action.setUp", params), onClick: () => openSetup("setup") }] }
         : {}),
     })
+  if (refusal.kind === "training")
+    return showToast({
+      title: t(refusal.key, params),
+      variant: "error",
+      actions: [
+        ...(switchModel ? [{ label: t("computer.action.switchModel", params), onClick: switchModel }] : []),
+        ...(openSetup && refusal.key === "computer.availability.mayTrain"
+          ? [{ label: t("computer.action.changeInSettings", params), onClick: () => openSetup("training") }]
+          : []),
+      ],
+    })
   if (refusal.kind === "engine")
     return showToast({ title: "This engine cannot run this request", description: t(refusal.key, params) })
-  return showToast({
-    title: t(refusal.key, params),
-    variant: "error",
-    ...(refusal.key === "computer.availability.mayTrain" && switchModel
-      ? { actions: [{ label: t("computer.action.switchModel", params), onClick: switchModel }] }
-      : {}),
-  })
+  return showToast({ title: t(refusal.key, params), variant: "error" })
 }
 /** A Ready model the zero data retention banner offers as "Use {name}". */
 export type ZdrChoice = { providerID: string; modelID: string; name: string }
@@ -2169,17 +2175,12 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     // answers with a hidden agent, which runs on a model of any size.
     if (mode !== "shell" && agent !== "quick" && input.unsized?.(commandModel(text) ?? model)) return
 
-    // Section 1.4: Hands never sends the screen to a model that may train on prompts, and the engine withholds its tool
-    // there, so the pill would do nothing. Routing picks such a model only when it is the one selected.
-    if (marked && freeModelMayTrain(routed.model)) {
-      showComputerRefusal(
-        new ComputerSendGate.Refusal("computer.availability.mayTrain", "local"),
-        language.t,
-        undefined,
-        input.switchModel,
-      )
-      return
-    }
+    // Section 1.4: a model that may train on prompts sees the screen only where the person turned off keeping it from
+    // them; elsewhere the engine withholds its tool there, so the pill would do nothing. Routing picks such a model only
+    // when it is the one selected.
+    const unseen =
+      marked && freeModelMayTrain(routed.model) ? await ComputerSendGate.training(platform.computer) : undefined
+    if (unseen) return void showComputerRefusal(unseen, language.t, input.openComputerSetup, input.switchModel)
     if (!(await workspaceAvailable())) return
     // Before anything is created or sent: the draft stays in the editor if the user does not accept.
     if (
@@ -2616,7 +2617,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       clearInput()
       inTurn(() => {
         // As for a queued one: a command would leave a session made for an agent's launch out of the lists.
-        if (madeForLaunch(session)) {
+        if (leftOutForLaunch(session)) {
           const { vector: _, ...metadata } = session.metadata ?? {}
           void client.session.update({ sessionID: session.id, metadata }).catch(() => undefined)
         }

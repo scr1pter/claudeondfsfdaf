@@ -279,6 +279,8 @@ All three use the same route shell (header "Settings", nav 224 wide with search,
 
 ## 5. Deploy-console leftovers (all of these come out)
 
+The console's code is removed. The paragraphs and rows about code below say how it stood when this map was drawn; the rows about boards still hold.
+
 The console code still exists in this checkout: `packages/app/src/features/cloud/cloud-console.tsx`, `cloud-home.tsx` (route `/cloud` at `packages/app/src/app.tsx:884`, import at `:70`), `cloud-api.ts`, `cloud-overview.ts`, `cloud-environment.ts`, `cloud-handoff.ts` ("Fix this deploy"; `cloudHref` is used by the Home page's Vector Cloud button at `pages/home.tsx:775`), `cloud-provider-token.ts`, `vercel/*`, `supabase/*`, plus desktop-side `packages/desktop/src/main/cloud-*.ts` (connections, vercel, supabase, release commands, `publish.ts`). If the deletion has landed on another branch, ignore the paths.
 
 **Not part of the console (keep):** `features/cloud/hosted/*` (Cloud computer, imported by `components/prompt-input.tsx:134` and the phone app), `features/cloud/ops/*` (Settings › Production and the phone's Production route; imports only `ops/*` files), `desktop/src/main/ipc.ts:758` `github-publish` (session Push to GitHub).

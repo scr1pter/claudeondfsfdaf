@@ -442,13 +442,12 @@ describe("High contrast mode in the Signature shell", () => {
         ["footer/account-popover.css", /\[role="meter"\] \{[^}]*background: var\(--vxs-track\)/],
         ["footer/account-popover.css", /\[data-part="days"\] > span \{[^}]*background: var\(--vxs-track\)/],
         ["glyphs.tsx", /<circle[^>]*stroke="var\(--vxs-track\)"/],
-        ["../composer/chips.css", /\[data-part="track"\] \{[^}]*stroke: var\(--vxs-track\)/],
-        ["../header/header.css", /\[data-vxs-part="ring-track"\] \{[^}]*stroke: var\(--vxs-track\)/],
+        ["../composer/chips.css", /\[data-vxs-part="ring-track"\] \{[^}]*stroke: var\(--vxs-track\)/],
       ].map(async ([file, rule]) =>
         new RegExp(rule!).test(await Bun.file(path.join(SOURCE, "signature/sidebar", String(file))).text()),
       ),
     )
-    expect(drawn).toEqual([true, true, true, true, true])
+    expect(drawn).toEqual([true, true, true, true])
   })
 
   test("the keyboard's place gets a wider ring, and a line on a menu's row", () => {

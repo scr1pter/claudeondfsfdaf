@@ -145,12 +145,12 @@ describe("framing a result for the model", () => {
     expect(ConnectFrame.describeCost({ kind: "local" }, "provider:ollama")).toBe("no charge")
   })
 
-  // CW-24: a Vector cloud workspace's engine runs on Vector's servers, so what it ran on is never "this computer" or
+  // CW-24: a cloud workspace's engine runs on Vector's servers, so what it ran on is never "this computer" or
   // "local"; without the marker every line keeps its words.
   test("in a cloud workspace nothing says this computer or local, and without it nothing changes", () => {
     const loopback = result({ sendsTo: "this-computer", cost: { kind: "local" } })
     const cloud = ConnectFrame.frame(loopback, { run: "cr_1", cloudWorkspace: true })
-    expect(cloud).toContain("Where the diff went: this Vector cloud workspace (on Vector's servers).")
+    expect(cloud).toContain("Where the diff went: this cloud workspace (on Vector's servers).")
     expect(cloud).toContain("Cost: no charge.")
     expect(cloud).not.toMatch(/this computer|local/i)
     const server = ConnectFrame.frame(result({ sendsTo: "model-server:gpu.lan:11434" }), { cloudWorkspace: true })
@@ -158,7 +158,7 @@ describe("framing a result for the model", () => {
     expect(server).toContain("Cost: no charge.")
     expect(server).not.toMatch(/this computer|local/i)
     expect(ConnectFrame.describeSendsTo("this-computer", { cloudWorkspace: true })).toBe(
-      "this Vector cloud workspace (on Vector's servers)",
+      "this cloud workspace (on Vector's servers)",
     )
     expect(ConnectFrame.describeSendsTo("model-server:gpu.lan:11434", { cloudWorkspace: true })).toBe(
       "your model server gpu.lan:11434",

@@ -1,4 +1,5 @@
 import { afterAll, beforeEach, describe, expect, jest, mock, test } from "bun:test"
+import { signatureZoom } from "@vectordevai/app/signature-default"
 import os from "node:os"
 
 // Drives the real windows.ts with inert native edges; no Electron process or OS window is created. The first test says
@@ -51,10 +52,12 @@ class FakeWindow {
     this.on(event, fn)
   }
   isDestroyed = () => this.destroyed
+  isFullScreen = () => false
   loadURL = () => Promise.resolve()
   setBackgroundColor = (color: string) => void this.calls.push(["color", color])
   setVibrancy = (type: unknown) => void this.calls.push(["vibrancy", type])
   setBackgroundMaterial = (type: unknown) => void this.calls.push(["mica", type])
+  setWindowButtonPosition = (at: unknown) => void this.calls.push(["lights", at])
   setTitleBarOverlay = (overlay: unknown) => void this.calls.push(["overlay", overlay])
 }
 
@@ -74,10 +77,14 @@ mock.module("electron", () => ({
   net: {},
   nativeImage: {},
   nativeTheme: theme,
+  screen: {
+    getPrimaryDisplay: () => ({ workArea: { x: 0, y: 0, width: 1920, height: 1040 } }),
+    getDisplayMatching: () => ({ workArea: { x: 0, y: 0, width: 1920, height: 1040 } }),
+  },
   protocol: { registerSchemesAsPrivileged() {}, isProtocolHandled: () => true },
 }))
 mock.module("electron-window-state", () => ({
-  default: () => ({ x: 10, y: 20, width: 1280, height: 800, manage() {} }),
+  default: () => ({ x: 10, y: 20, width: 1200, height: 700, manage() {} }),
 }))
 mock.module("./logging", () => ({ exportDebugLogs() {}, write() {} }))
 const stored = new Map<string, unknown>()
@@ -108,16 +115,18 @@ beforeEach(() => {
 })
 
 const design = { signature: true, translucent: true }
+/** What a page said that is back in the design of earlier versions. Without it a window opens in the new one. */
+const today = { signature: false, translucent: true }
 const open = (id = "main") => main.createMainWindow(id) as unknown as FakeWindow
 const say = (win: FakeWindow, value: unknown) => main.setWindowDesign(win.webContents as never, value)
 const taken = (win: FakeWindow) => win.calls.splice(0)
 const titlebar = { color: "#00000000", symbolColor: "white", height: 40 }
-const buttons = { color: "#00000000", symbolColor: "#ECEBEF", height: 40 }
+const buttons = { color: "#00000000", symbolColor: "#ECEBEF", height: 44 }
 const base = {
   x: 10,
   y: 20,
-  width: 1280,
-  height: 800,
+  width: 1200,
+  height: 700,
   show: false,
   autoHideMenuBar: true,
   title: "Vector Dev",
@@ -137,6 +146,7 @@ describe("without the new design", () => {
     ["linux", "png", {}],
   ])("a window on %s has exactly today's options", (name, icon, options) => {
     system(name)
+    stored.set("windowDesign", today)
     const { webPreferences, icon: path, backgroundColor, ...rest } = open().options
     expect(rest).toEqual({ ...base, ...options })
     expect(String(path)).toEndWith(`icon.${icon}`)
@@ -147,35 +157,48 @@ describe("without the new design", () => {
 
   test("the page's word that it is off changes nothing, and the theme colour goes through", () => {
     system("darwin")
+    stored.set("windowDesign", today)
     const win = open()
-    say(win, { signature: false, translucent: true })
+    say(win, today)
     main.setTitlebar(win as never, { mode: "dark" })
     main.setBackgroundColor("#123456")
     expect(taken(win)).toEqual([
       ["send", "window-material", "solid"],
       ["color", "#123456"],
     ])
-    expect(stored.has("windowDesign")).toBe(false)
+    expect(stored.get("windowDesign")).toEqual(today)
     expect(open("next").options.backgroundColor).toBe("#123456")
   })
 })
 
 describe("with the new design", () => {
+  test("the first window of a computer that has chosen nothing opens in it", () => {
+    system("darwin")
+    expect(open().options).toMatchObject({ vibrancy: "sidebar", backgroundColor: "#00000000" })
+    system("win32")
+    expect(open("next").options).toMatchObject({ backgroundMaterial: "mica", titleBarOverlay: buttons })
+    system("linux")
+    expect(open("third").options.backgroundColor).toBe("#18141e")
+  })
+
   test("a Mac window takes vibrancy at run time, keeps it through a theme colour, and gives it back", () => {
     system("darwin")
+    stored.set("windowDesign", today)
     const win = open()
     say(win, design)
     expect(taken(win)).toEqual([
       ["vibrancy", "sidebar"],
       ["color", "#00000000"],
+      ["lights", { x: 16, y: 18 }],
       ["send", "window-material", "vibrancy"],
     ])
     main.setBackgroundColor("#abcdef")
     expect(taken(win)).toEqual([["color", "#00000000"]])
-    say(win, { signature: false, translucent: true })
+    say(win, today)
     expect(taken(win)).toEqual([
       ["vibrancy", null],
       ["color", "#abcdef"],
+      ["lights", { x: 12, y: 14 }],
       ["send", "window-material", "solid"],
     ])
   })
@@ -188,13 +211,14 @@ describe("with the new design", () => {
       vibrancy: "sidebar",
       visualEffectState: "followWindow",
       backgroundColor: "#00000000",
-      trafficLightPosition: { x: 12, y: 14 },
+      trafficLightPosition: { x: 16, y: 18 },
     })
     expect(options).not.toHaveProperty("transparent")
   })
 
   test("Windows 11 has Mica and caption buttons that follow the zoom, and Windows 10 the buttons alone", () => {
     system("win32")
+    stored.set("windowDesign", today)
     const win = open()
     say(win, design)
     expect(taken(win)).toEqual([
@@ -205,15 +229,19 @@ describe("with the new design", () => {
     ])
     win.zoom = 1.5
     main.updateTitlebar(win as never)
-    expect(taken(win)).toEqual([["overlay", { ...buttons, height: 60 }]])
+    expect(taken(win)).toEqual([["overlay", { ...buttons, height: 66 }]])
+    // Zoomed out they stay as high as the header, and off the row below it.
+    win.zoom = 0.68
+    main.updateTitlebar(win as never)
+    expect(taken(win)).toEqual([["overlay", { ...buttons, height: 30 }]])
     expect(open("next").options).toMatchObject({ backgroundMaterial: "mica", titleBarOverlay: buttons })
     machine.release = "10.0.19045"
-    expect(open("old").options).toMatchObject({ backgroundColor: "#17151e", titleBarOverlay: buttons })
+    expect(open("old").options).toMatchObject({ backgroundColor: "#18141e", titleBarOverlay: buttons })
     expect(open("old").options).not.toHaveProperty("backgroundMaterial")
     machine.release = "10.0.22631"
     win.zoom = 1
     taken(win)
-    say(win, { signature: false, translucent: true })
+    say(win, today)
     expect(taken(win)).toContainEqual(["overlay", titlebar])
   })
 
@@ -223,14 +251,14 @@ describe("with the new design", () => {
     const win = open()
     // The new design is dark on a light system too: until the page has said its mode, nothing white shows.
     say(win, { signature: true, translucent: false })
-    expect(taken(win)).toContainEqual(["color", "#17151e"])
-    expect(open("next").options).toMatchObject({ backgroundColor: "#17151e" })
+    expect(taken(win)).toContainEqual(["color", "#18141e"])
+    expect(open("next").options).toMatchObject({ backgroundColor: "#18141e" })
     main.setTitlebar(win as never, { mode: "light" })
     expect(taken(win)).toEqual([["color", "#FFFFFF"]])
     main.setTitlebar(win as never, { mode: "dark" })
-    expect(taken(win)).toEqual([["color", "#17151e"]])
+    expect(taken(win)).toEqual([["color", "#18141e"]])
     main.setBackgroundColor("#abcdef")
-    expect(taken(win)).toEqual([["color", "#17151e"]])
+    expect(taken(win)).toEqual([["color", "#18141e"]])
   })
 
   test("a change of the system's look reaches every main window", () => {
@@ -246,7 +274,7 @@ describe("with the new design", () => {
     theme.listeners.forEach((listener) => listener())
     const gone = [
       ["vibrancy", null],
-      ["color", "#17151e"],
+      ["color", "#18141e"],
       ["send", "window-material", "solid"],
     ]
     expect(taken(first)).toEqual(gone)
@@ -267,7 +295,7 @@ describe("with the new design", () => {
     })
     jest.advanceTimersByTime(5_000)
     jest.useRealTimers()
-    expect(shown).toEqual([["color", "#17151e"], "shown"])
+    expect(shown).toEqual([["color", "#18141e"], "shown"])
   })
 })
 
@@ -317,8 +345,26 @@ describe("UI scaling", () => {
     zoom(win, 1, false)
   })
 
+  test("a window opens at the new design's normal size, and today's design at 100 %", () => {
+    system("darwin")
+    expect(open().zoom).toBe(signatureZoom)
+    expect(main.normalZoom()).toBe(1)
+    stored.set("windowDesign", today)
+    expect(open("second").zoom).toBe(1)
+  })
+
+  test("Actual Size goes back to the design's normal size once its page has said its scale", () => {
+    system("darwin")
+    const win = open()
+    zoom(win, 1.25 * signatureZoom, true)
+    expect(main.normalZoom()).toBe(signatureZoom)
+    zoom(win, 1, false)
+    expect(main.normalZoom()).toBe(1)
+  })
+
   test("today's zoom ends with the pinch switch and is not given to a new window", () => {
     system("win32")
+    stored.set("windowDesign", today)
     const win = open()
     zoom(win, 1.6, false)
     expect(open("second").zoom).toBe(1)

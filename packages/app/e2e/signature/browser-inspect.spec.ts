@@ -628,14 +628,18 @@ test("the page is shown in light with any device, and as it is again once Inspec
   await expect.poll(() => device(page)).toBeUndefined()
 })
 
-test("the keyboard keeps a place when Session usage or Open in a window takes its button away", async ({ page }) => {
+test("the keyboard keeps a place when Session details or Open in a window takes its button away", async ({ page }) => {
   await open(page)
   await button(page, "Expand to full view").click()
+  const ring = page.getByRole("button", { name: "View context usage", exact: true })
+  await ring.press("Enter")
   await page
-    .getByRole("button", { name: /^Session usage/ })
-    .last()
+    .getByRole("dialog", { name: "Context", exact: true })
+    .getByRole("button", { name: "Session details" })
     .press("Enter")
-  await expect(page.getByRole("tab", { name: "Context", exact: true })).toBeFocused()
+  // The full view is left for the pane. The ring under the typing bar stays, and has the keyboard as before.
+  await expect(page.getByRole("tab", { name: "Context", exact: true })).toHaveAttribute("aria-selected", "true")
+  await expect(ring).toBeFocused()
   await page.getByRole("tab", { name: "Browser", exact: true }).click()
   await button(page, "Open in a window").press("Enter")
   await expect(page.locator("#review-panel")).toHaveAttribute("aria-hidden", "true")

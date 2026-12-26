@@ -17,6 +17,7 @@ export type RefusalKey =
       | "computer.mention.quick"
       | "computer.mention.research"
       | "computer.availability.mayTrain"
+      | "computer.availability.mayTrainCompany"
       | "computer.availability.engine"
       | "computer.availability.disabled"
       | "computer.availability.localNone"
@@ -31,12 +32,12 @@ export type Readiness = {
   policy?: Computer.ComputerPolicy
 }
 
-/** What a refusal opens: the whole setup, only the mouse and keyboard check, or the Stop shortcut's setting. */
-export type SetupTarget = "setup" | "input" | "shortcut"
+/** What a refusal opens: the whole setup, only the mouse and keyboard check, or a setting on the page of Hands. */
+export type SetupTarget = "setup" | "input" | "shortcut" | "training"
 
 /**
  * A computer-marked message the destination cannot carry. `setup` refusals can be fixed in onboarding, and `input`
- * ones by the mouse and keyboard check alone, and `shortcut` ones in Settings; `engine`
+ * ones by the mouse and keyboard check alone, and `shortcut` and `training` ones in Settings; `engine`
  * refusals come from the engine that would receive the message; `local` ones need no more than their sentence.
  */
 export class Refusal extends Error {
@@ -201,6 +202,22 @@ export async function check(input: {
     )
   const key = await engine(input.client)
   if (key) return new Refusal(key, "engine")
+}
+
+/**
+ * Why a model that may train on it does not see the screen; nothing where the person turned off keeping it from them. No
+ * answer means it is kept. Where a company decides, Settings has nothing to change.
+ */
+export async function training(computer: Computer.ComputerPlatform | undefined): Promise<Refusal | undefined> {
+  const kept = new Refusal("computer.availability.mayTrain", "training")
+  if (!computer) return kept
+  const limit = AbortSignal.timeout(LIMIT)
+  const settings = await Promise.race([
+    computer.prefs(),
+    new Promise<undefined>((resolve) => limit.addEventListener("abort", () => resolve(undefined), { once: true })),
+  ]).catch(() => undefined)
+  if (settings?.prefs.training === true) return undefined
+  return settings?.policy.managed ? new Refusal("computer.availability.mayTrainCompany", "training") : kept
 }
 
 /**

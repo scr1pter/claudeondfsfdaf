@@ -112,7 +112,7 @@ function taskRow(run: Connect.Run, member: Connect.Member | undefined): TaskRow 
         ? verdictLabel(result)
         : undefined,
     // A finished run reports where its code went; it never borrows the member's current destination. A run's place is
-    // its member's (CN-15), so a run whose member is in a Vector cloud workspace reads "This Vector cloud workspace".
+    // its member's (CN-15), so a run whose member is in a cloud workspace reads "This cloud workspace".
     // Without its member the place is unknown and the row keeps "This computer".
     sendsTo: result
       ? `Code sent to: ${destinationLabel(result.sendsTo, member?.place)}`

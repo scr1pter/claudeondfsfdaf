@@ -157,7 +157,7 @@ export function otherTerminal(permission?: string, patterns?: readonly string[])
 /**
  * A terminal line the shell may have filled from somewhere Vector cannot read: its history, its kill ring, an editor,
  * or a command name tab completion finished. It may run a Vercel or Supabase command on the command-line tool's own
- * login, which the shell asks for every time, so it asks every time too: a Vector Cloud permission with no "always"
+ * login, which the shell asks for every time, so it asks every time too: a cloud account permission with no "always"
  * (requiresCloudApproval), which no rule, saved approval or auto-accept answers.
  */
 export const CLOUD_UNREAD = "vector_cloud_unread"

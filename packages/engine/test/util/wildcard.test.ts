@@ -112,6 +112,13 @@ test("overlap names what two patterns both match", () => {
   expect(overlap("*a*b*c*d*", "*w*x*y*z*")).toBeUndefined()
 })
 
+test("overlap takes a row of stars for one", () => {
+  expect(overlap("src/**/*", "**/*secret*/**")).toEqual(overlap("src/*/*", "*/*secret*/*"))
+  expect(overlap("src/**/*", "**/*secret*/**")).toBeArray()
+  expect(overlap("ls **", "ls*")).toEqual(["ls **"])
+  expect(overlap("ls **", "ls")).toEqual([])
+})
+
 test("sharing finds the patterns of a list that may match the same", () => {
   const find = sharing(["git *", "npm *", "*", "git status", "* --force"])
   expect(find("git push")).toEqual([0, 2])

@@ -1,11 +1,9 @@
 import { createHash } from "node:crypto"
 import { isUtf8 } from "node:buffer"
-import { open, readdir, readFile, stat } from "node:fs/promises"
-import { join, relative } from "node:path"
+import { open, readFile, stat } from "node:fs/promises"
+import { join } from "node:path"
 
 const MAX_FILE_SIZE = 2 * 1024 * 1024
-const MAX_PROJECT_FILES = 2_000
-const SKIP_DIRECTORIES = new Set([".git", ".next", ".turbo", ".vercel", "build", "dist", "node_modules", "out"])
 const PATTERNS = [
   { kind: "private key", pattern: /-----BEGIN (?:EC |OPENSSH |PGP |RSA )?PRIVATE KEY-----/g },
   { kind: "AWS access key", pattern: /\bAKIA[A-Z0-9]{16}\b/g },
@@ -56,65 +54,6 @@ export async function scanChangedSecrets(sourcePath: string, isolatedPath: strin
   return findings.toSorted((a, b) => a.file.localeCompare(b.file) || a.line - b.line)
 }
 
-// `reportRoot` exists so publish can scan the built output as a second root: the
-// findings still have to name a path the user recognises inside their project
-// ("dist/assets/index-a1b2.js"), not one relative to the build directory.
-export async function scanProjectSecrets(projectPath: string, reportRoot = projectPath) {
-  const files: string[] = []
-  const traversalFindings: SecretFinding[] = []
-  let truncated = false
-  const walk = async (directory: string): Promise<void> => {
-    const entries = await readdir(directory, { withFileTypes: true }).catch(() => undefined)
-    if (!entries) {
-      traversalFindings.push({
-        file: relative(reportRoot, directory).split("\\").join("/") || ".",
-        line: 0,
-        kind: "secret scan incomplete: directory could not be read",
-      })
-      return
-    }
-    for (const entry of entries.toSorted((a, b) => a.name.localeCompare(b.name))) {
-      if (entry.isDirectory()) {
-        if (SKIP_DIRECTORIES.has(entry.name)) continue
-        await walk(join(directory, entry.name))
-        if (truncated) return
-        continue
-      }
-      if (!entry.isFile() || entry.name.startsWith(".env")) continue
-      if (files.length >= MAX_PROJECT_FILES) {
-        truncated = true
-        return
-      }
-      files.push(join(directory, entry.name))
-    }
-  }
-  await walk(projectPath)
-  const findings = (
-    await Promise.all(
-      files.map(async (file) => {
-        const scanned = await readText(file)
-        const reported = relative(reportRoot, file).split("\\").join("/")
-        if (scanned.incomplete) return [{ file: reported, line: 0, kind: scanned.incomplete }]
-        if (!scanned.content) return []
-        return scanSecretContent(scanned.content, reported)
-      }),
-    )
-  ).flat()
-  return [
-    ...traversalFindings,
-    ...findings,
-    ...(truncated
-      ? [
-          {
-            file: relative(reportRoot, projectPath).split("\\").join("/") || ".",
-            line: 0,
-            kind: `secret scan incomplete: more than ${MAX_PROJECT_FILES.toLocaleString("en-US")} files`,
-          },
-        ]
-      : []),
-  ].toSorted((a, b) => a.file.localeCompare(b.file) || a.line - b.line)
-}
-
 async function readText(file: string, absent = ["ENOENT"]) {
   const result = await stat(file).then(
     (info) => ({ info }),
@@ -161,12 +100,10 @@ function matches(content: string) {
   })
 }
 
-// A Supabase anon key is a JWT that belongs in the client bundle by design, and
-// the Cloud Console writes one into every project it connects to a database.
-// Without this the deploy-output scan would fail the release gate on every
-// Supabase app — which teaches users to switch the gate off. The `service_role`
-// key has the same shape and is the leak actually worth blocking, so only the
-// anonymous browser role is excused.
+// A Supabase anon key is a JWT that belongs in the client bundle by design, so
+// every Supabase app has one in its code. The `service_role` key has the same
+// shape and is the leak actually worth blocking, so only the anonymous browser
+// role is excused.
 function isPublicClientJwt(token: string) {
   const payload = (() => {
     try {

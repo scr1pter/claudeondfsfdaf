@@ -258,6 +258,8 @@ export const toModelMessagesEffect = Effect.fnUntraced(function* (
     foreign?: boolean
     /** The agent the request is for. */
     agent?: string
+    /** The person lets this model see the screen although it may train on it. */
+    training?: boolean
   },
 ) {
   const input = !ProviderTransform.bindsThoughts(model)
@@ -327,7 +329,10 @@ export const toModelMessagesEffect = Effect.fnUntraced(function* (
 
   // Re-evaluate on every conversion: a later model choice cannot replay consented screenshots to a training endpoint.
   // Compaction and other text-only helpers opt out of media independently of the session's selected model.
-  for (const msg of ComputerScreens.replay(input, model, { helper: options?.stripMedia === true })) {
+  for (const msg of ComputerScreens.replay(input, model, {
+    helper: options?.stripMedia === true,
+    training: options?.training,
+  })) {
     if (msg.parts.length === 0) continue
 
     if (msg.info.role === "user") {
@@ -632,7 +637,12 @@ export const toModelMessagesEffect = Effect.fnUntraced(function* (
 export function toModelMessages(
   input: WithParts[],
   model: Provider.Model,
-  options?: { stripMedia?: boolean; toolOutputMaxChars?: number; dropMedia?: ReadonlySet<string> },
+  options?: {
+    stripMedia?: boolean
+    toolOutputMaxChars?: number
+    dropMedia?: ReadonlySet<string>
+    training?: boolean
+  },
 ): Promise<ModelMessage[]> {
   return Effect.runPromise(toModelMessagesEffect(input, model, options))
 }

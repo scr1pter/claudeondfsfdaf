@@ -87,9 +87,7 @@ const SECRETS = [
   "Library/Application Support/Microsoft Edge",
   "Library/Application Support/Arc",
   // The Vercel and Supabase command-line logins. With them an agent could
-  // deploy, promote or change a database outside vector_cloud, whose prompts
-  // auto-accept never answers. Vector's own publish runs in the desktop with
-  // its own token, outside this sandbox.
+  // deploy, promote or change a database with no prompt.
   "Library/Application Support/com.vercel.cli",
   ".local/share/com.vercel.cli",
   ".vercel",
@@ -387,6 +385,8 @@ export function sandboxStarts(
  * resolves or probes bubblewrap for that command passes them, so no bubblewrap a command could have put there runs.
  */
 export function writableFolders(input: { readonly cwd: string; readonly workspaceRoot: string }) {
+  // Windows has no sandbox to ask for, and would sign in to another computer to look for a folder there.
+  if (process.platform === "win32") return []
   const folders = [canonical(input.workspaceRoot), canonical(input.cwd), ...linkedGitFolder(input.workspaceRoot)]
   return Array.from(new Set(folders)).filter((folder) => folder !== "/")
 }

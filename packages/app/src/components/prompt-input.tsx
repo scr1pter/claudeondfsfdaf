@@ -132,6 +132,7 @@ import {
 } from "@/signature/composer/box-rows"
 import { SignatureDocuments } from "@/signature/screens/brain/in-session"
 import { SignatureChipRow } from "@/signature/composer/chip-row"
+import { SessionUsage } from "@/signature/header/usage"
 import { SignatureDelegatePill, SignatureModelPill } from "@/signature/composer/suggestion-pill"
 import { giveToBox } from "@/signature/composer/keep-keyboard"
 import { SignatureWhere } from "@/signature/composer/where-chips"
@@ -2821,7 +2822,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     })
   })
 
-  // A prompt another surface handed over to send (Fix this deploy, for example)
+  // A prompt another surface handed over to send (a finding to fix, for example)
   // goes through the same submission as pressing Enter, so it gets the user's
   // model, agent and permissions. Without a model, that submission keeps the
   // prompt in the composer and points the user at connecting one.
@@ -3224,7 +3225,6 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
         <Match when={signature()}>
           <SignatureComposerBox
             name={newSession() ? "session-new-composer" : "session-composer"}
-            stacked={newSession()}
             class={props.class}
             dragging={store.draggingType !== null}
             terminal={store.mode === "shell"}
@@ -3428,6 +3428,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
             speed={speed}
             terminal={store.mode === "shell"}
             compact={props.compact}
+            usage={props.controls.session.id ? <SessionUsage /> : undefined}
             local={{ reader: localMode, sessionID: props.controls.session.id, sessionTitle }}
             where={
               typeof props.where === "function"

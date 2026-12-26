@@ -4,6 +4,7 @@ import {
   createMemo,
   createSignal,
   mergeProps,
+  onCleanup,
   onMount,
   Show,
   splitProps,
@@ -143,6 +144,9 @@ function useNav(open: Accessor<boolean>, parent?: { set(next: Nav): void }) {
     },
     focus: (event: FocusEvent) => {
       if (touched || event.target === event.currentTarget) return
+      // A row reached by key stays that: Kobalte's own first focus can come after the key, and the focus given back to
+      // the row then does not count as a key's.
+      if (nav() === "key") return
       // A menu can put the focus on its checked row itself. Opened with the pointer it draws no fill there (the boards
       // show the check alone) until a key is pressed.
       set((event.target as Element).matches(":focus-visible") ? "key" : "rest")
@@ -234,10 +238,12 @@ export function VxsMenuContent(props: VxsMenuContentProps) {
   // The surface goes when its animation ends, and Kobalte then gives the focus to the trigger whoever has it by now: a
   // dialog, a field to rename in, a switch. Heard ahead of Kobalte, whose listener is added as the surface goes: given
   // back only afterwards, the focus would have been away for a moment, and a Space held down in it presses nothing.
+  // That holds for one that lost it again too, as a switch does while it saves: it takes it back itself.
+  const after = { taken: false }
   const close = (event: Event) => {
     local.onCloseAutoFocus?.(event)
-    const taken = document.activeElement
-    if (!(taken instanceof HTMLElement) || taken === document.body) return
+    const at = document.activeElement
+    if (!after.taken && (!(at instanceof HTMLElement) || at === document.body)) return
     event.preventDefault()
     event.stopImmediatePropagation()
   }
@@ -246,6 +252,9 @@ export function VxsMenuContent(props: VxsMenuContentProps) {
     const open = root.open
     const nav = useNav(open)
     let panel: HTMLElement | undefined
+    const gone = new AbortController()
+    onCleanup(() => gone.abort())
+    after.taken = false
     // Kobalte gives its first focus in a timer after the surface is drawn, also when a row has the focus by then: Enter
     // would act on another row. This timer comes before Kobalte's. A menu opened by key takes the next key as well,
     // however soon it comes, so there the row has the focus within the press; a press of the mouse would take it back.
@@ -279,7 +288,15 @@ export function VxsMenuContent(props: VxsMenuContentProps) {
       },
       (row) => {
         const button = menuButton(row)
-        return button && (() => button.focus({ preventScroll: true }))
+        return (
+          button &&
+          (() => {
+            button.focus({ preventScroll: true })
+            document.addEventListener("focusin", (event) => (after.taken ||= event.target !== button), {
+              signal: gone.signal,
+            })
+          })
+        )
       },
     )
     // Made here: in the element it would be made anew each time the menu opens or closes.

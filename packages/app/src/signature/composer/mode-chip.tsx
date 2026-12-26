@@ -2,7 +2,6 @@
 // draws it.
 
 import { For, Show } from "solid-js"
-import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import {
   VxsMenu,
   VxsMenuContent,
@@ -16,8 +15,6 @@ import { ChipMenuRadioItem } from "./chip-menu"
 
 export function ModeChip(props: {
   mode: ReturnType<typeof createComposerMode>
-  /** The chevron waits for hover, focus or open (row step 3 and up). */
-  quiet: boolean
   /** Only its dot shows (a tight row). */
   dot: boolean
 }) {
@@ -31,19 +28,18 @@ export function ModeChip(props: {
         data-kind="blend"
         data-chip="mode"
         data-action="prompt-mode"
-        data-cc={props.quiet ? "" : undefined}
+        data-mode={props.mode.value()}
         data-dot={props.dot ? "" : undefined}
         aria-busy={props.mode.busy() ? "true" : undefined}
         aria-label={[label(), props.mode.busy()].filter(Boolean).join(". ")}
         title={props.mode.busy() ?? (props.dot ? label() : undefined)}
       >
-        <span data-slot="dot" aria-hidden="true" style={{ "--vxs-chip-dot": props.mode.meta().dot }} />
+        <Show when={props.dot || props.mode.busy()}>
+          <span data-slot="dot" aria-hidden="true" style={{ "--vxs-chip-dot": props.mode.meta().dot }} />
+        </Show>
         <Show when={!props.dot}>
           <span data-slot="label">{props.mode.meta().label}</span>
         </Show>
-        <span data-slot="chevron" aria-hidden="true">
-          <VxsIcon name="chevron-down" size={12} />
-        </span>
       </VxsMenuTrigger>
       <VxsMenuContent data-vxs-chips="mode" width={248} label={language.t("vxs.composer.mode.heading")}>
         <VxsMenuRadioGroup value={props.mode.value()}>

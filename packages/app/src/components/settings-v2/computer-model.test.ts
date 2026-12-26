@@ -234,6 +234,8 @@ describe("company locks", () => {
     expect(ComputerSettings.locked("mode", settings({ policy: { background: false } }))).toBe(true)
     expect(ComputerSettings.locked("keepAwake", settings({ policy: { keepAwake: false } }))).toBe(true)
     expect(ComputerSettings.locked("notify", settings({ policy: { background: false, keepAwake: false } }))).toBe(false)
+    expect(ComputerSettings.locked("training", open)).toBe(false)
+    expect(ComputerSettings.locked("training", settings({ policy: { managed: true } }))).toBe(true)
   })
 
   test("the effective values follow the company", () => {
@@ -253,6 +255,8 @@ describe("company locks", () => {
     expect(ComputerSettings.writable({ enabled: false }, open)).toBe(true)
     expect(ComputerSettings.writable({ mode: "foreground", pointer: "take", notify: false }, open)).toBe(true)
     expect(ComputerSettings.writable({ unblocked: ["builtin:find-my"] }, open)).toBe(true)
+    expect(ComputerSettings.writable({ training: true }, open)).toBe(true)
+    expect(ComputerSettings.writable({ training: true }, settings({ policy: { managed: true } }))).toBe(false)
     expect(ComputerSettings.writable({ enabled: true }, open)).toBe(false)
     expect(ComputerSettings.writable({ consentedAt: 2 }, open)).toBe(false)
     expect(ComputerSettings.writable({ granted: { helperVersion: "1", at: 1 } }, open)).toBe(false)

@@ -96,6 +96,7 @@ import { ProviderV2 } from "@vectordevai/core/provider"
 import { ModelV2 } from "@vectordevai/core/model"
 import { ModelStatus } from "./model-status"
 import { RuntimeFlags } from "@/effect/runtime-flags"
+import { HEADROOM } from "@/session/overflow"
 import { ProviderError } from "./error"
 import { ResponseTerminal } from "./response-terminal"
 import { ResponseStall } from "./response-stall"
@@ -437,8 +438,15 @@ function fitted(
         : Math.min(options.maxOutputTokens ?? input.ceiling, input.ceiling)
     if (asked === undefined) return options
     const room = input.context > 0 ? input.context - promptTokens(options) : 0
-    // A request that does not fit at all keeps its limit; the server's refusal starts compaction.
-    const limit = room >= 1 ? Math.min(asked, room) : asked
+    // A request that does not fit at all keeps its limit; the server's refusal starts compaction. The estimate leans
+    // high, so close to a full window it would leave a reply of a few words where there is room for more. A thinking
+    // budget that counts within the reply is refused where the reply is no longer than it.
+    const thinks = Object.values(options.providerOptions ?? {}).reduce(
+      (most, item) => Math.max(most, ProviderTransform.thinkingBudget(item).within),
+      0,
+    )
+    const least = thinks + Math.min(HEADROOM, Math.floor(input.context / 4))
+    const limit = room >= 1 ? Math.min(asked, Math.max(room, least)) : asked
     return limit === options.maxOutputTokens ? options : { ...options, maxOutputTokens: limit }
   }
   // Everything else, such as the model's name and supported URLs, reads through to the SDK's own model.

@@ -6,8 +6,7 @@ const SOURCE = {
   PATH: "/usr/bin:/bin",
   HOME: "/Users/fixture",
   VECTOR_CLIENT: "desktop",
-  VECTOR_CLOUD_BRIDGE_URL: "http://127.0.0.1:43210",
-  VECTOR_CLOUD_BRIDGE_TOKEN: "cloud-bridge-fixture-token",
+  VECTOR_BROWSER_BRIDGE_URL: "http://127.0.0.1:43210",
   VECTOR_BROWSER_BRIDGE_TOKEN: "browser-bridge-fixture-token",
   VECTOR_CREDENTIAL_KEY: "vault-key-fixture",
   VECTOR_MCP_AUTH_KEY: "mcp-key-fixture",
@@ -18,7 +17,6 @@ describe("sidecar environment", () => {
   test("launches without Vector's secrets and hands them over separately, losing nothing", () => {
     const split = sidecarEnvironment(SOURCE)
     expect(split.secrets).toEqual({
-      VECTOR_CLOUD_BRIDGE_TOKEN: "cloud-bridge-fixture-token",
       VECTOR_BROWSER_BRIDGE_TOKEN: "browser-bridge-fixture-token",
       VECTOR_CREDENTIAL_KEY: "vault-key-fixture",
       VECTOR_MCP_AUTH_KEY: "mcp-key-fixture",
@@ -28,7 +26,7 @@ describe("sidecar environment", () => {
       PATH: "/usr/bin:/bin",
       HOME: "/Users/fixture",
       VECTOR_CLIENT: "desktop",
-      VECTOR_CLOUD_BRIDGE_URL: "http://127.0.0.1:43210",
+      VECTOR_BROWSER_BRIDGE_URL: "http://127.0.0.1:43210",
     })
     expect({ ...split.launch, ...split.secrets }).toEqual(SOURCE)
   })
@@ -44,14 +42,14 @@ describe("sidecar environment", () => {
     try {
       const shown = async (attempt = 0): Promise<string> => {
         const output = Bun.spawnSync(["ps", "eww", "-p", String(child.pid)]).stdout.toString()
-        if (output.includes("VECTOR_CLOUD_BRIDGE_URL=") || attempt >= 40) return output
+        if (output.includes("VECTOR_BROWSER_BRIDGE_URL=") || attempt >= 40) return output
         await Bun.sleep(50)
         return shown(attempt + 1)
       }
       const output = await shown()
       // The launch environment is readable, so what is missing from it is safe.
-      expect(output).toContain("VECTOR_CLOUD_BRIDGE_URL=http://127.0.0.1:43210")
-      expect(output).not.toContain("cloud-bridge-fixture-token")
+      expect(output).toContain("VECTOR_BROWSER_BRIDGE_URL=http://127.0.0.1:43210")
+      expect(output).not.toContain("browser-bridge-fixture-token")
       expect(output).not.toContain("vault-key-fixture")
     } finally {
       child.kill()

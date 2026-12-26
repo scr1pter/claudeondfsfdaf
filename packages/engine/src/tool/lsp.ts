@@ -6,7 +6,7 @@ import { LSPLaunch } from "@/lsp/launch"
 import DESCRIPTION from "./lsp.txt"
 import { InstanceState } from "@/effect/instance-state"
 import { pathToFileURL } from "url"
-import { assertExternalDirectoryEffect } from "./external-directory"
+import { assertElsewhere, assertExternalDirectoryEffect } from "./external-directory"
 import { FSUtil } from "@vectordevai/core/fs-util"
 
 const operations = [
@@ -47,9 +47,10 @@ export const LspTool = Tool.define(
         Effect.gen(function* () {
           const instance = yield* InstanceState.context
           const file = path.isAbsolute(args.filePath) ? args.filePath : path.join(instance.directory, args.filePath)
+          const asked = yield* assertElsewhere(ctx, file, { kind: "file" })
           // A guest family may not ask the language server, or be asked for an outside folder, about a private task file.
           if (ctx.assertReadable) yield* ctx.assertReadable({ files: [file] })
-          yield* assertExternalDirectoryEffect(ctx, file)
+          yield* assertExternalDirectoryEffect(ctx, file, { asked })
           const meta =
             args.operation === "workspaceSymbol"
               ? { operation: args.operation }

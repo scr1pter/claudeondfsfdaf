@@ -48,18 +48,20 @@ html[data-shell="signature"] [data-vxs-startup] button {
   app-region: no-drag;
 }
 
+/* The app icon as launch-screen.css draws it, and in this file, for a server that has stopped. */
 html[data-shell="signature"] [data-vxs-startup] [data-part="tile"] {
-  display: grid;
-  place-items: center;
   flex: none;
-  width: 28px;
-  height: 28px;
-  border-radius: 8px;
-  background: var(--vxs-gradient-brand);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.35),
-    0 4px 14px rgba(124, 77, 255, 0.22);
-  color: #0f0d19;
+  width: 56px;
+  height: 56px;
+  border-radius: 13px;
+  background: linear-gradient(164deg, rgb(194 171 242), rgb(153 139 227) 50%, rgb(128 125 224));
+  box-shadow: 0 4px 14px rgba(124, 77, 255, 0.22);
+}
+
+html[data-shell="signature"] [data-vxs-startup] [data-part="tile"] img {
+  display: block;
+  width: 100%;
+  height: 100%;
 }
 
 html[data-shell="signature"] [data-vxs-startup] :is(h1, h2, p) {
@@ -85,7 +87,8 @@ html[data-shell="signature"] [data-vxs-startup] [data-part="note"] {
 }
 
 html[data-shell="signature"] [data-vxs-startup="launch"] [data-part="note"] {
-  margin-top: 12px;
+  margin-top: 16px;
+  font: 400 13px/18px var(--vxs-font-ui);
 }
 
 /* The page's own launch screen is still up and says it itself. */

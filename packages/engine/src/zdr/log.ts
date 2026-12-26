@@ -98,7 +98,7 @@ export function notOffered(provider: Provider.Interface, session?: EgressAttribu
 
 /** Logs a web request an agent asked for while the owner does not let agents use the web. */
 export function refusedWeb(input: {
-  readonly source: "webfetch" | "agent-browser" | "vector-cloud"
+  readonly source: "webfetch" | "agent-browser"
   readonly tool: string
   readonly url?: string
   readonly sessionID: string

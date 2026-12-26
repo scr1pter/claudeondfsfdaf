@@ -506,8 +506,8 @@ function safeReportUrl(value: string) {
   return url.toString()
 }
 
-// Includes what the Vercel and Supabase dashboards call the actions vector_cloud
-// asks for every time (Promote, Instant Rollback, Run in the SQL editor, Save on
+// Includes what the Vercel and Supabase dashboards call the actions the shell
+// asks about every time (Promote, Instant Rollback, Run in the SQL editor, Save on
 // a variable), so the browser is not a way around those prompts. Placing an
 // order and cancelling or closing something that lasts ask too, as the tool's
 // rules hand purchases to the person. A dialog's bare Cancel or Close and a
@@ -625,7 +625,7 @@ export function describeSensitiveBrowserAction(
   if (names.some((item) => SENSITIVE_COMMAND.test(item) || (!banner && CONSENT.test(item))))
     return `Click “${name}” on ${site}`
   // On the Vercel and Supabase dashboards almost any button can change the
-  // account the vector_cloud prompts protect, so every click there asks.
+  // account the shell's cloud prompts protect, so every click there asks.
   if (dashboard) {
     return `Click “${name}” on the ${dashboard} dashboard, where a click can deploy, promote, roll back or change the ${dashboard} project`
   }

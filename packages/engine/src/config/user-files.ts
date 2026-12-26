@@ -6,6 +6,7 @@ import { existsSync } from "fs"
 import { Flag } from "@vectordevai/core/flag/flag"
 import { FSUtil } from "@vectordevai/core/fs-util"
 import { Global } from "@vectordevai/core/global"
+import { NetworkPath } from "@vectordevai/core/network-path"
 import { ConfigPaths } from "./paths"
 
 // Where the user's own config files are, for the settings only those files set: Vector Local (config.ts) and zero
@@ -68,15 +69,17 @@ export function key() {
 function startRepository() {
   const directory = process.cwd()
   if (FSUtil.contains(directory, Global.Path.home)) return undefined
-  const worktree = gitRoot(directory)
+  const worktree = gitRoot(directory, NetworkPath.skip([directory]))
   return { directory, worktree: worktree && !FSUtil.contains(worktree, Global.Path.home) ? worktree : undefined }
 }
 
-function gitRoot(directory: string): string | undefined {
-  if (existsSync(path.join(directory, ".git"))) return directory
+// A `.git` that a link leads to another computer for is one too, without a look there.
+function gitRoot(directory: string, linked: (file: string) => boolean): string | undefined {
+  const marker = path.join(directory, ".git")
+  if (linked(marker) || existsSync(marker)) return directory
   const parent = path.dirname(directory)
   if (parent === directory) return undefined
-  return gitRoot(parent)
+  return gitRoot(parent, linked)
 }
 
 // A path an environment variable names, spelled as the config loader spells it (ConfigPaths.environmentPath).

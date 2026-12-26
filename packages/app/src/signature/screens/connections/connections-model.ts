@@ -74,6 +74,8 @@ export type ToolRow = {
   actions: ToolAction[]
   /** The MCP server the row's switch turns on and off. */
   toggle?: { server: string; on: boolean }
+  /** The account the row's button disconnects, which it asks twice. */
+  disconnect?: { provider: AccountSource["provider"]; pending: boolean }
   facts: ToolFact[]
   buttons: ToolAction[]
   notes: ToolNote[]
@@ -124,6 +126,17 @@ export type McpSource = {
   plugin?: { name: string; token: boolean }
 }
 
+/** An account of the person's own that an earlier version connected. Nothing uses it; it is there to disconnect. */
+export type AccountSource = {
+  provider: "vercel" | "supabase"
+  /** Its name on the other side, when the desktop knows it. */
+  account?: string
+  /** The desktop could not read its connections, so this one may or may not be there. */
+  unread?: boolean
+  /** It is being disconnected. */
+  leaving?: boolean
+}
+
 export type WorkflowSource = {
   name: string
   title: string
@@ -160,6 +173,7 @@ export type Sources = {
   hands?: HandsSource
   cloud?: CloudSource
   autoReview?: AutoReviewSource
+  accounts?: readonly AccountSource[]
   mcp: readonly McpSource[]
   workflows: readonly WorkflowSource[]
   /** How many learned skills are in use in this repository. */
@@ -207,6 +221,7 @@ export function toolRows(input: Sources, t: Translate): ToolRow[] {
     research(input, t, taken),
     cloud(input, t),
     autoReview(input, t),
+    ...(input.accounts ?? []).map((item) => account(item, t)),
     ...input.mcp.map((server) => mcp(server, input, t, taken)),
     ...input.workflows.map((item) => workflow(item, input, t, taken)),
     skills(input, t),
@@ -692,6 +707,30 @@ function autoReview(input: Sources, t: Translate): ToolRow | undefined {
       { title: t("vxs.connections.why.title"), text: t("vxs.connections.why.github") },
       { text: t("vxs.connections.why.github.note"), quiet: true },
     ],
+  }
+}
+
+/** Vector has no page to connect one any more, so the row is there only to see it and to disconnect it. */
+function account(source: AccountSource, t: Translate): ToolRow {
+  const name = t(`vxs.connections.account.${source.provider}`)
+  return {
+    id: `account:${source.provider}`,
+    group: "services",
+    name,
+    glyph: "globe",
+    summary: t("vxs.connections.account.text"),
+    place: "remote",
+    placeName: t("vxs.connections.account.place"),
+    placeTip: t("vxs.connections.place.accounts.tip"),
+    sends: { kind: "none", text: t("vxs.connections.sends.none") },
+    ...(source.unread
+      ? { state: "cantcheck", reason: t("vxs.connections.account.unread") }
+      : { state: "ready", reason: source.account ?? t("vxs.connections.state.connected") }),
+    actions: [],
+    disconnect: { provider: source.provider, pending: source.leaving === true },
+    facts: source.account ? [{ label: t("vxs.connections.fact.account"), value: source.account }] : [],
+    buttons: [],
+    notes: [{ text: t("vxs.connections.account.note", { name }), quiet: true }],
   }
 }
 

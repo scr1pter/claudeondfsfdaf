@@ -416,11 +416,6 @@ html:is([data-vector-launch="veiled"], [data-vector-launch="slow"]) .vector-laun
   -webkit-user-drag: none;
 }
 
-/* The Signature shell's mark; see the end of this file. */
-.vector-launch-mark {
-  display: none;
-}
-
 /* The sheen's clip: the icon's squircle, holding still while the band inside
    moves. No z-index, so no stacking context: the band still blends with the
    glass underneath. It comes before the glyph in the markup, so the chip
@@ -901,7 +896,7 @@ html[data-vector-glass="false"] .vector-launch-tile::before {
    keep the two alike. The values are the --vxs-* tokens written out, and every
    property that the app's stylesheet could change once it arrives is set. */
 html[data-vector-launch-look="signature"] .vector-launch[data-state] {
-  background: #17151e;
+  background: #18141e;
   color: #ecebef;
   font:
     400 13px/18px -apple-system,
@@ -928,8 +923,7 @@ html[data-vector-launch-look="signature"]
     .vector-launch-aurora,
     .vector-launch-glass,
     .vector-launch-halo,
-    .vector-launch-gloss,
-    .vector-launch-glyph
+    .vector-launch-gloss
   ) {
   display: none;
 }
@@ -951,15 +945,12 @@ html[data-vector-launch-look="signature"] .vector-launch[data-state] .vector-lau
 html[data-vector-launch-look="signature"] .vector-launch[data-state] .vector-launch-tile {
   display: grid;
   place-items: center;
-  width: 28px;
-  height: 28px;
-  border-radius: 8px;
+  width: 56px;
+  height: 56px;
+  border-radius: 13px;
   corner-shape: round;
-  background: linear-gradient(135deg, #d9c6ff 0%, #a883ff 52%, #7c4dff 100%);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.35),
-    0 4px 14px rgba(124, 77, 255, 0.22);
-  color: #0f0d19;
+  background: linear-gradient(164deg, rgb(194 171 242), rgb(153 139 227) 50%, rgb(128 125 224));
+  box-shadow: 0 4px 14px rgba(124, 77, 255, 0.22);
   filter: none;
 }
 
@@ -967,18 +958,18 @@ html[data-vector-launch-look="signature"] .vector-launch[data-state] .vector-lau
   display: none;
 }
 
-html[data-vector-launch-look="signature"] .vector-launch-mark {
-  display: block;
+html[data-vector-launch-look="signature"] .vector-launch-glyph {
+  filter: none;
 }
 
 /* Its words are there from the start. */
 html[data-vector-launch-look="signature"] .vector-launch[data-state] .vector-launch-hint {
   position: static;
   max-width: calc(100% - 64px);
-  margin: 12px 0 0;
+  margin: 16px 0 0;
   color: #95929c;
-  font-size: 12px;
-  line-height: 16px;
+  font-size: 13px;
+  line-height: 18px;
   opacity: 1;
   text-wrap: wrap;
   transform: none;
@@ -1026,7 +1017,7 @@ html[data-vector-launch-look="signature"] .vector-launch[data-state] .vector-lau
   border-radius: 7px;
   background: #ecebef;
   box-shadow: none;
-  color: #161519;
+  color: #18141e;
   font-size: 12px;
   font-weight: 600;
   line-height: 16px;

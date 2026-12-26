@@ -5,6 +5,7 @@
 import { createSignal, For, onMount, Show, type JSX, type ParentProps } from "solid-js"
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { VxsChip } from "@vectordevai/ui/signature/recipes/chip"
+import { VectorLogo } from "@vectordevai/ui/signature/vector-logo"
 import type { PromptProject, PromptProjectController } from "@/components/prompt-project-selector"
 import { useCommand } from "@/context/command"
 import { useLanguage } from "@/context/language"
@@ -159,10 +160,7 @@ export function NewSessionStage(
         <div data-vxs-part="new-column">
           <div data-vxs-part="new-hero">
             <span data-vxs-part="new-tile" aria-hidden="true">
-              <svg width="18" height="18" {...stroke}>
-                <rect x="7" y="7" width="10" height="10" rx="2.5" />
-                <path d="M10 3.5V7M14 3.5V7M10 17v3.5M14 17v3.5M3.5 10H7M3.5 14H7M17 10h3.5M17 14h3.5" />
-              </svg>
+              <VectorLogo size={48} />
             </span>
             <h1>{language.t("vxs.new.headline")}</h1>
           </div>

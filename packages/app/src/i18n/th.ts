@@ -438,7 +438,7 @@ export const dict = {
   "toast.workspace.disabled.description": "จะแสดงเฉพาะ worktree หลักในแถบด้านข้าง",
 
   "toast.permissions.autoaccept.on.title": "กำลังยอมรับสิทธิ์โดยอัตโนมัติ",
-  "toast.permissions.autoaccept.on.description": `คำขอสิทธิ์จะได้รับการอนุมัติโดยอัตโนมัติ การเปลี่ยนแปลงบัญชี Vector Cloud การดำเนินการที่ละเอียดอ่อนในเบราว์เซอร์ ${Hands.NAME} และการเรียกเครื่องมือซ้ำ ๆ จะยังคงขออนุญาต`,
+  "toast.permissions.autoaccept.on.description": `คำขอสิทธิ์จะได้รับการอนุมัติโดยอัตโนมัติ การเปลี่ยนแปลงบัญชี Vercel และ Supabase การดำเนินการที่ละเอียดอ่อนในเบราว์เซอร์ ${Hands.NAME} และการเรียกเครื่องมือซ้ำ ๆ จะยังคงขออนุญาต`,
   "toast.permissions.autoaccept.off.title": "หยุดยอมรับสิทธิ์โดยอัตโนมัติแล้ว",
   "toast.permissions.autoaccept.off.description": "คำขอสิทธิ์จะต้องได้รับการอนุมัติ",
   "toast.permissions.mode.failed.title": "Vector เปลี่ยนโหมดไม่ได้",

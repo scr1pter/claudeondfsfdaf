@@ -15,12 +15,12 @@ html[data-shell="signature"] {
   --vxs-type-chip: 400 11px/14px var(--vxs-font-ui);
   --vxs-type-picker: 400 12px/16px var(--vxs-font-ui);
   --vxs-type-picker-strong: 500 12px/16px var(--vxs-font-ui);
-  --vxs-type-composer: 400 14px/22px var(--vxs-font-ui);
-  --vxs-type-body: 400 14px/22px var(--vxs-font-ui);
+  --vxs-type-composer: 400 14.5px/22px var(--vxs-font-ui);
+  --vxs-type-body: 400 14.5px/22px var(--vxs-font-ui);
   --vxs-type-heading: 600 16px/24px var(--vxs-font-ui);
-  --vxs-type-tool-title: 500 13px/20px var(--vxs-font-ui);
-  --vxs-type-tool-detail: 400 13px/20px var(--vxs-font-ui);
-  --vxs-type-tool-step: 400 13px/20px var(--vxs-font-ui);
+  --vxs-type-tool-title: 500 14.5px/20px var(--vxs-font-ui);
+  --vxs-type-tool-detail: 400 14.5px/20px var(--vxs-font-ui);
+  --vxs-type-tool-step: 400 14.5px/20px var(--vxs-font-ui);
   --vxs-type-card-title: 500 13px/18px var(--vxs-font-ui);
   --vxs-type-meta: 400 11px/14px var(--vxs-font-ui);
   --vxs-type-meta-spacing: 0.01em;

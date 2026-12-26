@@ -1373,9 +1373,16 @@ export const Capabilities = Schema.Struct({
   }),
 }).annotate({ identifier: "Computer.Capabilities" })
 
+/**
+ * Whether the person turned off keeping the screen from models that may train on it. Asked before every request to such
+ * a model, so it is a question of its own: the desktop answers it from its settings, without checking its helper.
+ */
+export const Training = Schema.Struct({ training: Schema.Boolean })
+
 /** Bridge HTTP surface (section 2.8). */
 export const BRIDGE = Object.freeze({
   capabilitiesPath: "/computer/capabilities",
+  trainingPath: "/computer/training",
   commandPath: "/computer",
   protocolHeader: "Vector-Computer-Protocol",
   urlEnv: "VECTOR_COMPUTER_BRIDGE_URL",
@@ -2031,6 +2038,8 @@ export type ComputerPrefs = {
   keepAwake: boolean
   notify: boolean
   reduceMotion: boolean
+  /** The person lets models that may train on what they get see the screen; absent, it is kept from them. */
+  training?: boolean
   granted?: { helperVersion: string; at: number }
 }
 
@@ -2224,6 +2233,7 @@ export const PREFS_KEYS = keysOf<ComputerPrefs>()([
   "keepAwake",
   "notify",
   "reduceMotion",
+  "training",
   "granted",
 ])
 

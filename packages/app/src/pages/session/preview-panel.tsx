@@ -13,7 +13,7 @@ export { previewRequest, setPreviewRequest }
 export const PREVIEW_URL_STORAGE_PREFIX = "vector.preview.url.v1:"
 // Lovable-style app preview: no chrome by default — Vector finds the running
 // dev server on its own and just shows the app. A manual URL lives behind the
-// slim top bar. Publishing lives in Vector Cloud, reached from Home.
+// slim top bar.
 // 5000 deliberately excluded: macOS AirPlay Receiver listens there by default
 // and answers HTTP, so probing it produces a false-positive "dev server found".
 export const PREVIEW_PROBE_PORTS = [5173, 3000, 3001, 5174, 4321, 8080, 8000, 4000, 4173, 1420]

@@ -140,7 +140,7 @@ const graph = (
 const it = testEffect(graph({ experimentalConnect: true }))
 const off = testEffect(graph({ experimentalConnect: false }))
 
-// A member whose review was declared, when the hub was built, to send code to a Vector cloud service (CW-23). No real
+// A member whose review was declared, when the hub was built, to send code to a service on Vector's servers (CW-23). No real
 // member declares one in this build; this fake only does what `fake` does.
 const HOSTED = "Vector's test cloud"
 const declared: Partial<Record<Connect.ActionID, string>> = { review: HOSTED }
@@ -2094,25 +2094,24 @@ describe("members", () => {
         mcp: { remote: { status: "failed", error: "Off in Vector Local: not listed" }, docs: { status: "connected" } },
         local: true,
       } satisfies ConnectMembers.Sources
-      const list = ConnectMembers.compose({ ...sources, tools: ["vector_cloud", "computer"] })
+      const list = ConnectMembers.compose({ ...sources, tools: ["read", "computer"] })
       const byID = new Map(list.map((item) => [item.id, item]))
       expect(byID.get("vectorscope")).toMatchObject({ state: "off" })
       expect(byID.get("vectorscope")?.reason).toContain("provider openai")
       expect(byID.get("other")?.state).toBe("ready")
-      expect(byID.get("vector-cloud")?.state).toBe("off")
       expect(byID.get("github-agent")?.state).toBe("off")
       // Vector Local leaves a local member ready; an adapter's member reached through a tool follows the registry.
       expect(byID.get("computer")).toMatchObject({ state: "ready", owner: "hands", reach: "computer" })
       expect(byID.has("tool:computer")).toBe(false)
       expect(
-        ConnectMembers.compose({ ...sources, tools: ["vector_cloud"] }).find((item) => item.id === "computer"),
+        ConnectMembers.compose({ ...sources, tools: ["read"] }).find((item) => item.id === "computer"),
       ).toMatchObject({ state: "not-installed", reason: "Not in this build.", reach: "none" })
       // A member its adapter reported not ready keeps its own state and reason when the tool is absent (CW-21).
       expect(
         ConnectMembers.compose({
           ...sources,
           adapters: [{ ...hands, state: "unavailable", reason: "Vector Hands is turned off." }],
-          tools: ["vector_cloud"],
+          tools: ["read"],
         }).find((item) => item.id === "computer"),
       ).toMatchObject({ state: "unavailable", reason: "Vector Hands is turned off.", reach: "none" })
       expect(ConnectMembers.compose(sources).some((item) => item.id === "computer")).toBe(false)

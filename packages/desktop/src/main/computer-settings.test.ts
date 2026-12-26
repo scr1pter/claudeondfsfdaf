@@ -84,6 +84,21 @@ describe("computer settings ceilings and access", () => {
     expect(defaultPrefs("win32").mode).toBe("foreground")
   })
 
+  test("the screen is kept from models that may train until the person says otherwise, and always under a company", async () => {
+    expect(normalizePrefs({}).training).toBeUndefined()
+    expect(normalizePrefs({ training: "yes" }).training).toBeUndefined()
+    const f = fixture()
+    const settings = await f.open()
+    expect((await settings.setPrefs({ training: true })).prefs.training).toBe(true)
+    expect((await f.open()).get().prefs.training).toBe(true)
+    f.state.policy = { ...defaultPolicy(), managed: true }
+    expect(settings.get().prefs.training).toBeUndefined()
+    expect(settings.get().locked).toContain("training")
+    f.state.policy = defaultPolicy()
+    expect(settings.get().prefs.training).toBe(true)
+    expect((await settings.setPrefs({ training: false })).prefs.training).toBeUndefined()
+  })
+
   test("company disabled, foreground and keep-awake ceilings win while preserving the user's stored choices", () => {
     const prefs = enabled()
     const result = resolve(prefs, {

@@ -14,9 +14,13 @@ import { Plugin } from "@/plugin"
 import { Config } from "@/config/config"
 import { NotFoundError } from "@/storage/storage"
 
+import type { ModelMessage } from "ai"
+import { createHash } from "node:crypto"
+import { isDeepStrictEqual } from "node:util"
+import { inflateSync } from "node:zlib"
 import { Effect, Layer, Context, Option } from "effect"
 import { InstanceState } from "@/effect/instance-state"
-import { isOverflow as overflow, usable } from "./overflow"
+import { HEADROOM, isOverflow as overflow, usable } from "./overflow"
 import { serviceUse } from "@vectordevai/core/effect/service-use"
 import { RuntimeFlags } from "@/effect/runtime-flags"
 import { EventV2Bridge } from "@/event-v2-bridge"
@@ -63,12 +67,14 @@ type CompletedCompaction = {
 
 type ImageSize = { width: number; height: number }
 
-/** Preflight estimate: image pixels consume visual tokens, not the text tokens of their base64 transport. */
+/** Preflight estimate: image pixels and files consume tokens of their own, not those of their base64 transport. */
 export const estimate = Effect.fn("SessionCompaction.estimate")(function* (input: {
   messages: SessionV1.WithParts[]
   model: Provider.Model
+  /** The person lets a model that may train see the screen. Without it, its pictures are not sent and do not count. */
+  training?: boolean
 }) {
-  const msgs = yield* MessageV2.toModelMessagesEffect(input.messages, input.model)
+  const msgs = yield* MessageV2.toModelMessagesEffect(input.messages, input.model, { training: input.training })
   const hints = new Map<string, ImageSize>()
   for (const message of input.messages) {
     for (const part of message.parts) {
@@ -85,17 +91,20 @@ export const estimate = Effect.fn("SessionCompaction.estimate")(function* (input
       }
     }
   }
-  const images: number[] = []
-  const withoutImage = (part: unknown) => {
+  const attached: number[] = []
+  const withoutFile = (part: unknown) => {
     if (typeof part !== "object" || part === null || !("type" in part)) return part
     if (part.type !== "image" && part.type !== "file" && part.type !== "media") return part
-    if (
-      part.type !== "image" &&
-      (!("mediaType" in part) || typeof part.mediaType !== "string" || !part.mediaType.startsWith("image/"))
-    )
-      return part
+    const kind =
+      part.type === "image" ? "image/" : "mediaType" in part && typeof part.mediaType === "string" ? part.mediaType : ""
     const data = "image" in part ? part.image : "data" in part ? part.data : undefined
-    images.push(imageTokens(input.model, imageSize(data) ?? (typeof data === "string" ? hints.get(data) : undefined)))
+    if (!kind.startsWith("image/")) {
+      const tokens = fileTokens(kind, data)
+      if (tokens === undefined) return part
+      attached.push(tokens)
+      return { ...part, data: "[file]" }
+    }
+    attached.push(imageTokens(input.model, imageSize(data) ?? (typeof data === "string" ? hints.get(data) : undefined)))
     return "image" in part ? { ...part, image: "[image]" } : { ...part, data: "[image]" }
   }
   const text = msgs.map((message) =>
@@ -104,13 +113,89 @@ export const estimate = Effect.fn("SessionCompaction.estimate")(function* (input
       : {
           ...message,
           content: message.content.map((part) => {
-            if (part.type !== "tool-result" || part.output.type !== "content") return withoutImage(part)
-            return { ...part, output: { ...part.output, value: part.output.value.map(withoutImage) } }
+            if (part.type !== "tool-result" || part.output.type !== "content") return withoutFile(part)
+            return { ...part, output: { ...part.output, value: part.output.value.map(withoutFile) } }
           }),
         },
   )
-  return Token.estimate(JSON.stringify(text)) + images.reduce((total, tokens) => total + tokens, 0)
+  return Token.estimate(JSON.stringify(text)) + attached.reduce((total, tokens) => total + tokens, 0)
 })
+
+// What a page of a PDF takes, whose text and picture are both read, and how many bytes of one make a token where its
+// pages cannot be counted. Sound and video take far fewer tokens for their size.
+const PDF_PAGE_TOKENS = 3_000
+const PDF_TOKEN_BYTES = 25
+const MEDIA_TOKEN_BYTES = 500
+// The most that is unpacked to find a PDF's pages, far above what the list of them takes.
+const PDF_LIST_BYTES = 16_000_000
+// What the shortest list counts for in that, since each one takes some time.
+const PDF_LIST_LEAST = 4_096
+
+// A file's tokens by what is in it, not by the length of its base64. Undefined for one that is sent as text or by link.
+function fileTokens(kind: string, data: unknown) {
+  const pdf = kind === "application/pdf"
+  if (!pdf && !kind.startsWith("audio/") && !kind.startsWith("video/")) return undefined
+  const linked = typeof data === "string" && /^https?:/i.test(data)
+  if (linked || !(typeof data === "string" || data instanceof Uint8Array)) return undefined
+  return pdf ? pdfTokens(data) : Math.ceil(content(data).length / MEDIA_TOKEN_BYTES)
+}
+
+const content = (file: string | Uint8Array) =>
+  typeof file === "string"
+    ? Buffer.from(file.startsWith("data:") ? file.slice(file.indexOf(",") + 1) : file, "base64")
+    : Buffer.from(file.buffer, file.byteOffset, file.byteLength)
+
+// The PDFs counted last, by what is in them: a conversation is estimated several times a step, with every file in it.
+const counts = new Map<string, number>()
+
+function pdfTokens(file: string | Uint8Array) {
+  const key = createHash("sha256").update(file).digest("hex")
+  const known = counts.get(key)
+  if (known !== undefined) return known
+  const bytes = content(file)
+  const pages = pdfPages(bytes)
+  const tokens = pages > 0 ? pages * PDF_PAGE_TOKENS : Math.ceil(bytes.length / PDF_TOKEN_BYTES)
+  if (counts.size >= 100) counts.clear()
+  counts.set(key, tokens)
+  return tokens
+}
+
+const unpack = Option.liftThrowable(inflateSync)
+
+// Most programs write the list of a PDF's pages compressed, so what is named in the open can be one page of many.
+function pdfPages(file: Buffer) {
+  const text = file.toString("latin1")
+  const named = (part: string) => part.match(/\/Type\s*\/Page(?![A-Za-z])/g)?.length ?? 0
+  const lists = [...text.matchAll(/\/Type\s*\/ObjStm\b/g)].reduce(
+    (found, list) => {
+      // The first one that cannot be unpacked, or is too long together with those before it, ends the search. What is
+      // named before the end of the last one belongs to it, so that no part of the file is looked through twice.
+      if (!found.whole || list.index < found.end) return found
+      const start = text.indexOf("\n", text.indexOf("stream", list.index)) + 1
+      const end = text.indexOf("endstream", start)
+      const part =
+        end < 0 || found.left <= 0
+          ? Option.none<Buffer>()
+          : unpack(file.subarray(start, end), { maxOutputLength: found.left })
+      if (Option.isNone(part)) return { ...found, whole: false }
+      return {
+        ...found,
+        pages: found.pages + named(part.value.toString("latin1")),
+        left: found.left - Math.max(PDF_LIST_LEAST, part.value.length),
+        end,
+      }
+    },
+    { pages: 0, left: PDF_LIST_BYTES, whole: true, end: 0 },
+  )
+  // One made for the web says at its beginning how many pages it has.
+  const web = Number(/\/Linearized\b[^>]*\/N\s+(\d+)/.exec(text.slice(0, 2_048))?.[1] ?? 0)
+  // A list that cannot be read, as in a locked file: what stands on a page is still a stream of its own, without a type.
+  const streams = lists.whole
+    ? 0
+    : [...text.matchAll(/<<([^<>]*)>>\s*stream\r?\n/g)].filter((item) => !/\/(Type|Subtype|Length1)\b/.test(item[1]!))
+        .length
+  return Math.max(named(text) + lists.pages, web, streams)
+}
 
 // These are preflight visual-token estimates; exact usage is reported by the provider after the request.
 // Unknown dimensions use the ordinary attachment limit, without fetching remote media or decoding image pixels.
@@ -160,6 +245,170 @@ export function imageTokens(model: Provider.Model, size: ImageSize = { width: 20
   }
   return Math.min(8192, Math.max(256, Math.ceil((size.width * size.height) / 750)))
 }
+
+type Reply = SessionV1.WithParts & { info: SessionV1.Assistant }
+
+// A reply whose request the provider counted.
+function counted(message: SessionV1.WithParts): message is Reply {
+  return (
+    message.info.role === "assistant" &&
+    !message.info.summary &&
+    !message.info.error &&
+    !!message.info.finish &&
+    sent(message.info.tokens) > 0
+  )
+}
+
+// What the request of a reply took, by that count.
+function sent(tokens: SessionV1.Assistant["tokens"]) {
+  return tokens.input + tokens.cache.read + tokens.cache.write
+}
+
+const agentOf = (info: SessionV1.Assistant) => info.agent ?? info.mode
+
+// Only counts of one agent on one model compare, since its instructions and tools are part of each.
+const comparable = (a: SessionV1.Assistant, b: SessionV1.Assistant) =>
+  agentOf(a) === agentOf(b) && a.providerID === b.providerID && a.modelID === b.modelID
+
+const isSummary = (message: SessionV1.WithParts) =>
+  message.info.role === "assistant" && !!message.info.summary && !!message.info.finish && !message.info.error
+
+// What came after the newest summary. The messages it kept word for word are older than it.
+function sinceSummary(messages: SessionV1.WithParts[]) {
+  const summary = messages.findLast(isSummary)
+  return summary ? messages.filter((message) => message.info.time.created > summary.info.time.created) : messages
+}
+
+/**
+ * Whether a summary would make room after `reply`: it shortens the conversation alone, never Vector's own instructions
+ * and tools, which take most of a small model's window. So there has to be something new since the last summary, and a
+ * run of steps that each stand over the limit is not summarised between any two of them. The growth is the provider's
+ * own count from the first reply of the same agent on, with our estimate for what no count covers.
+ */
+export const helps = Effect.fn("SessionCompaction.helps")(function* (input: {
+  messages: SessionV1.WithParts[]
+  reply: SessionV1.Assistant
+  model: Provider.Model
+  training?: boolean
+}) {
+  const since = sinceSummary(input.messages)
+  const at = since.findIndex((message) => message.info.id === input.reply.id)
+  if (at < 0) return false
+  const first = since
+    .slice(0, at + 1)
+    .filter(counted)
+    .find((message) => comparable(message.info, input.reply))
+  if (!first) return true
+  // The first count has nothing to grow from, so what stands before it is estimated, as is what the reply adds.
+  const uncounted = [...since.slice(0, since.indexOf(first)), ...since.slice(at, at + 1)]
+  const grown = sent(input.reply.tokens) - sent(first.info.tokens)
+  return grown + (yield* estimate({ messages: uncounted, model: input.model, training: input.training })) >= HEADROOM
+})
+
+// The reply a request leaves room for in the window: what the provider counted, and what we estimated a third higher,
+// since code, JSON and some languages take more tokens than we count. A reply cut a little short is better than a
+// request that is refused. Where nothing was counted it takes no more than a quarter of the window, which is free as long
+// as the conversation is not due for a summary, and no less than an eighth: an estimate alone may be far too high, and
+// some models think out of the reply, of which nothing would be left.
+function left(model: Provider.Model, size: { counted: number; estimated: number }) {
+  const context = model.limit.context
+  const rest = context - size.counted - Math.ceil((size.estimated * 4) / 3)
+  if (size.counted > 0) return { room: Math.max(HEADROOM, rest) }
+  return {
+    room: Math.max(HEADROOM, Math.floor(context / 8), rest),
+    most: Math.max(HEADROOM, Math.floor(context / 4)),
+  }
+}
+
+/**
+ * How long a reply there is room for behind `messages`, by the provider's count of the agent's last request and our
+ * estimate of what came since. Where none was counted since the start, the last summary or a change of agent or model,
+ * all is estimated, with `fixed` for the instructions and tools. There is no `reply` for a model with no listed window,
+ * or one that has taken more than it, which then says nothing. `fits` says whether a short reply fits by the same
+ * numbers, unless the model has refused this conversation for good before, which includes the shortest reply. `guessed`
+ * says that the reply has more room than an estimate alone leaves it: that may be far too high, but where the request
+ * is refused, a shorter reply can still fit. `little` says whether a summary would find next to nothing to shorten
+ * where none was counted: behind one, the message still to be answered stays as it is. The messages come as they are
+ * sent, without any screen that may not go to the model.
+ */
+export const room = Effect.fn("SessionCompaction.room")(function* (input: {
+  messages: SessionV1.WithParts[]
+  agent: string
+  model: Provider.Model
+  fixed: Effect.Effect<number>
+}) {
+  const context = input.model.limit.context
+  if (context === 0) return { fits: false, guessed: false, little: false }
+  const mine = (message: SessionV1.WithParts) =>
+    message.info.role === "assistant" &&
+    message.info.providerID === input.model.providerID &&
+    message.info.modelID === input.model.id
+  const own = input.messages.filter(counted).filter(mine)
+  const passed = own.some((message) => sent(message.info.tokens) >= context)
+  const since = sinceSummary(input.messages)
+  const refused = since.some(
+    (message) =>
+      mine(message) &&
+      message.info.role === "assistant" &&
+      SessionV1.ContextOverflowError.isInstance(message.info.error),
+  )
+  const last = passed
+    ? undefined
+    : own.findLast((message) => agentOf(message.info) === input.agent && since.includes(message))
+  const size = (messages: SessionV1.WithParts[]) => estimate({ messages, model: input.model, training: true })
+  const newer = yield* size(last ? since.slice(since.indexOf(last)) : since)
+  if (last) {
+    const known = sent(last.info.tokens)
+    return {
+      reply: left(input.model, { counted: known, estimated: newer }),
+      fits: !refused && known + newer + HEADROOM <= context,
+      guessed: false,
+      little: false,
+    }
+  }
+  const estimated = (since === input.messages ? newer : yield* size(input.messages)) + (yield* input.fixed)
+  const waits = since === input.messages ? undefined : since.findLast((message) => message.info.role === "user")
+  const rest = waits ? yield* size(since.filter((message) => message !== waits)) : newer
+  return {
+    ...(passed ? {} : { reply: left(input.model, { counted: 0, estimated }) }),
+    fits: !refused && (passed || estimated + HEADROOM <= context),
+    guessed: !refused && !passed && context - Math.ceil((estimated * 4) / 3) < Math.floor(context / 8),
+    little: rest < HEADROOM,
+  }
+})
+
+// How a conversation is sent to be summarised.
+const SUMMARISED = { stripMedia: true, toolOutputMaxChars: TOOL_OUTPUT_MAX_CHARS, foreign: true }
+
+/** Whether a model has the room to summarise a conversation, by our estimate and with the same margin as a reply's. */
+export const summarises = Effect.fn("SessionCompaction.summarises")(function* (input: {
+  messages: SessionV1.WithParts[]
+  model: Provider.Model
+}) {
+  const read = yield* MessageV2.toModelMessagesEffect(input.messages, input.model, SUMMARISED)
+  const estimated = Token.estimate(JSON.stringify(read))
+  return Math.ceil((estimated * 4) / 3) + HEADROOM <= input.model.limit.context
+})
+
+/**
+ * What an agent's instructions and tools take of a window: the provider's count of a request, less our estimate of the
+ * conversation in it. The agent is the one that replied last, unless one is named. Undefined while nothing was counted
+ * since the start or the last summary.
+ */
+export const fixed = Effect.fn("SessionCompaction.fixed")(function* (input: {
+  messages: SessionV1.WithParts[]
+  model: Provider.Model
+  agent?: string
+  training?: boolean
+}) {
+  const replies = sinceSummary(input.messages).filter(counted)
+  const newest = replies.findLast((message) => input.agent === undefined || agentOf(message.info) === input.agent)
+  const first = newest && replies.find((message) => comparable(message.info, newest.info))
+  if (!first) return undefined
+  const before = input.messages.slice(0, input.messages.indexOf(first))
+  const read = yield* estimate({ messages: before, model: input.model, training: input.training })
+  return Math.max(0, sent(first.info.tokens) - read)
+})
 
 function validSize(width: number, height: number) {
   return (
@@ -281,10 +530,12 @@ function completedCompactions(messages: SessionV1.WithParts[]) {
   })
 }
 
-function preserveRecentBudget(input: { cfg: ConfigV1.Info; model: Provider.Model }) {
+function preserveRecentBudget(input: { cfg: ConfigV1.Info; model: Provider.Model; fixed?: number }) {
+  // A quarter of what the conversation has for itself, beside the agent's instructions and tools.
+  const own = usable(input) - (input.fixed ?? 0)
   return (
     input.cfg.compaction?.preserve_recent_tokens ??
-    Math.min(MAX_PRESERVE_RECENT_TOKENS, Math.max(MIN_PRESERVE_RECENT_TOKENS, Math.floor(usable(input) * 0.25)))
+    Math.min(MAX_PRESERVE_RECENT_TOKENS, Math.max(MIN_PRESERVE_RECENT_TOKENS, Math.floor(own * 0.25)))
   )
 }
 
@@ -353,8 +604,11 @@ export const select = Effect.fn("SessionCompaction.select")(function* (input: {
   cfg: ConfigV1.Info
   model: Provider.Model
   floor?: MessageID
+  /** What the agent's instructions and tools take of the window, where that was counted. */
+  fixed?: number
   /** The run goes on after the summary, so the newest message is still to be answered when it has no reply. */
   waits?: boolean
+  training?: boolean
 }) {
   const order = input.floor && MessageOrder.to(input.messages, input.floor)
   const all = turns(input.messages).filter((turn) => !order || order(input.messages[turn.start]!) >= 0)
@@ -363,7 +617,7 @@ export const select = Effect.fn("SessionCompaction.select")(function* (input: {
   const waiting = input.waits && newest && newest.end - newest.start === 1 ? newest : undefined
   const limit = Math.max(input.cfg.compaction?.tail_turns ?? DEFAULT_TAIL_TURNS, waiting ? 1 : 0)
   if (limit <= 0) return { head: input.messages, tail_start_id: undefined }
-  const budget = preserveRecentBudget({ cfg: input.cfg, model: input.model })
+  const budget = preserveRecentBudget(input)
   if (!all.length) return { head: input.messages, tail_start_id: undefined }
   const recent = all.slice(-limit)
   const sizes = yield* Effect.forEach(
@@ -372,6 +626,7 @@ export const select = Effect.fn("SessionCompaction.select")(function* (input: {
       estimate({
         messages: input.messages.slice(turn.start, turn.end),
         model: input.model,
+        training: input.training,
       }),
     { concurrency: 1 },
   )
@@ -392,7 +647,7 @@ export const select = Effect.fn("SessionCompaction.select")(function* (input: {
       turn,
       model: input.model,
       budget: remaining,
-      estimate,
+      estimate: (part) => estimate({ ...part, training: input.training }),
     })
     if (split) keep = split
     else if (!keep) {
@@ -426,6 +681,8 @@ export interface Interface {
     context?: readonly string[]
     /** A fork's first own message: the kept tail and an overflow's replayed message come from it or after it. */
     floor?: MessageID
+    /** Whether the person lets this model, which may train, see the screen. */
+    training?: (model: Provider.Model) => Effect.Effect<boolean>
   }) => Effect.Effect<"continue" | "stop">
   readonly create: (input: {
     sessionID: SessionID
@@ -538,6 +795,7 @@ const layer = Layer.effect(
       overflow?: boolean
       context?: readonly string[]
       floor?: MessageID
+      training?: (model: Provider.Model) => Effect.Effect<boolean>
     }) {
       const parent = input.messages.findLast((m) => m.info.id === input.parentID)
       if (!parent || parent.info.role !== "user") {
@@ -614,11 +872,25 @@ const layer = Layer.effect(
       const prior = completedCompactions(history)
       const hidden = new Set(prior.flatMap((item) => [item.userIndex, item.assistantIndex]))
       const previousSummary = prior.at(-1)?.summary
+      // What is kept word for word has to fit the model that goes on, which can have less room than the one that writes
+      // the summary.
+      const next = history.findLast(
+        (message) => message.info.role === "user" && !message.parts.some((part) => part.type === "compaction"),
+      )?.info
+      const goesOn =
+        next?.role === "user"
+          ? yield* provider.getModel(next.model.providerID, next.model.modelID).pipe(Effect.option)
+          : Option.none<Provider.Model>()
+      const reads =
+        Option.isSome(goesOn) && usable({ cfg, model: goesOn.value }) < usable({ cfg, model }) ? goesOn.value : model
+      const training = input.training ?? (() => Effect.succeed(false))
       const selected = yield* select({
         messages: history.filter((_, index) => !hidden.has(index)),
         cfg,
-        model,
+        model: reads,
+        training: yield* training(reads),
         floor: input.floor,
+        fixed: yield* fixed({ messages: input.messages, model, training: yield* training(model) }),
         waits: input.auto && !input.overflow,
       })
       // Allow plugins to inject context or replace compaction prompt.
@@ -631,14 +903,25 @@ const layer = Layer.effect(
       const nextPrompt = compacting.prompt
         ? [compacting.prompt, ...(input.context ?? [])].join("\n\n")
         : buildPrompt({ previousSummary, context: [...compacting.context, ...(input.context ?? [])] })
-      // A summary is saved and sent from then on, so it is written without recalled memory, which may be forgotten later.
-      const msgs = structuredClone(MessageV2.asRead(selected.head).map(SessionMemory.withoutRecall))
-      yield* shorten({ messages: msgs, model, cfg, refused: input.overflow === true })
-      yield* plugin.trigger("experimental.chat.messages.transform", {}, { messages: msgs })
-      const modelMessages = yield* MessageV2.toModelMessagesEffect(msgs, model, {
-        stripMedia: true,
-        toolOutputMaxChars: TOOL_OUTPUT_MAX_CHARS,
-        foreign: true,
+      const conversation = Effect.fnUntraced(function* (refused: boolean) {
+        // A summary is saved and sent from then on, so it is written without recalled memory, which may be forgotten
+        // later.
+        const msgs = structuredClone(MessageV2.asRead(selected.head).map(SessionMemory.withoutRecall))
+        yield* shorten({ messages: msgs, model, cfg, refused })
+        yield* plugin.trigger("experimental.chat.messages.transform", {}, { messages: msgs })
+        const read = yield* MessageV2.toModelMessagesEffect(msgs, model, SUMMARISED)
+        return [
+          // What an earlier summary kept can start in the middle of a turn, and Bedrock and Gemini refuse a conversation
+          // that starts with a reply.
+          ...(read[0]?.role === "assistant"
+            ? [{ role: "user" as const, content: "The conversation goes on here, in the middle of a turn." }]
+            : []),
+          ...read,
+          {
+            role: "user" as const,
+            content: [{ type: "text" as const, text: nextPrompt }],
+          },
+        ]
       })
       const ctx = yield* InstanceState.context
       const msg: SessionV1.Assistant = {
@@ -677,28 +960,32 @@ const layer = Layer.effect(
         model,
         planning,
       })
-      const result = yield* processor.process({
-        user: { ...userMessage, model: { ...userMessage.model, variant } },
-        agent,
-        sessionID: input.sessionID,
-        tools: {},
-        system: [],
-        // The summary replaces this history, so nothing reads its prefix back from the cache.
-        cache: false,
-        messages: [
-          // What an earlier summary kept can start in the middle of a turn, and Bedrock and Gemini refuse a conversation
-          // that starts with a reply.
-          ...(modelMessages[0]?.role === "assistant"
-            ? [{ role: "user" as const, content: "The conversation goes on here, in the middle of a turn." }]
-            : []),
-          ...modelMessages,
-          {
-            role: "user",
-            content: [{ type: "text", text: nextPrompt }],
+      const asks = { shortest: true }
+      const write = (messages: ModelMessage[], reply: { room: number; most?: number }) =>
+        processor.process({
+          user: { ...userMessage, model: { ...userMessage.model, variant } },
+          agent,
+          sessionID: input.sessionID,
+          tools: {},
+          system: [],
+          // The summary replaces this history, so nothing reads its prefix back from the cache.
+          cache: false,
+          messages,
+          model,
+          ...(model.limit.context > 0 ? reply : {}),
+          limited: (reply) => {
+            asks.shortest = reply.shortest
           },
-        ],
-        model,
-      })
+        })
+      const first = yield* conversation(input.overflow === true)
+      const estimated = Token.estimate(JSON.stringify([agent.prompt ?? "", first]))
+      const once = yield* write(first, left(model, { counted: 0, estimated }))
+      // Refused all the same, it goes out once more with the shortest reply, and then without the middle of long
+      // messages, unless that would be the same request again.
+      const short = once === "compact" && !asks.shortest ? yield* write(first, { room: HEADROOM }) : once
+      const second = short === "compact" ? yield* conversation(true) : first
+      const result =
+        short === "compact" && !isDeepStrictEqual(first, second) ? yield* write(second, { room: HEADROOM }) : short
 
       if (result === "compact") {
         processor.message.error = new SessionV1.ContextOverflowError({
@@ -706,6 +993,7 @@ const layer = Layer.effect(
         }).toObject()
         processor.message.finish = "error"
         yield* session.updateMessage(processor.message)
+        yield* events.publish(Session.Event.Error, { sessionID: input.sessionID, error: processor.message.error })
         return "stop"
       }
 
@@ -750,6 +1038,10 @@ const layer = Layer.effect(
         const newest = asked.at(-1)?.info ?? userMessage
         // One of the person's that did is answered next in any case, by its own agent and model.
         const waits = asked.some((message) => message.info.id > input.parentID && Plan.spoken(message.parts))
+        // One that the summary was written ahead of has no reply yet, and stands before this one word for word.
+        const unanswered =
+          newest.id < input.parentID &&
+          !stored.some((message) => message.info.role === "assistant" && message.info.parentID === newest.id)
         if (replay) {
           const original = replay.info
           // The person may have asked for a plan while the summary was written; the message put back must not end that.
@@ -796,6 +1088,7 @@ const layer = Layer.effect(
         if (!replay && !waits) {
           const info = yield* provider.getProvider(newest.model.providerID)
           if (
+            unanswered ||
             (yield* plugin.trigger(
               "experimental.compaction.autocontinue",
               {
@@ -826,7 +1119,9 @@ const layer = Layer.effect(
               (input.overflow
                 ? "The previous request exceeded the provider's size limit due to large media attachments. The conversation was compacted and media files were removed from context. If the user was asking about attached images or files, explain that the attachments were too large to process and suggest they try again with smaller or fewer files.\n\n"
                 : "") +
-              "Continue if you have next steps, or stop and ask for clarification if you are unsure how to proceed."
+              (unanswered
+                ? "The conversation before the last message was summarized. That message has not been answered yet: answer it now."
+                : "Continue if you have next steps, or stop and ask for clarification if you are unsure how to proceed.")
             yield* session.updatePart({
               id: PartID.ascending(),
               messageID: continueMsg.id,

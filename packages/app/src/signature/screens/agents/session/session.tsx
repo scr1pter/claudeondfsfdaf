@@ -30,9 +30,9 @@ import { TasksButton } from "../../../header/tasks-button"
 import { panels } from "../../../registry/load.glob"
 import { panelCommand, panelKeyCommand } from "../../../registry/panels"
 import { TasksPane } from "../../tasks"
-import { AgentComposer } from "./composer"
+import { AgentComposer, AgentNotice } from "./composer"
 import type { AgentRecord, InstalledAgentHost } from "./host"
-import { agentStatus, hasContext } from "./model"
+import { agentStatus } from "./model"
 import { ChangesPane, DetailsPane } from "./panes"
 import { Problem } from "./parts"
 import { AgentTranscript } from "./transcript"
@@ -209,9 +209,20 @@ function Stage(props: {
       <Show when={props.record.mergeState === "none"}>
         <Show
           when={props.host.unavailable(props.record)}
-          fallback={<AgentComposer record={props.record} host={props.host} name={copy().label} />}
+          fallback={
+            <AgentComposer
+              record={props.record}
+              host={props.host}
+              name={copy().label}
+              onContext={() => show("activity")}
+            />
+          }
         >
-          {(notice) => <div data-vxs-agent="composer">{notice()}</div>}
+          {(notice) => (
+            <AgentNotice record={props.record} onContext={() => show("activity")}>
+              {notice()}
+            </AgentNotice>
+          )}
         </Show>
       </Show>
     </>
@@ -234,6 +245,7 @@ function Stage(props: {
         tasks={props.tasksButton}
         onPane={toggle}
         onOpen={show}
+        onRefresh={() => void props.host.refresh(props.record.id)}
         onFiles={() => change({ files: !state.files })}
         onTerminal={toggleTerminal}
         onSide={toggleSide}
@@ -259,40 +271,6 @@ function Stage(props: {
           <div data-slot="stage" data-beside={state.pane}>
             <div data-slot="chat">
               <section data-slot="conversation" aria-label={language.t("vxs.agentSession.conversation")}>
-                <div data-slot="row2">
-                  <span data-slot="space" />
-                  {/* Its maker reports no context window, so the ring has no arc: it opens what Vector gave the agent. */}
-                  <Show when={hasContext(props.record)}>
-                    <VxsIconButton
-                      label={language.t("vxs.agentSession.context.view")}
-                      title={language.t("vxs.agentSession.context.tip", {
-                        tokens: (props.record.contextTokenEstimate ?? 0).toLocaleString(),
-                      })}
-                      onClick={() => show("activity")}
-                    >
-                      <svg data-slot="ring" width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
-                        <circle cx="7" cy="7" r="5.5" fill="none" stroke="currentColor" stroke-width="1.5" />
-                      </svg>
-                    </VxsIconButton>
-                  </Show>
-                  <VxsMenu placement="bottom-end" gutter={4}>
-                    <VxsMenuTrigger
-                      as={VxsIconButton}
-                      name="outline-dots"
-                      label={language.t("vxs.agentSession.options.more")}
-                      title={language.t("vxs.agentSession.options.more")}
-                      data-vxs-part="session-menu-trigger"
-                    />
-                    <VxsMenuContent width={220} label={language.t("vxs.agentSession.options")} data-vxs-header-surface>
-                      <VxsMenuItem onSelect={() => show("activity")}>
-                        {language.t("vxs.agentSession.options.details")}
-                      </VxsMenuItem>
-                      <VxsMenuItem onSelect={() => void props.host.refresh(props.record.id)}>
-                        {language.t("vxs.agentSession.options.refresh")}
-                      </VxsMenuItem>
-                    </VxsMenuContent>
-                  </VxsMenu>
-                </div>
                 <Conversation>{transcript()}</Conversation>
                 {composer()}
               </section>
@@ -387,6 +365,7 @@ function Header(props: {
   tasks: JSX.Element
   onPane: (pane: Pane) => void
   onOpen: (pane: Pane) => void
+  onRefresh: () => void
   onFiles: () => void
   onTerminal: () => void
   onSide: () => void
@@ -459,6 +438,25 @@ function Header(props: {
           {ctx.t("vxs.agentSession.tag")}
         </span>
       </div>
+      <span data-vxs-part="header-menu">
+        <VxsMenu placement="bottom-start" gutter={4}>
+          <VxsMenuTrigger
+            as={VxsIconButton}
+            name="outline-dots"
+            label={language.t("vxs.agentSession.options.more")}
+            title={language.t("vxs.agentSession.options.more")}
+            data-vxs-part="session-menu-trigger"
+          />
+          <VxsMenuContent width={220} label={language.t("vxs.agentSession.options")} data-vxs-header-surface>
+            <VxsMenuItem onSelect={() => props.onOpen("activity")}>
+              {language.t("vxs.agentSession.options.details")}
+            </VxsMenuItem>
+            <VxsMenuItem onSelect={() => props.onRefresh()}>
+              {language.t("vxs.agentSession.options.refresh")}
+            </VxsMenuItem>
+          </VxsMenuContent>
+        </VxsMenu>
+      </span>
       <Show
         when={props.record.isolation === "git-worktree" && props.record.gitBranch}
         fallback={

@@ -917,7 +917,7 @@ test("Done by Morning in Connections opens the jobs in the new look", async ({ p
 
 test("the 80% alert says it once in the app beside the computer's notification", async ({ page }) => {
   await open(page, { chat: true, plan: { left: 0.2 } }, { settings: { codium: { alert80: true } } })
-  await page.locator('[data-action="prompt-codium-ring"]').click()
+  await page.locator('[data-action="prompt-codium-left"]').click()
   await expect(toast(page)).toContainText("You’ve used 80% of this month’s Codium usage")
   await expect(toast(page)).toContainText("Check your plan in Settings › Usage.")
   expect((await codium(page)).notices.map((item) => item.title)).toEqual(["Vector Codium usage"])
@@ -927,7 +927,7 @@ test("the 80% alert says it once in the app beside the computer's notification",
   await expect(composer(page)).toBeFocused()
   await toast(page).getByRole("button", { name: "Dismiss" }).click()
   await expect(page.locator('[data-vxs-codium="mark"]')).toHaveCount(0)
-  await page.locator('[data-action="prompt-codium-ring"]').click()
+  await page.locator('[data-action="prompt-codium-left"]').click()
   await expect(usage(page)).toContainText("20%")
   await expect(page.locator('[data-vxs-codium="mark"]')).toHaveCount(0)
   expect((await codium(page)).notices).toHaveLength(1)
@@ -951,7 +951,9 @@ test("the 80% alert comes after a Codium turn, with Settings closed", async ({ p
 
 test("no alert before 80%, nor with its switch off", async ({ page }) => {
   await open(page, { chat: true, plan: { left: 0.21 } }, { settings: { codium: { alert80: true } } })
-  await page.locator('[data-action="prompt-codium-ring"]').click()
+  // Its words come under the typing bar from 20 % on: until then Settings and the ring's card say what is left.
+  await expect(page.locator('[data-action="prompt-codium-left"]')).toHaveCount(0)
+  await page.goto(new URL("/place/settings/usage", page.url()).href)
   await expect(usage(page)).toContainText("21%")
   await expect(page.locator('[data-vxs-codium="mark"]')).toHaveCount(0)
   expect((await codium(page)).notices).toEqual([])

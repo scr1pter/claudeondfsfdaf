@@ -636,6 +636,18 @@ const layer = Layer.effect(
         yield* session.updateMessage(ctx.assistantMessage)
       })
 
+      // Ends this turn before its request is sent, with the reason.
+      const refuse = Effect.fn("SessionProcessor.refuse")(function* (message: string, code: string) {
+        ctx.assistantMessage.error = new SessionV1.APIError({
+          message,
+          isRetryable: false,
+          metadata: { code },
+        }).toObject()
+        ctx.blocked = true
+        yield* session.updateMessage(ctx.assistantMessage)
+        yield* events.publish(Session.Event.Error, { sessionID: ctx.sessionID, error: ctx.assistantMessage.error })
+      })
+
       const finishReasoning = Effect.fn("SessionProcessor.finishReasoning")(function* (reasoningID: string) {
         if (!(reasoningID in ctx.reasoningMap)) return
         // oxlint-disable-next-line no-self-assign -- reactivity trigger
@@ -1166,7 +1178,8 @@ const layer = Layer.effect(
                 .pipe(Effect.ignore)
             }),
           )
-          yield* Fiber.await(work)
+          // A summary calls no tool, so nothing the loop does next waits for its record. The run still does, by `settle`.
+          if (!ctx.assistantMessage.summary) yield* Fiber.await(work)
         }
 
         if (ctx.currentText) {
@@ -1238,8 +1251,8 @@ const layer = Layer.effect(
             yield* status.set(ctx.sessionID, { type: "idle" })
             return
           }
+          // Not told yet: the caller goes on with a shorter reply or a summary, and tells it where the turn ends with it.
           ctx.needsCompaction = true
-          yield* events.publish(Session.Event.Error, { sessionID: ctx.sessionID, error })
           return
         }
         ctx.assistantMessage.error = hosted ? explain(error, ctx.model.id, hosted) : error
@@ -1295,14 +1308,7 @@ const layer = Layer.effect(
               })
             : undefined
         if (refused) {
-          ctx.assistantMessage.error = new SessionV1.APIError({
-            message: refused,
-            isRetryable: false,
-            metadata: { code: "ContextTooSmall" },
-          }).toObject()
-          ctx.blocked = true
-          yield* session.updateMessage(ctx.assistantMessage)
-          yield* events.publish(Session.Event.Error, { sessionID: ctx.sessionID, error: ctx.assistantMessage.error })
+          yield* refuse(refused, "ContextTooSmall")
           return "stop" as const
         }
         const turns = yield* Queue.unbounded<boolean>()
@@ -1368,6 +1374,14 @@ const layer = Layer.effect(
                 yield* stopTurn(stop)
                 return
               }
+              // Asked before every request, since the person can take the screen back between two of them.
+              const keptBack = Effect.gen(function* () {
+                const reason = streamInput.withheld && (yield* streamInput.withheld)
+                // Only the question gives way to a Stop: a refusal once written down is also told.
+                if (reason) yield* Effect.uninterruptible(refuse(reason, "Withheld"))
+                return !!reason
+              })
+              if (yield* restore(keptBack)) return
               yield* restore(status.set(ctx.sessionID, { type: "busy" }))
               const request = {
                 messageID: input.assistantMessage.id,
@@ -1397,8 +1411,8 @@ const layer = Layer.effect(
                     ...streamInput,
                     messages,
                     model,
-                    // Hidden SDK retries would bypass the per-attempt admission boundary.
-                    ...(admission ? { retries: 0 } : {}),
+                    // Hidden SDK retries would bypass what is asked before each attempt.
+                    ...(admission || streamInput.withheld ? { retries: 0 } : {}),
                     ...(lease?.reviewFirstRequest ? { reviewFirstRequest: lease.reviewFirstRequest } : {}),
                     tools: lease?.tools
                       ? Object.fromEntries(Object.entries(tools).filter(([name]) => lease.tools?.includes(name)))
@@ -1439,6 +1453,7 @@ const layer = Layer.effect(
                         yield* unsign
                         const stop = yield* guard.stopped(ctx.sessionID)
                         if (stop) return yield* stopTurn(stop)
+                        if (yield* keptBack) return
                         yield* send
                       }),
                   ),
@@ -1501,8 +1516,9 @@ const layer = Layer.effect(
           )
 
           if (denied) return "stop"
-          if (ctx.needsCompaction) return "compact"
+          // A person's no ends the turn also when the conversation is due for a summary, behind which it would go on.
           if (ctx.blocked || ctx.assistantMessage.error) return "stop"
+          if (ctx.needsCompaction) return "compact"
           return "continue"
         })
       })

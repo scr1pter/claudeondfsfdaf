@@ -90,3 +90,18 @@ pass, but it moves the cold start out of the 5-second window, which in effect le
 done here. The push that carries the shard 1 fix re-runs it; a second failure is real, and then the fix is a cheaper
 instance cold start in the engine. Its sibling "running subtask preserves metadata" passed at 4.7 s against a 5 s
 test timeout and has the same thin margin.
+
+## Twenty shards (26 December 2026)
+
+With 788 test files, `test/task/isolation.test.ts` (18.8 minutes) and `test/cli/github.agent-codium.test.ts` (9.6
+minutes) fell together in shard 8/18, which took 40.3 of its 45 minutes in run 51903710083. The same replay gives:
+
+| Shards | Largest shard | Next largest |
+|---|---|---|
+| 18 | 40.3 | 26.4 |
+| 19 | 44.4 | 21.4 |
+| 20 | 27.3 | 17.1 |
+| 21 | 35.6 | 23.9 |
+| 22 | 25.8 | 16.8 |
+
+The matrix, the divisor and both lists in `policy-199113.json` say 20 now. No limit changed.

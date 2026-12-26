@@ -78,10 +78,8 @@ import { setActivityTargets, setLeaving } from "./browser-agent"
 import { forgetSignIns, watchOrigins } from "./browser-data"
 import { SPLIT_CACHE } from "./cookie-import/own-pages"
 import { getBrowserWatchers } from "./browser-window"
-import { startCloudBridge, stopCloudBridge } from "./cloud-bridge"
 import { setupSecureRuntimeSecrets } from "./secure-runtime"
 import { loggedAddress } from "./security-redaction"
-import { forgetRetiredCloudProviders, handleCloudOAuthDeepLinks } from "./cloud-connections"
 import { registerManagedVectorAccount, vectorAccount } from "./vector-account-runtime"
 import {
   clearQuitRequest,
@@ -162,7 +160,7 @@ function useEnvProxy() {
 
 async function routeDeepLinks(urls: string[]) {
   if (urls.length === 0) return
-  const remaining = await handleCloudOAuthDeepLinks(await vectorAccount.consume(urls))
+  const remaining = await vectorAccount.consume(urls)
   logger.log("deep links routed", {
     received: urls.length,
     handled: urls.length - remaining.length,
@@ -275,7 +273,7 @@ const main = Effect.gen(function* () {
     const hands = computerLifecycle.stop()
     // The engines end within six seconds; whatever hangs all the same must not keep Vector from quitting.
     sidecarsStopping = atMost(
-      Promise.allSettled([hands, killSidecar(), stopBrowserBridge(), stopCloudBridge(), wslServers.stopAll()]),
+      Promise.allSettled([hands, killSidecar(), stopBrowserBridge(), wslServers.stopAll()]),
       15_000,
     )
     return sidecarsStopping
@@ -592,17 +590,6 @@ const main = Effect.gen(function* () {
   const browserBridge = yield* Effect.promise(() => startBrowserBridge())
   process.env.VECTOR_BROWSER_BRIDGE_URL = browserBridge.url
   process.env.VECTOR_BROWSER_BRIDGE_TOKEN = browserBridge.token
-  const cloudBridge = yield* Effect.promise(() =>
-    startCloudBridge({
-      workspaces: async () => {
-        const { parallelWorkspaceCloudScopes } = await import("./parallel-workspaces")
-        return parallelWorkspaceCloudScopes()
-      },
-    }),
-  )
-  process.env.VECTOR_CLOUD_BRIDGE_URL = cloudBridge.url
-  process.env.VECTOR_CLOUD_BRIDGE_TOKEN = cloudBridge.token
-  if (forgetRetiredCloudProviders()) logger.log("removed a retired Netlify credential from the cloud vault")
 
   if (!TEST_ONBOARDING && process.env.VECTOR_ENABLE_LEGACY_MIGRATION === "1") migrate()
   yield* Effect.promise(() => cleanupStoreFiles(app.getPath("userData"))).pipe(

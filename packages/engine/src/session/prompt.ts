@@ -34,6 +34,7 @@ import { reviewRequestProjection } from "./review-request-size"
 import { type Tool as AITool, tool, jsonSchema, asSchema } from "ai"
 import type { JSONSchema7 } from "@ai-sdk/provider"
 import { SessionCompaction } from "./compaction"
+import { HEADROOM, refusal } from "./overflow"
 import { SessionContextBreakdown } from "./context-breakdown"
 import { SystemPrompt } from "./system"
 import { Instruction } from "./instruction"
@@ -47,7 +48,14 @@ import { ComputerScreens } from "@/computer/screens"
 import { ComputerGeneric } from "@/computer/generic"
 import { Computer } from "@vectordevai/schema/computer"
 import { Hands } from "@vectordevai/schema/hands"
-import { assertExternalDirectoryEffect, heldLink, readPatterns, readsUnasked } from "@/tool/external-directory"
+import {
+  assertElsewhere,
+  assertExternalDirectoryEffect,
+  heldLink,
+  readPatterns,
+  readsUnasked,
+  wholePaths,
+} from "@/tool/external-directory"
 import type { Tool } from "@/tool/tool"
 import { ReviewMcp } from "@/review/mcp"
 import { MCP } from "../mcp"
@@ -70,8 +78,8 @@ import { LLM } from "./llm"
 import { Shell } from "@vectordevai/core/shell"
 import { ShellID } from "@/tool/shell/id"
 import { FSUtil } from "@vectordevai/core/fs-util"
+import { NetworkPath } from "@vectordevai/core/network-path"
 import { Token } from "@vectordevai/core/util/token"
-import { Wildcard } from "@vectordevai/core/util/wildcard"
 import { Truncate } from "@/tool/truncate"
 import { Image } from "@/image/image"
 import { decodeDataUrl } from "@/util/data-url"
@@ -860,6 +868,11 @@ const layer = Layer.effect(
             ? path.join(os.homedir(), name.slice(2))
             : path.resolve(ctx.worktree, name)
 
+          // The Read tool asks about a file on another computer before anything looks for it.
+          if (NetworkPath.away(filepath, [ctx.directory, ctx.worktree]) !== undefined) {
+            parts.push({ type: "file", url: pathToFileURL(filepath).href, filename: name, mime: "text/plain" })
+            return
+          }
           const info = yield* fsys.stat(filepath).pipe(Effect.option)
           if (Option.isNone(info)) {
             const found = yield* agents.get(name)
@@ -944,16 +957,12 @@ const layer = Layer.effect(
       // The first line of a greeting that opened the session is still Vector's own title, so the session's first real
       // task may replace it. A title someone set stays, as does one a client named after the session's first message.
       const greeted = !!input.sized && !input.sized.users.some((user) => user.info.id === reals[0].info.id)
-      if (
-        !Session.isDefaultTitle(input.session.title) &&
-        !(greeted && opening && input.session.title === provisionalOf(opening))
-      )
-        return
+      const unnamed = Session.isUnnamed(input.session)
+      if (!unnamed && !(greeted && opening && input.session.title === provisionalOf(opening))) return
       // A greeting is titled with what the user typed and makes no model request; the model's title waits for the
       // session's first real task.
       if (input.sized?.chat) {
-        if (opening && Session.isDefaultTitle(input.session.title))
-          yield* sessions.setTitle({ sessionID: input.session.id, title: provisionalOf(opening) })
+        if (opening && unnamed) yield* sessions.setTitle({ sessionID: input.session.id, title: provisionalOf(opening) })
         return
       }
       if (input.sized ? !input.sized.first : reals.length !== 1) return
@@ -1201,7 +1210,7 @@ const layer = Layer.effect(
             .ask({
               ...req,
               sessionID,
-              ruleset: Permission.merge(taskAgent.permission, session.permission ?? []),
+              ruleset: Permission.joined(taskAgent.permission, session.permission),
             })
             .pipe(Effect.orDie),
       }).pipe(
@@ -1396,7 +1405,7 @@ const layer = Layer.effect(
               .ask({
                 ...req,
                 sessionID,
-                ruleset: Permission.merge(input.judge.permission, input.session.permission ?? []),
+                ruleset: Permission.joined(input.judge.permission, input.session.permission),
               })
               .pipe(Effect.orDie),
         })
@@ -1502,7 +1511,7 @@ const layer = Layer.effect(
       const judge = yield* agents.get("judge")
       const parent = yield* agents.get("build")
       if (!judge || judge.mode === "primary" || !parent) return "done" as const
-      if (Permission.evaluate("task", "judge", parent.permission, input.session.permission ?? []).action === "deny")
+      if (Permission.evaluate("task", "judge", Permission.joined(parent.permission, input.session.permission)).action === "deny")
         return "done" as const
 
       const round = input.rounds + 1
@@ -1685,7 +1694,7 @@ const layer = Layer.effect(
       const lead = yield* agents.get(ResearchRun.LEAD)
       if (!judge || judge.mode === "primary" || !lead) return "done" as const
       if (
-        Permission.evaluate("task", ResearchRun.JUDGE, lead.permission, input.session.permission ?? []).action ===
+        Permission.evaluate("task", ResearchRun.JUDGE, Permission.joined(lead.permission, input.session.permission)).action ===
         "deny"
       )
         return "done" as const
@@ -1706,7 +1715,7 @@ const layer = Layer.effect(
         metadata: () => Effect.void,
         ask: (req) =>
           permission
-            .ask({ ...req, sessionID, ruleset: Permission.merge(lead.permission, input.session.permission ?? []) })
+            .ask({ ...req, sessionID, ruleset: Permission.joined(lead.permission, input.session.permission) })
             .pipe(Effect.orDie),
       } satisfies Tool.Context
       const found = yield* researchRun.current(scope)
@@ -2341,6 +2350,7 @@ const layer = Layer.effect(
           // subagent brief or a guest goes through the Read tool's workspace boundary and read permission.
           const attachedByUser = options?.userFile?.(part.url) === true
           const instance = yield* InstanceState.context
+          const ruleset = Permission.joined(ag.permission, current.permission)
           const askRead = (
             request: Parameters<Tool.Context["ask"]>[0],
             link?: ReturnType<typeof heldLink>,
@@ -2348,9 +2358,10 @@ const layer = Layer.effect(
             permission
               .ask({
                 ...request,
+                patterns: [...request.patterns, ...wholePaths(instance, request, ruleset)],
                 metadata: { ...request.metadata, ...(link ? { link } : {}) },
                 sessionID: input.sessionID,
-                ruleset: Permission.merge(ag.permission, current.permission ?? []),
+                ruleset,
               })
               .pipe(Effect.orDie)
           switch (url.protocol) {
@@ -2409,7 +2420,10 @@ const layer = Layer.effect(
             case "file:": {
               yield* Effect.logInfo("file", { mime: part.mime })
               const filepath = fileURLToPath(part.url)
-              const mime = (yield* fsys.isDir(filepath)) ? "application/x-directory" : part.mime
+              // Nothing looks for a file on another computer before the person allowed it, unless they attached it.
+              const unseen =
+                !attachedByUser && NetworkPath.away(filepath, [instance.directory, instance.worktree]) !== undefined
+              const mime = !unseen && (yield* fsys.isDir(filepath)) ? "application/x-directory" : part.mime
 
               const { read } = yield* registry.named()
               const controller = new AbortController()
@@ -2439,8 +2453,31 @@ const layer = Layer.effect(
                 assertReadable: (request) =>
                   access.read(request.files, { ancestors: request.recursive }).pipe(Effect.orDie),
                 assertOutput: (value) => access.output(value).pipe(Effect.asVoid, Effect.orDie),
+                deniedResources: (request) =>
+                  Effect.succeed(
+                    request.patterns.filter(
+                      (pattern) => Permission.evaluate(request.permission, pattern, ruleset).action === "deny",
+                    ),
+                  ),
+                allowedResources: (request) =>
+                  Effect.filter(request.patterns, (pattern) =>
+                    permission.canAllow
+                      ? permission.canAllow({
+                          sessionID: input.sessionID,
+                          permission: request.permission,
+                          patterns: [pattern],
+                          always: [pattern],
+                          metadata: {},
+                          ruleset,
+                        })
+                      : Effect.succeed(false),
+                  ),
+                heldRules: (name) => Effect.succeed(Permission.held(ruleset, name)),
                 ask: (request) => {
-                  const link = heldLink(instance.worktree, filepath)
+                  const link =
+                    unseen && request.permission === "external_directory"
+                      ? undefined
+                      : heldLink(instance.worktree, filepath)
                   return attachedByUser && !link ? Effect.void : askRead(request, link)
                 },
               }
@@ -2455,7 +2492,7 @@ const layer = Layer.effect(
                   const filePathURI = part.url.split("?")[0]
                   let start = parseInt(range.start)
                   let end = range.end ? parseInt(range.end) : undefined
-                  if (start === end && !planning) {
+                  if (start === end && !planning && !unseen) {
                     const symbols = yield* lsp.documentSymbol(filePathURI).pipe(Effect.catch(() => Effect.succeed([])))
                     for (const symbol of symbols) {
                       let r: LSP.Range | undefined
@@ -2590,8 +2627,9 @@ const layer = Layer.effect(
               // Binary attachments skip the Read tool's text handling, never its boundary: the same
               // outside-directory and read permission checks run before any byte leaves the disk.
               const bytes = yield* Effect.gen(function* () {
+                const asked = yield* assertElsewhere(readContext, filepath, { bypass: attachedByUser, kind: "file" })
                 yield* access.read([filepath]).pipe(Effect.orDie)
-                yield* assertExternalDirectoryEffect(readContext, filepath, { bypass: attachedByUser })
+                yield* assertExternalDirectoryEffect(readContext, filepath, { bypass: attachedByUser, asked })
                 yield* readContext.ask({
                   permission: "read",
                   patterns: readPatterns(instance.worktree, filepath),
@@ -2977,7 +3015,7 @@ const layer = Layer.effect(
       // agent may read it, under every name it may have had, without asking.
       const place = yield* InstanceState.context
       const reader = input.agent ? yield* agents.get(input.agent) : yield* agents.defaultInfo()
-      const own = reader ? Permission.merge(reader.permission, session.permission ?? []) : []
+      const own = reader ? Permission.joined(reader.permission, session.permission) : []
       const held = PlanGuard.held(session.permission)
       const rules = held || reader?.name === "plan" ? PlanGuard.rules(held ? "helper" : "plan", own) : own
       const recovered = human
@@ -3449,9 +3487,13 @@ const layer = Layer.effect(
       let closing: "due" | "done" | undefined
       // Steps in a row that the provider refused as too long, each behind a new summary.
       let overflows = 0
+      // The next step asks for the shortest reply, since the last one was refused as too long with a longer one.
+      let short = false
       // The latest compaction that failed in this run with a message behind it.
       let passed: MessageID | undefined
       let step = 0
+      // Rounds that were no step of the agent: one that asked for a summary, or whose request was refused as too long.
+      let spared = 0
       // The latest user message whose agent was checked against what the person is doing.
       let followed: MessageID | undefined
       // Every message this run writes sorts after this ID, which is how the judge finds the requests the run answered.
@@ -3488,6 +3530,12 @@ const layer = Layer.effect(
         return yield* withInherited(
           yield* MessageV2.filterCompactedEffect(sessionID).pipe(Effect.provideService(Database.Service, database)),
         )
+      })
+
+      // Whether this session's screens go to a model that may train: the person said so, and it is the person's own chat.
+      const training = Effect.fnUntraced(function* (model: Provider.Model) {
+        if (session.parentID || session.internal || (yield* guests.marked(sessionID))) return false
+        return yield* computer.training(model)
       })
 
       while (true) {
@@ -3763,6 +3811,7 @@ const layer = Layer.effect(
             sessionID,
             auto: task.auto || unread || unfinished,
             overflow: task.overflow,
+            training,
             context: yield* researchDigest(sessionID),
             // A fork's summary covers what it inherited; only its own messages can be kept word for word.
             ...(fork?.record.fork?.from ? { floor: MessageID.make(fork.record.fork.from) } : {}),
@@ -3793,18 +3842,51 @@ const layer = Layer.effect(
           continue
         }
 
+        // The quick lane sends a message of its own, whatever the conversation has grown to, so it costs no summary, and
+        // its count says nothing about the conversation.
+        const lane = sized?.tier === "chat" && (yield* agents.get("quick"))
+        const grown = MessageV2.latest(
+          msgs.filter((message) => message.info.role !== "assistant" || message.info.agent !== "quick"),
+        ).finished
         if (
-          lastFinished &&
-          lastFinished.summary !== true &&
-          (yield* compaction.isOverflow({ tokens: lastFinished.tokens, model }))
+          !lane &&
+          grown &&
+          grown.summary !== true &&
+          (yield* compaction.isOverflow({ tokens: grown.tokens, model })) &&
+          (yield* SessionCompaction.helps({ messages: msgs, reply: grown, model, training: yield* training(model) }))
         ) {
+          // The model that goes on writes the summary where it has the room to read the conversation. Where it has not,
+          // the one that wrote the last reply does, unless the newest summary that failed was its own, so that the two take
+          // turns, or it may no longer be used: a message on it would then fail before the person's.
+          const by = yield* Effect.gen(function* () {
+            const writer = msgs.find((message) => message.info.id === grown.parentID)?.info
+            if (writer?.role !== "user") return lastUser
+            if (yield* SessionCompaction.summarises({ messages: msgs, model })) return lastUser
+            const old = yield* provider.getModel(writer.model.providerID, writer.model.modelID).pipe(Effect.option)
+            if (Option.isNone(old)) return lastUser
+            // One that the person stopped says nothing about the model.
+            const failed = (yield* sessions.messages({ sessionID }).pipe(Effect.orDie)).findLast(
+              (message) =>
+                message.info.role === "assistant" &&
+                message.info.summary &&
+                message.info.error &&
+                !SessionV1.AbortedError.isInstance(message.info.error) &&
+                message.info.id > grown.id,
+            )?.info
+            return failed?.role === "assistant" &&
+              failed.providerID === old.value.providerID &&
+              failed.modelID === old.value.id
+              ? lastUser
+              : writer
+          })
           yield* compaction.create({
             sessionID,
             agent: lastUser.agent,
-            model: lastUser.model,
-            ...(lastUser.selected ? { selected: lastUser.selected } : {}),
+            model: by.model,
+            ...(by.selected ? { selected: by.selected } : {}),
             auto: true,
           })
+          spared++
           continue
         }
 
@@ -3832,7 +3914,7 @@ const layer = Layer.effect(
           ? {
               ...configured,
               permission: [
-                ...PlanGuard.rules(planning, Permission.merge(configured.permission, live.permission ?? [])),
+                ...PlanGuard.rules(planning, Permission.joined(configured.permission, live.permission)),
               ],
             }
           : configured
@@ -3875,7 +3957,7 @@ const layer = Layer.effect(
           yield* guard.replaceFallback(sessionID, (yield* researchLimits("deep")).budget)
         }
         const maxSteps = agent.steps ?? Infinity
-        const isLastStep = step >= maxSteps
+        const isLastStep = step - spared >= maxSteps
         // The quick lane also carries Vector's lean helpers: autocomplete, and distill reading a document's sections.
         const quick = stepAgent.name === "quick" || stepAgent.name === "autocomplete" || stepAgent.name === "distill"
         // The quick lane sees this request's own messages and the end of the agent's reply before it.
@@ -4229,11 +4311,14 @@ const layer = Layer.effect(
             delete tools.memory
             delete tools.workflow
           }
+          // One answer for the whole request: whether it offers the tool and whether it shows earlier screens.
+          const screens = yield* training(model)
           const computerReason = ComputerAvailability.sessionReason({
             parentID: session.parentID,
             internal: session.internal,
             guest,
             freeModel: model.freeModel,
+            training: screens,
           })
           if (computerReason) delete tools.computer
 
@@ -4273,7 +4358,7 @@ const layer = Layer.effect(
               offered.includes("computer") ? askedForComputer(message) : message,
             ),
             model,
-            { helper: session.parentID !== undefined || session.internal !== undefined },
+            { helper: session.parentID !== undefined || session.internal !== undefined, training: screens },
           )
           const dropMedia = ComputerGeneric.retainHistory(model)
             ? undefined
@@ -4330,7 +4415,7 @@ const layer = Layer.effect(
                 ).pipe(Effect.orDie),
             quick || pinnedReview ? Effect.succeed(undefined) : sys.mcp(agent, rules, session.internal),
             // The quick lane sends this request's own messages; autocomplete only the newest one, below.
-            MessageV2.toModelMessagesEffect(history, model, { dropMedia, agent: stepAgent.name }),
+            MessageV2.toModelMessagesEffect(history, model, { dropMedia, agent: stepAgent.name, training: screens }),
           ])
           // Under holdback "secrets" (the session's stored rules, as the tools read them) a review session's instruction
           // files and Brain digest are redacted as the read tool redacts loaded instructions: a credential in AGENTS.md
@@ -4421,7 +4506,7 @@ const layer = Layer.effect(
             ? (yield* MessageV2.toModelMessagesEffect(
                 history.filter((message) => ancestry.has(message.info.id)),
                 model,
-                { dropMedia },
+                { dropMedia, training: screens },
               )).length
             : 0
           if (session.internal === "brain.distill" && Billing.isCodium(model.providerID)) {
@@ -4436,8 +4521,30 @@ const layer = Layer.effect(
             )
               return "break"
           }
+          // A review measures its requests itself, and sends nothing more once one was refused as too long.
+          const reviews = session.internal?.startsWith(VECTORSCOPE) === true
+          const room = reviews
+            ? undefined
+            : yield* SessionCompaction.room({
+                messages: history,
+                agent: stepAgent.name,
+                model,
+                fixed: SessionProcessor.fixedTokens({
+                  tools,
+                  agent: warm?.agent ?? stepAgent,
+                  model,
+                  stableSystem: warm ? warm.stableSystem : env.stable,
+                  system: warm?.system ?? system,
+                  user: lastUser,
+                }),
+              })
+          const asks = { cut: false, shortest: true }
           const result = yield* handle.process({
             user: lastUser,
+            ...(short ? { room: HEADROOM } : room?.reply),
+            limited: (reply) => {
+              Object.assign(asks, reply)
+            },
             agent: warm?.agent ?? stepAgent,
             explore: warm ? warm.explore : explore,
             effort: warm ? warm.effort : sizedEffort,
@@ -4476,6 +4583,14 @@ const layer = Layer.effect(
             ...(session.internal === "brain.distill" ? { purpose: "brain" as const } : {}),
             ...(pinnedReview ? { pinnedContext: true as const } : {}),
             answering: () => Deferred.doneUnsafe(answering, Effect.succeed(true)),
+            // The person may take the screen back from such a model while the request waits to be tried again.
+            ...(screens && ComputerScreens.seen(history)
+              ? {
+                  withheld: computer
+                    .training(model)
+                    .pipe(Effect.map((sees) => (sees ? undefined : ComputerAvailability.message("may-train")))),
+                }
+              : {}),
             prepared: (request) =>
               breakdown.record({
                 sessionID,
@@ -4540,7 +4655,7 @@ const layer = Layer.effect(
 
           if (result === "stop") return "break" as const
           const refused = result === "compact" && !handle.message.finish
-          overflows = refused ? overflows + 1 : 0
+          if (refused) spared++
           // A summary makes no room when all there is besides an earlier one is the message, with no picture to leave out.
           const alone =
             refused &&
@@ -4549,26 +4664,49 @@ const layer = Layer.effect(
               if (msg.info.id !== lastUser.id) return msg.parts.some((part) => part.type === "compaction")
               return !msg.parts.some((part) => part.type === "file" && MessageV2.isMedia(part.mime))
             })
+          // Some providers count the whole reply a request asks for, and count more than we estimate. A refused request
+          // costs nothing, where a summary does and leaves out pictures. So one whose reply was already cut to the room
+          // that was left goes out once more with the shortest, as does one behind which a summary finds little, and
+          // one that was given more room than we estimated.
+          short =
+            refused &&
+            !asks.shortest &&
+            (room?.guessed === true || (room?.fits === true && (asks.cut || alone || room.little)))
+          if (short) return "continue" as const
+          overflows = refused ? overflows + 1 : 0
           // A second summary can still help, since the first keeps recent turns word for word. A third would not. A review
           // goes on to its summary, which its own rules allow or refuse with their reason.
-          if ((alone && !session.internal?.startsWith(VECTORSCOPE)) || overflows > 2) {
+          if ((alone && !reviews) || overflows > 2) {
+            // Whether it is the message or the agent that has no room there. Counted before the first summary, since
+            // nothing was behind the last one, and not for a fork, whose count has its parent's words in it.
+            const all = fork || model.limit.context === 0 ? [] : yield* sessions.messages({ sessionID }).pipe(Effect.orDie)
+            const summary = all.findIndex((message) => message.info.role === "assistant" && message.info.summary)
+            const fixed = yield* SessionCompaction.fixed({
+              messages: summary < 0 ? all : all.slice(0, summary),
+              agent: stepAgent.name,
+              model,
+              training: screens,
+            })
             handle.message.error = new SessionV1.ContextOverflowError({
-              message: "This is too long for the model. Shorten your message or choose a model with more room.",
+              message:
+                (fixed && refusal({ model, fixed, agent: stepAgent.name })) ||
+                "This is too long for the model. Shorten your message or choose a model with more room.",
             }).toObject()
             handle.message.finish = "error"
             yield* sessions.updateMessage(handle.message)
             yield* events.publish(Session.Event.Error, { sessionID, error: handle.message.error })
             return "break" as const
           }
-          // A reply cut off directly behind a summary ends the run, since another summary makes no more room for it.
-          if (result === "compact" && !(handle.message.finish === "length" && lastFinished?.summary)) {
+          // A step that calls tools goes on, and is summarised ahead of the next one where that makes room. A reply cut off
+          // directly behind a summary ends the run, since another summary makes no more room for it.
+          if (refused || (result === "compact" && handle.message.finish === "length" && !lastFinished?.summary)) {
             yield* compaction.create({
               sessionID,
               agent: lastUser.agent,
               model: lastUser.model,
               ...(lastUser.selected ? { selected: lastUser.selected } : {}),
               auto: true,
-              overflow: !handle.message.finish,
+              overflow: refused,
             })
           }
           return "continue" as const
@@ -5697,7 +5835,7 @@ const layer = Layer.effect(
         ? prepared.shellCommands.map((command) => PlanShell.refusal({ command }, instance, shell)).find(Boolean)
         : undefined
       if (changes) return yield* refusePlan(input.sessionID, `/${input.command} was not sent. ${changes}`)
-      const merged = Permission.merge(agent.permission, currentSession.permission ?? [])
+      const merged = Permission.joined(agent.permission, currentSession.permission)
       const ruleset = planning ? PlanGuard.rules(planning, merged) : merged
       const snippetRuleset =
         cmd.source === "command"
@@ -5710,11 +5848,7 @@ const layer = Layer.effect(
       // Shell snippets belong to the command template: an argument never creates a new snippet, and inside one each
       // argument is a quoted literal, so it cannot become shell syntax.
       const held = (permission: string) =>
-        (planning ? PlanGuard.own(snippetRuleset) : snippetRuleset).filter(
-          (rule) =>
-            Wildcard.match(permission, rule.permission) &&
-            (rule.action === "deny" || (rule.action === "ask" && rule.pattern !== "*")),
-        )
+        Permission.held(planning ? PlanGuard.own(snippetRuleset) : snippetRuleset, permission)
       const shellOutputs = yield* Effect.gen(function* () {
         if (prepared.shellCommands.length === 0) return []
         const shellTool = (yield* registry.all()).find((item) => item.id === ShellID.ToolID)
@@ -6207,6 +6341,7 @@ const layer = Layer.effect(
           internal: undefined,
           guest: false,
           freeModel: model.freeModel,
+          training: yield* computer.training(model),
         })
       )
         delete tools.computer

@@ -34,33 +34,66 @@ test.describe("the old design", () => {
 test.describe("the new design", () => {
   test.use({ design: "new" })
 
-  test("the usage pill reads in the accent color with muted tokens, on a faint fill", async ({ page }) => {
+  test("the ring under the typing bar has the price behind its share, both in quiet words with no box", async ({
+    page,
+  }) => {
     await openSession(page)
-    const pill = page.getByRole("button", { name: "Session usage: $0.05", exact: true })
-    await expect(pill).toHaveText("$0.05·4.6k")
-    const style = await pill.locator('[data-vxs-part="usage-pill"]').evaluate((element) => ({
+    const ring = page.getByRole("button", { name: "View context usage", exact: true })
+    await expect(ring).toHaveAccessibleDescription(/Session usage: \$0\.05$/)
+    await expect(ring.locator('[data-vxs-part="usage-price"]')).toHaveText("$0.05")
+    const style = await ring.evaluate((element) => ({
       text: getComputedStyle(element).color,
-      tokens: getComputedStyle(element.querySelector('[data-vxs-part="usage-tokens"]')!).color,
+      price: getComputedStyle(element.querySelector('[data-vxs-part="usage-price"]')!).color,
       background: getComputedStyle(element).backgroundColor,
-      border: getComputedStyle(element).borderTopColor,
-      page: getComputedStyle(element.closest("[data-vxs-row2]")!).color,
+      border: getComputedStyle(element).borderTopWidth,
+      page: getComputedStyle(element.closest('[data-component="vxs-chip-row"]')!).color,
     }))
-    // A color that does not resolve falls back to the row's own full-brightness text, and to no fill.
-    expect(style.text).toBe("rgb(182, 159, 247)")
+    // A color that does not resolve falls back to the row's own full-brightness text.
+    expect(style.text).toBe("rgb(149, 146, 156)")
+    expect(style.price).toBe(style.text)
     expect(style.page).not.toBe(style.text)
-    expect(alpha(style.tokens), style.tokens).toBeLessThan(0.7)
-    expect(alpha(style.background), style.background).toBeGreaterThan(0)
-    expect(alpha(style.background), style.background).toBeLessThan(0.1)
-    expect(alpha(style.border), style.border).toBeGreaterThan(0)
+    expect(alpha(style.background), style.background).toBe(0)
+    expect(style.border).toBe("0px")
+    // What a session costs stays in sight in a narrow window too.
+    await page.setViewportSize({ width: 760, height: 800 })
+    await expect(ring.locator('[data-vxs-part="usage-price"]')).toBeVisible()
+  })
+
+  test("a chat on a free model has no word behind the ring's share, and its card says that it is free", async ({
+    page,
+  }) => {
+    await openSession(page, { providerID: "openrouter", modelID: "maker/text:free" }, 0)
+    const ring = page.getByRole("button", { name: "View context usage", exact: true })
+    await expect(ring).toHaveAccessibleDescription(/Session usage: free$/)
+    await expect(ring.locator('[data-vxs-part="usage-price"]')).toHaveCount(0)
+    await ring.hover()
+    await expect(page.locator('[data-vxs-part="ring-tip"]')).toContainText("Session costfree")
   })
 })
 
-async function openSession(page: Page) {
-  const model = { providerID: "anthropic", modelID: "maker/text" }
+async function openSession(page: Page, model = { providerID: "anthropic", modelID: "maker/text" }, cost = 0.05) {
   await mockVectorServer(page, {
     directory,
     project,
-    provider: { all: [], connected: [], default: {} },
+    // The model that costs nothing is known by its prices.
+    provider: {
+      all: [
+        {
+          id: "openrouter",
+          name: "OpenRouter",
+          models: {
+            "maker/text:free": {
+              id: "maker/text:free",
+              name: "Maker text",
+              limit: { context: 200_000 },
+              cost: { input: 0, output: 0, cache: { read: 0, write: 0 } },
+            },
+          },
+        },
+      ],
+      connected: ["openrouter"],
+      default: { openrouter: "maker/text:free" },
+    },
     sessions: [
       {
         id: sessionID,
@@ -68,7 +101,7 @@ async function openSession(page: Page) {
         directory,
         projectID: project.id,
         time: { created: 1, updated: 1 },
-        cost: 0.05,
+        cost,
         tokens,
       },
     ],
@@ -89,7 +122,7 @@ async function openSession(page: Page) {
             ...model,
             time: { created: 2, completed: 3 },
             path: { cwd: directory, root: directory },
-            cost: 0.05,
+            cost,
             tokens,
             finish: "stop",
           },

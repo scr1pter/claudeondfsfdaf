@@ -271,7 +271,7 @@ describe("InstructionContext", () => {
 
   it.effect("canonicalizes upward discovery boundaries", () =>
     Effect.gen(function* () {
-      let observed: { targets: string[]; start: string; stop?: string } | undefined
+      let observed: Parameters<FSUtil.Interface["up"]>[0] | undefined
       const observingFS = Layer.effect(
         FSUtil.Service,
         FSUtil.Service.pipe(
@@ -308,6 +308,7 @@ describe("InstructionContext", () => {
         targets: ["AGENTS.md"],
         start: FSUtil.resolve("/repo"),
         stop: FSUtil.resolve("/repo"),
+        skip: expect.any(Function),
       })
     }),
   )

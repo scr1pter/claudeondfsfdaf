@@ -36,7 +36,8 @@ export function createMenu(deps: Deps) {
 
 function nativeItem(entry: DesktopMenuEntry, deps: Deps): MenuItemConstructorOptions {
   if (entry.type === "separator") return { type: "separator" }
-  if (entry.role) return { role: nativeRole(entry.role) }
+  // The new design's normal size is a zoom of its own, which the Mac's own "Actual Size" does not know.
+  if (entry.role && !(deps.signature && entry.action === "view.resetZoom")) return { role: nativeRole(entry.role) }
 
   const item: MenuItemConstructorOptions = {
     label: entry.label,

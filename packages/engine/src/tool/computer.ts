@@ -306,11 +306,12 @@ export const ComputerTool = Tool.define(
           internal: session.internal,
           guest: yield* guests.marked(ctx.sessionID),
           freeModel: model.freeModel,
+          training: yield* availability.training(model),
         })
         if (restricted)
           return yield* new Refusal({ code: "unavailable", message: ComputerAvailability.message(restricted) })
         const agent = yield* agents.get(ctx.agent)
-        const rules = Permission.merge(agent.permission, session.permission ?? [])
+        const rules = Permission.joined(agent.permission, session.permission)
         const policyDenied = Effect.fn("ComputerTool.policyDenied")(function* (permission: string, pattern: string) {
           if (Permission.evaluate(permission, pattern, rules).action === "deny") return true
           return ctx.deniedResources

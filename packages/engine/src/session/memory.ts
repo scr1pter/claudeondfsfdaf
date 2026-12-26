@@ -349,7 +349,7 @@ export function knowledge(part: SessionV1.Part) {
 }
 
 // Tools whose output is written by Vector or by the user's own repository. Anything else (web fetch and search, the
-// browser, Vector Cloud logs, MCP servers, a subagent's report of its own work) brings in content from outside.
+// browser, MCP servers, a subagent's report of its own work) brings in content from outside.
 const LOCAL_TOOLS = new Set([
   "bash",
   "read",
@@ -374,9 +374,10 @@ const LOCAL_TOOLS = new Set([
 
 const DELEGATION_TOOLS = new Set(["task", "workflow", "task_manage", "send_teammate_message"])
 
-// Tools whose output contains outside content: pages, search results, the screen, Vector Cloud's logs, and research
+// Tools whose output contains outside content: pages, search results, the screen, and research
 // (a research run reads the web by design, and its notes and reports quote pages; research_browser is the research
-// agents' own browser, and research is the build agent's way to start a run).
+// agents' own browser, and research is the build agent's way to start a run). Vector offers no vector_cloud tool, but an
+// older conversation can hold its results, which quote what a hosted app logged.
 const WEB_TOOLS = new Set([
   "webfetch",
   "websearch",
@@ -965,7 +966,7 @@ export function touched(messages: readonly SessionV1.WithParts[], file: string, 
  * Why memory learned in this conversation has to wait for the user: it read the web (with a web tool, a shell command
  * that is not a local one, a skill pulled from a skills URL, or a slash command whose snippets reached outside or whose
  * skill came from the web), holds
- * text from outside (an imported transcript, an issue or pull request), used the browser or Vector Cloud, ran an MCP
+ * text from outside (an imported transcript, an issue or pull request), used the browser, ran an MCP
  * tool or an MCP server's prompt, or took a subagent's report. Memory poisoning works by planting text the agent later
  * saves as its own, so once outside content is in the history, every write is held for review. A research session is
  * held as web throughout, and a subagent that read the web or ran an MCP tool passes that up: its parent is held as web

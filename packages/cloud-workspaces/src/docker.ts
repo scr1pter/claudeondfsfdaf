@@ -143,7 +143,7 @@ try:
     config = {'model': 'vector-cloud/' + model['id'], 'small_model': 'vector-cloud/' + model['id'],
               'enabled_providers': ['vector-cloud'], 'autoupdate': False,
               'permission': {'edit': 'allow', 'bash': 'ask', 'task': 'ask', 'external_directory': 'deny'},
-              'provider': {'vector-cloud': {'npm': '@ai-sdk/openai-compatible', 'name': 'Vector Cloud',
+              'provider': {'vector-cloud': {'npm': '@ai-sdk/openai-compatible', 'name': 'Vector',
                   'options': {'baseURL': model['baseURL'], 'apiKey': model['token']},
                   'models': {model['id']: {'name': model['name'], 'tool_call': True,
                       'limit': {'context': 128000, 'output': model.get('maxOutputTokens', 4096)}}}}}}

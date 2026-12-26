@@ -33,6 +33,8 @@ export function SetupCard(props: {
   project?: string
   /** The computer the folder is picked on, as the sentence has it: "this Mac". */
   host: string
+  /** Vector Local is on: only models someone hosts can be used, so only those are offered. In words, where they are. */
+  local?: string
   onOwnKey: () => void
   onHost: () => void
   onFolder: () => void
@@ -106,6 +108,7 @@ export function SetupCard(props: {
             <Switch fallback={language.t("vxs.new.setup.model.detail")}>
               <Match when={props.steps.model === "done"}>{model()}</Match>
               <Match when={signing()}>{language.t("vxs.new.setup.model.signing")}</Match>
+              <Match when={props.local}>{props.local}</Match>
               <Match when={none()}>{language.t("vxs.new.setup.model.none")}</Match>
               <Match when={failure()}>{(message) => <span data-slot="error">{message()}</span>}</Match>
             </Switch>
@@ -115,6 +118,11 @@ export function SetupCard(props: {
             <Match when={signing()}>
               <VxsButton kind="ghost" size={24} data-action="setup-cancel" onClick={() => signIn.cancel()}>
                 {language.t("vxs.new.setup.model.cancel")}
+              </VxsButton>
+            </Match>
+            <Match when={props.steps.model !== "done" && props.local}>
+              <VxsButton kind="primary" size={24} data-action="setup-host" onClick={() => props.onHost()}>
+                {language.t("vxs.new.setup.model.host")}
               </VxsButton>
             </Match>
             <Match when={props.steps.model !== "done"}>

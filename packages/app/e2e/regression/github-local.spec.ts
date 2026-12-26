@@ -44,7 +44,7 @@ async function expectOff(page: Page, name: string, service: string) {
 
 const push = (page: Page, on: boolean) => {
   const setup = sessionDialogs({ github: { state: "repos" }, gitlab: true })
-  return open(page, setup, on, on ? setup.paths.session : "/")
+  return open(page, setup, on, setup.paths.session)
 }
 const clone = (page: Page, on: boolean) => {
   const setup = onboarding({ desktop: { github: "in" } })
@@ -73,13 +73,12 @@ test.describe("the new design", () => {
 })
 
 test.describe("the old design", () => {
-  // Its push dialogs open from Vector Cloud's connections.
+  // Its push dialogs open from the session's menu.
   for (const host of ["GitHub", "GitLab"]) {
     test(`Push to ${host} says it is off in Vector Local`, async ({ page }) => {
       await push(page, false)
-      await page.getByRole("button", { name: "Vector Cloud", exact: true }).click()
-      await page.getByRole("button", { name: "Connections", exact: true }).click()
-      await page.getByRole("button", { name: `Push to ${host}` }).click()
+      await page.getByRole("button", { name: "More options", exact: true }).last().click()
+      await page.getByRole("menuitem", { name: `Push to ${host}…`, exact: true }).click()
       await expectOff(page, `Push to ${host}`, host.toLowerCase())
     })
   }

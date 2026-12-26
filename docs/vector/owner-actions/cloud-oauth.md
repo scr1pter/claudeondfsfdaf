@@ -1,6 +1,8 @@
-# Configure Vector Cloud sign-in (Vercel and Supabase)
+# Vercel and Supabase sign-in for published desktops
 
-Vector Cloud → Connections offers **Connect Vercel** and **Connect Supabase** (one-click sign-in in the browser) when Vector's sign-in broker on `vectordev.ai` reports the provider as configured, and **Use access token** in every case. This page is the owner's checklist for that broker: the two provider registrations, the server variables, the deploy and the checks in the desktop. All of it is an owner action; nothing here was registered, changed or deployed by an agent.
+Vector no longer connects Vercel or Supabase accounts: the deploy screens, called Vector Cloud, are removed after desktop 1.99.120. Keep the sign-in broker on `vectordev.ai` and the two provider registrations while people still use a published version that signs in through them. The current version uses the broker for one thing, revoking a Supabase sign-in on **Disconnect** (More > Connected tools).
+
+What follows is the owner's checklist for the broker as published versions use it: the two provider registrations, the server variables, the deploy and the checks in such a desktop. The desktop files it names are those of these versions, and so are the sections on the desktop. All of it is an owner action; nothing here was registered, changed or deployed by an agent.
 
 ## Where it stands (read 2026-10-15)
 
@@ -119,7 +121,7 @@ For staging, register separate provider apps whose callbacks use the staging ori
 
 ## 5. Verify in the desktop
 
-Before using real accounts, `bun --no-env-file test ./src/main/cloud-signin.test.ts` in `packages/desktop` runs both sign-ins against the broker code and local fakes. It proves Vector's side only, not your registrations.
+Before using real accounts, `bun test ./src/oauth.test.ts` in `packages/cloud` runs both sign-ins against the broker code and local fakes. It proves Vector's side only, not your registrations.
 
 Use disposable Vercel and Supabase projects and an installed desktop build. Record the build version and the results with the release evidence.
 

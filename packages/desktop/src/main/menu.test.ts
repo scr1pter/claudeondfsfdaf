@@ -6,11 +6,14 @@ import type { MenuItemConstructorOptions } from "electron"
 const built: MenuItemConstructorOptions[][] = []
 mock.module("electron", () => ({
   app: { isPackaged: false },
-  BrowserWindow: {},
+  BrowserWindow: { getFocusedWindow: () => null },
   Menu: { buildFromTemplate: (menu: MenuItemConstructorOptions[]) => built.push(menu), setApplicationMenu() {} },
   shell: {},
 }))
-mock.module("./desktop-menu-actions", () => ({ runDesktopMenuAction() {} }))
+const ran: string[] = []
+mock.module("./desktop-menu-actions", () => ({
+  runDesktopMenuAction: (_: unknown, action: string) => ran.push(action),
+}))
 
 const platform = process.platform
 Object.defineProperty(process, "platform", { value: "darwin" })
@@ -29,5 +32,19 @@ const keys = (signature: boolean) => {
 test("New Session has the keys of the design the windows are in, and every other item keeps its own", () => {
   const today = keys(false)
   expect(today.get("New Session")).toBe("Shift+Cmd+S")
-  expect(keys(true)).toEqual(new Map([...today, ["New Session", "Cmd+N"]]))
+  expect(keys(true)).toEqual(new Map([...today, ["New Session", "Cmd+N"], ["Actual Size", "Cmd+0"]]))
+})
+
+test("Actual Size is the Mac's own in today's design, and Vector's in the new one, whose normal size is a zoom", () => {
+  const item = (signature: boolean) => {
+    keys(signature)
+    return built
+      .at(-1)!
+      .flatMap((menu) => (menu.submenu ?? []) as MenuItemConstructorOptions[])
+      .find((entry) => entry.role === "resetZoom" || entry.label === "Actual Size")
+  }
+  expect(item(false)).toEqual({ role: "resetZoom" })
+  expect(item(true)?.role).toBeUndefined()
+  item(true)!.click!({} as never, undefined, {} as never)
+  expect(ran).toEqual(["view.resetZoom"])
 })

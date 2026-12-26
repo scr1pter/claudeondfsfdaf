@@ -123,7 +123,7 @@ export const EditTool = Tool.define(
           let diff = patch(change.contentOld, change.contentNew)
           yield* ctx.ask({
             permission: "edit",
-            patterns: yield* editPatterns(ctx, instance.worktree, filePath),
+            patterns: yield* editPatterns(ctx, instance, filePath),
             always: ["*"],
             metadata: {
               filepath: filePath,

@@ -5,6 +5,7 @@ import { Database } from "@vectordevai/core/database/database"
 import { EventTable } from "@vectordevai/core/event/sql"
 import { SessionEvent } from "@vectordevai/schema/session-event"
 import { LayerNode } from "@vectordevai/core/effect/layer-node"
+import { ConfigManaged } from "@vectordevai/core/config/managed"
 import { FreeModels } from "@vectordevai/core/free-models"
 import { FreeModelGuests } from "@vectordevai/core/free-model-guests"
 import { Computer } from "@vectordevai/schema/computer"
@@ -76,6 +77,7 @@ import { Ripgrep } from "@vectordevai/core/ripgrep"
 import { Format } from "../../src/format"
 import { reloadInstance, TestInstance, tmpdirScoped, trustWorkspace } from "../fixture/fixture"
 import { awaitWithTimeout, pollWithTimeout, testEffect } from "../lib/effect"
+import { filesystem, noted, there } from "../../../core/test/lib/looked-for"
 import { seen } from "../lib/file-state"
 import { httpError, raw, reply, TestLLMServer, type Reply } from "../lib/llm-server"
 import { SpendGuard } from "@vectordevai/core/spend-guard"
@@ -275,6 +277,7 @@ function makePrompt(input?: { mcpInstructions?: MCP.ServerInstructions[]; proces
     [LSP.node, lsp],
     [MCP.node, makeMcp({ instructions: input?.mcpInstructions })],
     [RuntimeFlags.node, runtimeFlags],
+    [FSUtil.node, filesystem],
   ] as const
   if (input?.processor === "blocking") {
     return LayerNode.compile(promptRoot, [...replacements, [SessionProcessor.node, blockingProcessor]])
@@ -282,6 +285,8 @@ function makePrompt(input?: { mcpInstructions?: MCP.ServerInstructions[]; proces
   return LayerNode.compile(promptRoot, replacements)
 }
 
+// Whether the person of the fixture lets a model that may train see the screen.
+const screenForTraining = { on: false }
 const computerRequests: LLM.StreamInput[] = []
 
 function makeHttp(input?: {
@@ -304,6 +309,7 @@ function makeHttp(input?: {
               unavailable: () => Effect.succeed(undefined),
               capabilities: () => Effect.succeed({ available: true, protocol: 1 }),
               actions: () => Effect.succeed(["read_ui"] as const),
+              training: (model) => Effect.succeed(ComputerAvailability.mayTrain(model) && screenForTraining.on),
             }),
           ] as const,
           [
@@ -1086,6 +1092,51 @@ it.instance("title generation sends only what the user typed", () =>
   }),
 )
 
+for (const title of ["Fix the footer links", "Footer, by hand"]) {
+  const renamed = title === "Footer, by hand"
+  it.instance(
+    `a session named after the agent it was made for ${renamed ? "keeps the name a person gave it" : "takes its name from the first message"}`,
+    () =>
+      Effect.gen(function* () {
+        const { llm } = yield* useServerConfig(providerCfg)
+        const { prompt, sessions, chat } = yield* boot({ title })
+        yield* sessions.setMetadata({
+          sessionID: chat.id,
+          metadata: { vector: { kind: "agent-launch", name: "Fix the footer links" } },
+        })
+        yield* llm.text("done")
+        yield* prompt.prompt({
+          sessionID: chat.id,
+          agent: "build",
+          parts: [{ type: "text", text: "Fix the login redirect" }],
+        })
+        const found = (yield* sessions.get(chat.id)).title
+        if (renamed) expect(found).toBe(title)
+        if (!renamed) expect(["Fix the login redirect", "E2E Title"]).toContain(found)
+      }),
+  )
+}
+
+it.instance("a session named after its agent takes its name from the first message, also after a terminal command", () =>
+  Effect.gen(function* () {
+    const { llm } = yield* useServerConfig(providerCfg)
+    const { prompt, sessions, chat } = yield* boot({ title: "Fix the footer links" })
+    yield* sessions.setMetadata({
+      sessionID: chat.id,
+      metadata: { vector: { kind: "agent-launch", name: "Fix the footer links" } },
+    })
+    yield* prompt.shell({ sessionID: chat.id, agent: "build", command: "echo hi" })
+    expect((yield* sessions.get(chat.id)).title).toBe("Fix the footer links")
+    yield* llm.text("done")
+    yield* prompt.prompt({
+      sessionID: chat.id,
+      agent: "build",
+      parts: [{ type: "text", text: "Fix the login redirect" }],
+    })
+    expect(["Fix the login redirect", "E2E Title"]).toContain((yield* sessions.get(chat.id)).title)
+  }),
+)
+
 it.instance("a client-named session answers without a separate title request", () =>
   Effect.gen(function* () {
     const { llm } = yield* useServerConfig(providerCfg)
@@ -1843,6 +1894,27 @@ const firstRequestBody = Effect.fn("test.firstRequestBody")(function* (input: {
   return body
 })
 
+computerPrompts.instance(
+  "computer is offered to a model that may train where the person lets it see the screen, never with a guest",
+  () =>
+    withComputer(
+      Effect.acquireUseRelease(
+        Effect.sync(() => (screenForTraining.on = true)),
+        () =>
+          Effect.gen(function* () {
+            const freeModel = { source: "openrouter", dataPolicy: "may-train" } as const
+            const own = yield* firstRequestBody({ freeModel, computerMention: true, captureComputer: true })
+            expect(own).toContain('"name":"computer"')
+            expect(own).not.toContain(ComputerAvailability.message("may-train"))
+            const visited = yield* firstRequestBody({ freeModel, guest: true, captureComputer: true })
+            expect(visited).not.toContain('"name":"computer"')
+          }),
+        () => Effect.sync(() => (screenForTraining.on = false)),
+      ),
+    ),
+  30_000,
+)
+
 // The fake availability layer above supplies no OS capability or input access.
 function withComputer<A, E, R>(effect: Effect.Effect<A, E, R>) {
   return Effect.acquireUseRelease(
@@ -2073,9 +2145,10 @@ it.instance(
       expect(body).not.toContain("You are a Subagent working on a brief")
       // No team is configured here, so neither the teammate tool nor its guidance is sent.
       expect(body).not.toContain("send_teammate_message")
-      // The browser and cloud tools are not offered outside the desktop, so their policies are left out too.
+      // The browser tool is not offered outside the desktop, so its policy is left out too.
       expect(body).not.toContain("<browser_engineering_policy>")
-      expect(body).not.toContain("<vector_cloud_policy>")
+      // A run on GitHub Actions, where this suite runs too, does not deploy.
+      expect(body.includes("<deploy_policy>")).toBe(process.env.GITHUB_ACTIONS !== "true")
       expect(body).toContain("<completion_policy>")
     }),
   15_000,
@@ -3515,6 +3588,8 @@ const twoModels = (url: string) => {
   }
 }
 const full = { input: 99_000, output: 900 }
+// A conversation that a summary can shorten: under 4,096 tokens none is written, whatever the provider counts.
+const zero = `zero ${"and more ".repeat(2_500)}`
 
 for (const auto of [false, true])
   it.instance(
@@ -3529,8 +3604,8 @@ for (const auto of [false, true])
         const send = (text: string, model = ref) =>
           prompt.prompt({ sessionID: chat.id, agent: "build", model, parts: [{ type: "text", text }] })
         // The summary would cover the first turn and keep the later ones.
-        for (const text of ["zero", "one"]) {
-          yield* llm.text(`reply ${text}`)
+        for (const text of [zero, "one"]) {
+          yield* llm.text(`reply ${text.slice(0, 4)}`)
           yield* send(text)
         }
         if (auto) yield* llm.push(reply().text("reply two").tool("glob", { pattern: "*" }).usage(full))
@@ -3573,7 +3648,7 @@ it.instance("a message ends with the reason when the conversation is too long an
     const send = (text: string) =>
       prompt.prompt({ sessionID: chat.id, agent: "build", model: ref, parts: [{ type: "text", text }] })
     yield* llm.text("reply zero")
-    yield* send("zero")
+    yield* send(zero)
     yield* llm.push(reply().text("reply one").tool("glob", { pattern: "*" }).usage(full))
     for (const _ of [0, 1, 2]) yield* llm.error(402, { error: { message: "no credit for this model" } })
     yield* llm.text("never requested")
@@ -3632,8 +3707,8 @@ it.instance("a message refused as too long goes out once behind the summary", ()
     const send = (text: string) =>
       prompt.prompt({ sessionID: chat.id, agent: "build", model: ref, parts: [{ type: "text", text }] })
     // Enough turns for the summary to keep the newest ones word for word.
-    for (const text of ["zero", "one", "two"]) {
-      yield* llm.text(`reply ${text}`)
+    for (const text of [zero, "one", "two"]) {
+      yield* llm.text(`reply ${text.slice(0, 4)}`)
       yield* send(text)
     }
     yield* llm.error(400, tooLong)
@@ -3665,11 +3740,11 @@ it.instance("a message that is too long for the model ends with what to do, and 
     expect(refused.info).toMatchObject({
       error: { name: "ContextOverflowError", data: { message: expect.stringContaining("Shorten your message") } },
     })
-    // No summary is paid for, since there is nothing but the message.
-    expect(yield* llm.calls).toBe(1)
+    // No summary is paid for, since there is nothing but the message. It goes out once more, for a short reply.
+    expect((yield* llm.hits).map((hit) => hit.text.includes("anchored summary"))).toEqual([false, false])
 
     expect(texts(yield* send("one"))).toEqual(["answered"])
-    const sent = (yield* llm.hits).slice(1).map((hit) => hit.text)
+    const sent = (yield* llm.hits).slice(2).map((hit) => hit.text)
     expect(sent.map((text) => text.includes("anchored summary"))).toEqual([false, true, false])
     // Its middle is left out of the summary's request, and no emoji is cut in half.
     expect(sent[1]).toContain("[The middle of this message was left out here.]")
@@ -3690,8 +3765,8 @@ it.instance("a conversation that the model keeps refusing as too long ends after
     const send = (text: string) =>
       prompt.prompt({ sessionID: chat.id, agent: "build", model: ref, parts: [{ type: "text", text }] })
     yield* llm.push(reply().text("at work ".repeat(100)).tool("glob", { pattern: "*" }))
-    for (const text of ["zero", "one"]) {
-      yield* llm.text(`reply ${text}`)
+    for (const text of [zero, "one"]) {
+      yield* llm.text(`reply ${text.slice(0, 4)}`)
       yield* send(text)
     }
     yield* llm.respond((hit) =>
@@ -3699,7 +3774,8 @@ it.instance("a conversation that the model keeps refusing as too long ends after
     )
     expect((yield* send("two")).info).toMatchObject({ error: { name: "ContextOverflowError" } })
     const sent = (yield* llm.hits).slice(3).map((hit) => hit.text.includes("anchored summary"))
-    expect(sent).toEqual([false, true, false, true, false])
+    // Behind a summary nothing is counted yet, so each time it goes out once more for a short reply.
+    expect(sent).toEqual([false, true, false, false, true, false, false])
   }),
 )
 
@@ -3711,7 +3787,7 @@ it.instance("a finished answer over the limit is left at that, and the next mess
     const send = (text: string) =>
       prompt.prompt({ sessionID: chat.id, agent: "build", model: ref, parts: [{ type: "text", text }] })
     yield* llm.push(reply().text("reply zero").usage(full).stop())
-    expect(texts(yield* send("zero"))).toEqual(["reply zero"])
+    expect(texts(yield* send(zero))).toEqual(["reply zero"])
     expect(yield* llm.calls).toBe(1)
     yield* llm.text("the summary")
     yield* llm.text("the answer")
@@ -3866,8 +3942,8 @@ for (const overflow of [false, true])
         const chat = yield* sessions.create({ title: "Pinned" })
         const send = (text: string) =>
           prompt.prompt({ sessionID: chat.id, agent: "build", model: ref, parts: [{ type: "text", text }] })
-        for (const text of ["zero", "one"]) {
-          yield* llm.text(`reply ${text}`)
+        for (const text of [zero, "one"]) {
+          yield* llm.text(`reply ${text.slice(0, 4)}`)
           yield* send(text)
         }
         if (overflow) yield* llm.error(400, { type: "error", error: { code: "context_length_exceeded" } })
@@ -4093,8 +4169,8 @@ it.instance("a command for a subagent runs once when the request it joined turns
     const chat = yield* sessions.create({ title: "Pinned" })
     const send = (text: string) =>
       prompt.prompt({ sessionID: chat.id, agent: "build", model: ref, parts: [{ type: "text", text }] })
-    for (const text of ["zero", "one"]) {
-      yield* llm.text(`reply ${text}`)
+    for (const text of [zero, "one"]) {
+      yield* llm.text(`reply ${text.slice(0, 4)}`)
       yield* send(text)
     }
     let go = () => {}
@@ -6101,6 +6177,59 @@ noLLMServer.instance(
 )
 
 noLLMServer.instance(
+  "a file on another computer that a brief or a client names is looked for by nothing before it is allowed",
+  () =>
+    Effect.gen(function* () {
+      const { directory } = yield* TestInstance
+      const prompt = yield* SessionPrompt.Service
+      const permission = yield* Permission.Service
+      const sessions = yield* Session.Service
+      const looked: string[] = []
+      // What is looked for on this computer is noted.
+      yield* writeText(path.join(directory, "noted.txt"), "Words\n")
+      yield* noted(looked, prompt.resolvePromptParts("Inspect @noted.txt"))
+      expect(looked.some((name) => name.includes("noted.txt"))).toBe(true)
+      if (process.platform !== "win32") return
+      const parent = yield* sessions.create({ title: "Parent" })
+      for (const part of [
+        undefined,
+        { type: "file" as const, mime: "image/png", filename: "a.png", url: "file://made-up-host/share/a.png" },
+        { type: "file" as const, mime: "text/plain", filename: "a", url: "file://made-up-host/share/a?start=2&end=2" },
+      ]) {
+        looked.length = 0
+        const child = yield* sessions.create({ title: "Child", parentID: parent.id, agent: "general" })
+        const patterns = yield* noted(
+          looked,
+          Effect.gen(function* () {
+            const parts = part
+              ? [{ id: PartID.ascending(), ...part }]
+              : yield* prompt.resolvePromptParts("Inspect @//made-up-host/share/a.txt")
+            const fiber = yield* prompt
+              .prompt({ sessionID: child.id, agent: "general", model: ref, noReply: true, parts })
+              .pipe(Effect.forkChild)
+            const request = yield* pollWithTimeout(
+              permission
+                .list()
+                .pipe(Effect.map((items) => items.find((item) => item.permission === "external_directory"))),
+              "the file did not request external-directory permission",
+              "15 seconds",
+            )
+            yield* permission.reply({ requestID: request.id, reply: "reject" })
+            expect(Exit.isSuccess(yield* Fiber.await(fiber))).toBe(true)
+            return request.patterns
+          }),
+        )
+        expect({ part, looked: there(looked), first: patterns[0] }).toEqual({
+          part,
+          looked: [],
+          first: "\\\\made-up-host\\share\\*",
+        })
+      }
+    }),
+  { trusted: true, git: true, config: cfg },
+)
+
+noLLMServer.instance(
   "client binary file parts outside the project require external-directory approval",
   () =>
     Effect.gen(function* () {
@@ -6141,6 +6270,51 @@ noLLMServer.instance(
       expect(exit.value.parts).toEqual([
         expect.objectContaining({ id, type: "text", text: expect.stringContaining("Read tool failed to read") }),
       ])
+    }),
+  { trusted: true, config: cfg },
+)
+
+noLLMServer.instance(
+  "a file part behind a link stays shut where the company refuses its folder, whatever the session allows",
+  () =>
+    Effect.gen(function* () {
+      yield* Effect.acquireRelease(
+        Effect.sync(() =>
+          ConfigManaged.useTestPolicies([
+            {
+              source: "policy",
+              text: JSON.stringify({ permission: { external_directory: { "*/private/*": "deny" } } }),
+            },
+          ]),
+        ),
+        () => Effect.sync(() => ConfigManaged.useTestPolicies(undefined)),
+      )
+      const { directory } = yield* TestInstance
+      const outside = yield* tmpdirScoped()
+      const afs = yield* FSUtil.Service
+      for (const folder of ["private", "shared"]) {
+        yield* afs.writeWithDirs(path.join(outside, folder, "a.txt"), `Words of ${folder}`)
+        yield* Effect.promise(() =>
+          symlink(path.join(outside, folder), path.join(directory, folder.slice(0, 2)), "junction"),
+        )
+      }
+      const session = yield* (yield* Session.Service).create({
+        permission: [{ permission: "*", pattern: "*", action: "allow" }],
+      })
+      const { parts } = yield* (yield* SessionPrompt.Service).prompt({
+        sessionID: session.id,
+        agent: "build",
+        model: ref,
+        noReply: true,
+        parts: ["pr", "sh"].map((link) => ({
+          type: "file" as const,
+          mime: "text/plain",
+          filename: "a.txt",
+          url: pathToFileURL(path.join(directory, link, "a.txt")).href,
+        })),
+      })
+      expect(JSON.stringify(parts)).toContain("Words of shared")
+      expect(JSON.stringify(parts)).not.toContain("Words of private")
     }),
   { trusted: true, config: cfg },
 )

@@ -1163,6 +1163,7 @@ export async function startComputer(deps: ComputerStartupDeps): Promise<Computer
         },
       }
     },
+    training: () => settings.get().prefs.training === true,
     warn: (message, ...fields) => deps.warn(message, ...fields),
   }).catch((error: unknown) => {
     deps.warn("Computer bridge could not start", error instanceof Error ? error.name : "Error")

@@ -107,7 +107,7 @@ test.describe("the new design", () => {
     const system = { family: expect.stringContaining("-apple-system") }
     expect(await style('[data-vxs-part="sidebar-verbs"] [data-slot="label"]')).toEqual({
       ...system,
-      size: "13px",
+      size: "14px",
       weight: "400",
       color: "rgb(189, 187, 196)",
     })
@@ -119,7 +119,7 @@ test.describe("the new design", () => {
     })
     expect(await style('[data-component="prompt-input"]')).toEqual({
       ...system,
-      size: "14px",
+      size: "14.5px",
       weight: "400",
       color: "rgb(236, 235, 239)",
     })

@@ -10,7 +10,7 @@ export type ToastSpot = { x: number; x2: number; y?: number; y2?: number; align:
 const EDGE = 20
 const SIDE = 16
 const GAP = 8
-/** Under the header, whose buttons stay free too. In the desktop app the header starts under the window's own strip. */
+/** Under the header, whose buttons stay free too. */
 const TOP = 56
 /** Beside an open sidebar a narrow window has no room left for a toast: it takes the whole width there. */
 const ROOM = 300
@@ -20,16 +20,14 @@ const clear = (a: Box, b: Box) => a.right <= b.left || a.left >= b.right || a.bo
 /** `dock` is the message box with what stands on it; `keep` is what must not be covered. */
 export function toastSpot(input: {
   window: { width: number; height: number }
-  /** The left edge of the stage, and how tall the strip of the window's own buttons above it is. */
+  /** The left edge of the stage. */
   left: number
-  strip?: number
   toast: { width: number; height: number }
   dock?: Box
   keep: Box[]
 }): ToastSpot {
   const across = (x: number, x2: number) => (input.window.width - x - x2 < ROOM ? { x: 0, x2: 0 } : { x, x2 })
   const stage = across(input.left, 0)
-  const top = TOP + (input.strip ?? 0)
   const spots: ToastSpot[] = [
     ...(input.dock
       ? [
@@ -41,11 +39,11 @@ export function toastSpot(input: {
         ]
       : []),
     { ...stage, y2: EDGE, align: "center" },
-    { ...stage, y: top, align: "center" },
+    { ...stage, y: TOP, align: "center" },
     { ...stage, y2: EDGE, align: "flex-start" },
     { ...stage, y2: EDGE, align: "flex-end" },
-    { ...stage, y: top, align: "flex-start" },
-    { ...stage, y: top, align: "flex-end" },
+    { ...stage, y: TOP, align: "flex-start" },
+    { ...stage, y: TOP, align: "flex-end" },
   ]
   const keep = input.dock ? [...input.keep, input.dock] : input.keep
   // A full-screen dialog leaves nothing clear: its buttons are at its foot, so the toast goes to the top.
@@ -53,7 +51,7 @@ export function toastSpot(input: {
     spots.find((spot) => {
       const at = area(spot, input)
       // A question can reach up to the header: over it there is no place then.
-      return at.top >= top && keep.every((box) => clear(box, at))
+      return at.top >= TOP && keep.every((box) => clear(box, at))
     }) ?? spots.find((spot) => spot.y !== undefined)!
   )
 }
@@ -111,7 +109,6 @@ export function createToastPlace() {
       const spot = toastSpot({
         window: { width: innerWidth, height: innerHeight },
         left: stageLeft(),
-        strip: parseFloat(document.documentElement.style.getPropertyValue("--vector-native-chrome-height")) || 0,
         toast: { width: toast.offsetWidth, height: toast.offsetHeight },
         dock: dockBox(element),
         keep: [...document.querySelectorAll('[role="dialog"], [role="alertdialog"]')]

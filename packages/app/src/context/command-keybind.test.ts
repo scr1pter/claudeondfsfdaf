@@ -127,6 +127,7 @@ describe("shortcuts by the place of the key, in the Signature shell", () => {
   const pressed = { key: "™", code: "Digit2", metaKey: true, altKey: true }
 
   test("Option with a digit runs its command, and today's shell does not change", () => {
+    localStorage.setItem(SIGNATURE_MIRROR_KEY, "0")
     expect(run(browser, pressed)).toBeUndefined()
     expect(matchKeybind(parseKeybind("meta+alt+2"), keydown(pressed))).toBe(false)
     localStorage.setItem(SIGNATURE_MIRROR_KEY, "1")
@@ -165,6 +166,7 @@ describe("shortcuts by the place of the key, in the Signature shell", () => {
   })
 
   test("a recorded shortcut is saved as the key pressed, so a clash is seen", () => {
+    localStorage.setItem(SIGNATURE_MIRROR_KEY, "0")
     const at = keydown({ key: "@", code: "Digit2", ctrlKey: true, shiftKey: true })
     expect(recordedKeys(at)).toEqual(["@"])
     localStorage.setItem(SIGNATURE_MIRROR_KEY, "1")

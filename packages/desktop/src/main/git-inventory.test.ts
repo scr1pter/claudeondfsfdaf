@@ -23,12 +23,10 @@ type Entry = { git: "helper" | "command" | "inside"; asks: keyof typeof ASKS; st
 type Other = { git: "none"; starts: number; why: string }
 
 // The question each kind of start asks before it: git by the address it would really use, the GitHub CLI as GitHub, and
-// Brain Vault by the one address it has. The Vercel CLI asks as Vector Cloud. `never` is for a program that connects
-// nowhere.
+// Brain Vault by the one address it has. `never` is for a program that connects nowhere.
 const ASKS = {
   connect: /\bconnectRefusal\(/,
   gh: /\bghRefusal\(/,
-  vercel: /\bEgress\.decide\(\{\s*source: "vector-cloud"/,
   vault: /\bEgress\.decide\(\{\s*source: "git-remote"/,
   never: /^/,
 }
@@ -70,12 +68,6 @@ const INVENTORY: Record<string, Entry | Other> = {
   "image-convert.ts": { git: "none", starts: 1, why: "The system's image converter." },
   "ipc.ts": { git: "none", starts: 1, why: "The system's opener for a file or an app." },
   "mac-update-installer.ts": { git: "none", starts: 1, why: "The macOS update installer script." },
-  "publish.ts": {
-    git: "inside",
-    asks: "vercel",
-    starts: 1,
-    why: "The project's build, whose git is its own, and the Vercel CLI, which runs git status in the project: with Vector Local on it finds no repository.",
-  },
   "runtime-bootstrap.ts": {
     git: "none",
     starts: 1,
@@ -107,8 +99,6 @@ const NAMED: Record<string, readonly string[]> = {
     'command: "git remote set-url origin https://github.com/<owner>/<repo>.git"',
     'command: "git switch -c <branch>"',
   ],
-  "cloud-console.ts": ["Stop tracking it with \\`git rm --cached .env\\`"],
-  "cloud-supabase-keys.ts": ["Stop tracking it with `git rm --cached .env`"],
   // What the search for a git outside every repository is for, what git says of its version, and the account in an SSH
   // address.
   "github-clone.ts": ['outsideAgentPath("git"', "/git version (", 'url.username !== "git"'],

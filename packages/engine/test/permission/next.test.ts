@@ -2,6 +2,7 @@ import { PermissionV1 } from "@vectordevai/core/v1/permission"
 import { PermissionPolicy } from "@vectordevai/schema/permission-policy"
 import { test, expect } from "bun:test"
 import os from "os"
+import path from "path"
 import { Cause, Deferred, Effect, Exit, Fiber, Layer } from "effect"
 import { EventV2Bridge } from "../../src/event-v2-bridge"
 import { CrossSpawnSpawner } from "@vectordevai/core/cross-spawn-spawner"
@@ -9,7 +10,7 @@ import { Permission } from "../../src/permission"
 import { InstanceBootstrap } from "../../src/project/bootstrap"
 import { InstanceStore } from "../../src/project/instance-store"
 import { TestInstance, tmpdirScoped } from "../fixture/fixture"
-import { testEffect } from "../lib/effect"
+import { pollWithTimeout, testEffect } from "../lib/effect"
 import { MessageID, SessionID } from "../../src/session/schema"
 import { AppNodeBuilder } from "@vectordevai/core/effect/app-node-builder"
 import { LayerNode } from "@vectordevai/core/effect/layer-node"
@@ -1190,6 +1191,37 @@ it.instance(
 )
 
 it.instance(
+  "ask - a question about a search of tens of thousands of files is put, and answered, in seconds",
+  () =>
+    Effect.gen(function* () {
+      const permission = yield* Permission.Service
+      const files = Array.from({ length: 40_000 }, (_, index) => `../outside/folder-${index % 500}/file-${index}.ts`)
+      const search = ask({
+        sessionID: SessionID.make("session_large_search"),
+        permission: "read",
+        patterns: files,
+        metadata: {},
+        always: ["*"],
+        ruleset: Permission.fromConfig({ read: "ask" }),
+      })
+      // Every name looked for among all others would take many times as long.
+      const start = performance.now()
+      const first = yield* search.pipe(Effect.forkScoped)
+      const question = yield* pollWithTimeout(
+        permission.list().pipe(Effect.map((list) => list[0])),
+        "the question was not put",
+        "50 seconds",
+      )
+      expect(question.patterns).toHaveLength(files.length)
+      yield* reply({ requestID: question.id, reply: "always" })
+      yield* Fiber.join(first)
+      expect(yield* search).toBeUndefined()
+      expect(performance.now() - start).toBeLessThan(10_000)
+    }),
+  { git: true },
+)
+
+it.instance(
   "ask - a command line that gives a program its input is not answered by an earlier always",
   () =>
     Effect.gen(function* () {
@@ -1272,6 +1304,40 @@ it.instance(
         { permission: "bash", pattern: "npm *", action: "deny" },
       ]).pipe(Effect.flip)
       expect(denied).toBeInstanceOf(PermissionV1.DeniedError)
+    }),
+  { git: true },
+)
+
+it.instance(
+  "ask - a line that a rule asks about is answered by an always for that line, not by one for a command in it",
+  () =>
+    Effect.gen(function* () {
+      const ruleset = Permission.fromConfig({ bash: { "*": "allow", "git status": "ask", "git status &&*": "ask" } })
+      const command = (...commands: string[]) =>
+        ask({
+          sessionID: SessionID.make("session_line"),
+          permission: "bash",
+          patterns: commands,
+          metadata: { command: commands.join(" && ") },
+          always: commands,
+          ruleset,
+        })
+      const line = "git status && git log -1"
+      const waiting = yield* command("git status", "git log -1").pipe(Effect.forkScoped)
+      expect((yield* waitForPending(1))[0].always).toEqual(["git status", "git log -1", line])
+      const one = yield* command("git status").pipe(Effect.forkScoped)
+      const [still, single] = yield* waitForPending(2)
+      yield* reply({ requestID: single.id, reply: "always" })
+      yield* Fiber.join(one)
+      expect(yield* command("git status")).toBeUndefined()
+      expect((yield* list()).map((item) => item.id)).toEqual([still.id])
+
+      yield* reply({ requestID: still.id, reply: "always" })
+      yield* Fiber.join(waiting)
+      expect(yield* command("git status", "git log -1")).toBeUndefined()
+      const other = yield* command("git status", "git log -2").pipe(Effect.forkScoped)
+      yield* reply({ requestID: (yield* waitForPending(1))[0].id, reply: "once" })
+      yield* Fiber.join(other)
     }),
   { git: true },
 )
@@ -2275,12 +2341,55 @@ test("hold - keeps an own deny in what a company allows, in any letter case Wind
   }
 })
 
+test("hold - a folder refused by its name is refused with what is in it, but for what a later rule allows there", () => {
+  const own = Permission.fromConfig({
+    external_directory: { "*": "allow", "/w/private": "deny", "/w/private/shared/*": "allow", "/w/mine": "deny" },
+  })
+  const says = (rules: PermissionV1.Rule[], folder: string) =>
+    Permission.evaluate("external_directory", folder, rules).action
+  const folders = ["/w/private", "/w/private/a", "/w/private/shared/a", "/w/mine", "/w/mine/a", "/w/other/a"]
+  const beside = [
+    { read: { "secrets/*": "deny" } },
+    { external_directory: { "/w/*": "deny", "/w/private/*": "allow", "/w/mine/*": "allow", "/w/other/*": "allow" } },
+  ] as const
+  expect(
+    beside.map((company) =>
+      folders.map((folder) => says(Permission.hold(own, Permission.fromConfig(company)), folder)),
+    ),
+  ).toEqual([
+    ["deny", "deny", "allow", "deny", "deny", "allow"],
+    ["deny", "deny", "allow", "deny", "deny", "allow"],
+  ])
+})
+
 test("hold - a statement that cannot be read still asks where the agent has no rule written for it", () => {
   const company = Permission.fromConfig({ bash: { "curl *": "deny", "#unread *": "allow" } })
   const answer = (bash: Record<string, "allow" | "ask" | "deny">) =>
     Permission.evaluate("bash", "#unread git log", Permission.hold(Permission.fromConfig({ bash }), company)).action
   expect(answer({ "*": "allow" })).toBe("ask")
   expect(answer({ "*": "allow", "#unread git*": "allow" })).toBe("allow")
+  // As the settings have it: the agent's rules hold the company's list, and one of its refusals is on the same.
+  const listed = { "* --force": "deny", "#unread *": "allow" } as const
+  const held = (bash: Record<string, "allow" | "ask" | "deny">) =>
+    Permission.evaluate(
+      "bash",
+      "#unread git log",
+      Permission.hold(Permission.fromConfig({ bash: { ...listed, ...bash } }), Permission.fromConfig({ bash: listed })),
+    ).action
+  expect(held({})).toBe("allow")
+  expect(held({ "*": "allow", "git *": "ask" })).toBe("ask")
+  expect(held({ "*": "allow", "git *": "ask", "#unread git*": "allow" })).toBe("allow")
+})
+
+test("fromConfig - the example in the settings guide refuses what it says", async () => {
+  const guide = await Bun.file(path.join(import.meta.dir, "../../../core/src/plugin/skill/customize-vector.md")).text()
+  const rules = Permission.fromConfig(JSON.parse(`{${guide.match(/^"permission": \{[^]*?^\}/m)![0]}}`).permission)
+  const action = (permission: string, pattern: string) => Permission.evaluate(permission, pattern, rules).action
+  expect(action("bash", "rm x")).toBe("deny")
+  expect(action("bash", "git status")).toBe("allow")
+  expect(action("bash", "ls")).toBe("ask")
+  expect(action("external_directory", path.join(os.homedir(), "secrets/*"))).toBe("deny")
+  expect(action("external_directory", path.join(os.homedir(), "notes/*"))).toBe("allow")
 })
 
 test("hold - a company's list of sites grows with its sites, not with their square", () => {
@@ -2377,6 +2486,120 @@ test("hold - sites an agent refuses and allows in turn are not repeated for each
       "https://open7.example/a",
     ].map((url) => Permission.evaluate("browser_external", url, rules).action),
   ).toEqual(["allow", "deny", "deny", "deny", "deny"])
+})
+
+test("hold - a company's long list stays as long as it is where an agent refuses some of its own sites", () => {
+  const list = (count: number, action: "allow" | "deny") =>
+    Object.fromEntries(
+      Array.from({ length: count }, (_, at) => [
+        [`https://site${at}.example/*`, action],
+        [`https://*.site${at}.example/*`, action],
+      ]).flat(),
+    )
+  const all = { "*": "deny", ...list(300, "allow") } as const
+  const company = Permission.fromConfig({ browser_external: all })
+  // As the settings have it: what the agent refuses stands in the place of what the company allows.
+  const own = { ...all, ...list(60, "deny"), "https://site99.example/a*": "deny" } as const
+  const rules = Permission.hold(Permission.fromConfig({ "*": "allow", browser_external: own }), company)
+  expect(rules.length).toBeLessThan(1500)
+  expect(
+    [
+      "https://site7.example/a",
+      "https://a.site7.example/b",
+      "https://site99.example/a",
+      "https://site99.example/b",
+      "https://a.site299.example/b",
+      "https://other.example/a",
+    ].map((url) => Permission.evaluate("browser_external", url, rules).action),
+  ).toEqual(["deny", "deny", "deny", "allow", "allow", "deny"])
+})
+
+test("hold - a company's long list with questions in it stays as long as it is, and an agent's own word in it counts", () => {
+  const list = (spelled: (at: number) => string) =>
+    Object.fromEntries(Array.from({ length: 300 }, (_, at) => [spelled(at), at % 10 ? "allow" : "ask"] as const))
+  const company = Permission.fromConfig({
+    browser_external: { "*": "deny", ...list((at) => `https://*.site${at}.example/*`) },
+    read: { "*.pem": "deny", ...list((at) => `**/client${at}/**`) },
+  })
+  const own = Permission.fromConfig({
+    // The first is the company's own rule for that site, said again after its later ones.
+    browser_external: { "https://*.site10.example/*": "ask", "https://*.site20.example/open*": "allow" },
+  })
+  const rules = Permission.hold(Permission.merge(Permission.fromConfig({ "*": "allow" }), company, own), company)
+  expect(rules.length).toBeLessThan(2500)
+  expect(
+    [
+      ["browser_external", "https://a.site10.example/x"],
+      ["browser_external", "https://a.site10.example/x.site11.example/y"],
+      ["browser_external", "https://a.site20.example/x"],
+      ["browser_external", "https://a.site20.example/open"],
+      ["browser_external", "https://a.site21.example/x"],
+      ["browser_external", "https://other.example/x"],
+      ["read", "work/client10/a.ts"],
+      ["read", "work/client11/a.ts"],
+      ["read", "work/a.pem"],
+    ].map(([permission, pattern]) => Permission.evaluate(permission!, pattern!, rules).action),
+  ).toEqual(["ask", "ask", "ask", "allow", "allow", "deny", "ask", "allow", "deny"])
+})
+
+test("hold - what an agent opens again inside its own refusal stays open, however many lines it has", () => {
+  const company = Permission.fromConfig({ bash: { "curl *": "deny" } })
+  const open = (spelled: (at: number) => string) =>
+    Object.fromEntries(Array.from({ length: 60 }, (_, at) => [spelled(at), "allow"] as const))
+  const own = Permission.fromConfig({
+    read: { "*.env": "deny", ...open((at) => `pkg${at}/*`) },
+    bash: { "*--force*": "deny", ...open((at) => `git push --force origin x${at}*`) },
+  })
+  const rules = Permission.hold(Permission.merge(Permission.fromConfig({ "*": "allow" }), company, own), company)
+  expect(
+    [
+      ["read", "pkg3/.env"],
+      ["read", "other/.env"],
+      ["bash", "git push --force origin x3"],
+      ["bash", "git push --force origin main"],
+      ["bash", "curl x"],
+    ].map(([permission, pattern]) => Permission.evaluate(permission!, pattern!, rules).action),
+  ).toEqual(["allow", "deny", "allow", "deny", "deny"])
+})
+
+test("hold - a file a company refuses stays refused beside its question for others in capitals", () => {
+  const answer = (company: Record<string, "ask" | "deny">, file: string) => {
+    const list = Permission.fromConfig({ read: company })
+    const rules = Permission.merge(Permission.fromConfig({ "*": "allow" }), list)
+    const own = Permission.fromConfig({ read: { [file]: "allow" } })
+    return Permission.evaluate("read", file, Permission.hold(Permission.merge(rules, own), list)).action
+  }
+  // On Windows a name in capitals is the one in small letters, so there the question is for that file too, as below.
+  const apart = process.platform === "win32" ? "allow" : "deny"
+  expect(answer({ "secrets/*": "deny", "*.MD": "ask" }, "secrets/README.md")).toBe(apart)
+  expect(answer({ "*.pem": "deny", "Certs/*": "ask" }, "certs/Server.pem")).toBe(apart)
+  expect(answer({ "secrets/*": "deny", "*.md": "ask" }, "secrets/README.md")).toBe("allow")
+  expect(answer({ "*.pem": "deny", "certs/*": "ask" }, "certs/Server.pem")).toBe("allow")
+})
+
+test("joined - a session's own rules lift what its agent refuses, and nothing the company refuses", () => {
+  const company = Permission.fromConfig({
+    bash: { "git push*": "deny", "git push --dry-run*": "allow" },
+    external_directory: { "/work/private": "deny" },
+  })
+  const own = Permission.fromConfig({ "*": "allow", bash: { "npm *": "deny" } })
+  const agent = Permission.keep(Permission.hold(Permission.merge(own, company), company), company)
+  const answers = (session?: Parameters<typeof Permission.fromConfig>[0]) => {
+    const rules = Permission.joined(agent, session && Permission.fromConfig(session))
+    return [
+      ["bash", "git push x"],
+      ["bash", "git push --dry-run"],
+      ["bash", "npm i"],
+      ["external_directory", "/work/private/*"],
+      ["external_directory", "/work/open/*"],
+    ].map(([permission, pattern]) => Permission.evaluate(permission!, pattern!, rules).action)
+  }
+  expect(answers()).toEqual(["deny", "allow", "deny", "deny", "allow"])
+  expect(answers({ "*": "allow" })).toEqual(["deny", "allow", "allow", "deny", "allow"])
+  expect(answers({ "*": "ask" })).toEqual(["deny", "ask", "ask", "deny", "ask"])
+  expect(answers({ bash: "allow" })).toEqual(["deny", "allow", "allow", "deny", "allow"])
+  expect(answers({ external_directory: { "/work/*": "allow" } })).toEqual(["deny", "allow", "deny", "deny", "allow"])
+  expect(answers({ "*": "allow", bash: { "git *": "deny" } })).toEqual(["deny", "deny", "allow", "deny", "allow"])
 })
 
 test("hold - an agent's rules for a folder with capitals stay where a company asks for it in small letters", () => {

@@ -7,26 +7,10 @@ import type { EverywherePreferenceWire } from "@vectordevai/core/everywhere/pref
 import type { PreviewReport } from "@vectordevai/core/preview-report"
 import type { WslServersPlatform } from "@vectordevai/app/wsl/types"
 import type { UpdaterState } from "@vectordevai/app/updater"
-import type { PublishProgressEvent, PublishProjectInput, PublishResult, PublishTarget } from "../main/publish"
-import type {
-  CloudBuildSettings,
-  CloudDatabaseConnection,
-  CloudDeployment,
-  CloudEnvVar,
-  CloudEnvVisibility,
-} from "../main/cloud-console"
-import type {
-  CloudProviderConnection,
-  CloudProviderId,
-  CloudProviderProjectLink,
-  CloudProviderResource,
-} from "../main/cloud-connections"
+import type { CloudProviderId } from "../main/cloud-connections"
 import type { Observed, PageRead } from "../main/browser-page"
 import type { Chip as ResearchBrowserChip } from "../main/research-browser"
-import type { CloudOverview } from "../main/cloud-overview"
 import type { LocalReport, ReportStatuses } from "../main/bug-report"
-import type { SupabaseCommand, SupabaseProgressEvent } from "../main/cloud-supabase"
-import type { VercelCloudApi } from "../main/cloud-vercel-ipc"
 import type { GithubOauthPushInput, GithubPublishInput, GithubPublishResult, GithubStatus } from "../main/github"
 import type {
   GithubAuthStatus,
@@ -189,24 +173,6 @@ export type {
   PullRequestReviewComment,
   PullRequestSummary,
 } from "../main/github-pr"
-export type { PublishProgressEvent, PublishProjectInput, PublishResult, PublishTarget } from "../main/publish"
-export type {
-  CloudBuildSettings,
-  CloudDatabaseConnection,
-  CloudDeployment,
-  CloudDeploymentCheck,
-  CloudEnvVar,
-  CloudEnvVisibility,
-  CloudGitMetadata,
-  CloudRequiredChecks,
-} from "../main/cloud-console"
-export type { VercelCloudApi } from "../main/cloud-vercel-ipc"
-export type {
-  CloudProviderConnection,
-  CloudProviderId,
-  CloudProviderProjectLink,
-  CloudProviderResource,
-} from "../main/cloud-connections"
 export type { GithubOauthPushInput, GithubPublishInput, GithubPublishResult, GithubStatus } from "../main/github"
 export type {
   GithubAuthStatus,
@@ -846,7 +812,7 @@ export type ParallelWorkspaceRecord = {
   diff: string
   checkpointPath?: string
   pullRequestUrl?: string
-  /** The latest Vercel preview of this workspace, at its stable branch address when Vercel assigned one. */
+  /** A web preview of this workspace that an earlier version published. */
   previewUrl?: string
   baselineHashes?: Record<string, string>
   contextFiles?: string[]
@@ -1260,66 +1226,11 @@ export type ElectronAPI = {
     cancel: (id: string) => Promise<BackgroundTaskRecord>
     clearCompleted: (scope?: { projectPath?: string; taskId?: string }) => Promise<BackgroundTaskRecord[]>
   }
-  publish: {
-    targets: () => Promise<PublishTarget[]>
-    run: (input: PublishProjectInput) => Promise<PublishResult>
-    subscribe: (cb: (event: PublishProgressEvent) => void) => () => void
-  }
+  /** The Vercel and Supabase accounts an earlier version connected: to see, and to disconnect. */
   cloud: {
-    /** The live summary for the session's Cloud card; `directory` may be an agent workspace. */
-    overview: (directory: string) => Promise<CloudOverview>
-    /** Fires whenever cloud state changes; returns the unsubscribe. */
-    onChange: (cb: () => void) => () => void
     connections: {
-      list: () => Promise<CloudProviderConnection[]>
-      connect: (provider: CloudProviderId) => Promise<CloudProviderConnection>
-      /** Ends a browser sign-in `connect` is waiting on; `connect` then rejects. */
-      cancel: (provider: CloudProviderId) => Promise<void>
-      connectWithToken: (provider: CloudProviderId, token: string) => Promise<CloudProviderConnection>
-      disconnect: (provider: CloudProviderId) => Promise<{ revoked: boolean; detail: string }>
-    }
-    providers: {
-      resources: (provider: CloudProviderId) => Promise<CloudProviderResource[]>
-      links: (projectPath: string, taskId?: string) => Promise<CloudProviderProjectLink[]>
-    }
-    vercel: VercelCloudApi
-    deployments: {
-      list: (projectPath: string, taskId?: string) => Promise<CloudDeployment[]>
-      remove: (projectPath: string, taskId: string | undefined, id: string) => Promise<CloudDeployment[]>
-      check: (projectPath: string, taskId: string | undefined, id: string) => Promise<CloudDeployment>
-      checkAll: (projectPath: string, taskId?: string) => Promise<CloudDeployment[]>
-      rerunChecks: (projectPath: string, taskId: string | undefined, id: string) => Promise<CloudDeployment>
-    }
-    env: {
-      list: (projectPath: string, taskId?: string) => Promise<CloudEnvVar[]>
-      set: (
-        projectPath: string,
-        taskId: string | undefined,
-        key: string,
-        value: string,
-        visibility?: CloudEnvVisibility,
-      ) => Promise<CloudEnvVar[]>
-      remove: (projectPath: string, taskId: string | undefined, key: string) => Promise<CloudEnvVar[]>
-      apply: (projectPath: string, taskId?: string) => Promise<{ written: string; gitignoreUpdated: boolean }>
-    }
-    database: {
-      get: (projectPath: string, taskId?: string) => Promise<CloudDatabaseConnection>
-    }
-    supabase: {
-      run: (
-        command: SupabaseCommand,
-        input: Record<string, unknown>,
-      ) => Promise<{ ok: boolean; error?: string; needsSetup?: boolean; nextStep?: string } & Record<string, unknown>>
-      subscribe: (cb: (event: SupabaseProgressEvent) => void) => () => void
-    }
-    build: {
-      get: (projectPath: string, taskId?: string) => Promise<CloudBuildSettings | null>
-      detect: (projectPath: string, taskId?: string) => Promise<CloudBuildSettings>
-      set: (
-        projectPath: string,
-        taskId: string | undefined,
-        input: Omit<CloudBuildSettings, "source" | "updatedAt">,
-      ) => Promise<CloudBuildSettings>
+      saved: () => Promise<{ provider: CloudProviderId; account?: string }[]>
+      disconnect: (provider: CloudProviderId) => Promise<{ revoked: boolean; missing?: boolean }>
     }
   }
   github: {

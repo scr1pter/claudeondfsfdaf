@@ -111,7 +111,9 @@ export async function removeServer(project: string, name: string) {
 export function integrationStore(project: string): { mcp?: Record<string, Record<string, unknown>> } | undefined {
   const folder = path.join(harness().root, "xdg/state/vector/integrations")
   const file = [project, realpathSync(project)]
-    .map((root) => path.join(folder, `${createHash("sha256").update(path.resolve(root)).digest("hex").slice(0, 32)}.json`))
+    .map((root) =>
+      path.join(folder, `${createHash("sha256").update(path.resolve(root)).digest("hex").slice(0, 32)}.json`),
+    )
     .find((candidate) => existsSync(candidate))
   if (!file) return undefined
   return JSON.parse(readFileSync(file, "utf8"))
@@ -166,6 +168,7 @@ export function allText(hit: Hit) {
  * project's Home) offers its MCP item, and a second later the composer is still there. A new session sometimes falls
  * back to the project's Home a moment after its composer showed (reported as a product bug); the user then clicks New
  * session again, and so does this, at most twice, printing each fall-back with the page's navigations for the report.
+ * A session whose sidebar is only slow to show, while the engine starts its folder, has not fallen back.
  */
 export async function enterSession(page: Page) {
   // The new design has the message box on the page of the repository itself.
@@ -175,22 +178,22 @@ export async function enterSession(page: Page) {
     if (frame === page.mainFrame()) urls.push(frame.url().replace(/^https?:\/\/[^/]+/, ""))
   }
   page.on("framenavigated", record)
-  const nav = page.locator("button[data-vector-nav-item]").filter({ hasText: /^\s*MCP\s*$/, visible: true }).first()
+  const nav = page
+    .locator("button[data-vector-nav-item]")
+    .filter({ hasText: /^\s*MCP\s*$/, visible: true })
+    .first()
+  const home = page.getByRole("region", { name: "Recent sessions" })
   for (const attempt of [1, 2, 3]) {
     // helpers' newSession, with the button's exact name: a project that already has a session titled "New session"
     // (one an editor made over ACP) lists it in the same region, and the helper's locator then matches both.
-    await page
-      .getByRole("region", { name: "Recent sessions" })
-      .getByRole("button", { name: "New session", exact: true })
-      .click()
+    await home.getByRole("button", { name: "New session", exact: true }).click()
     await expect(composer(page)).toBeVisible()
-    const shown = await nav.waitFor({ timeout: 5_000 }).then(
-      () => true,
-      () => false,
+    await expect(nav.or(home).first()).toBeVisible()
+    await page.waitForTimeout(1_000)
+    if (!(await home.isVisible())) break
+    console.log(
+      `[mcp-plugins] session fell back to Home (${test.info().title}, attempt ${attempt}): ${urls.join(" -> ")}`,
     )
-    if (shown) await page.waitForTimeout(1_000)
-    if (shown && (await composer(page).isVisible()) && (await nav.isVisible())) break
-    console.log(`[mcp-plugins] session fell back to Home (${test.info().title}, attempt ${attempt}): ${urls.join(" -> ")}`)
   }
   page.off("framenavigated", record)
   await expect(composer(page)).toBeVisible()
@@ -273,11 +276,13 @@ export function mcpField(dialog: Locator, form: "local" | "remote", field: "Name
     URL: "https://your-mcp-server.example/mcp",
     Token: "Bearer token environment variable, optional",
   }[field]
-  return dialog.getByPlaceholder(example).or(
-    dialog
-      .getByRole("form", { name: form === "local" ? "Local MCP command" : "Remote MCP URL" })
-      .getByRole("textbox", { name: field === "Token" ? /^Bearer token/ : field, exact: field !== "Token" }),
-  )
+  return dialog
+    .getByPlaceholder(example)
+    .or(
+      dialog
+        .getByRole("form", { name: form === "local" ? "Local MCP command" : "Remote MCP URL" })
+        .getByRole("textbox", { name: field === "Token" ? /^Bearer token/ : field, exact: field !== "Token" }),
+    )
 }
 
 /** Opens the "Connect an MCP server" panel of the MCP dialog when it is closed. */
@@ -335,7 +340,9 @@ export async function signIn(dialog: Locator, name: string) {
 /** Flips a row's or card's switch as a user clicks it. */
 export async function flip(container: Locator) {
   await container
-    .locator('[data-component="switch"] [data-slot="switch-control"], [data-component="vxs-switch"] [data-slot="control"]')
+    .locator(
+      '[data-component="switch"] [data-slot="switch-control"], [data-component="vxs-switch"] [data-slot="control"]',
+    )
     .click()
 }
 
@@ -753,7 +760,8 @@ export async function startAcp(cwd: string, config: Record<string, unknown> = {}
   child.stderr.on("data", (chunk: Buffer) => (output.stderr += chunk.toString()))
   child.once("exit", () => {
     output.exited = true
-    for (const waiting of pending.values()) waiting.reject(new Error(`vector acp exited:\n${output.stderr.slice(-2000)}`))
+    for (const waiting of pending.values())
+      waiting.reject(new Error(`vector acp exited:\n${output.stderr.slice(-2000)}`))
     pending.clear()
   })
   createInterface({ input: child.stdout }).on("line", (line) => {
@@ -768,8 +776,7 @@ export async function startAcp(cwd: string, config: Record<string, unknown> = {}
     if (message.method && message.id !== undefined) {
       asked.push({ method: message.method, params: message.params ?? {} })
       const handler = answers[message.method]
-      if (!handler)
-        return write({ jsonrpc: "2.0", id: message.id, error: { code: -32601, message: "not supported" } })
+      if (!handler) return write({ jsonrpc: "2.0", id: message.id, error: { code: -32601, message: "not supported" } })
       return write({ jsonrpc: "2.0", id: message.id, result: handler(message.params ?? {}) })
     }
     if (message.method === "session/update") return void updates.push(message.params as AcpUpdate)

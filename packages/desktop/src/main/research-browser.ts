@@ -32,7 +32,7 @@ import { egressFilter } from "./egress-filter"
 // so a research command has no way to name a visible-browser page and a visible-browser command none to name these.
 //
 // Isolation:
-// - Each browser is a WebContentsView of 1280x900 inside one hidden host window (as cloud-browser-check.ts does), with
+// - Each browser is a WebContentsView of 1280x900 inside one hidden host window, with
 //   background throttling off so pages finish loading. The host is never focusable and never in the taskbar, and it is
 //   destroyed when the last research browser closes, so it neither keeps Vector open once its windows close nor is a
 //   window anything can show. Its session is a slot from a pool of in-memory partitions,

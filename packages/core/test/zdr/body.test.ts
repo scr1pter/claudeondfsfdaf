@@ -157,6 +157,11 @@ describe("ZdrBody.bodyRefusal", () => {
           additionalModelRequestFields: { ...fields, [key]: ["x"] },
         }),
       ).toBe("unchecked-request")
+    const reasoning = (value: unknown) =>
+      ZdrBody.bodyRefusal("bedrock-converse", { ...bedrock.body, additionalModelRequestFields: { reasoning: value } })
+    expect(reasoning({ effort: "high" })).toBeUndefined()
+    for (const value of [{ effort: "high", context: "all_turns" }, "high", ["high"], null])
+      expect(reasoning(value)).toBe("unchecked-request")
     for (const value of ["thinking", ["thinking"], null])
       expect(ZdrBody.bodyRefusal("bedrock-converse", { ...bedrock.body, additionalModelRequestFields: value })).toBe(
         "unreadable-body",

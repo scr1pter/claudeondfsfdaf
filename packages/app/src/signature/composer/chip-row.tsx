@@ -1,5 +1,6 @@
-// The chips row under the composer box (FRAME 8, BLEND 4.4): where on the left (host, project, branch), how on the
-// right (model, mode, effort, speed, then the Codium ring). One row, never wrapping: `createChipFit` measures the
+// The chips row under the composer box: where on the left (host, project, branch), how on the
+// right (model, mode, effort, speed), then the one ring with the share of the context that is used. It is the one place in
+// a chat that says it, and what the session costs. One row, never wrapping: `createChipFit` measures the
 // labels and applies the fewest compaction steps that fit, and the chips read the step from here.
 
 import {
@@ -15,13 +16,14 @@ import {
 import { createStore } from "solid-js/store"
 import type { ModelSelectorModelState } from "@/components/dialog-select-model"
 import type { createComposerMode, createEffort, createSpeed } from "@/components/prompt-input/chip-state"
+import { useLanguage } from "@/context/language"
 import type { LocalStatusPill } from "@/features/local/status-pill"
-import { createChipFit, type ChipFit, type ChipLabels } from "./chip-fit"
+import { createChipFit, type ChipFit, type ChipLabels, type UsageLabels } from "./chip-fit"
+import { CodiumChip } from "./codium-chip"
 import { EffortChip } from "./effort-chip"
 import { ModeChip } from "./mode-chip"
 import { ModelChip } from "./model-chip"
-import { useRing } from "./ring"
-import { RingChip } from "./ring-chip"
+import { useLowPlan } from "./ring"
 import { SpeedChip } from "./speed-chip"
 import { RetentionChip, type Retention } from "./zdr"
 
@@ -32,6 +34,8 @@ const ChipRowContext = createContext<{
   fit: Accessor<ChipFit>
   /** A where chip names its label, so the fit counts it; undefined when the chip leaves. */
   setWhere: (chip: keyof WhereLabels, label: string | undefined) => void
+  /** The usage names its words, so the fit counts them; undefined when it leaves. */
+  setUsage: (labels: UsageLabels | undefined) => void
   /** Vector Local, for the place chip: while it is on, that chip says so. */
   local: Accessor<Local | undefined>
 }>()
@@ -68,32 +72,39 @@ export function SignatureChipRow(props: {
   terminal: boolean
   /** The where group's chips. */
   where: JSX.Element
+  /** The context ring and the session's usage (usage.tsx); left out before a session has begun. */
+  usage?: JSX.Element
   local?: Local
   /**
    * For a composer in a narrow place that already names the host and project (the floating chat card): no where
-   * group, no Codium ring, and the model name at most 96 px wide. The how group keeps to the right.
+   * group, and the model name at most 96 px wide. The how group keeps to the right.
    */
   compact?: boolean
 }) {
   const [row, setRow] = createSignal<HTMLElement>()
   const [where, setWhere] = createStore<WhereLabels>({})
-  const account = useRing()
-  // Read each time: the chat card over the Browser's full view turns compact and back while the row stays.
-  const ring = () => (props.compact ? undefined : account())
+  const [usage, setUsage] = createSignal<UsageLabels>()
+  const language = useLanguage()
+  /** The Codium plan has its words here only once little is left of it. */
+  const low = useLowPlan()
   const effort = () => !props.model.loading && props.effort.visible()
   const speed = () => !props.terminal && (!props.coming || props.speed.known())
   const labels = createMemo<ChipLabels>(() => ({
     model: props.model.name,
     mode: props.mode.meta().label,
+    busy: !!props.mode.busy(),
     effort: effort() ? props.effort.label() : undefined,
     speed: !speed()
       ? undefined
       : {
           label: props.speed.meta().label,
           normal: props.speed.value() === "normal",
-          research: props.speed.value() === "research",
         },
-    ring: ring() ? `${ring()!.left}%` : undefined,
+    codium: low() && {
+      label: language.t("vxs.composer.codium.left", { share: `${low()!.left}%` }),
+      share: `${low()!.left}%`,
+    },
+    usage: usage(),
     retention: !!props.retention,
     project: where.project,
     branch: where.branch,
@@ -101,7 +112,7 @@ export function SignatureChipRow(props: {
   const fit = createChipFit(row, labels, () => !!props.compact)
   return (
     <ChipRowContext.Provider
-      value={{ fit, setWhere: (chip, label) => setWhere(chip, label), local: () => props.local }}
+      value={{ fit, setWhere: (chip, label) => setWhere(chip, label), setUsage, local: () => props.local }}
     >
       <div
         ref={setRow}
@@ -129,18 +140,19 @@ export function SignatureChipRow(props: {
               keys={props.model.keys}
               selection={props.model.selection}
               truncate={fit().model}
-              glyph={fit().step >= 5}
+              glyph={fit().step >= 4}
               onClose={props.model.onClose}
             />
-            <ModeChip mode={props.mode} quiet={fit().step >= 3} dot={!!fit().tight} />
+            <ModeChip mode={props.mode} dot={!!fit().tight} />
             <Show when={effort()}>
-              <EffortChip effort={props.effort} quiet={fit().step >= 3} />
+              <EffortChip effort={props.effort} />
             </Show>
             <Show when={speed()}>
-              <SpeedChip speed={props.speed} quiet={fit().step >= 3} dot={fit().step >= 4} cut={!!fit().tight} />
+              <SpeedChip speed={props.speed} glyph={fit().step >= 1} cut={!!fit().tight} />
             </Show>
           </div>
-          <Show when={ring()}>{(value) => <RingChip ring={value()} compact={fit().step >= 1} />}</Show>
+          <Show when={low()}>{(ring) => <CodiumChip ring={ring()} compact={fit().step >= 2} />}</Show>
+          {props.usage}
         </div>
       </div>
     </ChipRowContext.Provider>

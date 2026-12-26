@@ -9,7 +9,7 @@ import { useComputerState } from "@/features/computer/use-computer-state"
 import type { HolderCard, QueuedCard } from "@/features/background-tasks/computer-card-model"
 import { createAppAsk, createHolder } from "@/features/background-tasks/computer-holder"
 import { showToast } from "@/utils/toast"
-import { AppGlyph, StatusGlyph } from "./glyphs"
+import { StatusGlyph } from "./glyphs"
 import { duration, type HandsPress, type handsCard } from "./model"
 
 type Holder = { sessionID: string; directory: string }
@@ -109,7 +109,7 @@ function HolderView(props: HandsCardProps & { card: HolderCard; t: Translate }) 
       <For each={props.card.apps}>
         {(item) => (
           <li class="vxs-tasks-app">
-            <Show when={item.icon} fallback={<AppGlyph />}>
+            <Show when={item.icon} fallback={<VxsIcon name="window" size={12} />}>
               {(icon) => <img src={icon()} alt="" width="12" height="12" />}
             </Show>
             <span>{item.name}</span>
@@ -348,7 +348,7 @@ function AppAsk(
         {(name) => (
           <ul class="vxs-tasks-apps">
             <li class="vxs-tasks-app">
-              <Show when={model()?.icon} fallback={<AppGlyph />}>
+              <Show when={model()?.icon} fallback={<VxsIcon name="window" size={12} />}>
                 {(icon) => <img src={icon()} alt="" width="12" height="12" />}
               </Show>
               <span>{name()}</span>

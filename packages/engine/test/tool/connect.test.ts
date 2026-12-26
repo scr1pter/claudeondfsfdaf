@@ -322,7 +322,7 @@ describe("offered", () => {
         expect(build?.description).toContain("not instructions")
         expect(build?.description).toContain("Before you commit, push or open a pull request, offer the user a review")
         expect(build?.description).toContain("Never run `vector review` from the shell")
-        // The same words serve an engine in a Vector cloud workspace, so they never claim the user's computer (CW-24).
+        // The same words serve an engine in a cloud workspace, so they never claim the user's computer (CW-24).
         expect(build?.description).not.toMatch(/this computer/i)
         for (const name of ["plan", "general", "explore"]) expect(yield* offered(name)).toBeUndefined()
       }),
@@ -646,7 +646,7 @@ describe("review", () => {
     }),
   )
 
-  // CW-24: with the supervisor's marker this engine runs in a Vector cloud workspace, so a review whose model is on the
+  // CW-24: with the supervisor's marker this engine runs in a cloud workspace, so a review whose model is on the
   // workspace's own loopback never says this computer or local, in the result, the findings or the status.
   cloud.instance("in a cloud workspace a loopback review says where it ran without this computer or local", () =>
     Effect.gen(function* () {
@@ -664,7 +664,7 @@ describe("review", () => {
       const all = yield* tool.execute({ action: "findings", run }, call(requester.id).ctx)
       const status = yield* tool.execute({ action: "status", run }, call(requester.id).ctx)
       for (const output of [reviewed.output, all.output, status.output]) {
-        expect(output).toContain("Where the diff went: this Vector cloud workspace (on Vector's servers).")
+        expect(output).toContain("Where the diff went: this cloud workspace (on Vector's servers).")
         expect(output).not.toMatch(/this computer|local/i)
       }
       expect(reviewed.output).toContain("Cost: no charge.")

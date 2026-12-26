@@ -835,3 +835,44 @@ describe("pinned review Responses instructions", () => {
     expect(prepared.messageTransformOptions).toBe(prepared.params.options)
   })
 })
+
+describe("the reply limit where the window has less room than the model's own limit", () => {
+  const limit = async (room: number | undefined, options: Record<string, unknown> = {}, selected = claude) => {
+    const value = input({ model: selected, directory: "/test" })
+    const prepared = await prepare({ ...value, room, agent: { ...value.agent, options } })
+    return prepared.params.maxOutputTokens
+  }
+
+  test("is the room, and never more than before", async () => {
+    expect(await limit(undefined)).toBe(32_000)
+    expect(await limit(20_000)).toBe(20_000)
+    expect(await limit(90_000)).toBe(32_000)
+  })
+
+  test("is no longer than the most a request asks for that nothing was counted for, thinking aside", async () => {
+    const value = input({ model: claude, directory: "/test" })
+    const first = async (options: Record<string, unknown>, most: number) =>
+      (await prepare({ ...value, room: 150_000, most, agent: { ...value.agent, options } })).params.maxOutputTokens
+    expect(await first({}, 16_000)).toBe(16_000)
+    expect(await first({ thinking: { type: "enabled", budgetTokens: 31_999 } }, 50_000)).toBe(32_000)
+    expect(await first({ thinking: { type: "enabled", budget_tokens: 16_000 } }, 16_000)).toBe(20_096)
+  })
+
+  test("leaves out a thinking budget that the package adds to it", async () => {
+    expect(await limit(20_000, { thinking: { type: "enabled", budgetTokens: 10_000 } })).toBe(10_000)
+    expect(await limit(20_000, { reasoningConfig: { type: "enabled", budgetTokens: 10_000 } })).toBe(10_000)
+    expect(await limit(20_000, { thinking: { type: "enabled", budgetTokens: 18_000 } })).toBe(4_096)
+  })
+
+  // Refused otherwise: "max_tokens must be greater than thinking.budget_tokens".
+  test("stays above a thinking budget that is part of it", async () => {
+    for (const options of [
+      { thinking: { type: "enabled", budget_tokens: 16_000 } },
+      { modelParams: { thinking: { type: "enabled", budget_tokens: 16_000 } } },
+      { reasoning: { max_tokens: 16_000 } },
+    ]) {
+      expect(await limit(4_096, options)).toBe(20_096)
+      expect(await limit(24_000, options)).toBe(24_000)
+    }
+  })
+})

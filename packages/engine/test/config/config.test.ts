@@ -2,7 +2,7 @@ import { test, expect, describe, afterEach, beforeEach, spyOn } from "bun:test"
 import { ConfigV1 } from "@vectordevai/core/v1/config/config"
 import { LayerNode } from "@vectordevai/core/effect/layer-node"
 import { httpClient } from "@vectordevai/core/effect/app-node-platform"
-import { Cause, Deferred, Effect, Exit, Fiber, Layer, Option } from "effect"
+import { Cause, Deferred, Effect, Exit, Fiber, Layer, Logger, Option } from "effect"
 import { NamedError } from "@vectordevai/core/util/error"
 import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/unstable/http"
 import { Config } from "@/config/config"
@@ -3949,6 +3949,20 @@ describe("VECTOR_PERMISSION env var", () => {
       }),
     ),
   )
+
+  it.instance("names in the log a value that is no set of rules", () => {
+    const lines: string[] = []
+    return withProcessEnv(
+      "VECTOR_PERMISSION",
+      '"deny"',
+      Effect.gen(function* () {
+        yield* Config.use.get()
+        expect(lines.filter((line) => line.includes("VECTOR_PERMISSION"))).toHaveLength(1)
+      }).pipe(
+        Effect.provide(Logger.layer([Logger.make((entry) => void lines.push(JSON.stringify(entry.message)))])),
+      ),
+    )
+  })
 })
 
 describe("VECTOR_CONFIG_CONTENT token substitution", () => {

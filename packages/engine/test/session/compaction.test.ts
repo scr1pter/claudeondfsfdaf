@@ -1462,6 +1462,27 @@ describe("session.compaction.process", () => {
     }).pipe(withCompaction({ plugin: autocontinue(false) })),
   )
 
+  itCompaction.instance(
+    "a message the summary was written ahead of is answered, also where a plugin stops the work from going on by itself",
+    Effect.gen(function* () {
+      const ssn = yield* SessionNs.Service
+      const session = yield* ssn.create({})
+      yield* createUserMessage(session.id, "what is left to do?")
+      yield* SessionCompaction.use.create({ sessionID: session.id, agent: "build", model: ref, auto: true })
+      const msgs = yield* ssn.messages({ sessionID: session.id })
+      yield* SessionCompaction.use.process({
+        parentID: msgs.at(-1)!.info.id,
+        messages: msgs,
+        sessionID: session.id,
+        auto: true,
+      })
+
+      const last = (yield* ssn.messages({ sessionID: session.id })).at(-1)
+      expect(last?.info.role).toBe("user")
+      expect(last?.parts[0]).toMatchObject({ synthetic: true, text: expect.stringContaining("answer it now") })
+    }).pipe(withCompaction({ plugin: autocontinue(false) })),
+  )
+
   it.instance(
     "replays the prior user turn on overflow when earlier context exists",
     Effect.gen(function* () {

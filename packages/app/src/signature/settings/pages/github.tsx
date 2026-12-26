@@ -126,7 +126,11 @@ export default function GithubPage() {
                 <SettingsRow title={<span role="status">{ctx.t("vxs.settings.github.checking")}</span>} />
               </Show>
               <Show when={setup.status.state.error}>
-                <SettingsRow title={<span role="alert">{setup.status.state.error}</span>}>
+                <SettingsRow
+                  title={
+                    <span role={setup.status.state.offGithub ? "status" : "alert"}>{setup.status.state.error}</span>
+                  }
+                >
                   <CheckAgain reload={setup.status.reload} disabled={setup.state.busy} />
                 </SettingsRow>
               </Show>

@@ -11,6 +11,7 @@ import { Egress } from "./local-mode/egress"
 import { EgressHttpClient } from "./local-mode/http-client"
 import { LocalPolicy } from "./local-mode/policy"
 import { Location } from "./location"
+import { NetworkPath } from "./network-path"
 import { heldReason } from "./review/holdback"
 import { SystemContext } from "./system-context/index"
 import { SystemContextRegistry } from "./system-context/registry"
@@ -67,6 +68,8 @@ const layer = Layer.effectDiscard(
       // A repository can ship AGENTS.md as a link to ../../.ssh/id_rsa, and these files reach the model with the system
       // prompt, so one is read only where it really lands inside the project, and never where that is a .env or a key:
       // an agent opens those only after asking.
+      // Nor does anything look for one that lies on another computer, which signs in there before the first message.
+      const skip = NetworkPath.skip([location.directory, stop])
       const lands = (file: string) => FSUtil.contains(stop, file) && heldReason(relative(stop, file)) === undefined
       const discovered = new Set(
         (Flag.VECTOR_DISABLE_PROJECT_CONFIG || !insideProject
@@ -75,6 +78,7 @@ const layer = Layer.effectDiscard(
               targets: ["AGENTS.md"],
               start,
               stop,
+              skip,
             })
         )
           .map(FSUtil.resolve)
@@ -82,7 +86,7 @@ const layer = Layer.effectDiscard(
       )
       const named = yield* Effect.forEach(
         configured.filter((item) => !isRemote(item)),
-        (item) => find(item, start, stop),
+        (item) => find(item, start, stop, skip),
       )
       // Approval goes to the name a file is found under, which may be a link. The file it leads to may wait for one too.
       const paths = Array.dedupe([
@@ -112,7 +116,7 @@ const layer = Layer.effectDiscard(
 
     // Where the settings name instruction files, as the ordinary engine finds them: a full path or one under the
     // person's home, else the same path in this folder and the ones above it up to the project's.
-    const find = (item: string, start: string, stop: string) => {
+    const find = (item: string, start: string, stop: string, skip: (file: string) => boolean) => {
       const file = item.startsWith("~/") ? join(global.home, item.slice(2)) : item
       if (isAbsolute(file))
         return (
@@ -125,7 +129,7 @@ const layer = Layer.effectDiscard(
             )
         )
       if (Flag.VECTOR_DISABLE_PROJECT_CONFIG) return fs.globUp(file, global.config, global.config).pipe(Effect.orDie)
-      return fs.globUp(file, start, stop).pipe(Effect.orDie)
+      return fs.globUp(file, start, stop, skip).pipe(Effect.orDie)
     }
 
     const fetch = Effect.fnUntraced(function* (url: string) {

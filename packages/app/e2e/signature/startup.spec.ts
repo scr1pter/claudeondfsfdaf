@@ -47,7 +47,7 @@ const anyScreen = (page: Page) => page.locator("[data-vxs-startup]")
 /** The launch screen in the page itself (features/launch): the glass, or with the switch on the board's. */
 const launching = (page: Page) => page.locator("#vector-launch")
 const GLASS =
-  ".vector-launch-ground, .vector-launch-ghost, .vector-launch-aurora, .vector-launch-glass, .vector-launch-glyph"
+  ".vector-launch-ground, .vector-launch-ghost, .vector-launch-aurora, .vector-launch-glass, .vector-launch-gloss"
 const shell = (page: Page) => page.locator("[data-vxs-shell]")
 const calls = (page: Page) => page.evaluate(() => (window as { __startup?: { calls: string[] } }).__startup!.calls)
 const reports = async (page: Page) => (await calls(page)).filter((call) => call.startsWith("report "))
@@ -171,7 +171,10 @@ async function watchFrames(page: Page) {
       if (node)
         frames.push({
           glass: [...node.querySelectorAll(glass)].some((part) => part.checkVisibility()),
-          board: !!node.querySelector(".vector-launch-mark")?.checkVisibility(),
+          // The tile of the app icon, 56 wide, with the same picture of the chip in it.
+          board:
+            !!node.querySelector(".vector-launch-glyph")?.checkVisibility() &&
+            node.querySelector<HTMLElement>(".vector-launch-tile")!.offsetWidth === 56,
           read: !!node.nextElementSibling,
         })
       requestAnimationFrame(look)
@@ -198,12 +201,15 @@ test("a normal start shows the board's launch screen from the first frame until 
 })
 
 for (const [name, prepare] of [
-  ["the switch is off", { signature: false }],
-  ["the saved values cannot be read", { signature: true, unreadable: true }],
+  ["the board's launch screen", { signature: true, unreadable: true }],
+  ["today's glass", { signature: false, unreadable: false }],
 ] as const) {
-  test(`today's glass from the first frame when ${name}`, async ({ page }) => {
+  // A look that was switched off stays off. Where the saved values cannot be read, the app's own look counts.
+  test(`${name} from the first frame when ${prepare.unreadable ? "the saved values cannot be read" : "the switch is off"}`, async ({
+    page,
+  }) => {
     const frames = await watchFrames(page)
-    if ("unreadable" in prepare)
+    if (prepare.unreadable)
       await page.addInitScript(() => {
         Storage.prototype.getItem = () => {
           throw new Error("unreadable")
@@ -214,7 +220,8 @@ for (const [name, prepare] of [
     await open(page, "", { signature: prepare.signature, waitUntil: "commit" })
     await expect(launching(page)).toHaveAttribute("data-state", "veiled")
     await expect.poll(async () => (await frames()).length).toBeGreaterThan(2)
-    expect((await frames()).filter((frame) => frame.board || (frame.read && !frame.glass))).toEqual([])
+    const [shown, other] = prepare.signature ? (["board", "glass"] as const) : (["glass", "board"] as const)
+    expect((await frames()).filter((frame) => frame[other] || (frame.read && !frame[shown]))).toEqual([])
   })
 }
 
@@ -237,6 +244,11 @@ test("when the app's code never loads, the failed start still looks like the boa
 test("the page's launch screen and the app's own are the same picture, before and after the app's styles", async ({
   page,
 }) => {
+  // On a busy machine a start below can already count as slow. Only on a Mac does that change the words, for the keychain.
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "platform", { get: () => "Win32" })
+    Object.defineProperty(navigator, "userAgent", { get: () => "Mozilla/5.0 (Windows NT 10.0; Win64; x64)" })
+  })
   // The app's code arrives empty: neither the app nor its styles.
   await page.route(CODE, (route) => route.fulfill({ contentType: "text/javascript", body: "" }))
   // The test build links the styles in the page itself.
@@ -248,7 +260,6 @@ test("the page's launch screen and the app's own are the same picture, before an
 
   await open(page, "hold=1")
   await page.waitForFunction(() => "__startup" in window)
-  // On a busy machine this start can already count as slow, which looks the same.
   await expect(launching(page)).toHaveAttribute("data-state", /^(veiled|slow)$/)
   await expectSame(page, first)
 

@@ -15,12 +15,11 @@ import { VxsTooltip } from "@vectordevai/ui/signature/recipes/tooltip"
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import "../../src/index.css"
 import "../../src/vector-premium.css"
-import "../../src/product-suite.css"
 import "@vectordevai/ui/signature/styles"
 
 document.documentElement.dataset.shell = "signature"
 document.documentElement.dataset.vxsGlass = "off"
-document.body.style.cssText = "margin:0;background:#17151e;color:#ecebef"
+document.body.style.cssText = "margin:0;background:#18141e;color:#ecebef"
 
 const Group = (props: { title: string; children: JSX.Element }) => (
   <section style={{ display: "flex", "align-items": "center", gap: "16px", padding: "10px 20px", "flex-wrap": "wrap" }}>

@@ -124,7 +124,7 @@ export function installPicker(win: Window, isCredentialField: (field: Field) => 
     "max-width": "min(420px, calc(100vw - 8px))",
     padding: "3px 7px",
     "border-radius": "5px",
-    background: "#1c1b22",
+    background: "#1d1926",
     color: "#ffffff",
     "box-shadow": "0 1px 6px rgba(0, 0, 0, 0.4)",
     font: "500 12px/16px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",

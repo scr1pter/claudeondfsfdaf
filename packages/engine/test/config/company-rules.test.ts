@@ -101,6 +101,42 @@ describe("a company's rules over the others", () => {
     expect(wrong.slice(0, 3)).toEqual([])
   })
 
+  test("what an owner refuses holds behind a rule for one agent, and all else is answered as before", () => {
+    const wrong = sets(400).flatMap(({ own, company: owner }, at, all) => {
+      const every = ConfigCompanyRules.later(own, owner)
+      const agent = all[(at + 1) % all.length]!.own
+      const held = [
+        ConfigCompanyRules.held([every, {}], [{ rules: [owner] }]),
+        ConfigCompanyRules.held([every, agent, {}], [{ rules: [owner] }], agent),
+      ]
+      return ASKED.flatMap((asked) => {
+        const last = (rules: Rules[]) => rules.flatMap((item) => fits(item, asked)).at(-1)?.action
+        const [wanted, found] = [
+          says(owner, asked) === "deny" ? "deny" : last([every, agent]),
+          last([every, agent, ...held]),
+        ]
+        return found === wanted ? [] : [{ every, agent, owner, ...asked, wanted, found }]
+      })
+    })
+    expect(wrong.slice(0, 3)).toEqual([])
+  })
+
+  test("only the tools an owner refuses something of are said again", () => {
+    const tools = Object.fromEntries(
+      Array.from({ length: 250 }, (_, index) => [`mcp_server_tool${index}`, index % 3 ? "allow" : "deny"] as const),
+    )
+    const rules = { "*": "allow", bash: { "*": "ask", "git *": "allow" }, ...tools } as const
+    const owner = { rules: [{ bash: { "git push *": "deny" }, webfetch: "allow" }] } as const
+    expect(ConfigCompanyRules.held([rules, {}], [{ rules: [...owner.rules] }])).toEqual({
+      bash: { "git push *": "deny" },
+    })
+    const agent = { edit: "deny", bash: "allow" } as const
+    expect(ConfigCompanyRules.held([rules, agent, {}], [{ rules: [{ "*": "deny" }] }], agent)).toEqual({
+      edit: "deny",
+      bash: "deny",
+    })
+  })
+
   test("a rule for one tool says nothing about the others", () => {
     expect(ConfigCompanyRules.over({ "*": "allow" }, { "*": { "*.env": "ask" }, read: "deny" })).toEqual({
       "*": { "*": "allow", "*.env": "ask" },

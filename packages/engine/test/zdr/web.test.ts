@@ -19,7 +19,6 @@ import { Session } from "@/session/session"
 import { ToolRegistry } from "@/tool/registry"
 import { BrowserTool } from "@/tool/browser"
 import type { Tool } from "@/tool/tool"
-import { VectorCloudTool } from "@/tool/vector-cloud"
 import { WebFetchTool } from "@/tool/webfetch"
 import { Truncate } from "@/tool/truncate"
 import { MessageID, SessionID } from "@/session/schema"
@@ -102,18 +101,15 @@ afterEach(async () => {
   await disposeAllInstances()
 })
 
-const WEB_TOOLS = ["webfetch", "browser", "connect", "vector_cloud"]
+const WEB_TOOLS = ["webfetch", "browser", "connect"]
 const RESEARCH_NETWORK_TOOLS = ["research_search", "research_read", "research_browser"]
 const BRIDGE = {
   VECTOR_BROWSER_BRIDGE_URL: "http://127.0.0.1:45101",
   VECTOR_BROWSER_BRIDGE_TOKEN: "browser-test",
-  // The desktop always sets Vector Cloud's bridge.
-  VECTOR_CLOUD_BRIDGE_URL: "http://127.0.0.1:45102",
-  VECTOR_CLOUD_BRIDGE_TOKEN: "cloud-test",
 }
 
-// The tool registry as a session builds it, with the desktop's browser and Vector Cloud bridges and connected tools on,
-// so each web tool is one it would offer.
+// The tool registry as a session builds it, with the desktop's browser bridge and connected tools on, so
+// each web tool is one it would offer.
 const registryIt = testEffect(
   LayerNode.compile(LayerNode.group([ToolRegistry.node, Agent.node, Session.node]), [
     [RuntimeFlags.node, RuntimeFlags.layer({ experimentalConnect: true })],
@@ -196,7 +192,6 @@ toolIt.instance("with web off, a web tool a step already holds reaches nothing",
     // The tools as a step that began before web was turned off would still hold them.
     const fetch = yield* (yield* WebFetchTool).init()
     const browser = yield* (yield* BrowserTool).init()
-    const cloud = yield* (yield* VectorCloudTool).init()
     const ctx: Tool.Context = {
       sessionID: SessionID.make("ses_zdr_web"),
       messageID: MessageID.ascending(),
@@ -211,9 +206,6 @@ toolIt.instance("with web off, a web tool a step already holds reaches nothing",
     expect(Exit.isFailure(fetched) && String(Cause.squash(fetched.cause))).toContain(ZdrState.WEB_OFF)
     const opened = yield* browser.execute({ action: "open_url", url: `${mcpServer.url.origin}/page` }, ctx)
     expect(opened.output).toBe(ZdrState.WEB_OFF)
-    // Vector Cloud would send the project to Vercel and Supabase.
-    const sent = yield* cloud.execute({ action: "status" }, ctx).pipe(Effect.exit)
-    expect(Exit.isFailure(sent) && String(Cause.squash(sent.cause))).toContain(ZdrState.WEB_OFF)
     expect(mcpHits).toEqual([])
 
     // Turned off, the tools still reach nothing for a session that sent under it, and work for another.
@@ -224,8 +216,6 @@ toolIt.instance("with web off, a web tool a step already holds reaches nothing",
     expect((yield* browser.execute({ action: "open_url", url: `${mcpServer.url.origin}/page` }, ctx)).output).toBe(
       ZdrState.WEB_OFF,
     )
-    const unsent = yield* cloud.execute({ action: "status" }, ctx).pipe(Effect.exit)
-    expect(Exit.isFailure(unsent) && String(Cause.squash(unsent.cause))).toContain(ZdrState.WEB_OFF)
     expect(mcpHits).toEqual([])
     yield* fetch
       .execute(

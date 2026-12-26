@@ -72,6 +72,13 @@ export type StreamInput = {
   system: string[]
   messages: ModelMessage[]
   small?: boolean
+  // The longest reply there is room for, where that is less than the model's own limit.
+  room?: number
+  // The longest reply to ask for before a provider has counted anything, not counting thinking that comes on top of it.
+  most?: number
+  // Hears what became of the limit of this request's reply: whether it was cut to `room` or `most`, and whether it is the
+  // shortest there is (or none is named), so that the same request with less room would be the same again.
+  limited?: (reply: { cut: boolean; shortest: boolean }) => void
   // Reasoning effort from the request's task size (LLMRequestPrep.prepare).
   effort?: TaskSize.Effort
   tools: Record<string, Tool>
@@ -104,6 +111,8 @@ export type StreamInput = {
   accepted?: () => void
   // Called at the first event of the response, once the provider has the request and is answering it.
   answering?: () => void
+  // Asked before each attempt, so also before one that waited: why these messages may no longer go to this model.
+  withheld?: Effect.Effect<string | undefined>
   // What the request carries out of the brain (personal memory, private document passages, repository excerpts), for
   // Vector Local's network log. It travels in the request's attribution, never in a header.
   carried?: LocalMode.Carried
@@ -355,7 +364,7 @@ const live: Layer.Layer<
           }
         }
 
-        const ruleset = Permission.merge(input.agent.permission ?? [], input.permission ?? [])
+        const ruleset = Permission.joined(input.agent.permission ?? [], input.permission)
         workflowModel.sessionPreapprovedTools = Object.keys(prepared.tools).filter((name) => {
           const match = ruleset.findLast((rule) => Wildcard.match(name, rule.permission))
           return !match || match.action !== "ask"

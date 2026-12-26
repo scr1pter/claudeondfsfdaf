@@ -315,7 +315,7 @@ test("the header's switches: Vector Tab, follow, Explorer, agent column, and the
   await header(page).getByRole("button", { name: "Back to Vector Agent" }).click()
   await expect(editor(page)).toHaveCount(0)
   await expect(header(page)).toHaveCount(0)
-  await expect(page.locator("[data-vxs-row2]")).toBeVisible()
+  await expect(page.locator('[data-vxs-header] [data-vxs-part="header-menu"]').getByRole("button")).toBeVisible()
   await expect(messageBox(page)).toBeFocused()
 })
 

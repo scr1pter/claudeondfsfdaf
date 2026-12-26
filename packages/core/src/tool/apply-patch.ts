@@ -98,14 +98,12 @@ const layer = Layer.effectDiscard(
                 const move = hunks.find((hunk) => hunk.type === "update" && hunk.movePath !== undefined)
                 if (move) return yield* new ToolFailure({ message: "apply_patch moves are not supported yet" })
 
-                const targets: Array<{ readonly hunk: Patch.Hunk; readonly target: LocationMutation.Target }> = []
-                for (const hunk of hunks)
-                  targets.push({ hunk, target: yield* mutation.resolve({ path: hunk.path, kind: "file" }) })
-                yield* ExternalDirectory.assert(
+                const settled = yield* ExternalDirectory.assert(
                   permission,
                   { sessionID: context.sessionID, agent: context.agent, source },
-                  targets.map((item) => item.target),
+                  yield* Effect.forEach(hunks, (hunk) => mutation.resolve({ path: hunk.path, kind: "file" })),
                 )
+                const targets = hunks.map((hunk, index) => ({ hunk, target: settled[index] }))
                 yield* permission.assert({
                   action: "edit",
                   resources: [...new Set(targets.map(({ target }) => target.resource))],

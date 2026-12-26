@@ -1,7 +1,8 @@
 /*
- * The Signature composer's chips row (FRAME 8, BLEND 4.4): one row of blend chips under the box, where on the left,
- * how on the right, never wrapping. The chip itself is the ui recipe ([data-component="vxs-chip"][data-kind="blend"]);
- * this file adds the row, what each chip carries, and the menus the chips open.
+ * The Signature composer's chips row: one row of quiet words under the box, where on the left, how on the right, never
+ * wrapping. No chevrons, boxes or dots at rest: the pointer or the keyboard on a word shows that it opens something. The
+ * chip itself is the ui recipe ([data-component="vxs-chip"][data-kind="blend"]); this file adds the row, what each chip
+ * carries, and the menus the chips open. chip-fit.ts counts the same sizes.
  */
 
 html[data-shell="signature"] [data-component="vxs-chip-row"] {
@@ -13,9 +14,16 @@ html[data-shell="signature"] [data-component="vxs-chip-row"] {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  height: 24px;
-  margin-top: 8px;
+  height: 26px;
+  margin-top: 6px;
   font-family: var(--vxs-font-ui);
+}
+
+html[data-shell="signature"] [data-component="vxs-chip-row"] [data-component="vxs-chip"][data-kind="blend"] {
+  height: 26px;
+  padding: 0 7px;
+  font-size: 13px;
+  line-height: 18px;
 }
 
 html[data-shell="signature"] [data-component="vxs-chip-row"] [data-part="where"] {
@@ -23,7 +31,7 @@ html[data-shell="signature"] [data-component="vxs-chip-row"] [data-part="where"]
   flex: none;
   flex-wrap: nowrap;
   align-items: center;
-  gap: 2px;
+  gap: 4px;
 }
 
 html[data-shell="signature"] [data-component="vxs-chip-row"] [data-part="how"],
@@ -32,7 +40,7 @@ html[data-shell="signature"] [data-component="vxs-chip-row"] [data-part="how-inn
   flex: 0 1 auto;
   flex-wrap: nowrap;
   align-items: center;
-  gap: 2px;
+  gap: 4px;
   min-width: 0;
 }
 
@@ -77,25 +85,14 @@ html[data-shell="signature"] [data-component="vxs-chip-row"] [aria-busy="true"] 
   animation: vxs-orbit 0.9s linear infinite;
 }
 
-/* From step 3 the Mode, Effort and Speed chevrons (and the model's at step 5) wait for hover, focus or open. */
-html[data-shell="signature"] [data-component="vxs-chip-row"] [data-cc] [data-slot="chevron"] {
-  display: none;
-}
-html[data-shell="signature"] [data-component="vxs-chip-row"] [data-cc]:hover [data-slot="chevron"],
-html[data-shell="signature"] [data-component="vxs-chip-row"] [data-cc]:focus-visible [data-slot="chevron"],
-html[data-shell="signature"] [data-component="vxs-chip-row"] [data-cc][aria-expanded="true"] [data-slot="chevron"] {
-  display: grid;
-}
-
 /* Where. */
 html[data-shell="signature"] [data-component="vxs-chip"][data-chip="host"] {
   display: grid;
   place-items: center;
-  width: 24px;
+  width: 28px;
   color: var(--vxs-icon);
 }
-/* An attribute named twice makes the rule stronger than the recipe's, wherever the packer puts this file. */
-html[data-shell="signature"] [data-component="vxs-chip"][data-chip="host"][data-chip] {
+html[data-shell="signature"] [data-component="vxs-chip-row"] [data-component="vxs-chip"][data-kind][data-chip="host"] {
   padding: 0;
 }
 html[data-shell="signature"] [data-component="vxs-chip"][data-chip="host"][aria-expanded="true"] {
@@ -106,6 +103,7 @@ html[data-shell="signature"] [data-component="vxs-chip"][data-chip="project"] {
   color: var(--vxs-text);
 }
 
+/* An attribute named twice makes the rule stronger than the recipe's, wherever the packer puts this file. */
 /* Nothing chosen yet: "Choose a project" and "Choose a model" ask in the accent colour. */
 html[data-shell="signature"] [data-component="vxs-chip"][data-chip="project"][data-chip][data-missing],
 html[data-shell="signature"] [data-component="vxs-chip"][data-chip="model"][data-chip][data-missing] {
@@ -141,9 +139,11 @@ html[data-shell="signature"] [data-component="vxs-chip"][data-chip="model"]:hove
 html[data-shell="signature"] [data-component="vxs-chip"][data-chip="model"][aria-expanded="true"] [data-slot="glyph"] {
   opacity: 1;
 }
+/* The model is what the row says first; how hard it thinks and how fast it works stand back. */
+html[data-shell="signature"] [data-component="vxs-chip"][data-chip="model"] {
+  color: var(--vxs-text);
+}
 html[data-shell="signature"] [data-component="vxs-chip"][data-chip="model"] [data-slot="label"] {
-  /* The narrowest the name gets, a short one included (MODEL_MIN in chip-fit.ts counts the same). */
-  min-width: 72px;
   max-width: 200px;
   text-overflow: clip;
   white-space: nowrap;
@@ -157,8 +157,12 @@ html[data-shell="signature"] [data-component="vxs-chip"][data-chip="model"] [dat
   mask-image: linear-gradient(90deg, #000 calc(100% - 16px), transparent);
 }
 
-html[data-shell="signature"] [data-component="vxs-chip"][data-chip="mode"] {
-  font-weight: 500;
+/* What the mode allows shows in its own colour; Manual, which asks, stays quiet. */
+html[data-shell="signature"] [data-component="vxs-chip"][data-chip="mode"][data-mode="plan"] {
+  color: var(--vxs-accent-text);
+}
+html[data-shell="signature"] [data-component="vxs-chip"][data-chip="mode"][data-mode="full"] {
+  color: var(--vxs-dot-full);
 }
 
 html[data-shell="signature"] [data-component="vxs-chip"][data-chip="effort"] {
@@ -172,7 +176,6 @@ html[data-shell="signature"] [data-component="vxs-chip"][data-chip="effort"][dat
 html[data-shell="signature"] [data-component="vxs-chip"][data-chip="speed"] {
   flex: 0 1 auto;
   max-width: 116px;
-  font-weight: 500;
 }
 html[data-shell="signature"] [data-component="vxs-chip"][data-chip="speed"][data-mode="research"] {
   max-width: 184px;
@@ -185,8 +188,8 @@ html[data-shell="signature"] [data-component="vxs-chip"][data-chip="speed"][data
   color: var(--vxs-glow-text);
   text-shadow: var(--vxs-glow-shadow);
 }
-/* Step 4: Speed shows only its dot while Normal; in a tight row Mode does too. */
-html[data-shell="signature"] [data-component="vxs-chip"]:is([data-chip="speed"], [data-chip="mode"])[data-dot] {
+/* In a tight row the mode is its dot alone. */
+html[data-shell="signature"] [data-component="vxs-chip-row"] [data-component="vxs-chip"][data-kind][data-dot] {
   padding: 0 9px;
 }
 
@@ -196,7 +199,7 @@ html[data-shell="signature"] [data-component="vxs-chip-row"][data-tight] {
 }
 html[data-shell="signature"] [data-component="vxs-chip-row"][data-tight] [data-part="where"] {
   flex: 0 1 auto;
-  min-width: 50px; /* the host, the gap and what is left of the name */
+  min-width: 56px; /* the host, the gap and what is left of the name */
 }
 /* A long repository name gives way before the chips on the right run out of room (chip-fit.ts counts them). */
 html[data-shell="signature"] [data-component="vxs-chip-row"][data-tight] [data-part="how"] {
@@ -209,15 +212,14 @@ html[data-shell="signature"]
 }
 html[data-shell="signature"]
   [data-component="vxs-chip-row"][data-tight]
-  [data-component="vxs-chip"]:is([data-chip="project"], [data-chip="effort"]) {
+  [data-component="vxs-chip"][data-kind]:is([data-chip="project"], [data-chip="effort"]) {
   padding: 0 3px;
 }
-/* The names also give way while a chevron shows on hover in a row that has no room left for it. */
 html[data-shell="signature"]
-  [data-component="vxs-chip-row"]:is([data-tight], :has([data-chip="project"][data-cc]))
+  [data-component="vxs-chip-row"][data-tight]
   :is([data-component="vxs-tooltip-trigger"], [data-component="prompt-variant-control"]):has([data-chip="effort"]),
 html[data-shell="signature"]
-  [data-component="vxs-chip-row"]:is([data-tight], :has([data-chip="project"][data-cc]))
+  [data-component="vxs-chip-row"][data-tight]
   [data-component="vxs-chip"][data-chip="effort"],
 html[data-shell="signature"]
   [data-component="vxs-chip-row"][data-tight]
@@ -228,7 +230,6 @@ html[data-shell="signature"]
   flex: 0 1 auto;
 }
 
-html[data-shell="signature"] [data-component="vxs-chip-row"] [data-slot="preview"],
 html[data-shell="signature"] [data-vxs="menu-item"] [data-slot="preview"] {
   display: inline-flex;
   flex: none;
@@ -243,28 +244,63 @@ html[data-shell="signature"] [data-vxs="menu-item"] [data-slot="preview"] {
   text-shadow: none;
 }
 
-html[data-shell="signature"] [data-component="vxs-chip"][data-chip="ring"] [data-slot="label"] {
+/*
+ * The one ring at the end of the row: the share of the context that is used, then the price where there is one. As quiet as
+ * the choices beside it, until the spending limit is near. chip-fit.ts counts the same sizes. Before it, in the plan's own
+ * warning colours, what is left of a Codium plan that runs low.
+ */
+html[data-shell="signature"] [data-component="vxs-chip-row"] [data-part="usage"] {
+  display: flex;
+  flex: none;
+}
+html[data-shell="signature"] [data-vxs-part="ring"] {
+  box-sizing: border-box;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  margin: 0;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
   color: var(--vxs-text-3);
-  font: 400 11px/14px var(--vxs-font-ui);
+  font: 400 12px/16px var(--vxs-font-ui);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: default;
+  transition: background-color var(--vxs-dur-hover-out) var(--vxs-ease-exit);
 }
-html[data-shell="signature"] [data-component="vxs-chip"][data-chip="ring"][data-level="low"] [data-slot="label"] {
-  color: var(--vxs-needs);
+html[data-shell="signature"] [data-vxs-part="ring"]:is(:hover, [aria-expanded="true"]) {
+  background: var(--vxs-row-hover);
+  transition-duration: var(--vxs-dur-hover-in);
 }
-html[data-shell="signature"] [data-component="vxs-chip"][data-chip="ring"][data-level="out"] [data-slot="label"] {
-  color: var(--vxs-failed);
+html[data-shell="signature"] [data-vxs-part="ring"]:active {
+  background: var(--vxs-row-pressed);
 }
-html[data-shell="signature"] [data-component="vxs-chip"][data-chip="ring"] [data-part="track"] {
+html[data-shell="signature"] [data-vxs-part="ring-track"] {
   stroke: var(--vxs-track);
 }
-html[data-shell="signature"] [data-component="vxs-chip"][data-chip="ring"] [data-part="arc"] {
+html[data-shell="signature"] [data-vxs-part="ring-value"] {
   stroke: var(--vxs-accent);
 }
-html[data-shell="signature"] [data-component="vxs-chip"][data-chip="ring"][data-level="low"] [data-part="arc"] {
+html[data-shell="signature"] [data-vxs-part="usage-price"] {
+  margin-left: 3px;
+}
+/* Near the spending limit: the price is amber, and the arc too, which stays when a narrow row has no room for the price. */
+html[data-shell="signature"] [data-vxs-part="ring"][data-state="warn"] [data-vxs-part="usage-price"] {
+  color: var(--vxs-needs);
+}
+html[data-shell="signature"] [data-vxs-part="ring"][data-state="warn"] [data-vxs-part="ring-value"] {
   stroke: var(--vxs-needs);
 }
-html[data-shell="signature"] [data-component="vxs-chip"][data-chip="ring"][data-level="out"] [data-part="arc"] {
-  stroke: var(--vxs-failed);
+html[data-shell="signature"] [data-component="vxs-chip"][data-chip="codium"] [data-slot="label"] {
+  color: var(--vxs-needs);
+  font-variant-numeric: tabular-nums;
+}
+html[data-shell="signature"] [data-component="vxs-chip"][data-chip="codium"][data-level="out"] [data-slot="label"] {
+  color: var(--vxs-failed);
 }
 
 /*

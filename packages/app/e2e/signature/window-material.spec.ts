@@ -9,8 +9,8 @@ import { seedSignature } from "./flag"
 
 const SIDEBAR_KEY = "vector.global.dat:shell.sidebar"
 const FRAME_KEY = "vector.shell.window-frame.v1"
-const TINT = { vibrancy: [33, 30, 43, 219], mica: [33, 30, 43, 214] } as const
-const SOLID = [33, 30, 43, 255]
+const TINT = { vibrancy: [35, 29, 47, 219], mica: [35, 29, 47, 214] } as const
+const SOLID = [35, 29, 47, 255]
 
 type Mode = "expanded" | "rail" | "hidden"
 type Material = "vibrancy" | "mica" | "solid"
@@ -122,17 +122,17 @@ test("solid paints the sidebar and everything else, without a filter", async ({ 
   const found = await seen(page, [EDGE])
   expect(found.box).toBeUndefined()
   expectColour(found.points[0], SOLID)
-  expect(await styles(page)).toEqual({ background: "rgb(33, 30, 43)", filter: "none" })
+  expect(await styles(page)).toEqual({ background: "rgb(35, 29, 47)", filter: "none" })
 })
 
 test("the web build keeps its own fill and blur and is opaque", async ({ page }) => {
   await open(page)
   await expect(page.locator("html")).not.toHaveAttribute("data-vxs-material")
-  expect(await styles(page)).toEqual({ background: "rgba(33, 30, 43, 0.86)", filter: "blur(20px) saturate(1.15)" })
+  expect(await styles(page)).toEqual({ background: "rgba(35, 29, 47, 0.86)", filter: "blur(20px) saturate(1.15)" })
   expect((await seen(page)).box).toBeUndefined()
   // The page's own word, before the window's: today's solid set.
   await page.evaluate(() => document.documentElement.setAttribute("data-vxs-glass", "off"))
-  expect(await styles(page)).toEqual({ background: "rgb(33, 30, 43)", filter: "none" })
+  expect(await styles(page)).toEqual({ background: "rgb(35, 29, 47)", filter: "none" })
 })
 
 for (const route of ["home", "new-session"] as const)
@@ -162,21 +162,6 @@ test("full views, the palette and the quick tour show no wallpaper beside the si
   await page.getByRole("dialog").getByText("Take the tour", { exact: true }).click()
   await expect(page.locator("[data-vxs-tour]")).toBeVisible()
   expect((await seen(page)).box, "tour").toEqual({ left: 0, top: 0, right: 300, bottom: 860 })
-})
-
-test("the strip of the desktop app is solid, and the wallpaper starts under it", async ({ page }) => {
-  await open(page)
-  await wear(page, "mica")
-  await page.evaluate(() => {
-    document.documentElement.setAttribute("data-vector-native-chrome", "windows")
-    document.documentElement.style.setProperty("--vector-native-chrome-height", "40px")
-    const strip = document.createElement("div")
-    strip.dataset.vectorNativeWindowChrome = ""
-    document.body.append(strip)
-  })
-  const found = await seen(page, [[100, 20]])
-  expect(found.box).toEqual({ left: 0, top: 40, right: 300, bottom: 860 })
-  expectColour(found.points[0], [19, 15, 34, 255])
 })
 
 test("the window follows a sidebar that is hidden and shown again", async ({ page }) => {
@@ -285,7 +270,7 @@ test.describe("where translucency would hurt, the sidebar is solid under a mater
       for (const colorScheme of ["dark", "light"] as const) {
         await page.emulateMedia({ colorScheme })
         expect((await seen(page)).box).toBeUndefined()
-        expect((await styles(page)).background).toBe("rgb(33, 30, 43)")
+        expect((await styles(page)).background).toBe("rgb(35, 29, 47)")
       }
     })
 
@@ -300,7 +285,7 @@ test.describe("where translucency would hurt, the sidebar is solid under a mater
       for (const material of ["vibrancy", "mica"] as const) {
         await wear(page, material)
         expect((await seen(page)).box).toBeUndefined()
-        expect((await styles(page)).background).toBe("rgb(33, 30, 43)")
+        expect((await styles(page)).background).toBe("rgb(35, 29, 47)")
       }
       const token = await page.evaluate(() =>
         getComputedStyle(document.documentElement).getPropertyValue("--vxs-text-3"),
@@ -395,7 +380,7 @@ test("on a light system the tint is stronger", async ({ page }) => {
   await page.emulateMedia({ colorScheme: "light" })
   await open(page)
   await wear(page, "vibrancy")
-  expectColour((await seen(page, [EDGE])).points[0], [33, 30, 43, 242])
+  expectColour((await seen(page, [EDGE])).points[0], [35, 29, 47, 242])
   await wear(page, "mica")
-  expectColour((await seen(page, [EDGE])).points[0], [33, 30, 43, 242])
+  expectColour((await seen(page, [EDGE])).points[0], [35, 29, 47, 242])
 })
