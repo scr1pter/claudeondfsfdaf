@@ -213,7 +213,8 @@ bool window_current(const OverlayStopRequest& request, const WindowsOwner& paren
   if (std::chrono::steady_clock::now() >= life->deadline) { if (diagnostic) *diagnostic = OverlayDriverStage::window_current_lifetime; return false; }
   return true;
 }
-struct StopElement { UiaElement root, element; UiaSecurity security; UiaName name; };
+// hit is what is at the point itself: the button, or something that lies in it.
+struct StopElement { UiaElement root, hit, element; UiaSecurity security; UiaName name; };
 // One whole observation of the Stop button, from its root to its membership proof, with nothing kept from another.
 StopElement observe_stop(const WindowsUiaBackend& uia, const std::shared_ptr<WindowsUiaDiagnostic>& diagnostic, const WindowsWindow& window,
                          const OverlayStopRequest& request, OverlayDriverStage& stage) {
@@ -223,7 +224,8 @@ StopElement observe_stop(const WindowsUiaBackend& uia, const std::shared_ptr<Win
     stage = at; diagnostic->call = call; const auto result = lookup(); diagnostic->call.reset(); return result;
   };
   const auto root = look(Stage::stop_root, Call::root, [&] { return uia.root(window); });
-  auto element = look(Stage::stop_hit, Call::hit, [&] { require(static_cast<bool>(uia.overlay_hit), L"stop_target_invalid"); return uia.overlay_hit(root, point(request)); });
+  const auto hit = look(Stage::stop_hit, Call::hit, [&] { require(static_cast<bool>(uia.overlay_hit), L"stop_target_invalid"); return uia.overlay_hit(root, point(request)); });
+  auto element = hit;
   for (size_t depth = 0; element && depth < 8; ++depth) {
     const auto security = look(Stage::stop_security, Call::security, [&] { return uia.security(element); });
     if (security.control_type == 50000) {
@@ -231,7 +233,7 @@ StopElement observe_stop(const WindowsUiaBackend& uia, const std::shared_ptr<Win
       // The belongs step retains all preceding local button facts in their original short-circuit order.
       stage = Stage::stop_belongs; require(security.pid == request.parent && security.enabled && !security.password && (!security.value_pattern || security.read_only == true) && (!security.text_pattern || security.text_read_only == true) && security.bounds && security.bounds->width >= 3 && security.bounds->height >= 3 && request.banner_bounds.contains(*security.bounds) && overlay_stop_bounds_match(request.stop_bounds, *security.bounds) && name.complete && name.text == L"Stop" && uia.overlay_belongs &&
         look(Stage::stop_belongs, Call::belongs, [&] { return uia.overlay_belongs(element, window, point(request)); }));
-      return {root, element, security, name};
+      return {root, hit, element, security, name};
     }
     require(security.pid == request.parent && !security.password);
     if (look(Stage::stop_equal, Call::equal, [&] { return uia.equal(element, root); })) break;
@@ -267,7 +269,8 @@ bool same_button(const UiaSecurity& left, const UiaSecurity& right) {
 // in this program and in the one that owns the window. That took up to a second, and 12 of 16 machines needed more than
 // the 50 ms of a lookup. So a client of its own asks the window first, within the limits that Windows sets, and its
 // answer is thrown away. It proves nothing and sends no input; every lookup of the proof keeps its 50 ms.
-void connect_accessibility(HWND window, POINT stop, WindowsUiaDeadline until) {
+void connect_accessibility(HWND window, POINT stop, WindowsUiaDeadline until) noexcept try {
+  if (std::chrono::steady_clock::now() >= until) return;
   struct Asked { std::mutex mutex; std::condition_variable condition; bool done = false, left = false; };
   const auto asked = std::make_shared<Asked>();
   std::thread([asked, window, stop, until] {
@@ -285,18 +288,21 @@ void connect_accessibility(HWND window, POINT stop, WindowsUiaDeadline until) {
   }).detach();
   std::unique_lock lock(asked->mutex); (void)asked->condition.wait_until(lock, until, [&] { return asked->done; });
   asked->left = true; asked->condition.notify_all();
-}
+} catch (...) {}
 uint64_t refresh_stop(const WindowsUiaBackend& uia, const WindowsWindow& window, const OverlayStopRequest& request, const StopElement& expected, OverlayDriverStage& stage, const std::shared_ptr<WindowsUiaDiagnostic>& diagnostic,
                       std::optional<OverlayDriverUiaFailure>& failure) {
   // Input may already have been sent, so a refresh is made once. Its search proves again which element is Stop. The
-  // 50 ms until the click count from the last look at that element itself, as in the shipped helper
-  // (WindowsUiaObserver::pointer): the search alone takes about 40 ms.
+  // 50 ms until the click count from the last look, as in the shipped helper (WindowsUiaObserver::pointer), because
+  // the search alone takes about 40 ms. The last look asks again which element is at the point, and its facts and name.
   uint64_t looked = 0; UiaSecurity last;
   try {
     const auto current = observe_stop(uia, diagnostic, window, request, stage); stage = OverlayDriverStage::refresh;
     require(uia.equal(current.root, expected.root) && uia.equal(current.element, expected.element) && current.name.text == expected.name.text);
     stage = OverlayDriverStage::stop_security; diagnostic->call = WindowsUiaCall::security;
-    looked = GetTickCount64(); last = uia.security(current.element); diagnostic->call.reset();
+    looked = GetTickCount64(); last = uia.security(current.element);
+    stage = OverlayDriverStage::stop_name; diagnostic->call = WindowsUiaCall::name; const auto name = uia.name(current.element);
+    stage = OverlayDriverStage::stop_hit; diagnostic->call = WindowsUiaCall::hit; const auto hit = uia.overlay_hit(current.root, point(request)); diagnostic->call.reset();
+    stage = OverlayDriverStage::refresh; require(name.complete == expected.name.complete && name.text == expected.name.text && uia.equal(hit, expected.hit));
   } catch (...) { sample_stop(uia, diagnostic, OverlayDriverLookup::refresh, stage, failure); throw; }
   stage = OverlayDriverStage::refresh;
   require(same_button(last, expected.security) && GetTickCount64() - looked < 50);

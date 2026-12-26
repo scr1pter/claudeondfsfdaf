@@ -360,6 +360,9 @@ describe("independent overlay source admission", () => {
       "const auto current = observe_stop(uia, diagnostic, window, request, stage);",
       "require(uia.equal(current.root, expected.root) && uia.equal(current.element, expected.element) && current.name.text == expected.name.text);",
       "looked = GetTickCount64(); last = uia.security(current.element);",
+      "const auto name = uia.name(current.element);",
+      "const auto hit = uia.overlay_hit(current.root, point(request));",
+      "require(name.complete == expected.name.complete && name.text == expected.name.text && uia.equal(hit, expected.hit));",
       "require(same_button(last, expected.security) && GetTickCount64() - looked < 50);",
       "return looked;",
     ]
@@ -367,6 +370,8 @@ describe("independent overlay source admission", () => {
     expect(places).not.toContain(-1)
     expect(places).toEqual(places.toSorted((left, right) => left - right))
     // The click itself still has the same limit, from that same moment.
+    expect(driver.match(/\bprepared = /g)).toHaveLength(1)
+    expect(driver).toContain("const auto prepared = refresh_stop(")
     expect(driver.match(/GetTickCount64\(\) - prepared (?:<|>=) 50/g)).toHaveLength(2)
     const same = driver.slice(driver.indexOf("bool same_button("), driver.indexOf("void connect_accessibility("))
     const facts = [...same.matchAll(/left\.(\w+) == right\.(\w+)/g)]
@@ -381,7 +386,7 @@ describe("independent overlay source admission", () => {
         .toSorted(),
     ).toEqual(facts.map((match) => match[1]).toSorted())
   })
-  test("a client of its own asks the window once before the proof, and nothing of it is kept", async () => {
+  test("a client of its own asks the window before the proof, and nothing of it is kept", async () => {
     const native = path.join(fileURLToPath(new URL("../", import.meta.url)), "native/computer-helper/windows/src")
     const driver = await readFile(path.join(native, "overlay_driver.cpp"), "utf8")
     const call = "connect_accessibility(window.surface, point(*request), life->deadline - std::chrono::seconds(8));"
