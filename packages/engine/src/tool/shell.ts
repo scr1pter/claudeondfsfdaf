@@ -2147,6 +2147,20 @@ function lookups(instance: Pick<ScanPlace, "directory" | "worktree">) {
     names.set(file, name)
     return name
   }
+  // A long line names the same few folders over and over, and Windows is slow to say that nothing is there.
+  const spellings = new Map<string, string>()
+  const spelled = (file: string) => {
+    const before = spellings.get(file)
+    if (before !== undefined) return before
+    const name =
+      process.platform !== "win32" || !found.there(path.dirname(file))
+        ? file
+        : found.there(file)
+          ? FSUtil.normalizePath(file)
+          : path.resolve(FSUtil.windowsPath(file))
+    spellings.set(file, name)
+    return name
+  }
   // As a program opens it: `..` goes up from where the link before it leads.
   const reached = (text: string, from: string) => {
     if (!text.includes("/..")) return path.resolve(from, text)
@@ -2171,9 +2185,7 @@ function lookups(instance: Pick<ScanPlace, "directory" | "worktree">) {
     kind: (file: string) => (away(file) ? "away" : found.there(file) ? kindOf(file) : undefined),
     // A path as Windows spells what is there. One that a link leads to another computer is its place there, by its name
     // alone, as the link itself may lie in the project.
-    spelled: (file: string) =>
-      found.away(file) ??
-      (process.platform === "win32" && found.there(path.dirname(file)) ? FSUtil.normalizePath(file) : file),
+    spelled: (file: string) => found.away(file) ?? spelled(file),
     // The same, but for a link on the way, which keeps its own name.
     named: (file: string) => (process.platform === "win32" && !away(file) ? named(file) : file),
   }

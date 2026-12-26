@@ -1822,6 +1822,129 @@ for (const turns of ["true", "input"])
   )
 
 it.instance(
+  "a file whose line ends cannot be read again keeps no other file out of a snapshot",
+  Effect.gen(function* () {
+    const dir = (yield* TestInstance).directory
+    yield* exec(dir, ["git", "config", "core.autocrlf", "true"])
+    yield* exec(dir, ["git", "config", "core.safecrlf", "false"])
+    yield* committed(dir, { ".gitattributes": "held.txt filter=gone\n", "held.txt": "one\r\n", "a.txt": "one\r\n" })
+    const config = path.join(yield* scopedGitTmpdir(), "gitconfig")
+    yield* write(config, '[filter "gone"]\n\tclean = no-such-program\n\trequired = true\n')
+    yield* Effect.gen(function* () {
+      const snapshot = yield* Snapshot.Service
+      const before = yield* snapshot.track()
+      yield* write(path.join(dir, "new.txt"), "new\n")
+      yield* rm(path.join(dir, "a.txt"))
+      const patch = yield* snapshot.patch(before!)
+      expect(patch.files.toSorted()).toEqual(["a.txt", "new.txt"].map((name) => fwd(dir, name)))
+      yield* snapshot.revert([patch])
+      expect(yield* exists(path.join(dir, "a.txt"))).toBe(true)
+      expect(yield* exists(path.join(dir, "new.txt"))).toBe(false)
+    }).pipe((self) => withGitConfigGlobal(config, self))
+  }),
+  { git: true },
+)
+
+it.instance(
+  "a first snapshot that was cut off is made again",
+  withTrackedSnapshot(({ tmp, snapshot }) =>
+    Effect.gen(function* () {
+      yield* committed(tmp.path, { ".gitignore": "built/\n", "built/kept.txt": "kept\n" })
+      const gitdir = (yield* shadowGitdirFor(tmp.path))!
+      yield* rm(path.join(gitdir, "index"))
+      yield* write(path.join(gitdir, "index-cut-off"), "part of an index")
+      const before = yield* snapshot.track()
+      yield* rm(path.join(tmp.path, "built/kept.txt"))
+      yield* rm(path.join(tmp.path, ".gitignore"))
+      yield* snapshot.revert([yield* snapshot.patch(before!)])
+      expect(yield* readText(path.join(tmp.path, "built/kept.txt"))).toBe("kept\n")
+    }),
+  ),
+  { git: true },
+)
+
+it.instance(
+  "an undo keeps the files a step uncovered in .gitignore",
+  withTrackedSnapshot(({ tmp, snapshot }) =>
+    Effect.gen(function* () {
+      const mine = { ".env": "KEY=1\n", "sub/.env": "KEY=2\n", "sub/#notes": "mine\n", "z.log": "mine\n" }
+      const rules = { ".gitignore": ".env\n*.log\n", "sub/.gitignore": "#notes\n\\#notes\n" }
+      for (const [name, text] of Object.entries({ ...mine, ...rules })) yield* write(path.join(tmp.path, name), text)
+      const before = yield* snapshot.track()
+      yield* rm(path.join(tmp.path, "sub/.gitignore"))
+      yield* write(path.join(tmp.path, ".gitignore"), "\n")
+      yield* write(path.join(tmp.path, "made.txt"), "made\n")
+      yield* write(path.join(tmp.path, "sub/made.txt"), "made\n")
+      const patch = yield* snapshot.patch(before!)
+      expect(patch.files).toContain(fwd(tmp.path, "sub/.env"))
+      const undone = yield* snapshot.undo([patch])
+      expect(undone.uncovered).toBeFalsy()
+      for (const [name, text] of Object.entries({ ...mine, ...rules }))
+        expect(yield* readText(path.join(tmp.path, name))).toBe(text)
+      for (const name of ["made.txt", "sub/made.txt"]) expect(yield* exists(path.join(tmp.path, name))).toBe(false)
+      // Taking the undo back leaves them alone as well.
+      yield* snapshot.restore({ ...undone, snapshot: undone.snapshot!, patches: [patch] })
+      expect(yield* readText(path.join(tmp.path, ".gitignore"))).toBe("\n")
+      expect(yield* readText(path.join(tmp.path, "made.txt"))).toBe("made\n")
+      for (const [name, text] of Object.entries(mine)) expect(yield* readText(path.join(tmp.path, name))).toBe(text)
+      // Nor does a further undo that leaves the rules alone, as a person changed them since.
+      const again = yield* snapshot.undo([patch])
+      yield* write(path.join(tmp.path, ".gitignore"), ".env\n*.log\nmore\n")
+      yield* snapshot.undo([patch], { ...again, snapshot: again.snapshot!, patches: [patch] })
+      expect(yield* readText(path.join(tmp.path, ".gitignore"))).toBe(".env\n*.log\nmore\n")
+      expect(yield* exists(path.join(tmp.path, "made.txt"))).toBe(false)
+      for (const [name, text] of Object.entries(mine)) expect(yield* readText(path.join(tmp.path, name))).toBe(text)
+    }),
+  ),
+  { git: true },
+)
+
+it.instance(
+  "an undo takes away what a step made, though a person has it ignored since",
+  withTrackedSnapshot(({ tmp, snapshot, before }) =>
+    Effect.gen(function* () {
+      yield* write(path.join(tmp.path, "made/a.txt"), "made\n")
+      const first = yield* snapshot.patch(before)
+      yield* write(path.join(tmp.path, ".gitignore"), "made/\n")
+      const middle = yield* snapshot.track()
+      yield* write(path.join(tmp.path, ".gitignore"), "made/\n*.log\n")
+      const second = yield* snapshot.patch(middle!)
+      yield* snapshot.undo([first, second])
+      expect(yield* exists(path.join(tmp.path, "made/a.txt"))).toBe(false)
+      expect(yield* readText(path.join(tmp.path, ".gitignore"))).toBe("made/\n")
+      const gitdir = (yield* shadowGitdirFor(tmp.path))!
+      const left = yield* Effect.promise(() => fs.readdir(gitdir))
+      expect(left.filter((name) => /^(?:rules|index)-/.test(name))).toEqual([])
+    }),
+  ),
+  { git: true },
+)
+
+racedIt.instance(
+  "a first snapshot does not replace the index another program made meanwhile",
+  Effect.gen(function* () {
+    const dir = (yield* TestInstance).directory
+    yield* committed(dir, { "a.txt": "one\n" })
+    yield* write(path.join(dir, "notes.txt"), "mine\n")
+    yield* write(path.join(dir, "b.txt"), "two\n")
+    yield* Effect.addFinalizer(() => Effect.sync(() => (staging.before = async () => {})))
+    const listed: string[] = []
+    staging.before = async () => {
+      const gitdir = await Effect.runPromise(shadowGitdirFor(dir))
+      const other = $`git --git-dir ${gitdir} --work-tree ${dir} ${listed.length ? "ls-files" : "add"} notes.txt`
+      listed.push(await other.cwd(dir).text())
+    }
+    const snapshot = yield* Snapshot.Service
+    const before = yield* snapshot.track()
+    expect(listed).toEqual(["", "notes.txt\n"])
+    yield* rm(path.join(dir, "a.txt"))
+    yield* snapshot.revert([yield* snapshot.patch(before!)])
+    for (const name of ["a.txt", "b.txt", "notes.txt"]) expect(yield* exists(path.join(dir, name))).toBe(true)
+  }),
+  { git: true },
+)
+
+it.instance(
   "in another work tree, only what a step changed is its change",
   Effect.gen(function* () {
     const dir = (yield* TestInstance).directory
