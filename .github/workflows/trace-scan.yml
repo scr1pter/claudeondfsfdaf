@@ -9,7 +9,6 @@ on:
 
 permissions:
   contents: read
-  actions: read
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
@@ -21,8 +20,46 @@ defaults:
     working-directory: packages/desktop
 
 jobs:
+  build:
+    name: stage
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "24"
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+      - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1
+        with:
+          arch: x64
+      - working-directory: .
+        run: bun install --frozen-lockfile --ignore-scripts
+      - name: Build the helper
+        timeout-minutes: 20
+        env:
+          CMAKE_BUILD_PARALLEL_LEVEL: "2"
+        run: |
+          bun --no-env-file ./scripts/build-computer-helper.ts --platform win32 --arch x64 --channel prod --out native/out/win32
+          if ($LASTEXITCODE -ne 0) { throw "helper" }
+      - run: node node_modules/electron/install.js
+      - name: Build the stage
+        timeout-minutes: 20
+        run: |
+          bun --no-env-file ./scripts/diagnose-build-computer-overlay-smoke.ts --platform win32 --helper native/out/win32/x64 --out native/out/overlay-win32
+          if ($LASTEXITCODE -ne 0) { throw "stage" }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: zz-stage
+          path: packages/desktop/native/out/overlay-win32
+          retention-days: 1
   stop:
     name: stop (${{ matrix.machine }})
+    needs: build
     runs-on: windows-2025
     timeout-minutes: 30
     strategy:
@@ -46,8 +83,6 @@ jobs:
         with:
           name: zz-stage
           path: packages/desktop/native/out/overlay-win32
-          run-id: 51908981984
-          github-token: ${{ github.token }}
       - run: |
           New-Item -ItemType Directory -Force C:\zz | Out-Null
           icacls C:\zz /grant "*S-1-1-0:(OI)(CI)F" | Out-Null
@@ -69,6 +104,7 @@ jobs:
             New-Item -ItemType Directory -Force "C:\zz\keep\$turn-$status" | Out-Null
             Get-ChildItem C:\zz\*.cpuprofile -ErrorAction SilentlyContinue | Move-Item -Destination "C:\zz\keep\$turn-$status"
           }
+          exit 0
       - name: Say what the main thread did in the turns that failed
         if: always()
         run: |

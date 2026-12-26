@@ -297,7 +297,7 @@ uint64_t refresh_stop(const WindowsUiaBackend& uia, const WindowsWindow& window,
     const auto current = observe_stop(uia, diagnostic, window, request, stage); stage = OverlayDriverStage::refresh;
     require(uia.equal(current.root, expected.root) && uia.equal(current.element, expected.element) && current.name.text == expected.name.text);
     stage = OverlayDriverStage::stop_security; diagnostic->call = WindowsUiaCall::security;
-    looked = GetTickCount64(); last = uia.security(current.element); diagnostic->call.reset();
+    zz_log("last look begins"); looked = GetTickCount64(); last = uia.security(current.element); zz_log("last look is over"); diagnostic->call.reset();
   } catch (...) { sample_stop(uia, diagnostic, OverlayDriverLookup::refresh, stage, failure); throw; }
   stage = OverlayDriverStage::refresh;
   require(same_button(last, expected.security) && GetTickCount64() - looked < 50);
@@ -341,7 +341,9 @@ OverlayDriverResult click_stop(const OverlayDriverOptions& options, const std::s
   stage = Stage::window_observe; const auto window = WindowsBackend::system(windows_child_shell).observe(request->banner);
   require(window.hwnd == request->banner && window.surface == request->banner && window.owner.process.pid == options.parent && window.physical_owner.process.pid == options.parent && same_windows_process(window.owner.process, parent.process) && same_windows_process(window.physical_owner.process, parent.process));
   // Leaves the first observation its retries and pauses, and the Stop after it the rest that they keep free.
+  zz_log("connect begin"); const auto zz_connect = zz_now();
   connect_accessibility(window.surface, point(*request), life->deadline - std::chrono::seconds(8));
+  zz_log("connect took", zz_now() - zz_connect);
   stage = Stage::stop_element; StopElement element;
   // Nothing has been sent yet, so a whole observation whose ticket ran out may be made again.
   try {
