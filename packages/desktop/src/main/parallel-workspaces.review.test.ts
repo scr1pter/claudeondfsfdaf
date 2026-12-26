@@ -2061,7 +2061,8 @@ describe("work nobody has looked at yet", () => {
     const record = await agent()
     await writeFile(join(record.isolatedPath, "a.txt"), "agent\n")
     const merging = mergeParallelWorkspaceSelection(record.id, { files: ["a.txt"] })
-    while ((await text(join(sourcePath, "a.txt"))) !== "agent\n") await Bun.sleep(1)
+    // Git takes the old file away before it writes the new one, so for a moment there is none.
+    while ((await text(join(sourcePath, "a.txt")).catch(() => "")) !== "agent\n") await Bun.sleep(1)
     await writeFile(join(record.isolatedPath, "b.txt"), "late\n")
     const merged = await merging
     expect([merged.mergeState, merged.changedFiles]).toEqual(["none", ["b.txt"]])
