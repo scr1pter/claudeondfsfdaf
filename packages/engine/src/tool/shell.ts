@@ -2203,8 +2203,8 @@ function belongings(instance: ScanPlace, lands: (file: string) => string | undef
   }
   const rebased = (file: string, at: string): string => {
     const target = lands(at)
-    if (target === folder.directory) return path.join(instance.directory, path.relative(at, file))
-    if (target === folder.worktree) return path.join(instance.worktree, path.relative(at, file))
+    if (target === folder.directory) return path.join(instance.directory, file.slice(at.length))
+    if (target === folder.worktree) return path.join(instance.worktree, file.slice(at.length))
     const parent = path.dirname(at)
     return parent === at ? file : rebased(file, parent)
   }
@@ -3691,7 +3691,7 @@ const scanner = Effect.gen(function* () {
     const ruled = (file: string) => {
       const place = own(file)
       // A file outside may be named by its whole path too (wholePaths).
-      const names = [path.relative(instance.worktree, place), ...(containsPath(place, instance) ? [] : [place])]
+      const names = [FSUtil.relativePath(instance.worktree, place), ...(containsPath(place, instance) ? [] : [place])]
       return names.some((name) => instance.files?.some((rule) => Wildcard.match(name.replaceAll("\\", "/"), rule)))
     }
     // Where a plain word is looked for: the command's folder and each one it changes to, from there and from the last.
@@ -3806,7 +3806,7 @@ const scanner = Effect.gen(function* () {
       if (aliases.size === 0) return []
       const above = path.dirname(at)
       return [
-        ...[...(aliases.get(at) ?? [])].map((name) => path.join(name, path.relative(at, file))),
+        ...[...(aliases.get(at) ?? [])].map((name) => path.join(name, file.slice(at.length))),
         ...(above === at ? [] : typed(file, above)),
       ]
     }
@@ -3825,7 +3825,7 @@ const scanner = Effect.gen(function* () {
     const editNames = (file: string) => {
       const target = lands(file)
       const names = [
-        ...[...typed(file), file].map((name) => path.relative(instance.worktree, own(name))),
+        ...[...typed(file), file].map((name) => FSUtil.relativePath(instance.worktree, own(name))),
         ...(target !== undefined && containsPath(target, folder) ? [path.relative(folder.worktree, target)] : []),
       ]
       return names.filter((name, index) => names.findIndex((other) => folded(other) === folded(name)) === index)
@@ -4343,7 +4343,7 @@ const scanner = Effect.gen(function* () {
       )
       // A name the scan cannot resolve (`< "$IN"`), or a wildcard that matches nothing, is asked for as written.
       if (opened.flat().length === 0) scan.reads.add(file.dir + file.name)
-      for (const item of opened.flat()) scan.reads.add(path.relative(instance.worktree, own(item)))
+      for (const item of opened.flat()) scan.reads.add(FSUtil.relativePath(instance.worktree, own(item)))
     })
     // A link to such a file, or on Windows its 8.3 short name (`ENV~1`), opens it under another name, so the name it
     // really has is tested too, as the read tool tests both. A plain word (`credentials`) asks where it is a file, and
@@ -4370,7 +4370,7 @@ const scanner = Effect.gen(function* () {
           const opened = lands(resolved)
           if (!opened) continue
           const target = [...new Set([resolved, ...typed(resolved), opened])]
-            .map((file) => path.relative(instance.worktree, own(file)))
+            .map((file) => FSUtil.relativePath(instance.worktree, own(file)))
             .find((file) => known(file) || ruled(path.join(instance.worktree, file)))
           if (target && (known(target) === "file" || ["file", "away"].includes(kind(opened) ?? "")))
             scan.reads.add(target)
@@ -4383,7 +4383,7 @@ const scanner = Effect.gen(function* () {
       if (files.length === 0) scan.reads.add(word)
       for (const [index, file] of files.entries())
         if (index === 0 || ["file", "away"].includes(kind(file) ?? ""))
-          scan.reads.add(path.relative(instance.worktree, own(file)))
+          scan.reads.add(FSUtil.relativePath(instance.worktree, own(file)))
     })
     const input = inputs(root, ps)
     // A directory change anywhere in the command leaves unknown where git diff starts looking for its work tree.
@@ -4881,7 +4881,7 @@ const scanner = Effect.gen(function* () {
         if (!node || !item) continue
         const use = variableUse(node)
         const resolved = item.file ? yield* spelledPath(item.file, cwd, shell) : undefined
-        if (use.read) scan.reads.add(resolved ? path.relative(instance.worktree, own(resolved)) : item.name)
+        if (use.read) scan.reads.add(resolved ? FSUtil.relativePath(instance.worktree, own(resolved)) : item.name)
         // The provider globs the path and reads a stream by its file's name, so `${C:\proj\.en?}` and
         // `${C:\proj\.env::$DATA}` read `.env` the way `Get-Content .en?` does.
         if (use.read && item.file) yield* askedRead(item.file)

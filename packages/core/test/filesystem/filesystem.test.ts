@@ -448,6 +448,42 @@ describe("FSUtil", () => {
       if (process.platform === "win32") expect(FSUtil.contains("C:\\a", "D:\\b")).toBe(false)
     })
 
+    test("relativePath is path.relative, asked once or again", () => {
+      const names = [
+        ...[
+          "/",
+          "/a",
+          "/a/",
+          "/a/b",
+          "/a/../b",
+          "/a//b",
+          "/A/b",
+          "",
+          ".",
+          "..",
+          "b",
+          "a/b",
+          "//srv/share/a",
+          "\\\\srv\\share",
+        ],
+        ...[
+          "C:",
+          "C:\\",
+          "C:\\a",
+          "c:\\A\\b",
+          "C:/a/b",
+          "C:a",
+          "D:\\a",
+          "\\a\\b",
+          process.cwd(),
+          path.join(process.cwd(), "a"),
+        ],
+      ]
+      for (const from of [...names, ...names])
+        for (const to of names)
+          expect({ from, to, is: FSUtil.relativePath(from, to) }).toEqual({ from, to, is: path.relative(from, to) })
+    })
+
     test("within finds a path under every spelling of a root", async () => {
       const base = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "vector-within-")))
       const linkType = process.platform === "win32" ? "junction" : "dir"

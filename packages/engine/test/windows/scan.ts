@@ -1,7 +1,7 @@
 // The scan of a command line on an emulated Windows, in a process of its own (see as-windows.test.ts).
 import { expect, test } from "bun:test"
 import { Effect } from "effect"
-import { asWindows, away, files, looked, programs } from "../../../core/test/lib/as-windows"
+import { asWindows, away, compared, files, looked, programs } from "../../../core/test/lib/as-windows"
 
 const project = "C:\\work\\project"
 process.env.LOCALAPPDATA = "C:\\Users\\me\\AppData\\Local"
@@ -72,6 +72,16 @@ const read = async (kind: keyof typeof SHELLS, command: string, held: string) =>
 }
 
 const PRIVATE = "//srv/share/private/*"
+
+test("a long line looks each name up once, and compares each two paths once", async () => {
+  const line = Array.from({ length: 100 }, (_, i) => `cd a${i} && cat ../b${i}/c.txt`).join("\n")
+  for (const kind of ["bash", "pwsh"] as const) {
+    compared.length = 0
+    await scanned(kind, line)
+    expect(looked.length).toBeGreaterThan(100)
+    for (const all of [looked, compared]) expect(all.length - new Set(all).size).toBeLessThan(50)
+  }
+})
 
 test("a rule about a folder on another computer holds however Git Bash is given its path", async () => {
   for (const command of [
