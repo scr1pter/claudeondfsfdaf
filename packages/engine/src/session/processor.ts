@@ -1376,7 +1376,8 @@ const layer = Layer.effect(
               // Asked before every request, since the person can take the screen back between two of them.
               const keptBack = Effect.gen(function* () {
                 const reason = streamInput.withheld && (yield* streamInput.withheld)
-                if (reason) yield* refuse(reason, "Withheld")
+                // Only the question gives way to a Stop: a refusal once written down is also told.
+                if (reason) yield* Effect.uninterruptible(refuse(reason, "Withheld"))
                 return !!reason
               })
               if (yield* restore(keptBack)) return
