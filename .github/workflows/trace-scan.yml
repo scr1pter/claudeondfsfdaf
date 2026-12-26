@@ -1,0 +1,42 @@
+# Temporary: does a program that parsed with a grammar always end on GitHub's Windows machine? It is taken out again and
+# joined nowhere.
+name: Windows scan cost (temporary)
+
+on:
+  push:
+    branches: [trace-scan]
+    paths: [.github/workflows/trace-scan.yml]
+
+permissions:
+  contents: read
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
+
+jobs:
+  ends:
+    name: ends (${{ matrix.variant }})
+    runs-on: windows-2025
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [natural, natural-2, exit, exit-2, nojit, idle, empty, imports]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Bun
+        uses: ./.github/actions/setup-bun
+
+      - name: Start it again and again
+        timeout-minutes: 25
+        working-directory: packages/engine
+        run: |
+          variant=${{ matrix.variant }}
+          bun zz-exit.ts "${variant%-2}" 1500
