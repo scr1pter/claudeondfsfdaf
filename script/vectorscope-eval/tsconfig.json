@@ -15,5 +15,11 @@
       "@test/*": ["../../packages/engine/test/*"]
     }
   },
-  "include": ["*.ts", "../../packages/engine/src/*.d.ts", "../../packages/core/src/*.d.ts"]
+  "include": [
+    "*.ts",
+    "../../packages/engine/src/*.d.ts",
+    "../../packages/core/src/*.d.ts",
+    // How Vite reads "?inline", "?url" and "?raw" imports: the desktop runner reaches app files that use them.
+    "../../packages/app/src/vite-env.d.ts"
+  ]
 }
