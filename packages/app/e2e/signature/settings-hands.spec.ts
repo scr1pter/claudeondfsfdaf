@@ -107,7 +107,7 @@ test("the screen is kept from models that may train until the person turns that 
   await open(page)
   const kept = root(page).getByRole("switch", { name: "Keep my screen from models that may train on it" })
   await expect(kept).toBeChecked()
-  await expect(root(page).getByText("Their providers may then keep pictures of your screen")).toBeVisible()
+  await expect(root(page).getByText("Their providers may then keep what is on your screen")).toBeVisible()
   await kept.click({ force: true })
   await expect(kept).not.toBeChecked()
   await kept.click({ force: true })
