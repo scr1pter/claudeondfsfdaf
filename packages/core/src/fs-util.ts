@@ -383,8 +383,24 @@ export namespace FSUtil {
     return contains(a, b) || contains(b, a)
   }
 
+  // Bun takes long to compare two paths on Windows, and a check of many files compares the same ones over and over. Only
+  // the answer for whole paths is remembered, as that for others depends on the folder and drive the process is in.
+  const compared = new Map<string, string>()
+  const whole = (file: string) => (sep === "/" ? file.startsWith("/") : /^(?:[a-z]:[\\/]|[\\/]{2})/i.test(file))
+  /** As `path.relative`, for many files. */
+  export function relativePath(from: string, to: string) {
+    if (!whole(from) || !whole(to)) return relative(from, to)
+    const key = `${from}\0${to}`
+    const before = compared.get(key)
+    if (before !== undefined) return before
+    if (compared.size >= 20_000) compared.clear()
+    const result = relative(from, to)
+    compared.set(key, result)
+    return result
+  }
+
   export function contains(parent: string, child: string) {
-    const result = relative(parent, child)
+    const result = relativePath(parent, child)
     return result === "" || (!isAbsolute(result) && result !== ".." && !result.startsWith(`..${sep}`))
   }
 }

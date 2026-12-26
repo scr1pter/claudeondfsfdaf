@@ -51,6 +51,8 @@ type Entry = {
 
 /** Every name that something looked for on the disk (`lstatSync C:\a`), and what was started (`cygpath /usr/x`). */
 export const looked: string[] = []
+/** Every two paths that were compared (`path.relative`), which Bun takes long to do on Windows. */
+export const compared: string[] = []
 
 const SHARED = /^(?:\\{2,}|\\\\\?\\UNC\\)srv(?:\\|$)/i
 const leaving = new Set<string>()
@@ -181,7 +183,11 @@ export function asWindows(disk: Disk) {
     })),
     opendir: here("opendir", nodeFsPromises.opendir, async (file) => readdir(file, { withFileTypes: true })),
   }
-  const paths = { ...win, win32: win, posix: nodePath.posix }
+  const relative = (from: string, to: string) => {
+    compared.push(`${from} ${to}`)
+    return win.relative(from, to)
+  }
+  const paths = { ...win, relative, win32: win, posix: nodePath.posix }
   const awaited = { ...real(nodeFsPromises), ...promises, ...opened }
   // The glob package lists a folder with a callback.
   const listed = (file: string, options: never, done: (error: unknown, found?: unknown) => void) => {

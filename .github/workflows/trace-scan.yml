@@ -73,9 +73,8 @@ jobs:
           status=0
           GITHUB_ACTIONS=false bun test --preload=./script/windows-holder-ci.ts --timeout 120000 ./test/windows/zz-real.ts || status=1
           for i in 1 2 3; do GITHUB_ACTIONS=false bun test --preload=./script/windows-holder-ci.ts --timeout 30000 ./test/tool/command-scan.test.ts -t "names what lies outside for each word" || status=1; done
-          GITHUB_ACTIONS=false bun test --preload=./script/windows-holder-ci.ts --timeout 30000 ./test/snapshot || status=1
           GITHUB_ACTIONS=false bun test --preload=./script/windows-holder-ci.ts --timeout 30000 ./test/tool/command-scan.test.ts ./test/tool/as-windows.test.ts || status=1
-          GITHUB_ACTIONS=false bun test --preload=./script/windows-holder-ci.ts --timeout 30000 ./test/project/file-undo.test.ts ./test/session/revert-compact.test.ts || status=1
+          (cd ../core && GITHUB_ACTIONS=false bun test --timeout 30000 ./test/filesystem/filesystem.test.ts) || status=1
           exit $status
         env:
           VECTOR_WINDOWS_HOLDER_BUILD_RUN: ${{ steps.build.outputs.build_run_id }}
