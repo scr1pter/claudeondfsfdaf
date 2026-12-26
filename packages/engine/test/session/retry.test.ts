@@ -438,6 +438,27 @@ describe("session.message-v2.fromError", () => {
     expect(result.data.isRetryable).toBe(true)
   })
 
+  test("does not retry a model that OpenAI says it retired", () => {
+    const message =
+      "The model `gpt-5-pro` has been deprecated, learn more here: https://platform.openai.com/docs/deprecations"
+    const result = MessageV2.fromError(
+      new APICallError({
+        message,
+        url: "https://api.openai.com/v1/responses",
+        requestBodyValues: {},
+        statusCode: 404,
+        responseHeaders: { "content-type": "application/json" },
+        responseBody: JSON.stringify({ error: { message, type: "invalid_request_error", code: "model_not_found" } }),
+        isRetryable: false,
+      }),
+      { providerID: ProviderV2.ID.make("openai") },
+    )
+    if (!SessionV1.APIError.isInstance(result)) throw new Error("expected APIError")
+    expect(result.data.isRetryable).toBe(false)
+    expect(result.data.message).toBe(message)
+    expect(SessionRetry.retryable(result, "openai")).toBeUndefined()
+  })
+
   test("converts OpenAI server_error stream chunks to retryable APIError", () => {
     const result = MessageV2.fromError(
       {

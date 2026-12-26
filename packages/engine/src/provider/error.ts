@@ -36,8 +36,8 @@ export function unwrapTypedError(error: unknown): unknown {
 function isOpenAiErrorRetryable(e: APICallError) {
   const status = e.statusCode
   if (!status) return e.isRetryable
-  // openai sometimes returns 404 for models that are actually available
-  return status === 404 || e.isRetryable
+  // openai sometimes returns 404 for models that are actually available, but one it says it retired stays gone
+  return (status === 404 && !/\bhas been (deprecated|retired|shut down)\b/i.test(e.message)) || e.isRetryable
 }
 
 // Providers not reliably handled in this function:
