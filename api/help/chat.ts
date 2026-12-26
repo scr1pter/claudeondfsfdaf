@@ -31,11 +31,15 @@ const MAX_OUTPUT_TOKENS = 1_024
 // help index. Treat that text only as a selection hint: copying it into a
 // system message would let any caller turn this funded endpoint into an
 // arbitrary system-prompt proxy. The actual text below is server-owned.
+//
+// Every desktop build asks this one server, so a place that moved is named twice:
+// where it is now, then where versions up to 1.99.120 have it.
 export const PRODUCT_DOCUMENTATION = [
   {
     section: "Start here",
     title: "New session",
-    where: "The gradient button at the top of the sidebar — or ⌘N (Ctrl+N on Windows/Linux).",
+    where:
+      "New session at the top of the sidebar — or ⌘N (Ctrl+N on Windows/Linux). Desktop versions up to 1.99.120: New session on Home, or type /new in the message box of a session.",
     body: "Start a fresh session, describe one result in plain language, and press Enter. The Vector agent can plan, edit files, run commands, and narrate its work. The model chip in the composer shows the active model.",
   },
   {
@@ -47,13 +51,14 @@ export const PRODUCT_DOCUMENTATION = [
   {
     section: "Start here",
     title: "Overview",
-    where: "The house icon at the top of the sidebar — Vector's home.",
-    body: "Open a repository, start a focused session, resume a searchable recent session, and view local activity such as token use, completed chats, and favorite model.",
+    where:
+      "The sidebar: it lists the repositories and their sessions, and Search finds any of them. Desktop versions up to 1.99.120: the house icon at the top of the sidebar, Vector's home.",
+    body: "Open a repository, start a focused session, or resume a recent one. Settings → Usage & streak shows local activity such as token use, completed chats, and favorite model; desktop versions up to 1.99.120 show it on Home.",
   },
   {
     section: "Start here",
     title: "Code it yourself",
-    where: "The tools group in the sidebar → Code editor.",
+    where: "The Agent | Editor switch at the top of the sidebar.",
     body: "Search for a file and edit it directly. Manual edits and agent edits share the active repository, so users can handle precise changes themselves and delegate broader work.",
   },
   {
@@ -64,8 +69,15 @@ export const PRODUCT_DOCUMENTATION = [
   },
   {
     section: "Start here",
+    title: "Manual, Plan and Full access",
+    where: "The mode button in the message box.",
+    body: "A new session starts in Manual: Vector asks before every edit and every command, except those the user's own settings already allow. In Plan it only plans and explains, and changes no files. With Full access it edits files, runs commands and uses the browser without asking, apart from a few actions that always ask. The mode can be changed at any time, also while Vector works. In desktop versions up to 1.99.120, a new session keeps the mode last chosen for a new session in that folder, and Manual asks only where the permission rules ask; the default rules allow most edits and commands.",
+  },
+  {
+    section: "Start here",
     title: "Work with multiple agents",
-    where: "Use New workspace under the active repository in the sidebar.",
+    where:
+      "New workspace, in the … menu of a repository in the sidebar. Desktop versions up to 1.99.120: New workspace, the + above the list of workspaces in the sidebar.",
     body: "Launch isolated agents for separate parts of a repository. Each receives its own worktree, conversation, files, and command history. Review its diff and checks before merging trusted work.",
   },
   {
@@ -83,44 +95,41 @@ export const PRODUCT_DOCUMENTATION = [
   {
     section: "Agents",
     title: "Scheduled runs",
-    where: "Agents group in the sidebar.",
+    where: "Automations in the sidebar. Desktop versions up to 1.99.120: Automations on Home.",
     body: "Write a prompt, choose a date and time, and run it later. Desktop can launch it at the scheduled time; other environments save it and prompt the user to load and run it. Open a repository first.",
   },
   {
     section: "Agents",
     title: "Agent tabs",
-    where: "Inside every open repository.",
+    where:
+      "Under their repository in the sidebar, and all together in More → Agent Dashboard. Desktop versions up to 1.99.120: the list of workspaces in the sidebar.",
     body: "Launch specialists in isolated git worktrees or managed copies. Each has its own model, conversation, tools, terminal activity, and changes. Review guardrails and diffs before merging.",
   },
   {
     section: "Agents",
     title: "MCP",
-    where: "Agents group in the sidebar.",
+    where:
+      "More in the sidebar → MCP, or Plugins. Desktop versions up to 1.99.120: MCP under Connections in the sidebar.",
     body: "Connect Model Context Protocol servers to give agents their exposed tools, such as database, API, or internal-service capabilities.",
   },
   {
     section: "Repository tools",
-    title: "Canvas",
-    where: "The tools group in the sidebar.",
-    body: "Arrange repository tools in floating windows and use the editor, terminal, review, browser, scheduled work, MCP connections, and coding agents together. Canvas accepts voice or typed commands.",
-  },
-  {
-    section: "Repository tools",
     title: "Code editor",
-    where: "The tools group in the sidebar — also called Codespace — inside an active task.",
-    body: "Edit repository files, inspect Problems, search for files, and send the current file and its problems to AI Architect for a focused agent pass.",
+    where: "The Agent | Editor switch at the top of the sidebar.",
+    body: "Edit repository files, inspect Problems, search for files, and ask the agent to work on the open file.",
   },
   {
     section: "Repository tools",
     title: "Browser",
-    where: "The tools group in the sidebar, inside an active task.",
+    where:
+      "Inside a session, the Panels button beside Terminal → Browser. Desktop versions up to 1.99.120: Browser in the sidebar.",
     body: "Use a real controlled browser beside chat. Vector can inspect and operate that visible page while reading DOM state, console output, runtime failures, and network errors.",
   },
   {
     section: "Repository tools",
     title: "Review changes",
-    where: "The tools group in the sidebar, inside an active task.",
-    body: "Inspect task changes as diffs before accepting them. Files show additions, deletions, and a Low, Medium, or High risk indication.",
+    where: "Changes at the top of a session.",
+    body: "Inspect task changes as diffs before accepting them. Each file shows its additions and deletions.",
   },
   {
     section: "Repository tools",
@@ -131,20 +140,26 @@ export const PRODUCT_DOCUMENTATION = [
   {
     section: "Repository tools",
     title: "Terminal",
-    where: "The tools group in the sidebar, inside an active task.",
+    where: "Terminal at the top of a session.",
     body: "Open a real shell in the repository's folder to run development servers, git commands, package installs, and other commands. It requires an active task.",
   },
   {
     section: "Everyday flow",
     title: "Dictation",
     where: "The mic button in the message composer.",
-    body: "Speak a prompt and edit the transcript before sending. Desktop transcription uses a local Whisper model; the web build uses browser speech recognition. Canvas uses the same input path.",
+    body: "Speak a prompt and edit the transcript before sending. Desktop transcription uses a local Whisper model; the web build uses browser speech recognition.",
   },
   {
     section: "Everyday flow",
     title: "Push to GitHub or GitLab",
     where: "In a session, the … menu beside its title → Push to GitHub, or ask the agent.",
     body: "Commit and push the repository to its existing origin, or to a repository created through the connected GitHub or GitLab account.",
+  },
+  {
+    section: "Everyday flow",
+    title: "Vector Local",
+    where: "Settings → Vector Local, from desktop 1.99.111.",
+    body: "Run Vector's AI features on model servers the user or their company hosts. With Vector Local on, the agent, subagents, the judge, Vectorscope, Deep research and Vector's helpers use only the model servers on the user's list, and Vector blocks its own requests to vectordev.ai and to AI services that are not on the list unless the user allows one. The network log, What Vector sent, shows the requests it made or blocked. Programs the agent runs make their own connections.",
   },
   {
     section: "Everyday flow",
@@ -176,14 +191,27 @@ function documentationKey(title: string, section: string) {
   return `${title}\u0000${section}`
 }
 
-// Desktop builds up to 1.99.108 still send the names these entries had before they were renamed.
-const LEGACY_HINT_NAMES: Record<string, string> = {
+// Names a build sends for an entry that has another one here: those from before an entry was renamed (desktop builds up
+// to 1.99.108), and the Help drawer's own names since the sidebar has its new places.
+const HINT_NAMES: Record<string, string> = {
   "New project session": "New session",
   "Project tools": "Repository tools",
+  "Work with several agents": "Work with multiple agents",
+  "MCP and plugins": "MCP",
+  "Rewind code and chat": "Rewind code + chat",
+  "Models you host": "Vector Local",
+  // The hosting entries of builds up to 1.99.110, all in one section: "Cloud Services", then "Vector Cloud".
+  "Cloud Services": "Deploying",
+  "Vector Cloud": "Deploying",
+  Deployments: "Deploy a repository",
+  Observability: "Logs, domains, variables, and databases",
+  Domains: "Logs, domains, variables, and databases",
+  "Environment variables": "Logs, domains, variables, and databases",
+  Database: "Logs, domains, variables, and databases",
 }
 
 function documentationFor(selectionHint: string, question: string) {
-  const current = (name: string) => LEGACY_HINT_NAMES[name] ?? name
+  const current = (name: string) => HINT_NAMES[name] ?? name
   const requested = new Set(
     [...selectionHint.matchAll(/^## ([^\r\n]{1,120}) \(([^\r\n]{1,80})\)$/gm)].map((match) =>
       documentationKey(current(match[1] ?? ""), current(match[2] ?? "")),
