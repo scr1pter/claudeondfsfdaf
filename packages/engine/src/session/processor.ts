@@ -1178,7 +1178,8 @@ const layer = Layer.effect(
                 .pipe(Effect.ignore)
             }),
           )
-          yield* Fiber.await(work)
+          // A summary calls no tool, so nothing the loop does next waits for its record. The run still does, by `settle`.
+          if (!ctx.assistantMessage.summary) yield* Fiber.await(work)
         }
 
         if (ctx.currentText) {

@@ -355,6 +355,28 @@ const itStopped = testEffect(
   LayerNode.compile(root, [...replacements, [LLM.node, unfinishedLLM], [Snapshot.node, changedSnapshot()]]),
 )
 const itUnfinished = testEffect(LayerNode.compile(root, [...replacements, [LLM.node, unfinishedLLM]]))
+// As changedSnapshot, with a patch that takes until it is let go.
+const slowPatch = Deferred.makeUnsafe<void>()
+const itSlowPatch = testEffect(
+  LayerNode.compile(root, [
+    ...replacements,
+    [LLM.node, unfinishedLLM],
+    [
+      Snapshot.node,
+      Layer.effect(
+        Snapshot.Service,
+        Snapshot.Service.pipe(
+          Effect.map((snapshot) =>
+            Snapshot.Service.of({
+              ...snapshot,
+              patch: (hash) => Deferred.await(slowPatch).pipe(Effect.andThen(snapshot.patch(hash))),
+            }),
+          ),
+        ),
+      ).pipe(Layer.provide(changedSnapshot())),
+    ],
+  ]),
+)
 // A Vector Codium step that settles, reporting an OpenRouter charge that would price any other unpriced model, or one
 // that reports its usage as it starts and is then stopped or fails, as unfinishedLLM does.
 const codiumLLM = Layer.succeed(
@@ -1666,6 +1688,50 @@ itStopped.live("session.processor effect tests count what a stopped step changed
       }),
     { trusted: true, config: cfg },
   ),
+)
+
+itSlowPatch.live(
+  "session.processor effect tests stop a summary at once, and record what changed meanwhile behind it",
+  () =>
+    provideTmpdirInstance(
+      (dir) =>
+        Effect.gen(function* () {
+          const { processors, session, provider } = yield* boot()
+          const chat = yield* session.create({})
+          const parent = yield* user(chat.id, "sum it up")
+          const msg = { ...(yield* assistant(chat.id, parent.id, path.resolve(dir))), summary: true }
+          const model = yield* provider.getModel(ref.providerID, ref.modelID)
+          const handle = yield* processors.create({ assistantMessage: msg, sessionID: chat.id, model })
+          const run = yield* handle
+            .process({
+              user: { ...parent, model: ref },
+              sessionID: chat.id,
+              model,
+              agent: agent(),
+              system: [],
+              messages: [{ role: "user", content: "sum it up" }],
+              tools: {},
+            })
+            .pipe(Effect.forkChild)
+          const kinds = session.messages({ sessionID: chat.id }).pipe(
+            Effect.map((messages) =>
+              messages.flatMap((message) => (message.info.id === msg.id ? message.parts.map((part) => part.type) : [])),
+            ),
+            Effect.orDie,
+          )
+          yield* waitFor(
+            kinds.pipe(Effect.map((found) => (found.includes("text") ? found : undefined))),
+            "the summary never began",
+          )
+          yield* Fiber.interrupt(run).pipe(Effect.timeout("5 seconds"))
+          expect(yield* kinds).not.toContain("patch")
+          // A helper that worked on in the background changed a file: an undo finds it once the run has settled.
+          yield* Deferred.succeed(slowPatch, undefined)
+          yield* processors.settle(chat.id)
+          expect(yield* kinds).toContain("patch")
+        }),
+      { trusted: true, config: cfg },
+    ),
 )
 
 itStalledSnapshot.live(
