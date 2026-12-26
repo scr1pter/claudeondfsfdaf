@@ -632,7 +632,10 @@ final class PrivilegedHelperSelfTest {
         }
         catch PrivilegedTestFailure.timeout { results[name] = PrivilegedCheckResult(name: name, ok: false, detail: "deadline_exceeded") }
         catch PrivilegedTestFailure.target(let stage) { results[name] = PrivilegedCheckResult(name: name, ok: false, detail: stage.rawValue) }
-        catch { results[name] = PrivilegedCheckResult(name: name, ok: false, detail: "native_operation_failed") }
+        catch {
+            FileHandle.standardError.write(Data("\(name): \((error as? ServerFailure)?.code ?? "unknown")\n".utf8))
+            results[name] = PrivilegedCheckResult(name: name, ok: false, detail: "native_operation_failed")
+        }
     }
     private func report(defaultReason: String = "target_unavailable") -> PrivilegedCheckReport {
         PrivilegedCheckReport(checks: PrivilegedCheckCatalog.names.map {

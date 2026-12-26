@@ -352,6 +352,8 @@ struct EventTapSystem {
     /// Runs on the tap's own loop and leaves the tap served there. Nil when macOS refuses one.
     let create: (NativeEventTap) -> EventTapPort?
     let rights: () -> EventTapRights
+    /// Whether macOS would still make an active tap. The rights can go on saying yes long after they were taken away.
+    let allowed: () -> Bool
     /// macOS's notice that rights changed, heard on a queue of its own. Nil when it cannot be heard.
     let notice: (@escaping () -> Void) -> (() -> Void)?
     /// Each repeating check has its own queue, so one that waits for macOS holds up no other.
@@ -368,6 +370,14 @@ struct EventTapSystem {
         let statuses = DispatchQueue(label: "ai.vector.computer.tap-status", qos: .userInteractive)
         return EventTapSystem(create: NativeEventTap.create,
             rights: { EventTapRights(accessibility: AXIsProcessTrusted(), postEvent: CGPreflightPostEventAccess()) },
+            allowed: {
+                // It waits for a tablet's pen to come near and is gone again at once, so no input passes through it.
+                guard let trial = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .tailAppendEventTap, options: .defaultTap,
+                    eventsOfInterest: CGEventMask(1) << CGEventType.tabletProximity.rawValue,
+                    callback: { _, _, event, _ in Unmanaged.passUnretained(event) }, userInfo: nil) else { return false }
+                CFMachPortInvalidate(trial)
+                return true
+            },
             notice: { heard in
                 var token: Int32 = 0
                 let queue = DispatchQueue(label: "ai.vector.computer.tap-notice", qos: .userInteractive)
@@ -513,8 +523,8 @@ final class NativeEventTap {
     }
 
     private func checkRights() {
-        let rights = system.rights()
-        lock.lock(); let lost = port != nil && (!rights.accessibility || granted.postEvent && !rights.postEvent); lock.unlock()
+        let rights = system.rights(), allowed = rights.accessibility && system.allowed()
+        lock.lock(); let lost = port != nil && (!allowed || granted.postEvent && !rights.postEvent); lock.unlock()
         if lost { withdraw() }
     }
 

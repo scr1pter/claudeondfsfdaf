@@ -101,6 +101,7 @@ private final class EventTapNativeFixture {
     }
     var ports: [Port] = []
     var rights = EventTapRights(accessibility: true, postEvent: true)
+    var allowed = true
     var questions = 0
     var noticeWorks = true
     var clock: UInt64 = 1_000_000_000
@@ -119,7 +120,7 @@ private final class EventTapNativeFixture {
     lazy var native = NativeEventTap(system: EventTapSystem(create: { _ in
         let port = Port(); self.ports.append(port); self.onCreate?()
         return EventTapPort(working: { port.working }, end: { port.ended += 1; self.order.append("end"); self.onEnd?() })
-    }, rights: { self.questions += 1; return self.rights }, notice: { heard in
+    }, rights: { self.questions += 1; return self.rights }, allowed: { self.allowed }, notice: { heard in
         guard self.noticeWorks else { return nil }
         self.notice = heard; return { self.notice = nil }
     }, every: { milliseconds, body in
@@ -410,6 +411,8 @@ func runEventTapTests() throws -> Int {
         try eventTapCheck(f.standing == 0 && f.ports.count == 2, "So does the right to send events, which macOS takes away together with it.")
         f.native.bind(UUID()); f.check(250)
         try eventTapCheck(f.standing == 1, "A right that was missing from the start is no loss.")
+        f.rights = EventTapRights(accessibility: true, postEvent: true); f.allowed = false; f.check(250); f.native.recover()
+        try eventTapCheck(f.standing == 0 && f.ports.count == 3, "When macOS refuses a new tap the right is gone, although every answer still says yes.")
     }
     try test {
         let f = EventTapNativeFixture(); f.rights = EventTapRights(accessibility: false, postEvent: false); f.start(); f.native.bind(UUID())
